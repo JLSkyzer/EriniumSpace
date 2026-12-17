@@ -2,8 +2,11 @@ package fr.eriniumgroup.space.core.vessels;
 
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Quat;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.Ref;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -123,6 +126,35 @@ public sealed interface VesselState {
          */
         public Free {
             Objects.requireNonNull(anchor, "anchor");
+        }
+    }
+
+    /**
+     * En vol dans l'espace avec son corps : sa place dans l'espace se compte depuis ce qu'il survole, son corps est dans
+     * le monde de la zone de vol de son système. Le moteur tient cet état d'après le corps.
+     *
+     * @param around      ce depuis quoi {@code offset} est compté
+     * @param offset      mètres d'espace depuis {@code around}
+     * @param orientation l'orientation du véhicule
+     * @param velocity    vitesse en mètres d'espace par seconde réelle, par rapport à {@code around}
+     * @param at          sa place dans la zone de vol
+     */
+    record Flying(Ref around, Vec3d offset, Quat orientation, Vec3d velocity, WorldPos at) implements VesselState {
+        /**
+         * Refuse les valeurs nulles.
+         *
+         * @param around      ce depuis quoi {@code offset} est compté
+         * @param offset      mètres d'espace depuis {@code around}
+         * @param orientation l'orientation du véhicule
+         * @param velocity    vitesse en mètres d'espace par seconde réelle
+         * @param at          sa place dans la zone de vol
+         */
+        public Flying {
+            Objects.requireNonNull(around, "around");
+            Objects.requireNonNull(offset, "offset");
+            Objects.requireNonNull(orientation, "orientation");
+            Objects.requireNonNull(velocity, "velocity");
+            Objects.requireNonNull(at, "at");
         }
     }
 

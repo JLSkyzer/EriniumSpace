@@ -49,6 +49,11 @@ public final class Flight {
         if (state instanceof VesselState.Free free) {
             return Optional.ofNullable(motions.at(free.anchor(), context));
         }
+        if (state instanceof VesselState.Flying flying) {
+            // La vitesse de vol est en secondes réelles : la pose, en secondes d'univers, garde celle de ce qu'on suit.
+            return context.poseOf(flying.around()).map(around -> new Pose(around.position().plus(flying.offset()),
+                    flying.orientation(), around.velocity(), Vec3d.ZERO));
+        }
         return Optional.of(((VesselState.Driven) state).pose());
     }
 
@@ -63,6 +68,9 @@ public final class Flight {
         }
         if (state instanceof VesselState.Landed landed) {
             return landed.body().equals(body);
+        }
+        if (state instanceof VesselState.Flying flying) {
+            return flying.around().equals(Ref.body(body));
         }
         return state instanceof VesselState.Free free && free.anchor().around().equals(Ref.body(body));
     }

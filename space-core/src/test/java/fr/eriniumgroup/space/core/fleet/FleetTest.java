@@ -16,6 +16,7 @@ import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.internal.Refused;
+import fr.eriniumgroup.space.core.internal.Wire;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.Ref;
@@ -234,6 +235,80 @@ class FleetTest {
         assertEquals(Refused.Reason.BUSY, refusal(() -> fleet.drive(landed.id(), pose)));
         assertEquals(List.of(travelling.id()), fleet.due(60).stream().map(FleetVessel::id).toList());
         assertTrue(fleet.due(59).isEmpty());
+    }
+
+    private static final Id ZONE = Id.parse("t:flight");
+
+    private static VesselState flying() {
+        return new VesselState.Flying(Ref.body(HOME), new Vec3d(1_000, -20, 0.5), new Quat(0, 1, 0, 0),
+                new Vec3d(4, 5, 6), new WorldPos(ZONE, new Vec3d(10, 128, -3), Quat.IDENTITY));
+    }
+
+    private static Embodiment link(boolean wrecked) {
+        return new Embodiment(Id.parse("t:axion"), new UUID(7, 7),
+                new WorldPos(ZONE, new Vec3d(1.5, 2, 3), new Quat(0, 0, 1, 0)), wrecked);
+    }
+
+    @Test
+    void aVesselInFlightAndItsBodyLinkSurviveAReopening() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        FleetVessel inFlight = fleet.add(ship(ALICE, flying()).withBody(link(false)), -1);
+        Embodiment unkeyed = new Embodiment(Id.parse("t:other"), null, link(false).at(), true);
+        FleetVessel wreck = fleet.add(ship(ALICE, parked()).withBody(unkeyed), -1);
+        FleetVessel bare = fleet.add(ship(ALICE, parked()), -1);
+        store.flush();
+
+        Fleet again = new Fleet(store(), rules(0));
+        assertEquals(List.of(), again.problems());
+        assertEquals(flying(), again.get(inFlight.id()).orElseThrow().state());
+        assertEquals(Optional.of(link(false)), again.get(inFlight.id()).orElseThrow().bodyLink());
+        assertEquals(Optional.of(unkeyed), again.get(wreck.id()).orElseThrow().bodyLink());
+        assertEquals(Optional.empty(), again.get(bare.id()).orElseThrow().bodyLink());
+        // Une autre modification ne perd pas le lien.
+        again.update(again.get(inFlight.id()).orElseThrow().withName(Label.literal("renamed")));
+        assertEquals(Optional.of(link(false)), again.get(inFlight.id()).orElseThrow().bodyLink());
+    }
+
+    @Test
+    void aVesselInFlightOrWithABodyCannotBeDriven() throws IOException {
+        Fleet fleet = new Fleet(store(), rules(0));
+        Pose pose = Pose.at(SpacePos.origin(Id.parse("t:sol")));
+        FleetVessel inFlight = fleet.add(ship(ALICE, flying()), -1);
+        assertEquals(Refused.Reason.BUSY, refusal(() -> fleet.drive(inFlight.id(), pose)));
+        FleetVessel embodied = fleet.add(ship(ALICE, parked()).withBody(link(false)), -1);
+        assertEquals(Refused.Reason.BUSY, refusal(() -> fleet.drive(embodied.id(), pose)));
+        assertEquals(parked(), fleet.get(embodied.id()).orElseThrow().state());
+    }
+
+    @Test
+    void anUnknownStateIsKeptAndIgnored() throws IOException {
+        CachedStore store = store();
+        Key key = new Key("fleet", "0", new UUID(0, 2).toString());
+        byte[] unknown = Wire.bytes(out -> {
+            out.writeInt(1);
+            Wire.id(out, SHIP);
+            Wire.owner(out, ALICE);
+            Wire.label(out, Label.literal("Ship"));
+            out.writeByte(9);
+        });
+        store.commit(new Transaction().put(key, unknown));
+        store.flush();
+
+        CachedStore reopened = store();
+        Fleet fleet = new Fleet(reopened, rules(0));
+        assertTrue(fleet.all().isEmpty());
+        assertEquals(1, fleet.problems().size());
+        fleet.add(ship(ALICE, parked()), -1);
+        reopened.flush();
+        assertArrayEquals(unknown, store().get(key).orElseThrow());
+    }
+
+    @Test
+    void aVesselInFlightBelongsToWhatItFliesAround() {
+        FleetVessel inFlight = ship(ALICE, flying());
+        assertTrue(Flight.refersTo(inFlight, HOME));
+        assertFalse(Flight.refersTo(inFlight, Id.parse("t:moon")));
     }
 
     @Test

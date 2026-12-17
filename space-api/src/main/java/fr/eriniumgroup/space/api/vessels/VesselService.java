@@ -9,6 +9,7 @@ import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.UUID;
@@ -30,10 +31,12 @@ import net.minecraft.world.entity.Entity;
  *
  * <p><strong>Événements.</strong> Création : {@code VesselCreateEvent} ; {@link #travel}, {@link #redirect} :
  * {@code VesselDepartEvent} ; {@link #abort}, {@link #park}, {@link #release}, {@link #land} : {@code VesselPlaceEvent} ;
- * {@link #transfer}, {@link #board}, {@link #leave}, {@link #remove} : l'événement du même nom. {@link #drive},
- * {@link #rename}, {@link #setData}, {@link #attach} et {@link #detach} n'en publient aucun.
+ * {@link #transfer}, {@link #board}, {@link #leave}, {@link #remove} : l'événement du même nom ; {@link #dock} :
+ * {@code VesselDockEvent} ; {@link #undock} : {@code VesselUndockEvent}. {@link #drive}, {@link #rename},
+ * {@link #setData}, {@link #attach}, {@link #detach} et {@link #repair} n'en publient aucun.
  *
- * <p><strong>Corps.</strong> Toute méthode qui sort un véhicule d'un monde retire son corps.
+ * <p><strong>Corps.</strong> Toute méthode qui sort un véhicule d'un monde retire son corps, sauf un corps qui dure
+ * ({@link VesselBodyProvider#persistent}) : lui n'est retiré que par {@link #remove}.
  */
 public interface VesselService {
 
@@ -225,6 +228,41 @@ public interface VesselService {
      * @param name son nom
      */
     Vessel rename(UUID id, Label name);
+
+    /**
+     * {@return le véhicule, dont l'épave est remise en état : il recevra un corps neuf à sa place ; inchangé s'il n'est
+     * pas une épave} Ne coûte rien et ne vérifie aucun droit.
+     *
+     * @param id le véhicule
+     */
+    Vessel repair(UUID id);
+
+    /**
+     * {@return le résultat de l'amarrage des deux véhicules par leurs corps}
+     *
+     * @param vessel      un véhicule
+     * @param socket      une prise de son corps
+     * @param other       l'autre véhicule
+     * @param otherSocket une prise de son corps
+     * @throws IllegalArgumentException si l'un des véhicules n'existe pas
+     */
+    DockResult dock(UUID vessel, String socket, UUID other, String otherSocket);
+
+    /**
+     * Détache ce qui tient à cette prise. Sans effet si elle est libre ou que le véhicule n'a pas de corps.
+     *
+     * @param vessel le véhicule
+     * @param socket une prise de son corps
+     * @throws IllegalArgumentException si le véhicule n'existe pas
+     */
+    void undock(UUID vessel, String socket);
+
+    /**
+     * {@return les amarrages actuels d'un véhicule ; vide s'il n'a pas de corps ou n'existe pas}
+     *
+     * @param vessel le véhicule
+     */
+    List<BodyLink> links(UUID vessel);
 
     /**
      * Retire un véhicule. L'équipage descend d'abord. Sans effet s'il n'existe pas.

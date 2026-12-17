@@ -433,7 +433,7 @@ public final class ClientView implements ClientSpace {
         }
         FleetVessel record = new FleetVessel(vessel.data().id(), vessel.data().type(), null,
                 vessel.data().name().orElseGet(() -> Label.literal("")), state, List.of(), new Blob(0, new byte[0]),
-                Map.of(), Map.of());
+                Map.of(), Map.of(), null);
         return Flight.pose(record, context, EriniumSpace.registrations().motions(), this::leg);
     }
 

@@ -189,6 +189,9 @@ final class Visibility {
             if (state instanceof VesselState.Free free) {
                 return anchor(free.anchor());
             }
+            if (state instanceof VesselState.Flying flying) {
+                return sees(flying.around());
+            }
             return sees(Ref.system(((VesselState.Driven) state).pose().position().system()));
         }
     }

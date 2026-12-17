@@ -33,6 +33,19 @@ public interface Vessel {
     /** {@return qui est à bord} */
     List<CrewMember> crew();
 
+    /** {@return {@code true} si son corps a été détruit : une épave, jusqu'à {@code VesselService.repair}} */
+    default boolean wrecked() {
+        return false;
+    }
+
+    /**
+     * {@return ce que son corps qui dure a dit de lui ({@link VesselBody#key}) ; vide s'il n'en a pas ou qu'il n'en dit
+     * rien}
+     */
+    default Optional<UUID> bodyKey() {
+        return Optional.empty();
+    }
+
     /** {@return une copie des données du type du véhicule} */
     CompoundTag data();
 

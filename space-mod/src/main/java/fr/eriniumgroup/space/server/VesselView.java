@@ -4,6 +4,7 @@ import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.fleet.Embodiment;
 import fr.eriniumgroup.space.core.fleet.FleetVessel;
 import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
@@ -45,6 +46,16 @@ record VesselView(FleetVessel record) implements Vessel {
     @Override
     public List<CrewMember> crew() {
         return record.crew();
+    }
+
+    @Override
+    public boolean wrecked() {
+        return record.bodyLink().map(Embodiment::wrecked).orElse(false);
+    }
+
+    @Override
+    public Optional<UUID> bodyKey() {
+        return record.bodyLink().flatMap(Embodiment::keyIfAny);
     }
 
     @Override

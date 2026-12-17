@@ -4,6 +4,8 @@ import fr.eriniumgroup.space.api.DataType;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.ownership.Actions;
 import fr.eriniumgroup.space.core.Id;
+import java.util.Locale;
+import java.util.Optional;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -78,6 +80,47 @@ public interface VesselType extends DataType {
      */
     default int crewCapacity(Vessel vessel) {
         return Integer.MAX_VALUE;
+    }
+
+    /**
+     * {@return la definition d'AxionEngine du corps de ce véhicule ; vide par défaut : le moteur ne lui en fait pas}
+     * Le modèle et la definition viennent du mod, qui les enregistre auprès d'AxionEngine.
+     *
+     * @param vessel le véhicule
+     */
+    default Optional<Id> definition(Vessel vessel) {
+        return Optional.empty();
+    }
+
+    /**
+     * {@return le poste de qui s'assoit à ce siège} Par défaut {@code eriniumspace:<siège>}.
+     *
+     * @param vessel le véhicule
+     * @param seat   le nom du siège dans le corps
+     */
+    default Id role(Vessel vessel, String seat) {
+        return new Id("eriniumspace", seat.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_./-]", "_"));
+    }
+
+    /**
+     * {@return {@code true} si ce joueur peut quitter son siège de lui-même} Par défaut : pas en vol, le moteur ne
+     * sachant pas y faire marcher ou flotter quelqu'un.
+     *
+     * @param player   le joueur
+     * @param vessel   le véhicule
+     * @param inFlight si le véhicule vole dans l'espace
+     */
+    default boolean mayLeaveSeat(ServerPlayer player, Vessel vessel, boolean inFlight) {
+        return !inFlight;
+    }
+
+    /**
+     * Appelé quand le corps d'un véhicule est détruit : le véhicule reste, épave.
+     *
+     * @param server le serveur
+     * @param vessel le véhicule
+     */
+    default void bodyLost(MinecraftServer server, Vessel vessel) {
     }
 
     /**

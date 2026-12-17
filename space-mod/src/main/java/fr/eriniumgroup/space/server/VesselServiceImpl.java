@@ -17,6 +17,8 @@ import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselAttachmentType;
 import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
+import fr.eriniumgroup.space.api.vessels.BodyLink;
+import fr.eriniumgroup.space.api.vessels.DockResult;
 import fr.eriniumgroup.space.api.vessels.VesselRequest;
 import fr.eriniumgroup.space.api.vessels.VesselService;
 import fr.eriniumgroup.space.api.vessels.VesselType;
@@ -25,10 +27,12 @@ import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.Temporary;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.fleet.Embodiment;
 import fr.eriniumgroup.space.core.fleet.Fleet;
 import fr.eriniumgroup.space.core.fleet.FleetVessel;
 import fr.eriniumgroup.space.core.fleet.Flight;
@@ -670,6 +674,37 @@ final class VesselServiceImpl implements VesselService {
     public Vessel rename(UUID id, Label name) {
         FleetVessel vessel = require(id);
         return view(fleet.update(vessel.withName(Objects.requireNonNull(name, "name"))));
+    }
+
+    @Override
+    public Vessel repair(UUID id) {
+        FleetVessel vessel = require(id);
+        if (vessel.bodyLink().filter(Embodiment::wrecked).isEmpty()) {
+            return view(vessel);
+        }
+        fleet.update(vessel.withBody(null));
+        embody(id);
+        return view(require(id));
+    }
+
+    @Override
+    @Temporary(until = "Erinium Space lot 2, tâche 8", reason = "docking by AxionEngine attachments is not written yet")
+    public DockResult dock(UUID vessel, String socket, UUID other, String otherSocket) {
+        require(vessel);
+        require(other);
+        return bodies.containsKey(vessel) && bodies.containsKey(other) ? DockResult.REFUSED : DockResult.NO_BODY;
+    }
+
+    @Override
+    @Temporary(until = "Erinium Space lot 2, tâche 8", reason = "docking by AxionEngine attachments is not written yet")
+    public void undock(UUID vessel, String socket) {
+        require(vessel);
+    }
+
+    @Override
+    @Temporary(until = "Erinium Space lot 2, tâche 8", reason = "docking by AxionEngine attachments is not written yet")
+    public List<BodyLink> links(UUID vessel) {
+        return List.of();
     }
 
     @Override

@@ -306,6 +306,14 @@ public final class ViewCodec {
         } else if (state instanceof VesselState.Free free) {
             out.writeByte(3);
             Wire.anchor(out, free.anchor(), lawVersion);
+        } else if (state instanceof VesselState.Flying flying) {
+            out.writeByte(5);
+            Wire.id(out, flying.around().kind());
+            Wire.text(out, flying.around().key());
+            Wire.vec(out, flying.offset());
+            Wire.quat(out, flying.orientation());
+            Wire.vec(out, flying.velocity());
+            Wire.worldPos(out, flying.at());
         } else {
             out.writeByte(4);
             Wire.pose(out, ((VesselState.Driven) state).pose());
@@ -321,6 +329,8 @@ public final class ViewCodec {
                     in.readDouble(), in.readDouble(), Wire.pose(in), Wire.id(in), Wire.text(in), in.readInt());
             case 3 -> new VesselState.Free(Wire.anchor(in));
             case 4 -> new VesselState.Driven(Wire.pose(in));
+            case 5 -> new VesselState.Flying(new Ref(Wire.id(in), Wire.text(in)), Wire.vec(in), Wire.quat(in),
+                    Wire.vec(in), Wire.worldPos(in));
             default -> throw new IOException("unknown vessel state " + tag);
         };
     }

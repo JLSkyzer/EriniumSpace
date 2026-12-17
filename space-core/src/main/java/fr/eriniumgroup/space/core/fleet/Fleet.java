@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.internal.Wire;
+import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
@@ -154,11 +155,12 @@ public final class Fleet {
         return true;
     }
 
-    /** Un véhicule à l'arrêt, libre ou déjà piloté devient piloté à cette pose. */
+    /** Un véhicule à l'arrêt, libre ou déjà piloté devient piloté à cette pose ; son corps, s'il en a un, fait foi. */
     public FleetVessel drive(UUID id, Pose pose) {
         FleetVessel vessel = require(id);
-        if (vessel.state() instanceof VesselState.Travelling || vessel.state() instanceof VesselState.Landed) {
-            throw new Refused(Refused.Reason.BUSY, "a vessel travelling or in a world cannot be driven");
+        if (vessel.state() instanceof VesselState.Travelling || vessel.state() instanceof VesselState.Landed
+                || vessel.state() instanceof VesselState.Flying || vessel.embodiment() != null) {
+            throw new Refused(Refused.Reason.BUSY, "a vessel travelling, in a world or with a body cannot be driven");
         }
         return write(vessel.withState(new VesselState.Driven(pose)));
     }
@@ -233,6 +235,14 @@ public final class Fleet {
         } else if (state instanceof VesselState.Free free) {
             out.writeByte(3);
             Wire.anchor(out, free.anchor(), law -> Math.max(rules.motionVersion(law), -1));
+        } else if (state instanceof VesselState.Flying flying) {
+            out.writeByte(5);
+            Wire.id(out, flying.around().kind());
+            Wire.text(out, flying.around().key());
+            Wire.vec(out, flying.offset());
+            Wire.quat(out, flying.orientation());
+            Wire.vec(out, flying.velocity());
+            Wire.worldPos(out, flying.at());
         } else {
             out.writeByte(4);
             Wire.pose(out, ((VesselState.Driven) state).pose());
@@ -247,6 +257,17 @@ public final class Fleet {
         for (Map.Entry<Id, Blob> attachment : new TreeMap<>(vessel.attachments()).entrySet()) {
             Wire.id(out, attachment.getKey());
             Wire.data(out, attachment.getValue());
+        }
+        // En queue et seulement s'il y en a un : un enregistrement écrit sans lui se lit toujours.
+        Embodiment body = vessel.embodiment();
+        if (body != null) {
+            Wire.id(out, body.provider());
+            out.writeBoolean(body.key() != null);
+            if (body.key() != null) {
+                Wire.uuid(out, body.key());
+            }
+            Wire.worldPos(out, body.at());
+            out.writeBoolean(body.wrecked());
         }
     }
 
@@ -298,6 +319,8 @@ public final class Fleet {
             }
             case 3 -> new VesselState.Free(Wire.anchor(in));
             case 4 -> new VesselState.Driven(Wire.pose(in));
+            case 5 -> new VesselState.Flying(new Ref(Wire.id(in), Wire.text(in)), Wire.vec(in), Wire.quat(in),
+                    Wire.vec(in), Wire.worldPos(in));
             default -> throw new IOException("unknown vessel state " + tag);
         };
         List<CrewMember> crew = new ArrayList<>();
@@ -309,6 +332,8 @@ public final class Fleet {
         for (int i = in.readInt(); i > 0; i--) {
             attachments.put(Wire.id(in), Wire.data(in));
         }
-        return new FleetVessel(id, type, owner, name, state, crew, data, attachments, kept);
+        Embodiment body = in.available() == 0 ? null : new Embodiment(Wire.id(in),
+                in.readBoolean() ? Wire.uuid(in) : null, Wire.worldPos(in), in.readBoolean());
+        return new FleetVessel(id, type, owner, name, state, crew, data, attachments, kept, body);
     }
 }
