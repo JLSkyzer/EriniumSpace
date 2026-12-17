@@ -3,7 +3,7 @@ package fr.eriniumgroup.space.server;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.context.CommandContext;
-import fr.eriniumgroup.space.core.legacy.vessels.Vessel;
+import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.sites.Site;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
 import fr.eriniumgroup.space.core.events.EventType;
@@ -180,9 +180,9 @@ public final class SpaceCommands {
         reply(context, String.format(Locale.ROOT, "tick %.3f ms (average of the last second), sectors %d (%d loaded),"
                         + " bodies %d", space.averageTickMillis(), simulation.sectors().known().size(),
                 simulation.sectors().loadedCount(), Definitions.universe().bodies().size()));
-        reply(context, String.format(Locale.ROOT, "stations %d, shuttles %d (%d travelling), visited sites %d (%d kept),"
-                        + " active events %d", simulation.stations().all().size(), simulation.vessels().all().size(),
-                simulation.vessels().all().stream().filter(Vessel::travelling).count(),
+        reply(context, String.format(Locale.ROOT, "stations %d, vehicles %d (%d travelling), visited sites %d (%d kept),"
+                        + " active events %d", simulation.stations().all().size(), space.vessels().all().size(),
+                space.vessels().all().stream().filter(v -> v.state() instanceof VesselState.Travelling).count(),
                 simulation.sites().all().size(), simulation.sites().all().stream().filter(Site::permanent).count(),
                 simulation.events().active(simulation.clock().time()).size()));
         return 1;

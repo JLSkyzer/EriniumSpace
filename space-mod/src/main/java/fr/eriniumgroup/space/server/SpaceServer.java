@@ -44,6 +44,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -51,6 +52,8 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.OnDatapackSyncEvent;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
+import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.level.ChunkDataEvent;
 import net.minecraftforge.event.level.LevelEvent;
@@ -76,6 +79,10 @@ public final class SpaceServer {
     private final ExecutorService background;
     private final LiveUniverse universe;
     private final ApiImpl api;
+    private final Places places;
+    private final Transits transits;
+    private final VesselServiceImpl vessels;
+    private final Atmospheres atmospheres;
     /** D'où chaque joueur regarde le ciel spatial. */
     private final Map<UUID, Anchor> viewpoints = new HashMap<>();
     private final Stations stations;
@@ -102,10 +109,45 @@ public final class SpaceServer {
         publish(universe.universe());
         this.definitionsSent = Definitions.version();
         this.api = new ApiImpl(this);
+        this.places = new Places(this);
+        this.transits = new Transits(server);
+        this.atmospheres = new Atmospheres(this);
+        this.vessels = new VesselServiceImpl(this);
         this.stations = new Stations(server, simulation.stations(), simulation.mirror(), background,
-                parcel -> simulation.vessels().atParcel(parcel).isPresent(), this::sitePad);
+                parcel -> shuttleAt(parcel), this::sitePad);
         this.exploration = new Exploration(server, simulation);
-        this.shuttles = new Shuttles(server, simulation, stations, exploration, this::sendViewpoint);
+        this.shuttles = new Shuttles(server, simulation, stations, exploration, vessels, places, transits,
+                this::sendViewpoint);
+    }
+
+    private boolean shuttleAt(int parcel) {
+        return shuttles != null && shuttles.at(parcel).isPresent();
+    }
+
+    Places places() {
+        return places;
+    }
+
+    VesselServiceImpl vessels() {
+        return vessels;
+    }
+
+    Transits transits() {
+        return transits;
+    }
+
+    Atmospheres atmospheres() {
+        return atmospheres;
+    }
+
+    /** Termine sans attendre le prochain tour les trajets dont l'heure est passée. */
+    public void finishTrips() {
+        vessels.tickTrips(true);
+    }
+
+    /** Un opérateur passe toujours. */
+    boolean isOperator(ServerPlayer player) {
+        return player.hasPermissions(2);
     }
 
     private BlockPos sitePad(int parcel) {
@@ -188,15 +230,10 @@ public final class SpaceServer {
 
         @Override
         public boolean inUse(Id body) {
-            // Les stations, lieux et navettes du prototype ne savent pas changer d'astre.
+            // Les stations et lieux du prototype ne savent pas changer d'astre, ni les véhicules perdre le leur.
             return simulation.stations().all().stream().anyMatch(s -> s.anchor().body().equals(body))
                     || simulation.sites().all().stream().anyMatch(s -> s.anchor().body().equals(body))
-                    || simulation.vessels().all().stream().anyMatch(vessel -> isOrbit(vessel.at(), body)
-                            || vessel.travelling() && isOrbit(vessel.voyage().to(), body));
-        }
-
-        private boolean isOrbit(Destination destination, Id body) {
-            return destination instanceof Destination.Orbit orbit && orbit.body().equals(body);
+                    || vessels.refersTo(body);
         }
 
         @Override
@@ -232,6 +269,7 @@ public final class SpaceServer {
     public Anchor viewpointOf(ServerPlayer player) {
         if (player.level().dimension() == SpaceDimension.KEY) {
             Anchor shuttle = shuttles.boarded(player)
+                    .filter(vessel -> vessel.at() != null)
                     .flatMap(vessel -> shuttles.navigation().anchor(vessel.at())).orElse(null);
             if (shuttle != null) {
                 return shuttle;
@@ -322,7 +360,14 @@ public final class SpaceServer {
     private void tick() {
         long start = System.nanoTime();
         guard("storage", () -> simulation.tick(0.05));
-        shuttles.tickTransits();
+        transits.tick();
+        if (ticks % 5 == 0) {
+            guard("trips", () -> vessels.tickTrips(ticks % 100 == 0));
+        }
+        if (ticks % 10 == 0) {
+            guard("vessel bodies", vessels::tickBodies);
+            guard("atmospheres", atmospheres::tick);
+        }
         if (ticks % 10 == 0) {
             guard("bounds", () -> stations.keepInBounds(shuttles::evict));
         }
@@ -480,6 +525,7 @@ public final class SpaceServer {
         @SubscribeEvent
         public void stopping(ServerStoppingEvent event) {
             if (current != null) {
+                guard("vessel bodies", current.vessels::tickBodies);
                 current.save();
             }
         }
@@ -514,7 +560,6 @@ public final class SpaceServer {
                 current.exploration.forget(event.getEntity().getUUID());
                 current.viewpoints.remove(event.getEntity().getUUID());
                 current.stationsSent.remove(event.getEntity().getUUID());
-                current.shuttles.forgetTransit(event.getEntity().getUUID());
             }
         }
 
@@ -536,7 +581,23 @@ public final class SpaceServer {
         public void respawned(PlayerEvent.PlayerRespawnEvent event) {
             if (current != null) {
                 current.stations.forget(event.getEntity().getUUID());
-                current.shuttles.forgetTransit(event.getEntity().getUUID());
+            }
+        }
+
+        /** Une entité détruite ou morte n'est plus à bord. */
+        @SubscribeEvent
+        public void died(LivingDeathEvent event) {
+            if (current != null && !event.getEntity().level().isClientSide) {
+                guard("crew of the dead", () -> current.vessels.gone(event.getEntity()));
+            }
+        }
+
+        @SubscribeEvent
+        public void removed(EntityLeaveLevelEvent event) {
+            Entity.RemovalReason reason = event.getEntity().getRemovalReason();
+            if (current != null && !event.getLevel().isClientSide() && reason != null && reason.shouldDestroy()
+                    && !(event.getEntity() instanceof ServerPlayer)) {
+                guard("crew of removed entities", () -> current.vessels.gone(event.getEntity()));
             }
         }
 

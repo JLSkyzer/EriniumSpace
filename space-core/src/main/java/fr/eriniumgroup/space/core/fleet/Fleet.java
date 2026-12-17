@@ -1,0 +1,296 @@
+package fr.eriniumgroup.space.core.fleet;
+
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.internal.Blob;
+import fr.eriniumgroup.space.core.internal.Refused;
+import fr.eriniumgroup.space.core.internal.Wire;
+import fr.eriniumgroup.space.core.storage.Key;
+import fr.eriniumgroup.space.core.storage.Records;
+import fr.eriniumgroup.space.core.storage.Transaction;
+import fr.eriniumgroup.space.core.vessels.CrewMember;
+import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.core.vessels.VesselState;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.UUID;
+
+/**
+ * Les véhicules du serveur et leur sauvegarde. Un enregistrement illisible, ou écrit par un moteur plus récent, est
+ * signalé, ignoré et laissé tel quel. Les écritures partent avec le prochain vidage du magasin.
+ */
+public final class Fleet {
+    private static final String TABLE = "fleet";
+    private static final int FORMAT = 1;
+
+    /** Ce que l'enregistrement demande aux types déclarés. */
+    public interface SaveRules {
+        /** La version actuelle des clés d'un type de destination, négative s'il est inconnu. */
+        int keyVersion(Id destinationType);
+
+        String upgradeKey(Id destinationType, String key, int fromVersion);
+
+        /** La version actuelle d'une loi de mouvement, négative si elle est inconnue. */
+        int motionVersion(Id law);
+    }
+
+    private final Records store;
+    private final SaveRules rules;
+    private final Map<UUID, FleetVessel> vessels = new LinkedHashMap<>();
+    private final Map<UUID, UUID> aboard = new HashMap<>();
+    private final List<String> problems = new ArrayList<>();
+
+    public Fleet(Records store, SaveRules rules) {
+        this.store = store;
+        this.rules = rules;
+        for (String shard : store.shards(TABLE)) {
+            store.readShard(TABLE, shard).forEach((id, bytes) -> {
+                try {
+                    index(Wire.read(bytes, in -> decode(UUID.fromString(id), in)));
+                } catch (IOException | RuntimeException e) {
+                    problems.add("vessel " + id + " is unreadable and ignored: " + e.getMessage());
+                }
+            });
+        }
+    }
+
+    public List<String> problems() {
+        return List.copyOf(problems);
+    }
+
+    public Optional<FleetVessel> get(UUID id) {
+        return Optional.ofNullable(vessels.get(id));
+    }
+
+    public Collection<FleetVessel> all() {
+        return List.copyOf(vessels.values());
+    }
+
+    public List<FleetVessel> ownedBy(Owner owner) {
+        return vessels.values().stream().filter(v -> owner.equals(v.owner())).toList();
+    }
+
+    public Optional<FleetVessel> vesselOf(UUID entity) {
+        return Optional.ofNullable(aboard.get(entity)).map(vessels::get);
+    }
+
+    /** Les trajets terminés à cet instant. */
+    public List<FleetVessel> due(double time) {
+        return vessels.values().stream()
+                .filter(v -> v.state() instanceof VesselState.Travelling leg && leg.arrival() <= time).toList();
+    }
+
+    /**
+     * @param limit le nombre de véhicules que ce propriétaire peut avoir, négatif pour aucune limite
+     * @throws Refused {@code LIMIT_REACHED}
+     */
+    public FleetVessel add(FleetVessel vessel, int limit) {
+        if (vessels.containsKey(vessel.id())) {
+            throw new IllegalArgumentException("vessel " + vessel.id() + " already exists");
+        }
+        checkRoom(vessel.owner(), limit);
+        return write(vessel);
+    }
+
+    /** Lève {@code LIMIT_REACHED} si ce propriétaire ne peut pas en avoir un de plus. */
+    public void checkRoom(Owner owner, int limit) {
+        if (owner != null && limit >= 0 && ownedBy(owner).size() >= limit) {
+            throw new Refused(Refused.Reason.LIMIT_REACHED, "this owner already has " + limit + " vessels");
+        }
+    }
+
+    public FleetVessel update(FleetVessel vessel) {
+        require(vessel.id());
+        return write(vessel);
+    }
+
+    public void remove(UUID id) {
+        FleetVessel vessel = vessels.remove(id);
+        if (vessel != null) {
+            vessel.crew().forEach(member -> aboard.remove(member.entity()));
+            store.commit(new Transaction().remove(key(id)));
+        }
+    }
+
+    /**
+     * @return faux si l'entité est à bord d'un autre véhicule ou qu'il n'y a plus de place ; une entité déjà à bord
+     *         change de rôle
+     */
+    public boolean board(UUID id, UUID entity, Id role, int capacity) {
+        FleetVessel vessel = require(id);
+        UUID where = aboard.get(entity);
+        if (where != null && !where.equals(id) || where == null && vessel.crew().size() >= capacity) {
+            return false;
+        }
+        List<CrewMember> crew = new ArrayList<>(vessel.crew());
+        CrewMember member = new CrewMember(entity, role);
+        if (where == null) {
+            crew.add(member);
+        } else {
+            crew.replaceAll(m -> m.entity().equals(entity) ? member : m);
+        }
+        write(vessel.withCrew(crew));
+        return true;
+    }
+
+    public boolean leave(UUID id, UUID entity) {
+        FleetVessel vessel = require(id);
+        if (!id.equals(aboard.get(entity))) {
+            return false;
+        }
+        aboard.remove(entity);
+        write(vessel.withCrew(vessel.crew().stream().filter(m -> !m.entity().equals(entity)).toList()));
+        return true;
+    }
+
+    /** Un véhicule à l'arrêt, libre ou déjà piloté devient piloté à cette pose. */
+    public FleetVessel drive(UUID id, Pose pose) {
+        FleetVessel vessel = require(id);
+        if (vessel.state() instanceof VesselState.Travelling || vessel.state() instanceof VesselState.Landed) {
+            throw new Refused(Refused.Reason.BUSY, "a vessel travelling or in a world cannot be driven");
+        }
+        return write(vessel.withState(new VesselState.Driven(pose)));
+    }
+
+    private FleetVessel require(UUID id) {
+        FleetVessel vessel = vessels.get(id);
+        if (vessel == null) {
+            throw new IllegalArgumentException("no vessel " + id);
+        }
+        return vessel;
+    }
+
+    private FleetVessel write(FleetVessel vessel) {
+        store.commit(new Transaction().put(key(vessel.id()), Wire.bytes(out -> encode(out, vessel))));
+        index(vessel);
+        return vessel;
+    }
+
+    private void index(FleetVessel vessel) {
+        vessels.put(vessel.id(), vessel);
+        vessel.crew().forEach(member -> aboard.put(member.entity(), vessel.id()));
+    }
+
+    private static Key key(UUID id) {
+        return new Key(TABLE, id.toString().substring(0, 1), id.toString());
+    }
+
+    private void encode(DataOutputStream out, FleetVessel vessel) throws IOException {
+        out.writeInt(FORMAT);
+        Wire.id(out, vessel.type());
+        Wire.owner(out, vessel.owner());
+        Wire.label(out, vessel.name());
+        VesselState state = vessel.state();
+        if (state instanceof VesselState.Parked parked) {
+            out.writeByte(0);
+            write(out, vessel, parked.at());
+        } else if (state instanceof VesselState.Landed landed) {
+            out.writeByte(1);
+            Wire.id(out, landed.body());
+            Wire.id(out, landed.surface());
+            Wire.worldPos(out, landed.at());
+        } else if (state instanceof VesselState.Travelling leg) {
+            out.writeByte(2);
+            out.writeBoolean(leg.from().isPresent());
+            if (leg.from().isPresent()) {
+                write(out, vessel, leg.from().get());
+            }
+            write(out, vessel, leg.to());
+            out.writeDouble(leg.departure());
+            out.writeDouble(leg.arrival());
+            Wire.pose(out, leg.start());
+            Wire.id(out, leg.planner());
+            Wire.text(out, leg.params());
+            out.writeInt(leg.version());
+        } else if (state instanceof VesselState.Free free) {
+            out.writeByte(3);
+            Wire.anchor(out, free.anchor(), law -> Math.max(rules.motionVersion(law), -1));
+        } else {
+            out.writeByte(4);
+            Wire.pose(out, ((VesselState.Driven) state).pose());
+        }
+        out.writeInt(vessel.crew().size());
+        for (CrewMember member : vessel.crew()) {
+            Wire.uuid(out, member.entity());
+            Wire.id(out, member.role());
+        }
+        Wire.data(out, vessel.data());
+        out.writeInt(vessel.attachments().size());
+        for (Map.Entry<Id, Blob> attachment : new TreeMap<>(vessel.attachments()).entrySet()) {
+            Wire.id(out, attachment.getKey());
+            Wire.data(out, attachment.getValue());
+        }
+    }
+
+    private void write(DataOutputStream out, FleetVessel vessel, Destination destination) throws IOException {
+        Wire.id(out, destination.type());
+        Wire.text(out, destination.key());
+        Integer kept = vessel.keptKeys().get(destination);
+        out.writeInt(kept != null ? kept : Math.max(0, rules.keyVersion(destination.type())));
+    }
+
+    private Destination destination(DataInputStream in, Map<Destination, Integer> kept) throws IOException {
+        Id type = Wire.id(in);
+        String key = Wire.text(in);
+        int written = in.readInt();
+        int current = rules.keyVersion(type);
+        Destination saved = new Destination(type, key);
+        if (written == current) {
+            return saved;
+        }
+        if (current >= 0 && written < current) {
+            try {
+                return new Destination(type, rules.upgradeKey(type, key, written));
+            } catch (RuntimeException e) {
+                problems.add("destination " + type + " " + key + " could not be converted: " + e);
+            }
+        }
+        kept.put(saved, written);
+        return saved;
+    }
+
+    private FleetVessel decode(UUID id, DataInputStream in) throws IOException {
+        int format = in.readInt();
+        if (format != FORMAT) {
+            throw new IOException("unknown vessel format " + format);
+        }
+        Id type = Wire.id(in);
+        Owner owner = Wire.owner(in);
+        var name = Wire.label(in);
+        Map<Destination, Integer> kept = new HashMap<>();
+        int tag = in.readByte();
+        VesselState state = switch (tag) {
+            case 0 -> new VesselState.Parked(destination(in, kept));
+            case 1 -> new VesselState.Landed(Wire.id(in), Wire.id(in), Wire.worldPos(in));
+            case 2 -> {
+                Optional<Destination> from =
+                        in.readBoolean() ? Optional.of(destination(in, kept)) : Optional.empty();
+                yield new VesselState.Travelling(from, destination(in, kept), in.readDouble(), in.readDouble(),
+                        Wire.pose(in), Wire.id(in), Wire.text(in), in.readInt());
+            }
+            case 3 -> new VesselState.Free(Wire.anchor(in));
+            case 4 -> new VesselState.Driven(Wire.pose(in));
+            default -> throw new IOException("unknown vessel state " + tag);
+        };
+        List<CrewMember> crew = new ArrayList<>();
+        for (int i = in.readInt(); i > 0; i--) {
+            crew.add(new CrewMember(Wire.uuid(in), Wire.id(in)));
+        }
+        Blob data = Wire.data(in);
+        Map<Id, Blob> attachments = new HashMap<>();
+        for (int i = in.readInt(); i > 0; i--) {
+            attachments.put(Wire.id(in), Wire.data(in));
+        }
+        return new FleetVessel(id, type, owner, name, state, crew, data, attachments, kept);
+    }
+}

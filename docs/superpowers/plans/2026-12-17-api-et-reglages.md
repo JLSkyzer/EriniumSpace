@@ -258,6 +258,16 @@ En jeu : une entrée place le joueur à `entryY` exactement, au-dessus d'un sol 
 - [ ] **Step 2–4:** échec, implémentation, vert. La navette reste dans `space-mod` mais passe par `VesselService`.
 - [ ] **Step 5: Commit** `feat: véhicules multiples, équipage, poses, trajets ouverts`
 
+Écarts à l'exécution (17/12) :
+
+- Registre des véhicules dans `core/fleet` (paquet interne), pas `core/vessels` (paquet public, embarqué dans le jar
+  d'API). `server/EngineTypes` fournit orbite, surface, rejoindre un véhicule ou un objet, et le trajet direct.
+- La navette du prototype est un véhicule ordinaire (type `eriniumspace:shuttle`) ; ses véhicules d'avant ne sont
+  pas convertis (version non publiée). `core/legacy/vessels` ne garde que ce que la carte et les pas de tir lisent.
+- `TransitService` : l'effet demandé n'est pas transmis au client (le voile du prototype reste le seul), la
+  synchronisation des véhicules aux clients est la tâche 11.
+- La limite `limits.vesselsPerOwner` s'applique aussi à la cession, pas seulement à la création.
+
 ### Task 7: Propriété et permissions
 
 **Files:** `server/OwnershipImpl.java`, `bridge/rank/RankBridge.java`.

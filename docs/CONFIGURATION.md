@@ -18,7 +18,7 @@ only matter once it is awake.
 | `events.catchUp` | `20` | After a long stop, occurrences recreated per event type, the current one included |
 | `travel.defaultSpeed` | `8000` | Metres per universe second of a voyage, when nothing else decides |
 | `travel.minimumSeconds` | `30` | Duration of the shortest voyage, in universe seconds |
-| `limits.vesselsPerOwner` | `0` | Vehicles one owner may have, `0` for no limit. Not applied yet: the vehicle service is not there |
+| `limits.vesselsPerOwner` | `0` | Vehicles one owner may have, `0` for no limit |
 | `limits.regionsPerOwner` | `0` | Regions one owner may have, `0` for no limit. Not applied yet: the region service is not there |
 | `clock.maxRate` | `100000` | Highest number of universe seconds per real second that can be asked for |
 | `clock.policy` | `eriniumspace:elapsed` | What happens to universe time while the server is stopped: `eriniumspace:elapsed` (as if it had kept running), `eriniumspace:paused` (resumes where it was), or a policy a mod registers |

@@ -33,11 +33,13 @@ public final class ShuttleGameTests {
 
     private static void arrive(GameTestHelper helper, ServerPlayer player, String where) {
         SpaceServer space = SpaceServer.get();
-        Vessel vessel = space.simulation().vessels().ownedBy(player.getUUID()).orElseThrow();
+        Vessel vessel = space.shuttles().ownedBy(player.getUUID()).orElseThrow();
         helper.assertTrue(vessel.travelling(), "the shuttle did not leave for " + where);
         UniverseClock clock = space.simulation().clock();
         clock.advance((vessel.voyage().arrival() - clock.time()) / clock.rate() + 1);
-        helper.assertTrue(space.simulation().vessels().arrive(clock.time()).size() == 1, "no arrival at " + where);
+        space.finishTrips();
+        helper.assertTrue(!space.shuttles().ownedBy(player.getUUID()).orElseThrow().travelling(),
+                "no arrival at " + where);
     }
 
     private static void standsIn(GameTestHelper helper, ServerPlayer player, String dimension) {

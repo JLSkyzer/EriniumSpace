@@ -72,6 +72,18 @@ public final class Registrations extends RegisterSpaceEvent {
             throw new IllegalStateException("the files backend is opened by the engine");
         }, EriniumSpace.ID);
         motions.onFailure((type, error) -> EriniumSpace.LOGGER.error("Motion {} failed", type, error));
+        engineTypes();
+    }
+
+    /** Ce que le moteur fournit sous les mêmes formes que les mods. */
+    private void engineTypes() {
+        EngineTypes.destinations().forEach(type -> destinationTypes.add(type.id(), type, EriniumSpace.ID));
+        TrajectoryPlanner direct = EngineTypes.direct();
+        planners.add(direct.id(), direct, EriniumSpace.ID);
+        // La navette et ses lieux partiront avec le contenu du prototype.
+        Shuttles.places().forEach(type -> destinationTypes.add(type.id(), type, EriniumSpace.ID));
+        VesselType shuttle = Shuttles.type();
+        vesselTypes.add(shuttle.id(), shuttle, EriniumSpace.ID);
     }
 
     private static ClockPolicy policy(Id id, SpaceSimulation.CatchUp rule) {

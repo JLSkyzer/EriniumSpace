@@ -27,12 +27,6 @@ import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.simulation.LiveUniverse;
 import fr.eriniumgroup.space.core.storage.CachedStore;
 import fr.eriniumgroup.space.core.storage.VersionedTable;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
@@ -42,7 +36,6 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtIo;
 
 /** Les services offerts aux mods sur un serveur qui tourne. */
 final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
@@ -106,7 +99,7 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     public Optional<Pose> poseOf(Ref ref, double time) {
         onServerThread();
         Objects.requireNonNull(ref, "ref");
-        return universe().poseOf(ref, time);
+        return space.places().context(time).poseOf(ref);
     }
 
     @Override
@@ -122,9 +115,9 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
-    @Temporary(until = "tâche 6", reason = "les véhicules ne sont pas encore construits sur la nouvelle API")
     public VesselService vessels() {
-        throw notYet("vehicles");
+        onServerThread();
+        return space.vessels();
     }
 
     @Override
@@ -146,9 +139,9 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
-    @Temporary(until = "tâche 6", reason = "les passages sont encore ceux des navettes du prototype")
     public TransitService transits() {
-        throw notYet("transits");
+        onServerThread();
+        return space.transits();
     }
 
     @Override
@@ -248,17 +241,17 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
                     if (migration == null) {
                         return value;
                     }
-                    return bytes(migration.upgrade(key, tag(value), from));
+                    return Convert.bytes(migration.upgrade(key, Convert.tag(value), from));
                 });
         return new SpaceTable() {
             @Override
             public Optional<CompoundTag> get(String key) {
-                return guarded(() -> table.get(key).map(ApiImpl::tag));
+                return guarded(() -> table.get(key).map(Convert::tag));
             }
 
             @Override
             public void put(String key, CompoundTag value) {
-                byte[] encoded = bytes(value);
+                byte[] encoded = Convert.bytes(value);
                 guarded(() -> {
                     table.put(key, encoded);
                     return null;
@@ -286,24 +279,6 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
             return action.get();
         } catch (VersionedTable.NewerDataException e) {
             throw new SpaceRefusedException(SpaceRefusedException.NEWER_DATA, e.getMessage());
-        }
-    }
-
-    private static byte[] bytes(CompoundTag tag) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try {
-            NbtIo.write(tag, new DataOutputStream(out));
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-        return out.toByteArray();
-    }
-
-    private static CompoundTag tag(byte[] bytes) {
-        try {
-            return NbtIo.read(new DataInputStream(new ByteArrayInputStream(bytes)));
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
         }
     }
 }

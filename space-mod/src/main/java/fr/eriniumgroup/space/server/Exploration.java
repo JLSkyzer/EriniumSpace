@@ -321,8 +321,7 @@ public final class Exploration {
         ServerLevel space = server.getLevel(SpaceDimension.KEY);
         for (Site site : simulation.sites().expired(time())) {
             Destination here = new Destination.Site(site.key());
-            boolean used = simulation.vessels().all().stream().anyMatch(
-                    v -> v.at().equals(here) || v.travelling() && v.voyage().to().equals(here))
+            boolean used = SpaceServer.get().shuttles().headsTo(here)
                     || space != null && space.players().stream()
                             .anyMatch(p -> Parcels.indexAt(p.getBlockX(), p.getBlockZ()) == site.parcel());
             if (!used) {

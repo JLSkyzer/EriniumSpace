@@ -43,11 +43,11 @@ public final class ExplorationGameTests {
     private static void fly(GameTestHelper helper, ServerPlayer player, Destination to) {
         SpaceServer space = SpaceServer.get();
         space.shuttles().travel(player, to);
-        Vessel vessel = space.simulation().vessels().ownedBy(player.getUUID()).orElseThrow();
+        Vessel vessel = space.shuttles().ownedBy(player.getUUID()).orElseThrow();
         helper.assertTrue(vessel.travelling(), "the shuttle did not leave for " + to);
         UniverseClock clock = space.simulation().clock();
         clock.advance((vessel.voyage().arrival() - clock.time()) / clock.rate() + 1);
-        space.simulation().vessels().arrive(clock.time());
+        space.finishTrips();
     }
 
     private static boolean breaks(ServerPlayer player, ServerLevel level, BlockPos pos) {

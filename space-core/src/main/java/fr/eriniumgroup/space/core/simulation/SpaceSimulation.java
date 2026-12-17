@@ -65,6 +65,7 @@ public final class SpaceSimulation {
     private final StationRegistry stations;
     private final VesselRegistry vessels;
     private final SiteRegistry sites;
+    private final ParcelAllocator parcels;
     private final EventManager events;
     private final StationMirror mirror;
     private final UniverseClock clock;
@@ -84,7 +85,7 @@ public final class SpaceSimulation {
             }
         });
         this.sectors = new SectorStore(store, settings.sectorSize(), settings.emptySectorGraceSeconds());
-        ParcelAllocator parcels = new ParcelAllocator(store);
+        this.parcels = new ParcelAllocator(store);
         this.stations = new StationRegistry(store, parcels);
         this.vessels = new VesselRegistry(store, parcels);
         this.sites = new SiteRegistry(store, parcels);
@@ -196,6 +197,11 @@ public final class SpaceSimulation {
 
     public VesselRegistry vessels() {
         return vessels;
+    }
+
+    /** Les places du prototype dans la dimension spatiale. */
+    public ParcelAllocator parcels() {
+        return parcels;
     }
 
     public SiteRegistry sites() {

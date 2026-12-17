@@ -1,58 +1,65 @@
 package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.transit.TransitRequest;
+import fr.eriniumgroup.space.api.transit.TransitService;
+import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 
 /**
- * Les passages d'un monde à l'autre que le client masque par une entrée d'atmosphère. Le serveur charge d'abord
- * l'arrivée avec un ticket, sans jamais bloquer le tick, puis revérifie tout et téléporte. Le premier passager
- * mène : s'il ne peut plus partir, personne ne part.
+ * Les passages d'un monde à l'autre que le client masque. Le serveur charge d'abord l'arrivée avec un ticket, sans
+ * jamais bloquer le tick, puis revérifie tout et déplace. Le premier passager mène : s'il ne peut plus partir, personne
+ * ne part.
  */
-final class Transits {
-    /** Le temps que le client arrive au blanc : un passage plus tôt se verrait. */
+final class Transits implements TransitService {
+    /** Le temps que le client arrive au blanc : un passage de joueur plus tôt se verrait. */
     private static final int MINIMUM_TICKS = 44;
     /** Au-delà, l'arrivée ne se chargera pas : on renonce. En temps réel, les tests tournent plus vite que 20 Hz. */
     private static final long MAXIMUM_NANOS = 30_000_000_000L;
-    private static final int LOADED_RADIUS = 2;
     /** Une clé par passage : à clé égale, deux passages vers le même lieu partageraient un seul ticket. */
     private static final TicketType<Integer> TICKET =
             TicketType.create("eriniumspace_transit", Comparator.<Integer>naturalOrder(), 20 * 60);
     private static int sequence;
 
     private static final class Transit {
-        private final List<UUID> passengers;
-        private final ServerLevel from;
-        private final ServerLevel to;
-        private final ChunkPos at;
-        private final Predicate<ServerPlayer> valid;
-        private final Consumer<List<ServerPlayer>> move;
+        private final Map<UUID, Entity> passengers = new LinkedHashMap<>();
+        private final CompletableFuture<List<Entity>> done = new CompletableFuture<>();
         private final long started = System.nanoTime();
         private final int ticket = ++sequence;
+        private UUID leader;
+        private ServerLevel from;
+        private ServerLevel to;
+        private BlockPos arrival;
+        private int radius;
+        private Predicate<Entity> valid;
+        private Consumer<List<Entity>> move;
         private int ticks;
-        private int loadedAfter = -1;
+        private int minimumTicks;
 
-        private Transit(List<UUID> passengers, ServerLevel from, ServerLevel to, ChunkPos at,
-                Predicate<ServerPlayer> valid, Consumer<List<ServerPlayer>> move) {
-            this.passengers = passengers;
-            this.from = from;
-            this.to = to;
-            this.at = at;
-            this.valid = valid;
-            this.move = move;
+        private ChunkPos at() {
+            return new ChunkPos(arrival);
         }
     }
 
@@ -63,18 +70,119 @@ final class Transits {
         this.server = server;
     }
 
-    boolean pending(UUID player) {
-        return transits.stream().anyMatch(t -> t.passengers.contains(player));
+    private void onServerThread() {
+        if (!server.isSameThread()) {
+            throw new IllegalStateException("Erinium Space services are for the server thread only");
+        }
     }
 
-    /** {@code passengers} partent tous du même monde ; {@code valid} est revérifié jusqu'au départ. */
-    void begin(List<ServerPlayer> passengers, ServerLevel to, BlockPos at, Predicate<ServerPlayer> valid,
-            Consumer<List<ServerPlayer>> move) {
-        Transit transit = new Transit(new ArrayList<>(passengers.stream().map(ServerPlayer::getUUID).toList()),
-                passengers.get(0).serverLevel(), to, new ChunkPos(at), valid, move);
-        to.getChunkSource().addRegionTicket(TICKET, transit.at, LOADED_RADIUS + 1, transit.ticket);
-        transits.add(transit);
-        passengers.forEach(p -> SpaceNetwork.transit(p, SpaceNetwork.TRANSIT_START, to.dimension().location()));
+    @Override
+    public boolean pending(UUID entity) {
+        onServerThread();
+        return transits.stream().anyMatch(t -> t.passengers.containsKey(entity));
+    }
+
+    @Override
+    public TransitRequest request(ServerLevel to, BlockPos at) {
+        onServerThread();
+        return new Request(Objects.requireNonNull(to, "to"), Objects.requireNonNull(at, "at").immutable());
+    }
+
+    private final class Request implements TransitRequest {
+        private final ServerLevel to;
+        private final BlockPos at;
+        private final List<Entity> passengers = new ArrayList<>();
+        private Predicate<Entity> valid = Entity::isAlive;
+        private Consumer<List<Entity>> move;
+        private int radius = 1;
+        private boolean used;
+
+        private Request(ServerLevel to, BlockPos at) {
+            this.to = to;
+            this.at = at;
+        }
+
+        @Override
+        public TransitRequest passengers(Collection<? extends Entity> who) {
+            who.forEach(entity -> passengers.add(Objects.requireNonNull(entity, "passenger")));
+            return this;
+        }
+
+        @Override
+        public TransitRequest validIf(Predicate<Entity> stillValid) {
+            valid = Objects.requireNonNull(stillValid, "stillValid");
+            return this;
+        }
+
+        @Override
+        public TransitRequest mover(Consumer<List<Entity>> value) {
+            move = Objects.requireNonNull(value, "move");
+            return this;
+        }
+
+        @Override
+        public TransitRequest effect(@Nullable Id effect, CompoundTag data) {
+            // Les voiles des mods se déclarent côté client, que le serveur ne connaît pas : le choix n'est pas encore
+            // transmis, le voile par défaut est montré.
+            Objects.requireNonNull(data, "data");
+            return this;
+        }
+
+        @Override
+        public TransitRequest preload(int chunkRadius) {
+            if (chunkRadius < 0) {
+                throw new IllegalArgumentException("negative preload radius " + chunkRadius);
+            }
+            radius = chunkRadius;
+            return this;
+        }
+
+        @Override
+        public CompletionStage<List<Entity>> start() {
+            onServerThread();
+            if (used) {
+                throw new IllegalStateException("a transit request is used once");
+            }
+            if (passengers.isEmpty()) {
+                throw new IllegalStateException("a transit needs a passenger");
+            }
+            if (passengers.stream().map(Entity::level).distinct().count() > 1) {
+                throw new IllegalArgumentException("passengers of a transit must start from the same world");
+            }
+            if (passengers.stream().anyMatch(entity -> pending(entity.getUUID()))) {
+                throw new IllegalStateException("a passenger is already in transit");
+            }
+            used = true;
+            Transit transit = new Transit();
+            passengers.forEach(entity -> transit.passengers.put(entity.getUUID(), entity));
+            transit.leader = passengers.get(0).getUUID();
+            transit.from = (ServerLevel) passengers.get(0).level();
+            transit.to = to;
+            transit.arrival = at;
+            transit.radius = radius;
+            transit.valid = valid;
+            transit.move = move != null ? move : who -> who.forEach(entity -> teleport(entity, to, at));
+            transit.minimumTicks =
+                    passengers.stream().anyMatch(ServerPlayer.class::isInstance) ? MINIMUM_TICKS : 1;
+            to.getChunkSource().addRegionTicket(TICKET, transit.at(), radius + 2, transit.ticket);
+            transits.add(transit);
+            passengers.forEach(entity -> announce(entity, SpaceNetwork.TRANSIT_START, to));
+            return transit.done.minimalCompletionStage();
+        }
+    }
+
+    /** À l'endroit demandé, sans tourner l'entité. */
+    static void teleport(Entity entity, ServerLevel to, BlockPos at) {
+        entity.stopRiding();
+        entity.teleportTo(to, at.getX() + 0.5, at.getY(), at.getZ() + 0.5, Set.of(), entity.getYRot(),
+                entity.getXRot());
+        entity.resetFallDistance();
+    }
+
+    private static void announce(Entity entity, byte stage, ServerLevel world) {
+        if (entity instanceof ServerPlayer player) {
+            SpaceNetwork.transit(player, stage, world.dimension().location());
+        }
     }
 
     void tick() {
@@ -83,26 +191,25 @@ final class Transits {
         }
     }
 
+    private boolean present(Transit transit, Entity entity) {
+        return !entity.isRemoved() && entity.level() == transit.from && (!(entity instanceof ServerPlayer)
+                || server.getPlayerList().getPlayer(entity.getUUID()) == entity);
+    }
+
     private void tick(Transit transit) {
         transit.ticks++;
-        UUID leader = transit.passengers.get(0);
-        for (UUID id : List.copyOf(transit.passengers)) {
-            ServerPlayer player = server.getPlayerList().getPlayer(id);
-            if (player == null || !player.isAlive() || player.serverLevel() != transit.from
-                    || !transit.valid.test(player)) {
-                if (id.equals(leader)) {
+        for (Entity entity : List.copyOf(transit.passengers.values())) {
+            if (!present(transit, entity)
+                    || !ModCalls.allows("transit check", () -> transit.valid.test(entity))) {
+                if (entity.getUUID().equals(transit.leader)) {
                     cancel(transit, "leader left");
                     return;
                 }
-                transit.passengers.remove(id);
-                abort(player);
+                transit.passengers.remove(entity.getUUID());
+                abort(entity);
             }
         }
-        boolean loaded = loaded(transit);
-        if (loaded && transit.loadedAfter < 0) {
-            transit.loadedAfter = (int) ((System.nanoTime() - transit.started) / 1_000_000);
-        }
-        if (loaded && transit.ticks >= MINIMUM_TICKS) {
+        if (transit.ticks >= transit.minimumTicks && loaded(transit)) {
             depart(transit);
         } else if (System.nanoTime() - transit.started > MAXIMUM_NANOS) {
             cancel(transit, "arrival chunks not loaded in time");
@@ -110,9 +217,10 @@ final class Transits {
     }
 
     private static boolean loaded(Transit transit) {
-        for (int x = -LOADED_RADIUS; x <= LOADED_RADIUS; x++) {
-            for (int z = -LOADED_RADIUS; z <= LOADED_RADIUS; z++) {
-                if (transit.to.getChunkSource().getChunkNow(transit.at.x + x, transit.at.z + z) == null) {
+        ChunkPos at = transit.at();
+        for (int x = -transit.radius; x <= transit.radius; x++) {
+            for (int z = -transit.radius; z <= transit.radius; z++) {
+                if (transit.to.getChunkSource().getChunkNow(at.x + x, at.z + z) == null) {
                     return false;
                 }
             }
@@ -121,51 +229,44 @@ final class Transits {
     }
 
     private void depart(Transit transit) {
-        List<ServerPlayer> passengers = transit.passengers.stream()
-                .map(id -> server.getPlayerList().getPlayer(id)).filter(Objects::nonNull).toList();
+        List<Entity> leaving = List.copyOf(transit.passengers.values());
         transits.remove(transit);
-        passengers.forEach(p -> SpaceNetwork.transit(p, SpaceNetwork.TRANSIT_SWAP, transit.to.dimension().location()));
+        leaving.forEach(entity -> announce(entity, SpaceNetwork.TRANSIT_SWAP, transit.to));
         long start = System.nanoTime();
         try {
-            transit.move.accept(passengers);
+            transit.move.accept(leaving);
         } catch (RuntimeException e) {
-            passengers.forEach(this::abort);
-            throw e;
-        } finally {
+            EriniumSpace.LOGGER.error("Transit to {} failed", transit.to.dimension().location(), e);
+            leaving.forEach(this::abort);
             release(transit);
+            transit.done.complete(List.of());
+            return;
         }
-        EriniumSpace.LOGGER.info("[transit] to {}: chunks ready after {} ms, departed after {} ticks, move took {} ms",
-                transit.to.dimension().location(), transit.loadedAfter, transit.ticks,
-                (System.nanoTime() - start) / 1_000_000);
+        release(transit);
+        EriniumSpace.LOGGER.info("[transit] to {}: departed after {} ticks, move took {} ms",
+                transit.to.dimension().location(), transit.ticks, (System.nanoTime() - start) / 1_000_000);
+        // Une entité qui change de monde est recréée là-bas : on rend la nouvelle.
+        transit.done.complete(leaving.stream().map(entity -> {
+            Entity now = entity.isRemoved() ? Convert.entity(server, entity.getUUID()) : entity;
+            return now != null ? now : entity;
+        }).toList());
     }
 
     private void cancel(Transit transit, String reason) {
         transits.remove(transit);
         release(transit);
-        transit.passengers.forEach(id -> abort(server.getPlayerList().getPlayer(id)));
+        transit.passengers.values().forEach(this::abort);
         EriniumSpace.LOGGER.info("[transit] to {} cancelled: {}", transit.to.dimension().location(), reason);
+        transit.done.complete(List.of());
     }
 
     private void release(Transit transit) {
-        transit.to.getChunkSource().removeRegionTicket(TICKET, transit.at, LOADED_RADIUS + 1, transit.ticket);
+        transit.to.getChunkSource().removeRegionTicket(TICKET, transit.at(), transit.radius + 2, transit.ticket);
     }
 
-    private void abort(ServerPlayer player) {
-        if (player != null) {
+    private void abort(Entity entity) {
+        if (entity instanceof ServerPlayer player && server.getPlayerList().getPlayer(player.getUUID()) != null) {
             SpaceNetwork.transit(player, SpaceNetwork.TRANSIT_ABORT, player.level().dimension().location());
-            player.displayClientMessage(Component.translatable("message.eriniumspace.shuttle.entry_aborted"), false);
-        }
-    }
-
-    /** Déconnexion ou réapparition : ce joueur n'est plus du voyage. */
-    void forget(UUID player) {
-        for (Transit transit : List.copyOf(transits)) {
-            if (transit.passengers.get(0).equals(player)) {
-                transit.passengers.remove(player);
-                cancel(transit, "leader gone");
-            } else {
-                transit.passengers.remove(player);
-            }
         }
     }
 }

@@ -1,0 +1,155 @@
+package fr.eriniumgroup.space.gametest;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.RegisterSpaceEvent;
+import fr.eriniumgroup.space.api.vessels.DestinationType;
+import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
+import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.api.vessels.VesselBody;
+import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
+import fr.eriniumgroup.space.api.vessels.VesselType;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Label;
+import fr.eriniumgroup.space.core.bodies.StarSystem;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.Motion;
+import fr.eriniumgroup.space.core.motion.MotionContext;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.vessels.Destination;
+import java.util.HashSet;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+/**
+ * Ce qu'un mod déclarerait, pour les essais. Sous l'espace de noms du moteur : cela ne le réveille pas, les essais du
+ * contenu s'en chargent.
+ */
+@Mod.EventBusSubscriber(modid = EriniumSpace.ID, bus = Mod.EventBusSubscriber.Bus.MOD)
+public final class TestDeclarations {
+    static final Id SHIP = new Id(EriniumSpace.ID, "test_ship");
+    static final Id SLOW = new Id(EriniumSpace.ID, "test_slow");
+    static final Id GATE = new Id(EriniumSpace.ID, "test_gate");
+    static final Id HULL = new Id(EriniumSpace.ID, "test_hull");
+    static final int CREW = 2;
+    /** Les véhicules dont le corps est en place. */
+    static final Set<UUID> EMBODIED = new HashSet<>();
+
+    private TestDeclarations() {
+    }
+
+    @SubscribeEvent
+    public static void declare(RegisterSpaceEvent event) {
+        event.vesselType(ship(SHIP));
+        event.vesselType(ship(HULL));
+        event.trajectoryPlanner(slow());
+        event.destinationType(gate());
+        event.vesselBodyProvider(hulls());
+    }
+
+    private static VesselType ship(Id id) {
+        return new VesselType() {
+            @Override
+            public Id id() {
+                return id;
+            }
+
+            @Override
+            public int crewCapacity(Vessel vessel) {
+                return CREW;
+            }
+
+            @Override
+            public Id planner(Vessel vessel) {
+                return vessel.data().contains("Mass") ? SLOW : TrajectoryPlanner.DIRECT;
+            }
+        };
+    }
+
+    /** Une seconde d'univers par tonne : le planificateur a le véhicule sous la main. */
+    private static TrajectoryPlanner slow() {
+        return new TrajectoryPlanner() {
+            @Override
+            public Id id() {
+                return SLOW;
+            }
+
+            @Override
+            public Plan plan(Vessel vessel, Pose from, Destination to, MotionContext context) {
+                return Plan.of(vessel.data().getInt("Mass"));
+            }
+        };
+    }
+
+    /** Une porte que personne n'a le droit de viser, sauf un opérateur. */
+    private static DestinationType gate() {
+        return new DestinationType() {
+            @Override
+            public Id id() {
+                return GATE;
+            }
+
+            @Override
+            public Optional<Anchor> anchor(String key, MotionContext context) {
+                return Optional.of(new Anchor(Ref.system(StarSystem.DEFAULT), Motion.fixed(5000, 0, 0)));
+            }
+
+            @Override
+            public Label name(String key) {
+                return Label.literal(key);
+            }
+
+            @Override
+            public boolean allowed(ServerPlayer player, Vessel vessel, String key) {
+                return false;
+            }
+        };
+    }
+
+    private static VesselBodyProvider hulls() {
+        return new VesselBodyProvider() {
+            @Override
+            public Id id() {
+                return HULL;
+            }
+
+            @Override
+            public Optional<VesselBody> embody(Vessel vessel, ServerLevel level, WorldPos at) {
+                if (!vessel.type().equals(HULL)) {
+                    return Optional.empty();
+                }
+                UUID id = vessel.id();
+                EMBODIED.add(id);
+                return Optional.of(new VesselBody() {
+                    private WorldPos place = at;
+
+                    @Override
+                    public WorldPos location() {
+                        return place;
+                    }
+
+                    @Override
+                    public Pose pose() {
+                        return Pose.at(SpacePos.origin(StarSystem.DEFAULT));
+                    }
+
+                    @Override
+                    public void teleport(Pose pose) {
+                    }
+
+                    @Override
+                    public void release() {
+                        EMBODIED.remove(id);
+                    }
+                });
+            }
+        };
+    }
+}

@@ -1,9 +1,21 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.vessels.DestinationType;
+import fr.eriniumgroup.space.api.vessels.VesselType;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.content.SpaceContent;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Label;
+import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.Temporary;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.motion.Motion;
+import fr.eriniumgroup.space.core.motion.MotionContext;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.storage.Transaction;
+import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.core.legacy.bodies.Body;
 import fr.eriniumgroup.space.core.legacy.bodies.BodyType;
@@ -23,12 +35,13 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -49,40 +62,152 @@ import net.minecraft.world.phys.Vec3;
 public final class Shuttles {
     private static final int HALF = 3;
     private static final int HEIGHT = 4;
+    private static final Id TYPE = new Id(EriniumSpace.ID, "shuttle");
+    private static final Id DOCK = new Id(EriniumSpace.ID, "dock");
+    private static final Id SITE = new Id(EriniumSpace.ID, "site");
+    private static final String PARCEL = "Parcel";
+    private static final UUID NOBODY = new UUID(0, 0);
+
+    /** La navette, un véhicule comme les autres ; sa place dans la dimension spatiale est dans ses données. */
+    static VesselType type() {
+        return new VesselType() {
+            @Override
+            public Id id() {
+                return TYPE;
+            }
+
+            @Override
+            public void arrived(MinecraftServer server, fr.eriniumgroup.space.api.vessels.Vessel vessel) {
+                SpaceServer.get().shuttles().arrived(vessel);
+            }
+        };
+    }
+
+    /** Les stations et les lieux du prototype, le temps qu'ils deviennent des régions. */
+    static List<DestinationType> places() {
+        return List.of(place(DOCK, key -> SpaceServer.get().simulation().stations().get(UUID.fromString(key))
+                .map(Station::anchor)), place(SITE, key -> SpaceServer.get().exploration().anchor(key)));
+    }
+
+    private static DestinationType place(Id id, Function<String, Optional<Anchor>> anchor) {
+        return new DestinationType() {
+            @Override
+            public Id id() {
+                return id;
+            }
+
+            @Override
+            public Optional<fr.eriniumgroup.space.core.motion.Anchor> anchor(String key, MotionContext context) {
+                return SpaceServer.get() == null ? Optional.empty() : anchor.apply(key)
+                        .filter(at -> Definitions.universe().body(at.body()).isPresent())
+                        .map(at -> new fr.eriniumgroup.space.core.motion.Anchor(Ref.body(at.body()),
+                                Motion.kepler(at.orbit())));
+            }
+
+            @Override
+            public Label name(String key) {
+                return Label.translatable("destination.eriniumspace." + id.path());
+            }
+        };
+    }
+
+    private static fr.eriniumgroup.space.core.vessels.Destination current(Destination destination) {
+        if (destination instanceof Destination.Orbit orbit) {
+            return fr.eriniumgroup.space.core.vessels.Destination.orbit(orbit.body());
+        }
+        if (destination instanceof Destination.Dock dock) {
+            return new fr.eriniumgroup.space.core.vessels.Destination(DOCK, dock.station().toString());
+        }
+        return new fr.eriniumgroup.space.core.vessels.Destination(SITE, ((Destination.Site) destination).key());
+    }
+
+    private static Optional<Destination> former(fr.eriniumgroup.space.core.vessels.Destination destination) {
+        if (destination.type().equals(fr.eriniumgroup.space.core.vessels.Destination.ORBIT)) {
+            return Optional.of(new Destination.Orbit(Id.parse(destination.key())));
+        }
+        if (destination.type().equals(DOCK)) {
+            return Optional.of(new Destination.Dock(UUID.fromString(destination.key())));
+        }
+        return destination.type().equals(SITE) ? Optional.of(new Destination.Site(destination.key()))
+                : Optional.empty();
+    }
+
+    /** La navette telle que le reste du prototype et le client la connaissent. */
+    private Vessel view(fr.eriniumgroup.space.api.vessels.Vessel vessel) {
+        UUID owner = vessel.owner().filter(o -> o.provider().equals(Owner.PLAYER))
+                .map(o -> UUID.fromString(o.key())).orElse(NOBODY);
+        VesselState state = vessel.state();
+        Destination at = null;
+        Vessel.Voyage voyage = null;
+        if (state instanceof VesselState.Parked parked) {
+            at = former(parked.at()).orElse(null);
+        } else if (state instanceof VesselState.Travelling leg) {
+            Destination to = former(leg.to()).orElse(null);
+            at = leg.from().flatMap(Shuttles::former).orElse(to);
+            if (to != null) {
+                SpacePos end = places.context(leg.arrival()).poseOf(leg.to()).map(Shuttles::flat)
+                        .orElseGet(() -> flat(leg.start()));
+                voyage = new Vessel.Voyage(to, leg.departure(), leg.arrival(), flat(leg.start()), end);
+            }
+        }
+        return new Vessel(vessel.id(), owner, vessel.name().fallback(), vessel.data().getInt(PARCEL), at, voyage);
+    }
+
+    private static SpacePos flat(Pose pose) {
+        return new SpacePos(pose.position().x(), pose.position().y(), pose.position().z());
+    }
 
     private final MinecraftServer server;
     private final SpaceSimulation simulation;
     private final Stations stations;
     private final Consumer<ServerPlayer> viewChanged;
-
     private final Exploration exploration;
+    private final VesselServiceImpl vessels;
+    private final Places places;
     private final Transits transits;
 
     Shuttles(MinecraftServer server, SpaceSimulation simulation, Stations stations, Exploration exploration,
-            Consumer<ServerPlayer> viewChanged) {
+            VesselServiceImpl vessels, Places places, Transits transits, Consumer<ServerPlayer> viewChanged) {
         this.exploration = exploration;
         this.server = server;
         this.simulation = simulation;
         this.stations = stations;
+        this.vessels = vessels;
+        this.places = places;
+        this.transits = transits;
         this.viewChanged = viewChanged;
-        this.transits = new Transits(server);
+        // Les places déjà prises ne seront pas redonnées.
+        all().forEach(vessel -> simulation.parcels().used(vessel.parcel()));
     }
 
-    void tickTransits() {
-        transits.tick();
+    private Stream<Vessel> all() {
+        return vessels.all().stream().filter(vessel -> vessel.type().equals(TYPE)).map(this::view);
     }
 
-    void forgetTransit(UUID player) {
-        transits.forget(player);
+    /** La première navette de ce joueur : le prototype ne lui en donne qu'une. */
+    public Optional<Vessel> ownedBy(UUID player) {
+        return vessels.ownedBy(Owner.player(player)).stream().filter(vessel -> vessel.type().equals(TYPE))
+                .findFirst().map(this::view);
     }
 
-    /** Une entrée d'atmosphère est en cours pour ce joueur. */
+    /** Vrai tant que ce joueur est pris dans un passage. */
     public boolean inTransit(UUID player) {
         return transits.pending(player);
     }
 
-    private VesselRegistry vessels() {
-        return simulation.vessels();
+    /** La navette dont la cabine occupe cette parcelle. */
+    Optional<Vessel> at(int parcel) {
+        return all().filter(vessel -> vessel.parcel() == parcel).findFirst();
+    }
+
+    /** Vrai si une navette est à ce lieu ou s'y rend. */
+    boolean headsTo(Destination destination) {
+        return all().anyMatch(vessel -> destination.equals(vessel.at())
+                || vessel.travelling() && vessel.voyage().to().equals(destination));
+    }
+
+    private Vessel refreshed(Vessel vessel) {
+        return view(vessels.get(vessel.id()).orElseThrow());
     }
 
     public Navigation navigation() {
@@ -96,8 +221,10 @@ public final class Shuttles {
 
     /** La navette dont la cabine occupe la parcelle où se tient le joueur. */
     public Optional<Vessel> boarded(ServerPlayer player) {
-        return player.level().dimension() == SpaceDimension.KEY
-                ? vessels().atParcel(Parcels.indexAt(player.getBlockX(), player.getBlockZ())) : Optional.empty();
+        if (player.level().dimension() != SpaceDimension.KEY) {
+            return Optional.empty();
+        }
+        return at(Parcels.indexAt(player.getBlockX(), player.getBlockZ()));
     }
 
     private static void tell(ServerPlayer player, String key, Object... args) {
@@ -139,14 +266,39 @@ public final class Shuttles {
 
     /** Un lieu qui n'existe plus (station supprimée, astre retiré d'un pack) renvoie la navette chez elle. */
     private Vessel repaired(Vessel vessel) {
-        if (!vessel.travelling() && navigation().anchor(vessel.at()).isEmpty()) {
-            return vessels().move(vessel.id(), home());
+        if (!vessel.travelling() && (vessel.at() == null || navigation().anchor(vessel.at()).isEmpty())) {
+            vessels.park(vessel.id(), current(home()));
+            return refreshed(vessel);
         }
         return vessel;
     }
 
     private Vessel vesselFor(ServerPlayer player, Destination where) {
-        return repaired(vessels().obtain(player.getUUID(), player.getGameProfile().getName() + "'s shuttle", where));
+        Optional<Vessel> known = ownedBy(player.getUUID());
+        if (known.isPresent()) {
+            return repaired(known.get());
+        }
+        Transaction transaction = new Transaction();
+        CompoundTag data = new CompoundTag();
+        data.putInt(PARCEL, simulation.parcels().reserve(transaction));
+        fr.eriniumgroup.space.api.vessels.Vessel created = vessels.request(TYPE)
+                .owner(Owner.player(player.getUUID()))
+                .name(Label.literal(player.getGameProfile().getName() + "'s shuttle"))
+                .at(current(where)).data(data).create();
+        simulation.store().commit(transaction);
+        simulation.parcels().used(data.getInt(PARCEL));
+        return view(created);
+    }
+
+    /** Une demande du joueur qu'un mod ou une limite refuse : il le sait, rien d'autre ne change. */
+    private void unlessRefused(ServerPlayer player, Runnable action) {
+        try {
+            action.run();
+        } catch (SpaceRefusedException e) {
+            tell(player, "shuttle.refused");
+            EriniumSpace.LOGGER.info("Shuttle request of {} refused: {}", player.getGameProfile().getName(),
+                    e.getMessage());
+        }
     }
 
     // Pas de tir
@@ -160,6 +312,10 @@ public final class Shuttles {
         if (transits.pending(player.getUUID())) {
             return;
         }
+        unlessRefused(player, () -> usePad(player, level, pos, entry));
+    }
+
+    private void usePad(ServerPlayer player, ServerLevel level, BlockPos pos, boolean entry) {
         Destination here;
         if (level.dimension() == SpaceDimension.KEY) {
             int parcel = Parcels.indexAt(pos.getX(), pos.getZ());
@@ -179,7 +335,7 @@ public final class Shuttles {
                 return;
             }
         } else {
-            Body body = Definitions.universe().bodyByDimension(id(level.dimension().location())).orElse(null);
+            Body body = Definitions.universe().bodyByDimension(Convert.dimension(level)).orElse(null);
             if (body == null) {
                 tell(player, "pad.unreachable");
                 return;
@@ -196,10 +352,6 @@ public final class Shuttles {
         }
     }
 
-    private static Id id(ResourceLocation location) {
-        return new Id(location.getNamespace(), location.getPath());
-    }
-
     /** Ceux qui se tiennent sur le pas de tir avec le propriétaire partent avec lui, et eux seuls. */
     private void board(ServerPlayer owner, ServerLevel from, BlockPos pad, Vessel vessel, boolean entry) {
         ServerLevel space = server.getLevel(SpaceDimension.KEY);
@@ -212,7 +364,7 @@ public final class Shuttles {
         party.add(0, owner);
         // Le départ d'un astre masque le changement de monde ; chez soi on embarque sur-le-champ.
         if (entry && from.dimension() != Level.OVERWORLD) {
-            transits.begin(party, space, Stations.dock(vessel.parcel()),
+            passage(owner, party, space, Stations.dock(vessel.parcel()),
                     p -> stillBoarding(p, owner.getUUID(), from, pad, vessel),
                     passengers -> takeAboard(passengers, space, from, pad, vessel));
         } else {
@@ -220,9 +372,22 @@ public final class Shuttles {
         }
     }
 
+    /** Un passage masqué par l'entrée d'atmosphère ; s'il est abandonné, le joueur qui l'a demandé est prévenu. */
+    private void passage(ServerPlayer asker, List<ServerPlayer> party, ServerLevel to, BlockPos at,
+            Predicate<ServerPlayer> valid, Consumer<List<ServerPlayer>> move) {
+        transits.request(to, at).passengers(party).preload(2)
+                .validIf(entity -> entity instanceof ServerPlayer p && p.isAlive() && valid.test(p))
+                .mover(moved -> move.accept(moved.stream().map(ServerPlayer.class::cast).toList()))
+                .start().thenAccept(moved -> {
+                    if (moved.isEmpty() && server.getPlayerList().getPlayer(asker.getUUID()) != null) {
+                        tell(server.getPlayerList().getPlayer(asker.getUUID()), "shuttle.entry_aborted");
+                    }
+                });
+    }
+
     private boolean stillBoarding(ServerPlayer player, UUID owner, ServerLevel from, BlockPos pad, Vessel vessel) {
-        Vessel now = vessels().ownedBy(owner).orElse(null);
-        if (now == null || !now.id().equals(vessel.id()) || now.travelling() || !now.at().equals(vessel.at())
+        Vessel now = ownedBy(owner).orElse(null);
+        if (now == null || !now.id().equals(vessel.id()) || now.travelling() || !vessel.at().equals(now.at())
                 || !from.getBlockState(pad).is(SpaceContent.LAUNCH_PAD.get())) {
             return false;
         }
@@ -236,7 +401,7 @@ public final class Shuttles {
         for (ServerPlayer player : party) {
             // Seul un départ de l'Overworld dit où y revenir.
             if (from.dimension() == Level.OVERWORLD) {
-                vessels().setReturnPad(player.getUUID(), new VesselRegistry.Pad(id(from.dimension().location()),
+                pads().setReturnPad(player.getUUID(), new VesselRegistry.Pad(Convert.dimension(from),
                         pad.getX(), pad.getY(), pad.getZ()));
             }
             player.setYRot(180);
@@ -359,8 +524,12 @@ public final class Shuttles {
     }
 
     private ServerLevel level(Id dimension) {
-        return server.getLevel(ResourceKey.create(Registries.DIMENSION,
-                ResourceLocation.fromNamespaceAndPath(dimension.namespace(), dimension.path())));
+        return Convert.level(server, dimension);
+    }
+
+    /** Les pas de tir de retour, gardés par le registre du prototype. */
+    private VesselRegistry pads() {
+        return simulation.vessels();
     }
 
     private void land(ServerPlayer player, Vessel vessel, Surface surface, boolean entry) {
@@ -374,9 +543,9 @@ public final class Shuttles {
             return;
         }
         // Encore à bord de la même navette, restée au même endroit.
-        transits.begin(List.of(player), level, new BlockPos(surface.landingX(), 0, surface.landingZ()),
+        passage(player, List.of(player), level, new BlockPos(surface.landingX(), 0, surface.landingZ()),
                 p -> boarded(p).filter(v -> v.id().equals(vessel.id()) && !v.travelling()
-                        && v.at().equals(vessel.at())).isPresent(),
+                        && vessel.at().equals(v.at())).isPresent(),
                 passengers -> passengers.forEach(p -> stepOnto(p, level, landingPad(level, surface))));
     }
 
@@ -419,7 +588,7 @@ public final class Shuttles {
 
     /** Au pas de tir du dernier départ s'il existe encore, sinon au point de réapparition. */
     private void goHome(ServerPlayer player) {
-        VesselRegistry.Pad pad = vessels().returnPad(player.getUUID()).orElse(null);
+        VesselRegistry.Pad pad = pads().returnPad(player.getUUID()).orElse(null);
         if (pad != null) {
             ServerLevel level = level(pad.dimension());
             BlockPos pos = new BlockPos(pad.x(), pad.y(), pad.z());
@@ -490,37 +659,38 @@ public final class Shuttles {
             if (navigation.anchor(target).isEmpty()) {
                 continue;
             }
-            boolean current = target.equals(vessel.at());
-            int seconds = current || rate == 0 ? 0
-                    : (int) Math.round((navigation.plan(from, target, time()).arrival() - time()) / rate);
-            entries.add(new SpaceNetwork.MapEntry(target, name(target), seconds, current));
+            boolean here = target.equals(vessel.at());
+            int seconds = here || rate == 0 ? 0
+                    : (int) Math.round(vessels.estimate(vessel.id(), current(target)).orElse(0.0) / rate);
+            entries.add(new SpaceNetwork.MapEntry(target, name(target), seconds, here));
         }
         return entries;
     }
 
     /** Demande venue de la carte : tout est revérifié ici. */
     public void travel(ServerPlayer player, Destination target) {
-        Vessel vessel = boarded(player).map(this::repaired).orElse(null);
-        if (vessel == null || !vessel.owner().equals(player.getUUID()) || vessel.travelling()
-                || vessel.at().equals(target) || !insideCabin(vessel.parcel(), player.blockPosition())) {
-            return;
-        }
-        if (target instanceof Destination.Dock dock && simulation.stations().get(dock.station())
-                .map(station -> !station.mayVisit(player.getUUID())).orElse(true)) {
-            return;
-        }
-        if (navigation().anchor(target).isEmpty()) {
-            return;
-        }
-        Vessel.Voyage voyage = depart(vessel, target);
-        aboard(vessel).forEach(p -> tell(p, "shuttle.course", name(target), remaining(voyage)));
+        unlessRefused(player, () -> {
+            Vessel vessel = boarded(player).map(this::repaired).orElse(null);
+            if (vessel == null || !vessel.owner().equals(player.getUUID()) || vessel.travelling()
+                    || target.equals(vessel.at()) || !insideCabin(vessel.parcel(), player.blockPosition())) {
+                return;
+            }
+            if (target instanceof Destination.Dock dock && simulation.stations().get(dock.station())
+                    .map(station -> !station.mayVisit(player.getUUID())).orElse(true)) {
+                return;
+            }
+            if (navigation().anchor(target).isEmpty()) {
+                return;
+            }
+            Vessel.Voyage voyage = depart(vessel, target);
+            aboard(vessel).forEach(p -> tell(p, "shuttle.course", name(target), remaining(voyage)));
+        });
     }
 
     private Vessel.Voyage depart(Vessel vessel, Destination target) {
-        Vessel.Voyage voyage = navigation().plan(position(vessel), target, time());
-        vessels().depart(vessel.id(), voyage);
+        vessels.travel(vessel.id(), current(target));
         aboard(vessel).forEach(viewChanged);
-        return voyage;
+        return refreshed(vessel).voyage();
     }
 
     private List<ServerPlayer> aboard(Vessel vessel) {
@@ -529,18 +699,22 @@ public final class Shuttles {
                 .filter(p -> Parcels.indexAt(p.getBlockX(), p.getBlockZ()) == vessel.parcel()).toList();
     }
 
-    /** Pose les navettes arrivées et prévient leurs occupants et leur propriétaire. */
-    void tick() {
-        for (Vessel vessel : vessels().arrive(time())) {
-            Vessel here = repaired(vessel);
-            List<ServerPlayer> told = new ArrayList<>(aboard(here));
-            ServerPlayer owner = server.getPlayerList().getPlayer(here.owner());
-            if (owner != null && !told.contains(owner)) {
-                told.add(owner);
-            }
-            told.forEach(player -> tell(player, "shuttle.arrived", name(here.at())));
-            aboard(here).forEach(viewChanged);
+    /** Prévient les occupants et le propriétaire d'une navette arrivée. */
+    void arrived(fr.eriniumgroup.space.api.vessels.Vessel arrived) {
+        Vessel here = repaired(view(arrived));
+        List<ServerPlayer> told = new ArrayList<>(aboard(here));
+        ServerPlayer owner = server.getPlayerList().getPlayer(here.owner());
+        if (owner != null && !told.contains(owner)) {
+            told.add(owner);
         }
+        told.forEach(player -> tell(player, "shuttle.arrived", name(here.at())));
+        aboard(here).forEach(viewChanged);
+    }
+
+    /** Une destination disparue en route laisse le véhicule libre : une navette rentre alors chez elle. */
+    void tick() {
+        all().filter(vessel -> !vessel.travelling() && vessel.at() == null).toList()
+                .forEach(vessel -> arrived(vessels.get(vessel.id()).orElseThrow()));
     }
 
     /** Fonde une station autour de l'astre que survole la navette, qui s'y amarre. */
@@ -556,7 +730,7 @@ public final class Shuttles {
         String name = wanted != null ? wanted : player.getGameProfile().getName() + " "
                 + (simulation.stations().all().stream().filter(s -> s.owner().equals(player.getUUID())).count() + 1);
         Station station = stations.create(player.getUUID(), name, anchor);
-        vessels().move(vessel.id(), new Destination.Dock(station.id()));
+        vessels.park(vessel.id(), current(new Destination.Dock(station.id())));
         aboard(vessel).forEach(viewChanged);
         tell(player, "station.founded", station.name());
         return station;

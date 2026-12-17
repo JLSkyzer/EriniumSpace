@@ -1,0 +1,238 @@
+package fr.eriniumgroup.space.core.fleet;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Label;
+import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Quat;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.internal.Blob;
+import fr.eriniumgroup.space.core.internal.Refused;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.Motion;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.storage.CachedStore;
+import fr.eriniumgroup.space.core.storage.Key;
+import fr.eriniumgroup.space.core.storage.RecordBackend;
+import fr.eriniumgroup.space.core.storage.Transaction;
+import fr.eriniumgroup.space.core.vessels.CrewMember;
+import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.core.vessels.VesselState;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class FleetTest {
+    private static final Id SHIP = Id.parse("t:ship");
+    private static final Id HOME = Id.parse("t:home");
+    private static final Id SURFACE = Id.parse("t:ground");
+    private static final Owner ALICE = Owner.player(new UUID(1, 1));
+
+    @TempDir
+    Path directory;
+
+    /** Des clés à la version {@code version}, converties en ajoutant « /v » ; « broken » ne se convertit pas. */
+    private static Fleet.SaveRules rules(int version) {
+        return new Fleet.SaveRules() {
+            @Override
+            public int keyVersion(Id type) {
+                return type.equals(Id.parse("t:beacon")) ? version : type.namespace().equals("eriniumspace") ? 0 : -1;
+            }
+
+            @Override
+            public String upgradeKey(Id type, String key, int from) {
+                if (key.equals("broken")) {
+                    throw new IllegalStateException("cannot read");
+                }
+                return key + "/v";
+            }
+
+            @Override
+            public int motionVersion(Id law) {
+                return 0;
+            }
+        };
+    }
+
+    private CachedStore store() throws IOException {
+        return new CachedStore(RecordBackend.open(directory), Runnable::run);
+    }
+
+    private static FleetVessel ship(Owner owner, VesselState state) {
+        return FleetVessel.create(UUID.randomUUID(), SHIP, owner, Label.literal("Ship"), state, Blob.EMPTY);
+    }
+
+    private static VesselState parked() {
+        return new VesselState.Parked(Destination.orbit(HOME));
+    }
+
+    private static Refused.Reason refusal(org.junit.jupiter.api.function.Executable action) {
+        return assertThrows(Refused.class, action).reason();
+    }
+
+    @Test
+    void anOwnerHasSeveralVesselsUpToTheLimit() throws IOException {
+        Fleet fleet = new Fleet(store(), rules(0));
+        fleet.add(ship(ALICE, parked()), 2);
+        fleet.add(ship(ALICE, parked()), 2);
+        assertEquals(2, fleet.ownedBy(ALICE).size());
+        assertEquals(Refused.Reason.LIMIT_REACHED, refusal(() -> fleet.add(ship(ALICE, parked()), 2)));
+        assertEquals(2, fleet.all().size());
+        // Sans propriétaire, pas de limite ; négative, pas de limite non plus ; zéro, plus aucun.
+        fleet.add(ship(null, parked()), 1);
+        fleet.add(ship(null, parked()), 1);
+        fleet.add(ship(ALICE, parked()), -1);
+        assertEquals(3, fleet.ownedBy(ALICE).size());
+        assertEquals(Refused.Reason.LIMIT_REACHED, refusal(() -> fleet.add(ship(Owner.team("crew"), parked()), 0)));
+    }
+
+    @Test
+    void everythingSurvivesAReopening() throws IOException {
+        SpacePos at = new SpacePos(Id.parse("t:sol"), 10, -20, 30, 0.5, 0.25, 0);
+        Pose pose = new Pose(at, new Quat(0, 1, 0, 0), new Vec3d(1, 2, 3), Vec3d.ZERO);
+        List<VesselState> states = List.of(parked(),
+                new VesselState.Landed(HOME, SURFACE, new WorldPos(Id.parse("minecraft:overworld"),
+                        new Vec3d(1.5, 100, -2), Quat.IDENTITY)),
+                new VesselState.Travelling(Optional.of(Destination.orbit(HOME)),
+                        Destination.surface(HOME, SURFACE, 4, -5), 10, 70, pose, Id.parse("t:hop"), "{\"a\":1}", 3),
+                new VesselState.Free(new Anchor(Ref.body(HOME), Motion.fixed(1, 2, 3))),
+                new VesselState.Driven(pose));
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        UUID pilot = new UUID(2, 2);
+        List<FleetVessel> saved = states.stream().map(state -> {
+            FleetVessel vessel = ship(ALICE, state).withData(new Blob(2, new byte[] {1, 2}))
+                    .withAttachments(Map.of(Id.parse("t:tank"), new Blob(1, new byte[] {9})));
+            fleet.add(vessel, -1);
+            return vessel;
+        }).toList();
+        assertTrue(fleet.board(saved.get(0).id(), pilot, CrewMember.PILOT, 4));
+        store.flush();
+
+        Fleet again = new Fleet(store(), rules(0));
+        assertEquals(List.of(), again.problems());
+        for (int i = 0; i < states.size(); i++) {
+            FleetVessel back = again.get(saved.get(i).id()).orElseThrow();
+            // Un mouvement « à la version actuelle » revient avec le numéro de sa loi.
+            VesselState expected = states.get(i) instanceof VesselState.Free
+                    ? new VesselState.Free(new Anchor(Ref.body(HOME),
+                            new Motion(Motion.FIXED, Motion.fixed(1, 2, 3).params(), 0)))
+                    : states.get(i);
+            assertEquals(expected, back.state());
+            assertEquals(SHIP, back.type());
+            assertEquals(Optional.of(ALICE), back.ownerIfAny());
+            assertEquals(new Blob(2, new byte[] {1, 2}), back.data());
+            assertArrayEquals(new byte[] {9}, back.attachments().get(Id.parse("t:tank")).bytes());
+        }
+        assertEquals(List.of(new CrewMember(pilot, CrewMember.PILOT)), again.get(saved.get(0).id()).orElseThrow().crew());
+        assertEquals(Optional.of(saved.get(0).id()), again.vesselOf(pilot).map(FleetVessel::id));
+    }
+
+    @Test
+    void aRecordFromANewerEngineIsLeftAlone() throws IOException {
+        CachedStore store = store();
+        Key key = new Key("fleet", "0", new UUID(0, 1).toString());
+        byte[] future = ByteBuffer.allocate(4).putInt(99).array();
+        store.commit(new Transaction().put(key, future));
+        store.flush();
+
+        CachedStore reopened = store();
+        Fleet fleet = new Fleet(reopened, rules(0));
+        assertTrue(fleet.all().isEmpty());
+        assertEquals(1, fleet.problems().size());
+        fleet.add(ship(ALICE, parked()), -1);
+        reopened.flush();
+        assertArrayEquals(future, store().get(key).orElseThrow());
+    }
+
+    @Test
+    void destinationKeysFollowTheirTypeAndAreNeverDowngraded() throws IOException {
+        Id beacon = Id.parse("t:beacon");
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(1));
+        FleetVessel fine = ship(ALICE, new VesselState.Parked(new Destination(beacon, "a")));
+        FleetVessel broken = ship(ALICE, new VesselState.Parked(new Destination(beacon, "broken")));
+        fleet.add(fine, -1);
+        fleet.add(broken, -1);
+        store.flush();
+
+        // Le mod passe à la version 2 : « a » se convertit, « broken » reste tel quel et ne mène plus nulle part.
+        CachedStore second = store();
+        Fleet upgraded = new Fleet(second, rules(2));
+        assertEquals(new VesselState.Parked(new Destination(beacon, "a/v")), upgraded.get(fine.id()).orElseThrow().state());
+        assertFalse(upgraded.get(fine.id()).orElseThrow().unreadable(new Destination(beacon, "a/v")));
+        FleetVessel kept = upgraded.get(broken.id()).orElseThrow();
+        assertTrue(kept.unreadable(new Destination(beacon, "broken")));
+        // Réécrit pour autre chose, sa clé garde sa version d'origine.
+        upgraded.update(kept.withName(Label.literal("Renamed")));
+        upgraded.update(upgraded.get(fine.id()).orElseThrow().withName(Label.literal("Saved at 2")));
+        second.flush();
+
+        // Retour à la version 1 : « a/v », écrit par la version 2, n'est ni converti ni réécrit.
+        CachedStore third = store();
+        Fleet older = new Fleet(third, rules(1));
+        assertTrue(older.get(fine.id()).orElseThrow().unreadable(new Destination(beacon, "a/v")));
+        older.update(older.get(fine.id()).orElseThrow().withName(Label.literal("Saved at 1")));
+        third.flush();
+        assertFalse(new Fleet(store(), rules(2)).get(fine.id()).orElseThrow().unreadable(new Destination(beacon, "a/v")));
+    }
+
+    @Test
+    void crewIsBoundedAndAnEntityIsAboardOnlyOneVessel() throws IOException {
+        Fleet fleet = new Fleet(store(), rules(0));
+        FleetVessel one = fleet.add(ship(ALICE, parked()), -1);
+        FleetVessel two = fleet.add(ship(ALICE, parked()), -1);
+        UUID a = new UUID(3, 1);
+        UUID b = new UUID(3, 2);
+        assertTrue(fleet.board(one.id(), a, CrewMember.PILOT, 1));
+        assertFalse(fleet.board(one.id(), b, CrewMember.PASSENGER, 1), "beyond the capacity");
+        assertFalse(fleet.board(two.id(), a, CrewMember.PILOT, 4), "aboard another vessel");
+        assertTrue(fleet.board(one.id(), a, CrewMember.PASSENGER, 1), "changing role needs no free seat");
+        assertEquals(List.of(new CrewMember(a, CrewMember.PASSENGER)), fleet.get(one.id()).orElseThrow().crew());
+        assertFalse(fleet.leave(one.id(), b));
+        assertTrue(fleet.leave(one.id(), a));
+        assertTrue(fleet.vesselOf(a).isEmpty());
+        assertTrue(fleet.board(two.id(), a, CrewMember.PILOT, 1));
+        fleet.remove(two.id());
+        assertTrue(fleet.vesselOf(a).isEmpty());
+    }
+
+    @Test
+    void newerDataIsRefusedNotReplaced() {
+        Blob newer = new Blob(5, new byte[] {1});
+        assertEquals(Refused.Reason.NEWER_DATA, refusal(() -> newer.replacedBy(new byte[] {2}, 4)));
+        assertEquals(new Blob(5, new byte[] {2}), newer.replacedBy(new byte[] {2}, 5));
+    }
+
+    @Test
+    void onlyAVesselAtRestCanBeDriven() throws IOException {
+        Fleet fleet = new Fleet(store(), rules(0));
+        Pose pose = Pose.at(SpacePos.origin(Id.parse("t:sol")));
+        FleetVessel parked = fleet.add(ship(ALICE, parked()), -1);
+        fleet.drive(parked.id(), pose);
+        fleet.drive(parked.id(), pose);
+        assertEquals(new VesselState.Driven(pose), fleet.get(parked.id()).orElseThrow().state());
+        FleetVessel travelling = fleet.add(ship(ALICE, new VesselState.Travelling(Optional.empty(),
+                Destination.orbit(HOME), 0, 60, pose, Id.parse("eriniumspace:direct"), "{}", 0)), -1);
+        assertEquals(Refused.Reason.BUSY, refusal(() -> fleet.drive(travelling.id(), pose)));
+        FleetVessel landed = fleet.add(ship(ALICE, new VesselState.Landed(HOME, SURFACE,
+                new WorldPos(Id.parse("minecraft:overworld"), Vec3d.ZERO, Quat.IDENTITY))), -1);
+        assertEquals(Refused.Reason.BUSY, refusal(() -> fleet.drive(landed.id(), pose)));
+        assertEquals(List.of(travelling.id()), fleet.due(60).stream().map(FleetVessel::id).toList());
+        assertTrue(fleet.due(59).isEmpty());
+    }
+}
