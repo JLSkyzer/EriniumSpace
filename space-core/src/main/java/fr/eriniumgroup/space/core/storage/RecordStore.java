@@ -1,0 +1,296 @@
+package fr.eriniumgroup.space.core.storage;
+
+import fr.eriniumgroup.space.core.persistence.Backups;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.zip.CRC32;
+
+/**
+ * Enregistrements clé → octets, groupés en fichiers. Chaque fichier est remplacé d'un bloc ; une transaction qui en
+ * touche plusieurs est d'abord écrite dans un journal, rejoué à l'ouverture si elle a été interrompue. Une table
+ * ou un fichier vide n'existe pas sur le disque.
+ */
+public final class RecordStore {
+    private static final String SUFFIX = ".esr";
+    private static final String JOURNAL = "journal.esj";
+    private static final int JOURNAL_MAGIC = 0x45534A4C;
+
+    private final Path root;
+    private final CommitHook hook;
+    private final List<String> problems = new ArrayList<>();
+
+    private record ShardName(String table, String shard) {
+    }
+
+    private RecordStore(Path root, CommitHook hook) {
+        this.root = root;
+        this.hook = hook;
+    }
+
+    public static RecordStore open(Path root) throws IOException {
+        return open(root, step -> {
+        });
+    }
+
+    public static RecordStore open(Path root, CommitHook hook) throws IOException {
+        RecordStore store = new RecordStore(root, hook);
+        store.removeTemporaryFiles();
+        store.recover();
+        return store;
+    }
+
+    public synchronized Optional<byte[]> get(Key key) {
+        return Optional.ofNullable(readShard(key.table(), key.shard()).get(key.id()));
+    }
+
+    public synchronized Map<String, byte[]> readShard(String table, String shard) {
+        try {
+            recover();
+            return load(file(table, shard));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public synchronized List<String> tables() {
+        return list(root, "t_", "");
+    }
+
+    public synchronized List<String> shards(String table) {
+        return list(tableDirectory(table), "s_", SUFFIX);
+    }
+
+    public synchronized void commit(Transaction transaction) {
+        if (transaction.isEmpty()) {
+            return;
+        }
+        try {
+            recover();
+            Map<ShardName, List<Transaction.Op>> byShard = group(transaction.ops);
+            boolean journaled = byShard.size() > 1;
+            if (journaled) {
+                DurableFiles.replace(root.resolve(JOURNAL), encodeJournal(transaction.ops));
+                hook.at("journal");
+            }
+            int index = 0;
+            for (Map.Entry<ShardName, List<Transaction.Op>> entry : byShard.entrySet()) {
+                hook.at("shard:" + index++);
+                apply(entry.getKey(), entry.getValue());
+            }
+            if (journaled) {
+                hook.at("cleanup");
+                Files.delete(root.resolve(JOURNAL));
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Les fichiers trouvés abîmés depuis l'ouverture, et ce qui en a été fait. */
+    public synchronized List<String> problems() {
+        return List.copyOf(problems);
+    }
+
+    /** Relit tous les fichiers et rend les problèmes découverts par cette passe. */
+    public synchronized List<String> verify() {
+        int before = problems.size();
+        for (String table : tables()) {
+            for (String shard : shards(table)) {
+                readShard(table, shard);
+            }
+        }
+        return List.copyOf(problems.subList(before, problems.size()));
+    }
+
+    /** Copie datée du dossier ; tient le verrou, donc aucune écriture n'est à moitié faite dans la copie. */
+    public synchronized Path snapshot(Path backupDir, int keep, long epochMillis) throws IOException {
+        recover();
+        return Backups.snapshot(root, backupDir, keep, epochMillis);
+    }
+
+    private Path tableDirectory(String table) {
+        return root.resolve("t_" + Names.encode(table));
+    }
+
+    private Path file(String table, String shard) {
+        return tableDirectory(table).resolve("s_" + Names.encode(shard) + SUFFIX);
+    }
+
+    private static List<String> list(Path directory, String prefix, String suffix) {
+        List<String> names = new ArrayList<>();
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
+            for (Path entry : entries) {
+                String name = entry.getFileName().toString();
+                boolean kind = suffix.isEmpty() ? Files.isDirectory(entry) : Files.isRegularFile(entry);
+                if (kind && name.startsWith(prefix) && name.endsWith(suffix)) {
+                    names.add(Names.decode(name.substring(prefix.length(), name.length() - suffix.length())));
+                }
+            }
+        } catch (NoSuchFileException e) {
+            return names;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        names.sort(null);
+        return names;
+    }
+
+    private static Map<ShardName, List<Transaction.Op>> group(List<Transaction.Op> ops) {
+        Map<ShardName, List<Transaction.Op>> byShard = new LinkedHashMap<>();
+        for (Transaction.Op op : ops) {
+            byShard.computeIfAbsent(new ShardName(op.key().table(), op.key().shard()), k -> new ArrayList<>()).add(op);
+        }
+        return byShard;
+    }
+
+    private void apply(ShardName name, List<Transaction.Op> ops) throws IOException {
+        Path file = file(name.table(), name.shard());
+        Map<String, byte[]> records = load(file);
+        for (Transaction.Op op : ops) {
+            if (op.value() == null) {
+                records.remove(op.key().id());
+            } else {
+                records.put(op.key().id(), op.value());
+            }
+        }
+        write(file, records);
+    }
+
+    private void write(Path file, Map<String, byte[]> records) throws IOException {
+        if (!records.isEmpty()) {
+            DurableFiles.replace(file, ShardCodec.encode(records));
+            return;
+        }
+        Files.deleteIfExists(file);
+        Path directory = file.getParent();
+        if (Files.isDirectory(directory)) {
+            try (DirectoryStream<Path> rest = Files.newDirectoryStream(directory)) {
+                if (rest.iterator().hasNext()) {
+                    return;
+                }
+            }
+            Files.delete(directory);
+        }
+    }
+
+    /** Lit un fichier ; s'il est abîmé, l'original est mis de côté et ce qui reste lisible réécrit. */
+    private Map<String, byte[]> load(Path file) throws IOException {
+        byte[] content;
+        try {
+            content = Files.readAllBytes(file);
+        } catch (NoSuchFileException e) {
+            return new TreeMap<>();
+        }
+        ShardCodec.Decoded decoded = ShardCodec.decode(content);
+        if (decoded.damaged() != null) {
+            Path aside = setAside(file);
+            problems.add(root.relativize(file) + ": " + decoded.damaged() + "; original kept as "
+                    + aside.getFileName() + ", " + decoded.records().size() + " record(s) recovered");
+            write(file, decoded.records());
+        }
+        return decoded.records();
+    }
+
+    private static Path setAside(Path file) throws IOException {
+        long now = System.currentTimeMillis();
+        Path aside = file.resolveSibling(file.getFileName() + ".corrupt-" + now);
+        for (int n = 1; Files.exists(aside); n++) {
+            aside = file.resolveSibling(file.getFileName() + ".corrupt-" + now + "-" + n);
+        }
+        return Files.move(file, aside);
+    }
+
+    private void removeTemporaryFiles() throws IOException {
+        if (!Files.isDirectory(root)) {
+            return;
+        }
+        try (var walk = Files.walk(root)) {
+            for (Path path : walk.filter(p -> p.getFileName().toString().endsWith(".tmp")).toList()) {
+                Files.delete(path);
+            }
+        }
+    }
+
+    /** Termine une transaction journalisée restée en plan. */
+    private void recover() throws IOException {
+        Path journal = root.resolve(JOURNAL);
+        if (!Files.exists(journal)) {
+            return;
+        }
+        List<Transaction.Op> ops = decodeJournal(Files.readAllBytes(journal));
+        if (ops == null) {
+            Path aside = setAside(journal);
+            problems.add(JOURNAL + " is unreadable; kept as " + aside.getFileName() + " and not applied");
+            return;
+        }
+        for (Map.Entry<ShardName, List<Transaction.Op>> entry : group(ops).entrySet()) {
+            apply(entry.getKey(), entry.getValue());
+        }
+        Files.delete(journal);
+    }
+
+    private static byte[] encodeJournal(List<Transaction.Op> ops) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bytes);
+        out.writeInt(JOURNAL_MAGIC);
+        out.writeInt(ops.size());
+        for (Transaction.Op op : ops) {
+            out.writeUTF(op.key().table());
+            out.writeUTF(op.key().shard());
+            out.writeUTF(op.key().id());
+            out.writeInt(op.value() == null ? -1 : op.value().length);
+            if (op.value() != null) {
+                out.write(op.value());
+            }
+        }
+        CRC32 crc = new CRC32();
+        crc.update(bytes.toByteArray());
+        out.writeInt((int) crc.getValue());
+        return bytes.toByteArray();
+    }
+
+    /** Nul si le journal n'est pas entier et intact. */
+    private static List<Transaction.Op> decodeJournal(byte[] file) {
+        if (file.length < 12) {
+            return null;
+        }
+        byte[] body = Arrays.copyOf(file, file.length - 4);
+        CRC32 crc = new CRC32();
+        crc.update(body);
+        try {
+            int stored = new DataInputStream(new ByteArrayInputStream(file, body.length, 4)).readInt();
+            DataInputStream in = new DataInputStream(new ByteArrayInputStream(body));
+            if (stored != (int) crc.getValue() || in.readInt() != JOURNAL_MAGIC) {
+                return null;
+            }
+            int count = in.readInt();
+            List<Transaction.Op> ops = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                Key key = new Key(in.readUTF(), in.readUTF(), in.readUTF());
+                int length = in.readInt();
+                if (length > in.available()) {
+                    return null;
+                }
+                ops.add(new Transaction.Op(key, length < 0 ? null : in.readNBytes(length)));
+            }
+            return ops;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+}

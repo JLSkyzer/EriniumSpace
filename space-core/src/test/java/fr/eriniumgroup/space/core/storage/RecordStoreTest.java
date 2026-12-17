@@ -1,0 +1,172 @@
+package fr.eriniumgroup.space.core.storage;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class RecordStoreTest {
+    @TempDir
+    Path dir;
+
+    private static final Key A = new Key("sectors", "r.0.0.0", "a");
+    private static final Key B = new Key("sectors", "r.1.0.0", "b");
+
+    private static byte[] bytes(String s) {
+        return s.getBytes(UTF_8);
+    }
+
+    private static String read(RecordStore store, Key key) {
+        return store.get(key).map(b -> new String(b, UTF_8)).orElse(null);
+    }
+
+    private List<Path> files() throws IOException {
+        try (var walk = Files.walk(dir)) {
+            return walk.filter(Files::isRegularFile).toList();
+        }
+    }
+
+    @Test
+    void valuesSurviveReopening() throws IOException {
+        RecordStore.open(dir).commit(new Transaction().put(A, bytes("one")).put(B, bytes("two")));
+        RecordStore again = RecordStore.open(dir);
+        assertEquals("one", read(again, A));
+        assertEquals("two", read(again, B));
+        assertEquals(List.of("r.0.0.0", "r.1.0.0"), again.shards("sectors"));
+        assertTrue(again.problems().isEmpty());
+    }
+
+    @Test
+    void emptinessCostsNoFile() throws IOException {
+        RecordStore store = RecordStore.open(dir);
+        assertEquals(null, read(store, A));
+        assertTrue(files().isEmpty());
+        store.commit(new Transaction().put(A, bytes("one")));
+        assertEquals(1, files().size());
+        store.commit(new Transaction().remove(A));
+        assertTrue(files().isEmpty());
+        assertTrue(store.shards("sectors").isEmpty());
+    }
+
+    @Test
+    void crashAtAnyStepLeavesOldOrNewNeverAMix() throws IOException {
+        for (String step : List.of("journal", "shard:0", "shard:1", "cleanup")) {
+            Path root = dir.resolve(step.replace(':', '_'));
+            RecordStore.open(root).commit(new Transaction().put(A, bytes("old-a")).put(B, bytes("old-b")));
+            RecordStore crashing = RecordStore.open(root, at -> {
+                if (at.equals(step)) {
+                    throw new IOException("power cut at " + at);
+                }
+            });
+            assertThrows(UncheckedIOException.class, () -> crashing.commit(
+                    new Transaction().put(A, bytes("new-a")).put(B, bytes("new-b"))));
+            RecordStore after = RecordStore.open(root);
+            String a = read(after, A);
+            String b = read(after, B);
+            assertTrue(a.equals("old-a") && b.equals("old-b") || a.equals("new-a") && b.equals("new-b"),
+                    step + " -> " + a + "," + b);
+        }
+    }
+
+    @Test
+    void failedCommitDoesNotLeaveAHalfStateForTheSameProcess() throws IOException {
+        List<String> once = new ArrayList<>(List.of("shard:1"));
+        RecordStore store = RecordStore.open(dir, at -> {
+            if (once.remove(at)) {
+                throw new IOException("disk full");
+            }
+        });
+        store.commit(new Transaction().put(A, bytes("old-a")));
+        store.commit(new Transaction().put(B, bytes("old-b")));
+        once.add("shard:1");
+        assertThrows(UncheckedIOException.class, () -> store.commit(
+                new Transaction().put(A, bytes("new-a")).put(B, bytes("new-b"))));
+        assertEquals("new-a", read(store, A));
+        assertEquals("new-b", read(store, B));
+    }
+
+    @Test
+    void oneDamagedRecordDoesNotLoseTheOthersAndTheFileIsKept() throws IOException {
+        Key first = new Key("t", "s", "first");
+        Key second = new Key("t", "s", "second");
+        RecordStore.open(dir).commit(new Transaction().put(first, bytes("keep me")).put(second, bytes("damaged")));
+        Path file = files().get(0);
+        byte[] content = Files.readAllBytes(file);
+        content[content.length - 1] ^= 0x55;
+        Files.write(file, content);
+
+        RecordStore store = RecordStore.open(dir);
+        assertEquals("keep me", read(store, first));
+        assertEquals(null, read(store, second));
+        assertFalse(store.problems().isEmpty());
+        Path aside = files().stream().filter(p -> p.getFileName().toString().contains(".corrupt-"))
+                .findFirst().orElseThrow();
+        assertArrayEquals(content, Files.readAllBytes(aside));
+    }
+
+    @Test
+    void truncatedAndForeignFilesAreSetAside() throws IOException {
+        RecordStore.open(dir).commit(new Transaction().put(A, bytes("one")));
+        Path file = files().get(0);
+        byte[] content = Files.readAllBytes(file);
+        Files.write(file, java.util.Arrays.copyOf(content, content.length / 2));
+        RecordStore store = RecordStore.open(dir);
+        assertEquals(null, read(store, A));
+        assertFalse(store.problems().isEmpty());
+
+        Files.write(file, bytes("not a shard at all"));
+        assertEquals(null, read(store, A));
+        store.commit(new Transaction().put(A, bytes("fresh")));
+        assertEquals("fresh", read(store, A));
+        assertEquals(2, files().stream().filter(p -> p.getFileName().toString().contains(".corrupt-")).count());
+    }
+
+    @Test
+    void unreadableJournalIsSetAsideNotApplied() throws IOException {
+        RecordStore.open(dir).commit(new Transaction().put(A, bytes("one")));
+        Files.write(dir.resolve("journal.esj"), bytes("garbage"));
+        RecordStore store = RecordStore.open(dir);
+        assertEquals("one", read(store, A));
+        assertFalse(store.problems().isEmpty());
+        assertFalse(Files.exists(dir.resolve("journal.esj")));
+    }
+
+    @Test
+    void hostileNamesStayInsideTheFolder() throws IOException {
+        Path root = dir.resolve("root");
+        RecordStore store = RecordStore.open(root);
+        for (String name : List.of("..", "../..", "con", "a:b", "A", "a", "x/y\\z", "nul.txt")) {
+            store.commit(new Transaction().put(new Key(name, name, name), bytes(name)));
+        }
+        for (String name : List.of("..", "../..", "con", "a:b", "A", "a", "x/y\\z", "nul.txt")) {
+            assertEquals(name, read(store, new Key(name, name, name)));
+            assertEquals(List.of(name), store.shards(name));
+        }
+        try (var walk = Files.walk(dir)) {
+            assertTrue(walk.filter(Files::isRegularFile).allMatch(p -> p.startsWith(root)));
+        }
+    }
+
+    @Test
+    void thousandsOfRecords() throws IOException {
+        Transaction tx = new Transaction();
+        for (int i = 0; i < 5000; i++) {
+            tx.put(new Key("objects", "s" + (i % 64), "id" + i), bytes("value " + i));
+        }
+        RecordStore.open(dir).commit(tx);
+        RecordStore store = RecordStore.open(dir);
+        assertEquals("value 4999", read(store, new Key("objects", "s" + (4999 % 64), "id4999")));
+        assertTrue(store.verify().isEmpty());
+    }
+}
