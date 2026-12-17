@@ -10,6 +10,23 @@ import java.util.UUID;
  */
 public record Station(UUID id, String name, UUID owner, Set<UUID> members, boolean open, int parcel, Anchor anchor) {
 
+    /** Longueur d'un nom au plus. */
+    public static final int MAX_NAME = 32;
+
+    /**
+     * Le nom sans ses blancs de bord.
+     *
+     * @throws IllegalArgumentException s'il est vide, trop long ou porte un caractère invisible ou de mise en forme
+     */
+    public static String cleanName(String name) {
+        String clean = name.strip();
+        if (clean.isEmpty() || clean.length() > MAX_NAME
+                || clean.chars().anyMatch(c -> c < 32 || c == 127 || c == '§')) {
+            throw new IllegalArgumentException("a station name has 1 to " + MAX_NAME + " visible characters");
+        }
+        return clean;
+    }
+
     public enum Role {
         OWNER, MEMBER, VISITOR, STRANGER
     }

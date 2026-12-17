@@ -116,7 +116,8 @@ public interface RegionType extends DataType {
     }
 
     /**
-     * Appelé quand un bloc d'une région de ce type change.
+     * Appelé quand un joueur change un bloc d'une région de ce type : casse, pose, seau, usage d'un bloc. Les
+     * explosions, pistons et liquides ne l'appellent pas.
      *
      * @param level  le monde
      * @param region la région

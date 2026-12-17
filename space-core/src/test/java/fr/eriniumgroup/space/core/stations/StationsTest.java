@@ -6,9 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
-import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.core.storage.RecordStore;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -24,15 +21,6 @@ import org.junit.jupiter.api.io.TempDir;
 class StationsTest {
     @TempDir
     Path dir;
-
-    private final Anchor anchor = new Anchor(Id.parse("t:planet"), new OrbitElements(100, 0, 0.3, 0, 0, 1, 600));
-    private final UUID alice = UUID.randomUUID();
-    private final UUID bob = UUID.randomUUID();
-
-    private StationRegistry open() throws IOException {
-        RecordStore store = RecordStore.open(dir);
-        return new StationRegistry(store, new ParcelAllocator(store));
-    }
 
     @Test
     void parcelsSpiralWithoutOverlapAndInvert() {
@@ -62,18 +50,26 @@ class StationsTest {
     }
 
     @Test
-    void stationsSurviveAReopenAndParcelsAreNeverReused() throws IOException {
-        StationRegistry registry = open();
-        Station first = registry.create(alice, "  Base ", anchor, 3);
-        assertEquals("Base", first.name());
-        registry.invite(first.id(), bob);
-        registry.setOpen(first.id(), true);
-        assertEquals(registry.get(first.id()), open().get(first.id()));
-        Station second = registry.create(alice, "Second", anchor, 3);
-        registry.delete(second.id());
-        Station third = open().create(alice, "Third", anchor, 3);
-        assertEquals(second.parcel() + 1, third.parcel());
-        assertTrue(open().atParcel(second.parcel()).isEmpty());
+    void namesAreTrimmedAndChecked() {
+        assertEquals("Base", Station.cleanName("  Base "));
+        for (String bad : new String[] {"   ", "x".repeat(33), "§cRed", "a\nb"}) {
+            assertThrows(IllegalArgumentException.class, () -> Station.cleanName(bad), bad);
+        }
+    }
+
+    @Test
+    void rolesDecideWhoBuildsAndVisits() {
+        UUID alice = UUID.randomUUID();
+        UUID bob = UUID.randomUUID();
+        Station closed = new Station(UUID.randomUUID(), "Base", alice, Set.of(), false, 1, null);
+        assertEquals(Station.Role.STRANGER, closed.roleOf(bob));
+        assertFalse(closed.mayVisit(bob));
+        Station open = new Station(closed.id(), "Base", alice, Set.of(), true, 1, null);
+        assertTrue(open.mayVisit(bob));
+        assertFalse(open.mayBuild(bob));
+        Station guest = new Station(closed.id(), "Base", alice, Set.of(bob), false, 1, null);
+        assertTrue(guest.mayBuild(bob));
+        assertTrue(guest.mayBuild(alice));
     }
 
     @Test
@@ -87,36 +83,6 @@ class StationsTest {
         assertArrayEquals(new byte[] {4, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0}, Silhouette.of(cells, 0, 96, 0, 100));
         assertArrayEquals(new byte[] {8, 0, 0, 0, 1, 0, 0}, Silhouette.of(cells, 0, 96, 0, 2));
         assertArrayEquals(new byte[] {4, 0, 0, 0, 1, 0, 0, -2, 0, 0, -1, 0, 0}, Silhouette.of(cells, 8, 96, 0, 100));
-    }
-
-    @Test
-    void namesAndLimitsAreChecked() throws IOException {
-        StationRegistry registry = open();
-        registry.create(alice, "Base", anchor, 2);
-        assertThrows(IllegalArgumentException.class, () -> registry.create(alice, "base", anchor, 2));
-        assertThrows(IllegalArgumentException.class, () -> registry.create(alice, "   ", anchor, 2));
-        assertThrows(IllegalArgumentException.class, () -> registry.create(alice, "x".repeat(33), anchor, 2));
-        assertThrows(IllegalArgumentException.class, () -> registry.create(alice, "§cRed", anchor, 2));
-        registry.create(bob, "Base", anchor, 2);
-        registry.create(alice, "Two", anchor, 2);
-        assertThrows(IllegalArgumentException.class, () -> registry.create(alice, "Three", anchor, 2));
-    }
-
-    @Test
-    void rolesDecideWhoBuildsAndVisits() throws IOException {
-        StationRegistry registry = open();
-        Station station = registry.create(alice, "Base", anchor, 3);
-        assertEquals(Station.Role.STRANGER, station.roleOf(bob));
-        assertFalse(station.mayVisit(bob));
-        assertTrue(registry.visibleTo(bob).isEmpty());
-        station = registry.setOpen(station.id(), true);
-        assertTrue(station.mayVisit(bob));
-        assertFalse(station.mayBuild(bob));
-        station = registry.invite(station.id(), bob);
-        assertTrue(station.mayBuild(bob));
-        station = registry.dismiss(station.id(), bob);
-        assertFalse(station.mayBuild(bob));
-        assertTrue(station.mayBuild(alice));
     }
 
     @Test

@@ -11,6 +11,8 @@ import fr.eriniumgroup.space.core.universe.BodyLayers;
 import fr.eriniumgroup.space.core.universe.Universes;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
 import fr.eriniumgroup.space.core.zones.Zone;
+import fr.eriniumgroup.space.core.regions.CellSpace;
+import java.util.ArrayList;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringWriter;
@@ -33,7 +35,7 @@ import net.minecraft.util.profiling.ProfilerFiller;
 public final class Definitions extends SimplePreparableReloadListener<Definitions.Raw> {
     /** Le texte des fichiers, par genre. */
     record Raw(Map<Id, String> systems, Map<Id, String> bodies, Map<Id, String> fields, Map<Id, String> zones,
-            boolean declared) {
+            Map<Id, String> spaces, boolean declared) {
     }
 
     /** Ce que les data packs disent des systèmes et des astres. */
@@ -48,6 +50,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     private static volatile int version;
     private static volatile List<AsteroidField> fields = List.of();
     private static volatile List<Zone> zones = List.of();
+    private static volatile Map<Id, CellSpace> spaces = Map.of();
     private static volatile List<String> problems = List.of();
     private static volatile List<String> fileProblems = List.of();
     private static volatile Data data = new Data(List.of(), List.of(), Map.of());
@@ -57,6 +60,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     protected Raw prepare(ResourceManager resources, ProfilerFiller profiler) {
         return new Raw(read(resources, "eriniumspace/systems"), read(resources, FOLDER),
                 read(resources, "eriniumspace/fields"), read(resources, "eriniumspace/zones"),
+                read(resources, "eriniumspace/spaces"),
                 !resources.listResources("eriniumspace", path -> true).isEmpty());
     }
 
@@ -87,8 +91,18 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
         DefinitionLoader.Loaded<Zone> loadedZones = DefinitionLoader.loadZones(found.zones());
         fields = loadedFields.items();
         zones = loadedZones.items();
+        List<String> spaceProblems = new ArrayList<>();
+        Map<Id, CellSpace> loadedSpaces = new TreeMap<>();
+        found.spaces().forEach((id, json) -> {
+            try {
+                loadedSpaces.put(id, CellSpace.parse(json));
+            } catch (IllegalArgumentException e) {
+                spaceProblems.add("space " + id + ": " + e.getMessage());
+            }
+        });
+        spaces = loadedSpaces;
         fileProblems = Stream.of(loadedSystems.problems(), loadedBodies.problems(), loadedFields.problems(),
-                loadedZones.problems()).flatMap(List::stream).toList();
+                loadedZones.problems(), spaceProblems).flatMap(List::stream).toList();
         fileProblems.forEach(problem -> EriniumSpace.LOGGER.error("Invalid space definition: {}", problem));
         data = new Data(loadedSystems.items(), loadedBodies.items(), loadedBodies.componentVersions());
         declared = found.declared();
@@ -144,6 +158,11 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     /** L'univers tel que le prototype le comprend. */
     public static Universe universe() {
         return universe;
+    }
+
+    /** Les espaces à parcelles des data packs. */
+    static Map<Id, CellSpace> spaces() {
+        return spaces;
     }
 
     public static List<AsteroidField> fields() {

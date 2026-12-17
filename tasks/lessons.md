@@ -25,3 +25,8 @@ Format : [date] | ce qui a mal tourné | cause | règle.
 - [17/12] | Un essai en jeu a levé « Object cannot be cast to Event » à l'abonnement | `addListener` devine la classe
   d'après le type du lambda ; d'une référence de méthode (`liste::add`) il ne la trouve pas | abonner un `Consumer` gardé
   en variable avec la forme qui dit la classe : `addListener(EventPriority.NORMAL, false, Evenement.class, consumer)`.
+
+- [17/12] | Une parcelle rendue, pas encore vidée, a été donnée à une nouvelle station, que l'effacement détruisait |
+  seul l'allocateur de cases consultait les effacements en attente, pas l'autre chemin qui distribue la même place |
+  quand un nettoyage différé libère un espace, tout chemin qui peut y poser quelque chose consulte la file, et le
+  nettoyage laisse ce qui est vivant.

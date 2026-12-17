@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.ToIntFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -85,7 +86,7 @@ public final class Shuttles {
 
     /** Les stations et les lieux du prototype, le temps qu'ils deviennent des régions. */
     static List<DestinationType> places() {
-        return List.of(place(DOCK, key -> SpaceServer.get().simulation().stations().get(UUID.fromString(key))
+        return List.of(place(DOCK, key -> SpaceServer.get().stations().registry().get(UUID.fromString(key))
                 .map(Station::anchor)), place(SITE, key -> SpaceServer.get().exploration().anchor(key)));
     }
 
@@ -160,6 +161,8 @@ public final class Shuttles {
     private final MinecraftServer server;
     private final SpaceSimulation simulation;
     private final Stations stations;
+    /** Une parcelle qu'aucune région n'occupe. */
+    private final ToIntFunction<Transaction> reserveParcel;
     private final Consumer<ServerPlayer> viewChanged;
     private final Exploration exploration;
     private final VesselServiceImpl vessels;
@@ -167,7 +170,9 @@ public final class Shuttles {
     private final Transits transits;
 
     Shuttles(MinecraftServer server, SpaceSimulation simulation, Stations stations, Exploration exploration,
-            VesselServiceImpl vessels, Places places, Transits transits, Consumer<ServerPlayer> viewChanged) {
+            VesselServiceImpl vessels, Places places, Transits transits, Consumer<ServerPlayer> viewChanged,
+            ToIntFunction<Transaction> reserveParcel) {
+        this.reserveParcel = reserveParcel;
         this.exploration = exploration;
         this.server = server;
         this.simulation = simulation;
@@ -211,7 +216,7 @@ public final class Shuttles {
     }
 
     public Navigation navigation() {
-        return new Navigation(Definitions.universe(), simulation.stations()::get, exploration::anchor,
+        return new Navigation(Definitions.universe(), stations.registry()::get, exploration::anchor,
                 SpaceConfig.DEFAULT_SPEED.get(), SpaceConfig.MINIMUM_VOYAGE_SECONDS.get());
     }
 
@@ -252,7 +257,7 @@ public final class Shuttles {
         if (destination instanceof Destination.Site site) {
             return exploration.name(site.key());
         }
-        return simulation.stations().get(((Destination.Dock) destination).station())
+        return stations.registry().get(((Destination.Dock) destination).station())
                 .<Component>map(station -> Component.literal(station.name()))
                 .orElseGet(() -> Component.translatable("destination.eriniumspace.lost"));
     }
@@ -280,7 +285,7 @@ public final class Shuttles {
         }
         Transaction transaction = new Transaction();
         CompoundTag data = new CompoundTag();
-        data.putInt(PARCEL, simulation.parcels().reserve(transaction));
+        data.putInt(PARCEL, reserveParcel.applyAsInt(transaction));
         fr.eriniumgroup.space.api.vessels.Vessel created = vessels.request(TYPE)
                 .owner(Owner.player(player.getUUID()))
                 .name(Label.literal(player.getGameProfile().getName() + "'s shuttle"))
@@ -324,8 +329,8 @@ public final class Shuttles {
                 goHome(player);
                 return;
             }
-            Station station = simulation.stations().atParcel(parcel).orElse(null);
-            Site site = simulation.sites().atParcel(parcel).orElse(null);
+            Station station = stations.registry().atParcel(parcel).orElse(null);
+            Site site = exploration.sites().atParcel(parcel).orElse(null);
             if (site != null) {
                 here = new Destination.Site(site.key());
             } else if (station != null && station.mayVisit(player.getUUID())) {
@@ -474,7 +479,7 @@ public final class Shuttles {
             return;
         }
         if (vessel.at() instanceof Destination.Dock dock) {
-            Station station = simulation.stations().get(dock.station()).orElse(null);
+            Station station = stations.registry().get(dock.station()).orElse(null);
             if (station == null || !station.mayVisit(player.getUUID())) {
                 refused(player, vessel, "station.no_access");
                 return;
@@ -647,7 +652,7 @@ public final class Shuttles {
         SpacePos from = position(vessel);
         List<Destination> targets = new ArrayList<>();
         Definitions.universe().bodies().forEach(body -> targets.add(new Destination.Orbit(body.id())));
-        simulation.stations().visibleTo(player.getUUID()).stream().limit(100)
+        stations.registry().visibleTo(player.getUUID()).stream().limit(100)
                 .forEach(station -> targets.add(new Destination.Dock(station.id())));
         targets.addAll(exploration.listed(from));
         if (!targets.contains(vessel.at())) {
@@ -675,7 +680,7 @@ public final class Shuttles {
                     || target.equals(vessel.at()) || !insideCabin(vessel.parcel(), player.blockPosition())) {
                 return;
             }
-            if (target instanceof Destination.Dock dock && simulation.stations().get(dock.station())
+            if (target instanceof Destination.Dock dock && stations.registry().get(dock.station())
                     .map(station -> !station.mayVisit(player.getUUID())).orElse(true)) {
                 return;
             }
@@ -728,7 +733,7 @@ public final class Shuttles {
         }
         Anchor anchor = navigation().anchor(vessel.at()).orElseThrow();
         String name = wanted != null ? wanted : player.getGameProfile().getName() + " "
-                + (simulation.stations().all().stream().filter(s -> s.owner().equals(player.getUUID())).count() + 1);
+                + (stations.registry().all().stream().filter(s -> s.owner().equals(player.getUUID())).count() + 1);
         Station station = stations.create(player.getUUID(), name, anchor);
         vessels.park(vessel.id(), current(new Destination.Dock(station.id())));
         aboard(vessel).forEach(viewChanged);

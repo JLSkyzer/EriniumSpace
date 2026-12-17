@@ -1,11 +1,9 @@
 package fr.eriniumgroup.space.core.simulation;
 
 import fr.eriniumgroup.space.core.events.EventManager;
-import fr.eriniumgroup.space.core.sites.SiteRegistry;
 import fr.eriniumgroup.space.core.persistence.UniverseState;
 import fr.eriniumgroup.space.core.stations.ParcelAllocator;
 import fr.eriniumgroup.space.core.stations.StationMirror;
-import fr.eriniumgroup.space.core.stations.StationRegistry;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.CachedStore;
 import fr.eriniumgroup.space.core.storage.RecordBackend;
@@ -56,9 +54,7 @@ public final class SpaceSimulation {
     private final Settings settings;
     private final StorageBackend backend;
     private final CachedStore store;
-    private final StationRegistry stations;
     private final VesselRegistry vessels;
-    private final SiteRegistry sites;
     private final ParcelAllocator parcels;
     private final EventManager events;
     private final StationMirror mirror;
@@ -78,9 +74,7 @@ public final class SpaceSimulation {
             }
         });
         this.parcels = new ParcelAllocator(store);
-        this.stations = new StationRegistry(store, parcels);
         this.vessels = new VesselRegistry(store, parcels);
-        this.sites = new SiteRegistry(store, parcels);
         this.events = new EventManager(store, worldSeed(), settings.eventHistory(), settings.eventCatchUp());
         // Écrit depuis d'autres fils et volumineux : il va droit au support.
         this.mirror = new StationMirror(Records.direct(backend));
@@ -179,10 +173,6 @@ public final class SpaceSimulation {
         return clock;
     }
 
-    public StationRegistry stations() {
-        return stations;
-    }
-
     public VesselRegistry vessels() {
         return vessels;
     }
@@ -190,10 +180,6 @@ public final class SpaceSimulation {
     /** Les places du prototype dans la dimension spatiale. */
     public ParcelAllocator parcels() {
         return parcels;
-    }
-
-    public SiteRegistry sites() {
-        return sites;
     }
 
     public EventManager events() {
@@ -267,9 +253,7 @@ public final class SpaceSimulation {
 
     public List<String> problems() {
         List<String> all = new ArrayList<>(problems);
-        all.addAll(stations.problems());
         all.addAll(vessels.problems());
-        all.addAll(sites.problems());
         all.addAll(events.problems());
         if (backend instanceof RecordBackend files) {
             all.addAll(files.problems());

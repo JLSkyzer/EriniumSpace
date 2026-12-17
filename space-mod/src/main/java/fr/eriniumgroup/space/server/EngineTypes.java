@@ -36,7 +36,8 @@ final class EngineTypes {
     static List<DestinationType> destinations() {
         return List.of(orbit(), surface(),
                 referred(Destination.VESSEL, "vessel", Ref::vessel),
-                referred(Destination.OBJECT, "object", Ref::object));
+                referred(Destination.OBJECT, "object", Ref::object),
+                referred(Destination.REGION, "region", Ref::region));
     }
 
     private static DestinationType type(Id id, Function<String, Optional<Anchor>> anchor,

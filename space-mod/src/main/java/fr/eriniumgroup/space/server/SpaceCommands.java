@@ -13,6 +13,7 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.legacy.bodies.Body;
 import fr.eriniumgroup.space.core.legacy.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.time.UniverseClock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.ToIntBiFunction;
@@ -180,15 +181,16 @@ public final class SpaceCommands {
         reply(context, String.format(Locale.ROOT, "tick %.3f ms (average of the last second), free objects %d,"
                         + " bodies %d", space.averageTickMillis(), space.objects().all().size(), Definitions.universe().bodies().size()));
         reply(context, String.format(Locale.ROOT, "stations %d, vehicles %d (%d travelling), visited sites %d (%d kept),"
-                        + " active events %d", simulation.stations().all().size(), space.vessels().all().size(),
+                        + " active events %d", space.stations().registry().all().size(), space.vessels().all().size(),
                 space.vessels().all().stream().filter(v -> v.state() instanceof VesselState.Travelling).count(),
-                simulation.sites().all().size(), simulation.sites().all().stream().filter(Site::permanent).count(),
+                space.sites().all().size(), space.sites().all().stream().filter(Site::permanent).count(),
                 simulation.events().active(simulation.clock().time()).size()));
         return 1;
     }
 
     private static int check(CommandContext<CommandSourceStack> context, SpaceServer space) {
-        List<String> problems = space.simulation().verify();
+        List<String> problems = new ArrayList<>(space.simulation().verify());
+        problems.addAll(space.regions().problems());
         if (problems.isEmpty()) {
             reply(context, "Space data: no problem found");
         }

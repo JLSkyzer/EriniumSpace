@@ -26,6 +26,9 @@ import fr.eriniumgroup.space.core.stations.Parcels;
 import fr.eriniumgroup.space.core.stations.Station;
 import fr.eriniumgroup.space.core.legacy.vessels.Vessel;
 import fr.eriniumgroup.space.network.SpaceNetwork;
+import fr.eriniumgroup.space.core.coordinates.Box;
+import fr.eriniumgroup.space.core.storage.Transaction;
+import java.util.List;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -87,6 +90,8 @@ public final class SpaceServer {
     private final Atmospheres atmospheres;
     /** D'où chaque joueur regarde le ciel spatial. */
     private final Map<UUID, Anchor> viewpoints = new HashMap<>();
+    private final RegionServiceImpl regions;
+    private final StationBook stationBook;
     private final Stations stations;
     private final Shuttles shuttles;
     private final Exploration exploration;
@@ -117,11 +122,59 @@ public final class SpaceServer {
         this.atmospheres = new Atmospheres(this);
         this.vessels = new VesselServiceImpl(this);
         this.objects = new ObjectServiceImpl(this);
-        this.stations = new Stations(server, simulation.stations(), simulation.mirror(), background,
-                parcel -> shuttleAt(parcel), this::sitePad);
-        this.exploration = new Exploration(server, simulation);
+        this.regions = new RegionServiceImpl(this);
+        // Un compteur de parcelles perdu ne doit pas faire redonner celle d'une région.
+        regions.records().stream().filter(PrototypeRegions::prototype)
+                .forEach(region -> simulation.parcels().used(PrototypeRegions.parcel(region.boxes().get(0))));
+        this.stationBook = new StationBook(this);
+        this.stations = new Stations(server, stationBook, simulation.mirror(), background,
+                parcel -> shuttleAt(parcel), this::sitePad, this::prototypeParcel,
+                this::inOtherRegion);
+        this.exploration = new Exploration(server, simulation, new Sites(this));
         this.shuttles = new Shuttles(server, simulation, stations, exploration, vessels, places, transits,
-                this::sendViewpoint);
+                this::sendViewpoint, this::reserveParcel);
+    }
+
+    RegionServiceImpl regions() {
+        return regions;
+    }
+
+    /** Les lieux visités. */
+    public Sites sites() {
+        return exploration.sites();
+    }
+
+    /** La prochaine parcelle qu'aucune région n'occupe ; réservée quand la transaction est validée. */
+    int reserveParcel(Transaction transaction) {
+        Id space = Convert.id(SpaceDimension.KEY.location());
+        while (true) {
+            int parcel = simulation.parcels().reserve(new Transaction());
+            Box box = PrototypeRegions.box(parcel);
+            if (regions.overlapping(space, List.of(box)).isEmpty() && !regions.awaitingErasure(space, box)) {
+                return simulation.parcels().reserve(transaction);
+            }
+            simulation.parcels().used(parcel);
+        }
+    }
+
+    int takeParcel() {
+        Transaction transaction = new Transaction();
+        int parcel = reserveParcel(transaction);
+        simulation.store().commit(transaction);
+        simulation.parcels().used(parcel);
+        return parcel;
+    }
+
+    /** Une parcelle donnée au prototype et que la région d'aucun mod ne recouvre. */
+    private boolean prototypeParcel(int parcel) {
+        return simulation.parcels().taken(parcel) && regions
+                .overlapping(Convert.id(SpaceDimension.KEY.location()), List.of(PrototypeRegions.box(parcel)))
+                .stream().allMatch(PrototypeRegions::prototype);
+    }
+
+    private boolean inOtherRegion(ServerPlayer player) {
+        return regions.recordsAt(Convert.dimension(player.level()), player.blockPosition()).stream()
+                .anyMatch(region -> !PrototypeRegions.prototype(region));
     }
 
     private boolean shuttleAt(int parcel) {
@@ -242,10 +295,8 @@ public final class SpaceServer {
 
         @Override
         public boolean inUse(Id body) {
-            // Les stations et lieux du prototype ne savent pas changer d'astre, ni les véhicules perdre le leur.
-            return simulation.stations().all().stream().anyMatch(s -> s.anchor().body().equals(body))
-                    || simulation.sites().all().stream().anyMatch(s -> s.anchor().body().equals(body))
-                    || vessels.refersTo(body) || objects.refersTo(body);
+            // Les régions, véhicules et objets ne savent pas perdre leur repère.
+            return regions.refersTo(body) || vessels.refersTo(body) || objects.refersTo(body);
         }
 
         @Override
@@ -286,13 +337,13 @@ public final class SpaceServer {
             if (shuttle != null) {
                 return shuttle;
             }
-            Anchor station = simulation.stations()
+            Anchor station = stationBook
                     .atParcel(Parcels.indexAt(player.getBlockX(), player.getBlockZ()))
                     .map(Station::anchor).orElse(null);
             if (station != null) {
                 return station;
             }
-            Anchor site = simulation.sites().atParcel(Parcels.indexAt(player.getBlockX(), player.getBlockZ()))
+            Anchor site = sites().atParcel(Parcels.indexAt(player.getBlockX(), player.getBlockZ()))
                     .map(Site::anchor).orElse(null);
             if (site != null) {
                 return site;
@@ -361,7 +412,7 @@ public final class SpaceServer {
         long revision = stations.revision();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (!Long.valueOf(revision).equals(stationsSent.put(player.getUUID(), revision))) {
-                SpaceNetwork.sendStations(player, simulation.stations().visibleTo(player.getUUID()).stream()
+                SpaceNetwork.sendStations(player, stationBook.visibleTo(player.getUUID()).stream()
                         .limit(128).map(s -> new SpaceNetwork.StationView(s.id(), s.name(), s.anchor(),
                                 stations.silhouette(s.id())))
                         .toList());
@@ -380,10 +431,15 @@ public final class SpaceServer {
             guard("vessel bodies", vessels::tickBodies);
             guard("atmospheres", atmospheres::tick);
             guard("objects", objects::tick);
+            guard("regions", regions::tick);
         }
         if (ticks % 10 == 0) {
             guard("bounds", () -> stations.keepInBounds(shuttles::evict));
         }
+        if (ticks % 5 == 0) {
+            guard("region confinement", regions::recall);
+        }
+        guard("cell erasing", regions::erase);
         if (ticks % 40 == 0) {
             guard("station sync", this::sendStations);
         }
@@ -567,6 +623,7 @@ public final class SpaceServer {
         @SubscribeEvent
         public void left(PlayerEvent.PlayerLoggedOutEvent event) {
             if (current != null) {
+                current.regions.forget(event.getEntity().getUUID());
                 current.stations.forget(event.getEntity().getUUID());
                 current.exploration.forget(event.getEntity().getUUID());
                 current.viewpoints.remove(event.getEntity().getUUID());
@@ -591,6 +648,7 @@ public final class SpaceServer {
         @SubscribeEvent
         public void respawned(PlayerEvent.PlayerRespawnEvent event) {
             if (current != null) {
+                current.regions.forget(event.getEntity().getUUID());
                 current.stations.forget(event.getEntity().getUUID());
             }
         }

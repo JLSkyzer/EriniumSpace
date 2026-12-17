@@ -19,13 +19,23 @@ only matter once it is awake.
 | `travel.defaultSpeed` | `8000` | Metres per universe second of a voyage, when nothing else decides |
 | `travel.minimumSeconds` | `30` | Duration of the shortest voyage, in universe seconds |
 | `limits.vesselsPerOwner` | `0` | Vehicles one owner may have, `0` for no limit |
-| `limits.regionsPerOwner` | `0` | Regions one owner may have, `0` for no limit. Not applied yet: the region service is not there |
+| `limits.regionsPerOwner` | `0` | Regions one owner may have, `0` for no limit. Prototype stations are regions and count too |
 | `permissions.operator_level` | `2` | Minecraft permission level that counts as operator: acting on what others own, administration commands (backup and station restore need at least 3) |
 | `permissions.default_owner` | `eriniumspace:player` | Ownership provider of what a player creates; a player it gives nothing keeps it |
 | `objects.sectorSize` | `1024` | Edge in metres of the sectors free objects are sorted in for searches; changes search speed only |
 | `clock.maxRate` | `100000` | Highest number of universe seconds per real second that can be asked for |
 | `clock.policy` | `eriniumspace:elapsed` | What happens to universe time while the server is stopped: `eriniumspace:elapsed` (as if it had kept running), `eriniumspace:paused` (resumes where it was), or a policy a mod registers |
 | `protection.enabled` | `true` | Protect the space dimension against building outside one's own station |
+
+## Regions and parcel spaces
+
+A data pack or a mod declares a parcel space in `data/<namespace>/eriniumspace/spaces/<name>.json`:
+`{"format":1,"dimension":"mymod:void","cell_spacing":4096,"cell_size":512,"floor_y":96}`. The dimension must not be a
+`minecraft:` one: freed cells are emptied before they are used again. The grid is frozen in the world the first time
+a region is made in that space.
+
+A region's rules come from its `RegionType`. The innermost region decides and operators always pass. Fire spread and
+the flow of liquids have no Forge event and are not covered; blocks a liquid creates are.
 
 ## Prototype content
 

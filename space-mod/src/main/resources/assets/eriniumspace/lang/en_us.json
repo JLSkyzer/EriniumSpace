@@ -20,6 +20,7 @@
   "message.eriniumspace.shuttle.refused": "This request was refused",
   "destination.eriniumspace.vessel": "A vessel",
   "destination.eriniumspace.object": "An object",
+  "destination.eriniumspace.region": "A region",
   "message.eriniumspace.shuttle.course": "Course set for %s, arrival in %s",
   "message.eriniumspace.shuttle.arrived": "Shuttle arrived at %s",
   "message.eriniumspace.station.no_access": "You have no access to this station",

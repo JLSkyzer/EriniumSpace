@@ -9,7 +9,7 @@ import fr.eriniumgroup.space.core.stations.Station;
 import fr.eriniumgroup.space.server.Definitions;
 import fr.eriniumgroup.space.server.SpaceDimension;
 import fr.eriniumgroup.space.server.SpaceServer;
-import fr.eriniumgroup.space.server.StationProtection;
+import fr.eriniumgroup.space.server.RegionProtection;
 import fr.eriniumgroup.space.server.Stations;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -17,6 +17,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -48,28 +49,29 @@ public final class StationGameTests {
 
     @GameTest(template = "empty")
     public static void onlyMembersBuildAndNeverOnTheDock(GameTestHelper helper) {
-        Player owner = helper.makeMockSurvivalPlayer();
+        Player owner = TestPlayers.connected(helper);
         Station station = newStation(helper, owner.getUUID());
         ServerLevel space = helper.getLevel().getServer().getLevel(SpaceDimension.KEY);
         BlockPos dock = Stations.dock(station.parcel());
         helper.assertTrue(space.getBlockState(dock).is(Blocks.SMOOTH_STONE), "no dock was built");
         BlockPos free = dock.offset(10, 0, 0);
-        helper.assertTrue(StationProtection.mayModify(owner, space, free), "the owner cannot build");
+        helper.assertTrue(RegionProtection.mayModify(owner, space, free), "the owner cannot build");
         helper.assertTrue(breaks(space, free, owner), "the owner's break was refused");
         helper.assertTrue(!breaks(space, dock, owner), "the dock could be broken");
-        helper.assertTrue(!StationProtection.mayModify(owner, space, dock.offset(Parcels.SIZE / 2, 0, 0)),
+        helper.assertTrue(!RegionProtection.mayModify(owner, space, dock.offset(Parcels.SIZE / 2, 0, 0)),
                 "built outside the parcel");
-        helper.assertTrue(!StationProtection.mayModify(owner, space, dock.offset(Parcels.SPACING, 0, 10)),
+        helper.assertTrue(!RegionProtection.mayModify(owner, space, dock.offset(Parcels.SPACING, 0, 10)),
                 "built in someone else's cell");
 
-        Player stranger = helper.makeMockSurvivalPlayer();
-        // Les joueurs factices ont le même nom mais pas forcément le même identifiant : on vérifie.
+        Player stranger = TestPlayers.connected(helper);
         if (!stranger.getUUID().equals(owner.getUUID())) {
             helper.assertTrue(!breaks(space, free, stranger), "a stranger could break a block");
             SpaceServer.get().stations().registry().invite(station.id(), stranger.getUUID());
             helper.assertTrue(breaks(space, free, stranger), "a guest could not break a block");
         }
         SpaceServer.get().stations().delete(station);
+        helper.getLevel().getServer().getPlayerList().remove((ServerPlayer) owner);
+        helper.getLevel().getServer().getPlayerList().remove((ServerPlayer) stranger);
         helper.succeed();
     }
 

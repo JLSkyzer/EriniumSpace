@@ -59,11 +59,13 @@ public final class Exploration {
 
     private final MinecraftServer server;
     private final SpaceSimulation simulation;
+    private final Sites sites;
     /** Les zones où chaque joueur se trouvait au dernier relevé. */
     private final Map<UUID, Set<Id>> inside = new HashMap<>();
     private int beats;
 
-    Exploration(MinecraftServer server, SpaceSimulation simulation) {
+    Exploration(MinecraftServer server, SpaceSimulation simulation, Sites sites) {
+        this.sites = sites;
         this.server = server;
         this.simulation = simulation;
     }
@@ -72,8 +74,12 @@ public final class Exploration {
         return simulation.clock().time();
     }
 
+    Sites sites() {
+        return sites;
+    }
+
     public Optional<Anchor> anchor(String key) {
-        return SiteKeys.anchor(key, simulation.sites(), Definitions.fields(), simulation.events(), time());
+        return SiteKeys.anchor(key, sites::get, Definitions.fields(), simulation.events(), time());
     }
 
     public Component name(String key) {
@@ -111,7 +117,7 @@ public final class Exploration {
     public List<Destination> listed(SpacePos from) {
         List<Destination> found = new ArrayList<>();
         wrecks().forEach(e -> found.add(new Destination.Site(SiteKeys.wreck(e.id()))));
-        simulation.sites().all().stream().sorted(Comparator.comparingDouble(Site::createdAt).reversed()).limit(12)
+        sites.all().stream().sorted(Comparator.comparingDouble(Site::createdAt).reversed()).limit(12)
                 .forEach(site -> found.add(new Destination.Site(site.key())));
         for (AsteroidField field : fields()) {
             nearest(field, from, LISTED, Double.MAX_VALUE)
@@ -133,7 +139,7 @@ public final class Exploration {
         if (anchor == null) {
             return Optional.empty();
         }
-        Site site = simulation.sites().materialise(key, key, anchor, time(),
+        Site site = sites.materialise(key, key, anchor, time(),
                 SpaceConfig.SITE_LIFETIME_SECONDS.get());
         BlockPos centre = Stations.dock(site.parcel());
         space.getChunkAt(centre);
@@ -141,7 +147,7 @@ public final class Exploration {
             BlockPos known = new BlockPos(site.pad().x(), site.pad().y(), site.pad().z());
             BlockPos pad = Arrival.restorePad(space, known);
             if (!pad.equals(known)) {
-                simulation.sites().built(key, spot(pad));
+                sites.built(key, spot(pad));
             }
             return Optional.of(pad);
         }
@@ -149,7 +155,7 @@ public final class Exploration {
                 ? Optional.of(buildWreck(space, centre, key.hashCode()))
                 : SiteKeys.asteroid(key, Definitions.fields())
                         .map(ref -> buildAsteroid(space, centre, ref.field(), ref.index()));
-        built.ifPresent(pad -> simulation.sites().built(key, spot(pad)));
+        built.ifPresent(pad -> sites.built(key, spot(pad)));
         return built;
     }
 
@@ -219,7 +225,7 @@ public final class Exploration {
     /** Le pas de tir du lieu occupant cette parcelle, pour y ramener qui en tombe. */
     @Nullable
     BlockPos padAt(int parcel) {
-        Site site = simulation.sites().atParcel(parcel).orElse(null);
+        Site site = sites.atParcel(parcel).orElse(null);
         if (site == null) {
             return null;
         }
@@ -319,13 +325,13 @@ public final class Exploration {
     /** Un lieu que personne n'a modifié finit par disparaître, sauf si quelqu'un y est ou y va. */
     private void forgetExpired() {
         ServerLevel space = server.getLevel(SpaceDimension.KEY);
-        for (Site site : simulation.sites().expired(time())) {
+        for (Site site : sites.expired(time())) {
             Destination here = new Destination.Site(site.key());
             boolean used = SpaceServer.get().shuttles().headsTo(here)
                     || space != null && space.players().stream()
                             .anyMatch(p -> Parcels.indexAt(p.getBlockX(), p.getBlockZ()) == site.parcel());
             if (!used) {
-                simulation.sites().forget(site.key());
+                sites.forget(site.key());
             }
         }
     }

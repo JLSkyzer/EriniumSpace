@@ -23,7 +23,11 @@ Exécution en autonomie, lot par lot.
 | 3 | Univers ouvert : systèmes, poses, mouvements enregistrables, nouveau format des astres | fait |
 | 4 | Stockage en mémoire, écriture différée, lots atomiques, tables versionnées | fait |
 | 5 | Enregistrement, services (astres, heure, poses, stockage), réglages serveur, moteur dormant | fait |
-| 6 et suivantes | Véhicules, propriété, objets, régions, événements, synchronisation, déménagement du contenu | à faire |
+| 6 | Véhicules multiples, équipage, poses, trajets ouverts | fait |
+| 7 | Propriété par groupes, permissions Rank facultatives | fait (essais avec et sans Rank) |
+| 8 | Objets libres | fait |
+| 9 | Régions : stations et lieux ouverts, parcelles, protection, rappel | fait |
+| 10 et suivantes | Événements et zones, synchronisation, déménagement du contenu | à faire |
 
 `gradlew listTemporary` liste le code provisoire ; `gradlew release` échoue tant qu'il en reste.
 
@@ -38,6 +42,10 @@ Exécution en autonomie, lot par lot.
 - Sur un vrai serveur : démarrage refusé quand `storage.backend` nomme un support absent, support d'un mod réellement
   ouvert et fermé, moteur endormi sans dossier dans le monde (possible après la tâche 12 seulement).
 - Côté client : un astre changé en cours de partie vu par un joueur connecté (aucun essai avec client).
+
+- Régions (tâche 9) : protection jamais essayée avec un vrai client ; pistons, liquides et créatures n'ont pas
+  d'essai en jeu propre ; effacement d'une grande région (plusieurs cases) jamais mesuré.
+- Permissions Rank : l'arbre des commandes d'un joueur connecté après un changement de rang (non essayé).
 
 ## Décidé en cours de route
 

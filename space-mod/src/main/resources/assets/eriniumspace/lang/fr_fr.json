@@ -20,6 +20,7 @@
   "message.eriniumspace.shuttle.refused": "Demande refusée",
   "destination.eriniumspace.vessel": "Un véhicule",
   "destination.eriniumspace.object": "Un objet",
+  "destination.eriniumspace.region": "Une région",
   "message.eriniumspace.shuttle.course": "Cap sur %s, arrivée dans %s",
   "message.eriniumspace.shuttle.arrived": "Navette arrivée : %s",
   "message.eriniumspace.station.no_access": "Tu n'as pas accès à cette station",

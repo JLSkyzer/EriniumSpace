@@ -23,6 +23,11 @@ public final class ParcelAllocator {
         next = Math.max(next, parcel + 1);
     }
 
+    /** Vrai si cette parcelle a déjà été donnée. */
+    public boolean taken(int parcel) {
+        return parcel < next;
+    }
+
     /** La prochaine parcelle libre, réservée si {@code transaction} est validée puis {@link #used} appelée. */
     public int reserve(Transaction transaction) {
         transaction.put(NEXT, ByteBuffer.allocate(4).putInt(next + 1).array());

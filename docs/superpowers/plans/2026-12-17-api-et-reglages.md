@@ -312,6 +312,26 @@ Un espace : `data/<ns>/eriniumspace/spaces/<nom>.json` `{"format":1,"dimension":
 - [ ] **Step 2–4:** échec, implémentation, vert.
 - [ ] **Step 5: Commit** `feat: stations et lieux deviennent des régions ouvertes`
 
+Écarts à l'exécution (17/12) :
+- `core/regions` (paquet interne) : `Cells`, `CellSpace`, `CellAllocator`, `RegionImpl`, `RegionRegistry`.
+  `StationRegistry` et `SiteRegistry` disparaissent ; stations et lieux sont des régions de types
+  `eriniumspace:station` et `eriniumspace:site` (`server/PrototypeRegions`), qui partiront avec le contenu. Les
+  stations et lieux d'un monde d'essai antérieur ne sont pas convertis.
+- `RegionProtection` remplace `StationProtection` et vaut dans toutes les dimensions. Dans `eriniumspace:space`, hors
+  de toute région, seuls les opérateurs agissent ; les blocs de passage du prototype (pas de tir, console, sas, portes)
+  restent utilisables. Qui peut utiliser un bloc sans pouvoir y bâtir ne s'y sert pas d'un objet.
+- Sans événement Forge, la propagation du feu et l'écoulement des liquides ne sont pas couverts ; une explosion n'a pas
+  d'origine et est refusée par défaut ; `/fill` et les mods qui écrivent directement dans le monde passent.
+- `touched` n'est appelé que pour les changements faits par un joueur.
+- Un espace dans une dimension `minecraft:` est refusé : les parcelles rendues sont vidées.
+- L'effacement prend 2 ms par tic, les plus petites régions d'abord, attend qu'il n'y ait personne et laisse ce qu'une
+  autre région couvre. Une parcelle pas encore vidée n'est donnée à personne. Une région de plusieurs cases couvre les
+  intervalles : son effacement se compte en minutes, pas en secondes.
+- Le rappel (`confines`) ramène à la dernière place connue dans la région, vérifié tous les 5 tics, opérateurs exemptés.
+- `limits.regionsPerOwner` compte aussi les stations du prototype.
+- `visibleTo`, `clientData` et `mirrored` ne sont pas encore lus (synchronisation, tâche 11) : seules les stations du
+  prototype ont un miroir.
+
 ### Task 10: Événements et zones sans type intégré
 
 **Files:** `core/events/{EventManager,SpaceEventImpl}.java`, `zones`, `server/Exploration.java` ; `BuiltinEvents` part dans `space-mod` en attendant la tâche 12.

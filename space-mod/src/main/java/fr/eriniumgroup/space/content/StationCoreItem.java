@@ -1,5 +1,7 @@
 package fr.eriniumgroup.space.content;
 
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.server.SpaceServer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -30,6 +32,9 @@ public final class StationCoreItem extends Item {
             } catch (IllegalArgumentException e) {
                 // Une clé de traduction connue est traduite, tout autre message s'affiche tel quel.
                 who.displayClientMessage(Component.translatable(e.getMessage()), true);
+            } catch (SpaceRefusedException e) {
+                who.displayClientMessage(Component.translatable("message.eriniumspace.protected"), true);
+                EriniumSpace.LOGGER.info("Station of {} refused: {}", who.getGameProfile().getName(), e.getMessage());
             }
         }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);

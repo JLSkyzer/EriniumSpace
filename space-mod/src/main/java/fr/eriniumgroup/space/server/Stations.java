@@ -10,7 +10,6 @@ import fr.eriniumgroup.space.core.stations.MirrorCell;
 import fr.eriniumgroup.space.core.stations.Parcels;
 import fr.eriniumgroup.space.core.stations.Station;
 import fr.eriniumgroup.space.core.stations.StationMirror;
-import fr.eriniumgroup.space.core.stations.StationRegistry;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -24,6 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -34,18 +34,24 @@ import net.minecraft.world.phys.Vec3;
 /** Les stations dans le jeu : quai, arrivée, retour de qui sort des limites, copie des blocs. */
 public final class Stations {
     private final MinecraftServer server;
-    private final StationRegistry registry;
+    private final StationBook registry;
     private final StationMirror mirror;
     private final Executor background;
     /** Les parcelles occupées par une cabine de navette. */
     private final IntPredicate cabins;
     /** Le pas de tir du lieu (astéroïde, épave) d'une parcelle, ou {@code null}. */
     private final IntFunction<BlockPos> sites;
+    /** Les parcelles déjà données, et qui se tient dans une région qui n'est pas du prototype. */
+    private final IntPredicate allocated;
+    private final Predicate<ServerPlayer> elsewhere;
     /** La parcelle à laquelle chaque joueur présent dans l'espace est rattaché ; 0 : le pont d'observation. */
     private final Map<UUID, Integer> attached = new HashMap<>();
 
-    Stations(MinecraftServer server, StationRegistry registry, StationMirror mirror, Executor background,
-            IntPredicate cabins, IntFunction<BlockPos> sites) {
+    Stations(MinecraftServer server, StationBook registry, StationMirror mirror, Executor background,
+            IntPredicate cabins, IntFunction<BlockPos> sites, IntPredicate allocated,
+            Predicate<ServerPlayer> elsewhere) {
+        this.allocated = allocated;
+        this.elsewhere = elsewhere;
         this.cabins = cabins;
         this.sites = sites;
         this.server = server;
@@ -54,7 +60,7 @@ public final class Stations {
         this.background = background;
     }
 
-    public StationRegistry registry() {
+    public StationBook registry() {
         return registry;
     }
 
@@ -165,7 +171,8 @@ public final class Stations {
             Station station = registry.atParcel(parcel).orElse(null);
             boolean cabin = cabins.test(parcel);
             boolean free = player.isSpectator() || player.isCreative() && player.hasPermissions(2);
-            if (free) {
+            // Les régions des mods et le reste de la dimension ne relèvent pas des parcelles du prototype.
+            if (free || elsewhere.test(player) || parcel != 0 && !allocated.test(parcel)) {
                 attached.put(player.getUUID(), Parcels.indexAt(player.getBlockX(), player.getBlockZ()));
                 continue;
             }

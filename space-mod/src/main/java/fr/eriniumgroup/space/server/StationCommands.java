@@ -7,6 +7,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.core.legacy.bodies.Body;
 import fr.eriniumgroup.space.core.stations.Station;
 import fr.eriniumgroup.space.core.stations.StationMirror;
@@ -89,7 +90,7 @@ final class StationCommands {
         }
         try {
             return action.run(context, space);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | SpaceRefusedException e) {
             context.getSource().sendFailure(Component.literal(e.getMessage()));
             return 0;
         }

@@ -14,6 +14,8 @@ import fr.eriniumgroup.space.core.storage.RecordStore;
 import fr.eriniumgroup.space.core.legacy.vessels.Destination;
 import fr.eriniumgroup.space.core.legacy.vessels.VesselRegistry;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
+import java.util.Optional;
+import java.util.HashMap;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -51,30 +53,30 @@ class SiteKeysTest {
     @Test
     void anAsteroidKeyLeadsToItsOrbit() throws IOException {
         RecordStore store = RecordStore.open(dir);
-        SiteRegistry sites = new SiteRegistry(store, new ParcelAllocator(store));
+        Map<String, Site> sites = new HashMap<>();
         EventManager events = new EventManager(store, 1);
         AsteroidField field = fields().get(0);
         assertEquals(field.asteroid(3).anchor(),
-                SiteKeys.anchor(field.key(3), sites, fields(), events, 0).orElseThrow());
-        assertTrue(SiteKeys.anchor("asteroid:test:belt#40", sites, fields(), events, 0).isEmpty());
-        assertTrue(SiteKeys.anchor("asteroid:test:none#1", sites, fields(), events, 0).isEmpty());
-        assertTrue(SiteKeys.anchor("nonsense", sites, fields(), events, 0).isEmpty());
+                SiteKeys.anchor(field.key(3), k -> Optional.ofNullable(sites.get(k)), fields(), events, 0).orElseThrow());
+        assertTrue(SiteKeys.anchor("asteroid:test:belt#40", k -> Optional.ofNullable(sites.get(k)), fields(), events, 0).isEmpty());
+        assertTrue(SiteKeys.anchor("asteroid:test:none#1", k -> Optional.ofNullable(sites.get(k)), fields(), events, 0).isEmpty());
+        assertTrue(SiteKeys.anchor("nonsense", k -> Optional.ofNullable(sites.get(k)), fields(), events, 0).isEmpty());
     }
 
     @Test
     void aWreckExistsWhileItsEventLastsOrOnceVisited() throws IOException {
         RecordStore store = RecordStore.open(dir);
-        SiteRegistry sites = new SiteRegistry(store, new ParcelAllocator(store));
+        Map<String, Site> sites = new HashMap<>();
         EventManager events = new EventManager(store, 1);
         Anchor where = fields().get(0).asteroid(0).anchor();
         SpaceEvent wreck = new SpaceEvent(UUID.randomUUID(), BuiltinEvents.WRECK, 10, 20, where);
         events.schedule(wreck);
         String key = SiteKeys.wreck(wreck.id());
-        assertTrue(SiteKeys.anchor(key, sites, fields(), events, 5).isEmpty());
-        assertEquals(where, SiteKeys.anchor(key, sites, fields(), events, 15).orElseThrow());
-        assertTrue(SiteKeys.anchor(key, sites, fields(), events, 25).isEmpty());
-        sites.materialise(key, "Wreck", where, 15, 100);
-        assertEquals(where, SiteKeys.anchor(key, sites, fields(), events, 25).orElseThrow());
+        assertTrue(SiteKeys.anchor(key, k -> Optional.ofNullable(sites.get(k)), fields(), events, 5).isEmpty());
+        assertEquals(where, SiteKeys.anchor(key, k -> Optional.ofNullable(sites.get(k)), fields(), events, 15).orElseThrow());
+        assertTrue(SiteKeys.anchor(key, k -> Optional.ofNullable(sites.get(k)), fields(), events, 25).isEmpty());
+        sites.put(key, new Site(key, "Wreck", where, 1, 15, 115, null));
+        assertEquals(where, SiteKeys.anchor(key, k -> Optional.ofNullable(sites.get(k)), fields(), events, 25).orElseThrow());
     }
 
     @Test

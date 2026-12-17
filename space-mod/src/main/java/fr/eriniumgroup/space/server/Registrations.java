@@ -85,6 +85,7 @@ public final class Registrations extends RegisterSpaceEvent {
         Shuttles.places().forEach(type -> destinationTypes.add(type.id(), type, EriniumSpace.ID));
         VesselType shuttle = Shuttles.type();
         vesselTypes.add(shuttle.id(), shuttle, EriniumSpace.ID);
+        PrototypeRegions.types().forEach(type -> regionTypes.add(type.id(), type, EriniumSpace.ID));
     }
 
     private static ClockPolicy policy(Id id, SpaceSimulation.CatchUp rule) {

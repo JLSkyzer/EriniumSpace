@@ -69,7 +69,7 @@ public final class ExplorationGameTests {
         // Le monde d'essai peut survivre d'une passe à l'autre : on prend un astéroïde encore jamais visité.
         AsteroidField belt = Definitions.fields().get(0);
         String rock = IntStream.range(0, belt.count()).mapToObj(belt::key)
-                .filter(key -> space.simulation().sites().get(key).isEmpty()).findFirst().orElseThrow();
+                .filter(key -> space.sites().get(key).isEmpty()).findFirst().orElseThrow();
         Destination asteroid = new Destination.Site(rock);
         helper.assertTrue(space.shuttles().map(player,
                 space.shuttles().boarded(player).orElseThrow()).stream()
@@ -81,11 +81,11 @@ public final class ExplorationGameTests {
         BlockPos pad = player.blockPosition().west();
         helper.assertTrue(level.getBlockState(pad).is(SpaceContent.LAUNCH_PAD.get()), "not next to the pad");
         helper.assertTrue(!level.getBlockState(pad.below(5)).isAir(), "no rock under the pad");
-        helper.assertTrue(!space.simulation().sites().get(rock).orElseThrow().permanent(), "already permanent");
+        helper.assertTrue(!space.sites().get(rock).orElseThrow().permanent(), "already permanent");
         helper.assertTrue(!breaks(player, level, pad) && !breaks(player, level, pad.below()),
                 "the pad or its support can be broken");
         helper.assertTrue(breaks(player, level, pad.below(5)), "the asteroid cannot be mined");
-        helper.assertTrue(space.simulation().sites().get(rock).orElseThrow().permanent(), "mining did not keep it");
+        helper.assertTrue(space.sites().get(rock).orElseThrow().permanent(), "mining did not keep it");
 
         level.setBlockAndUpdate(pad.below(5), Blocks.AIR.defaultBlockState());
         space.shuttles().padUsed(player, level, pad);

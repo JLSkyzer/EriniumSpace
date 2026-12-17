@@ -11,7 +11,6 @@ import fr.eriniumgroup.space.core.legacy.bodies.Universe;
 import fr.eriniumgroup.space.core.legacy.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.core.stations.ParcelAllocator;
-import fr.eriniumgroup.space.core.stations.StationRegistry;
 import fr.eriniumgroup.space.core.storage.RecordStore;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -35,9 +34,7 @@ class VesselsTest {
     private final Destination sun = new Destination.Orbit(star.id());
 
     private VesselRegistry open(RecordStore store) {
-        ParcelAllocator parcels = new ParcelAllocator(store);
-        new StationRegistry(store, parcels);
-        return new VesselRegistry(store, parcels);
+        return new VesselRegistry(store, new ParcelAllocator(store));
     }
 
     @Test
@@ -81,20 +78,12 @@ class VesselsTest {
     }
 
     @Test
-    void stationsAndShuttlesNeverShareAParcel() throws IOException {
-        RecordStore store = RecordStore.open(dir);
-        ParcelAllocator parcels = new ParcelAllocator(store);
-        StationRegistry stations = new StationRegistry(store, parcels);
-        VesselRegistry vessels = new VesselRegistry(store, parcels);
+    void shuttlesNeverShareAParcelEvenAfterARestart() throws IOException {
+        VesselRegistry vessels = open(RecordStore.open(dir));
         int first = vessels.obtain(UUID.randomUUID(), "a", home).parcel();
-        int second = stations.create(UUID.randomUUID(), "base",
-                navigation.anchor(home).orElseThrow(), 3).parcel();
-        int third = vessels.obtain(UUID.randomUUID(), "b", home).parcel();
-        assertEquals(List.of(1, 2, 3), List.of(first, second, third));
-        RecordStore again = RecordStore.open(dir);
-        ParcelAllocator reloaded = new ParcelAllocator(again);
-        new StationRegistry(again, reloaded);
-        assertEquals(4, new VesselRegistry(again, reloaded).obtain(UUID.randomUUID(), "c", home).parcel());
+        int second = vessels.obtain(UUID.randomUUID(), "b", home).parcel();
+        assertEquals(List.of(1, 2), List.of(first, second));
+        assertEquals(3, open(RecordStore.open(dir)).obtain(UUID.randomUUID(), "c", home).parcel());
     }
 
     @Test

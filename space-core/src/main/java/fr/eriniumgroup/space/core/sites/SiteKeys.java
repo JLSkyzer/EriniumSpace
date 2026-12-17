@@ -8,6 +8,7 @@ import fr.eriniumgroup.space.core.events.SpaceEvent;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 
 /** Ce que désigne la clé d'un lieu, qu'on y soit déjà allé ou non. */
 public final class SiteKeys {
@@ -48,9 +49,10 @@ public final class SiteKeys {
      * L'orbite d'un lieu : celle gardée à sa première visite, sinon celle que donne sa définition ou son événement
      * encore en cours.
      */
-    public static Optional<Anchor> anchor(String key, SiteRegistry sites, List<AsteroidField> fields,
+    public static Optional<Anchor> anchor(String key, Function<String, Optional<Site>> sites,
+            List<AsteroidField> fields,
             EventManager events, double now) {
-        Optional<Anchor> visited = sites.get(key).map(Site::anchor);
+        Optional<Anchor> visited = sites.apply(key).map(Site::anchor);
         if (visited.isPresent()) {
             return visited;
         }

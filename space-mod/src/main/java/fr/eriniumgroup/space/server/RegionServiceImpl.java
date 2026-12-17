@@ -1,0 +1,611 @@
+package fr.eriniumgroup.space.server;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.event.RegionCreateEvent;
+import fr.eriniumgroup.space.api.event.RegionRemoveEvent;
+import fr.eriniumgroup.space.api.regions.Region;
+import fr.eriniumgroup.space.api.regions.RegionRequest;
+import fr.eriniumgroup.space.api.regions.RegionService;
+import fr.eriniumgroup.space.api.regions.RegionType;
+import fr.eriniumgroup.space.bridge.rank.RankBridge;
+import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Label;
+import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.coordinates.Box;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.internal.Blob;
+import fr.eriniumgroup.space.core.internal.Refused;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.MotionContext;
+import fr.eriniumgroup.space.core.motion.MotionType;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.regions.CellAllocator;
+import fr.eriniumgroup.space.core.regions.CellSpace;
+import fr.eriniumgroup.space.core.regions.Cells;
+import fr.eriniumgroup.space.core.regions.RegionImpl;
+import fr.eriniumgroup.space.core.regions.RegionRegistry;
+import fr.eriniumgroup.space.core.stations.Parcels;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.UUID;
+import java.util.function.Predicate;
+import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Les régions : ce que les mods demandent, les durées qui s'écoulent, le rappel de qui sort d'une région qui le
+ * retient et l'effacement des parcelles rendues. Fil du serveur seulement.
+ *
+ * <p>Une région dont le type est absent est gardée, au-delà même de sa durée ; la protection y refuse tout.
+ */
+final class RegionServiceImpl implements RegionService {
+    /**
+     * Temps donné par tic à l'effacement, et morceaux vidés au plus : une parcelle de plusieurs cases couvre aussi les
+     * intervalles, soit des dizaines de milliers de morceaux presque tous jamais générés.
+     */
+    private static final long ERASE_NANOS = 2_000_000;
+    private static final int CHUNKS_CLEARED = 2;
+
+    private final SpaceServer space;
+    private final Registrations types = EriniumSpace.registrations();
+    private final RegionRegistry registry;
+    private final CellAllocator cells;
+    /** La dernière place de chaque joueur dans une région. */
+    private final Map<UUID, Inside> inside = new HashMap<>();
+    /** Jusqu'où chaque effacement en cours est allé. */
+    private final Map<UUID, Long> erased = new HashMap<>();
+
+    private record Inside(UUID region, Id dimension, Vec3 at) {
+    }
+
+    RegionServiceImpl(SpaceServer space) {
+        this.space = space;
+        this.registry = new RegionRegistry(space.simulation().store(),
+                law -> types.motions().type(law).map(MotionType::version).orElse(-1));
+        this.cells = new CellAllocator(space.simulation().store());
+        registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
+        cells.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
+        registry.all().forEach(this::upgrade);
+    }
+
+    private void upgrade(RegionImpl region) {
+        RegionType type = types.regionTypes.get(region.type()).orElse(null);
+        if (type == null || region.data().version() >= type.dataVersion()) {
+            return;
+        }
+        try {
+            CompoundTag data = type.upgrade(Convert.tag(region.data().bytes()), region.data().version());
+            registry.update(region.withData(new Blob(type.dataVersion(), Convert.bytes(data))));
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("Data of region {} could not be upgraded and is kept as it is", region.id(), e);
+        }
+    }
+
+    private void onServerThread() {
+        if (!space.server().isSameThread()) {
+            throw new IllegalStateException("Erinium Space services are for the server thread only");
+        }
+    }
+
+    private double now() {
+        return space.simulation().clock().time();
+    }
+
+    static Region view(RegionImpl record) {
+        return new RegionView(record);
+    }
+
+    private RegionImpl require(UUID id) {
+        onServerThread();
+        return registry.get(Objects.requireNonNull(id, "id"))
+                .orElseThrow(() -> new IllegalArgumentException("no region " + id));
+    }
+
+    /** Change à chaque région créée, modifiée ou retirée. */
+    long revision() {
+        return registry.revision();
+    }
+
+    Optional<RegionImpl> record(UUID id) {
+        return registry.get(id);
+    }
+
+    Collection<RegionImpl> records() {
+        return registry.all();
+    }
+
+    List<RegionImpl> recordsAt(Id dimension, BlockPos pos) {
+        return registry.at(dimension, pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    List<RegionImpl> overlapping(Id dimension, List<Box> boxes) {
+        return registry.overlapping(dimension, boxes);
+    }
+
+    // Demandes
+
+    @Override
+    public RegionRequest request(Id type) {
+        Objects.requireNonNull(type, "type");
+        return new Request(type);
+    }
+
+    private final class Request implements RegionRequest {
+        private final Id type;
+        private Id spaceId;
+        private int width;
+        private int depth;
+        private Id dimension;
+        private List<Box> boxes;
+        private Owner owner;
+        private Label name;
+        private Anchor anchor;
+        private double lifetime = Double.POSITIVE_INFINITY;
+        private CompoundTag data = new CompoundTag();
+        private boolean used;
+
+        Request(Id type) {
+            this.type = type;
+        }
+
+        @Override
+        public RegionRequest inSpace(Id space, int cellsX, int cellsZ) {
+            if (cellsX < 1 || cellsZ < 1 || cellsX > 64 || cellsZ > 64) {
+                throw new IllegalArgumentException("a region takes 1 to 64 cells each way");
+            }
+            spaceId = Objects.requireNonNull(space, "space");
+            width = cellsX;
+            depth = cellsZ;
+            boxes = null;
+            return this;
+        }
+
+        @Override
+        public RegionRequest at(Id dimension, List<Box> boxes) {
+            this.dimension = Objects.requireNonNull(dimension, "dimension");
+            this.boxes = List.copyOf(boxes);
+            if (this.boxes.isEmpty()) {
+                throw new IllegalArgumentException("a region needs at least one box");
+            }
+            spaceId = null;
+            return this;
+        }
+
+        @Override
+        public RegionRequest owner(@Nullable Owner owner) {
+            this.owner = owner;
+            return this;
+        }
+
+        @Override
+        public RegionRequest name(Label name) {
+            this.name = Objects.requireNonNull(name, "name");
+            return this;
+        }
+
+        @Override
+        public RegionRequest anchor(Anchor anchor) {
+            this.anchor = Objects.requireNonNull(anchor, "anchor");
+            return this;
+        }
+
+        @Override
+        public RegionRequest lifetime(double seconds) {
+            this.lifetime = seconds;
+            return this;
+        }
+
+        @Override
+        public RegionRequest data(CompoundTag data) {
+            this.data = data.copy();
+            return this;
+        }
+
+        @Override
+        public Region create() {
+            onServerThread();
+            if (used) {
+                throw new IllegalStateException("a region request is used once");
+            }
+            if (boxes == null && spaceId == null) {
+                throw new IllegalStateException("a region needs a place: inSpace or at");
+            }
+            RegionType kind = types.regionTypes.get(type)
+                    .orElseThrow(() -> new IllegalArgumentException("unknown region type " + type));
+            Label label = name != null ? name
+                    : Label.translatable("region." + type.namespace() + "." + type.path().replace('/', '.'));
+            double expires = expiry(lifetime);
+            Blob blob = new Blob(kind.dataVersion(), Convert.bytes(data));
+            Anchor place = anchor == null ? null : checked(anchor);
+            int limit = limit(owner);
+            used = true;
+
+            CellSpace geometry = null;
+            Cells taken = null;
+            Id where = dimension;
+            List<Box> shape = boxes;
+            if (spaceId != null) {
+                geometry = geometry(spaceId);
+                ServerLevel level = Convert.level(space.server(), geometry.dimension());
+                if (level == null) {
+                    throw new IllegalArgumentException("space " + spaceId + " is in a missing dimension "
+                            + geometry.dimension());
+                }
+                CellSpace found = geometry;
+                taken = Convert.refusing(() -> cells.find(spaceId, width, depth, c -> occupied(found, c, level)));
+                where = geometry.dimension();
+                shape = List.of(box(geometry, taken, level));
+            }
+            RegionImpl record = new RegionImpl(UUID.randomUUID(), type, where, shape, owner, label, place, blob,
+                    expires, taken);
+            checkOverlap(record, shape);
+            Convert.refusing(() -> {
+                registry.checkRoom(owner, limit);
+                return null;
+            });
+            ModCalls.publish(new RegionCreateEvent(view(record)));
+            // Un auditeur a pu prendre la place entre-temps.
+            checkOverlap(record, shape);
+            if (geometry != null) {
+                cells.freeze(spaceId, geometry);
+            }
+            return view(Convert.refusing(() -> registry.add(record, limit)));
+        }
+    }
+
+    private CellSpace geometry(Id spaceId) {
+        return cells.frozen(spaceId).or(() -> Optional.ofNullable(Definitions.spaces().get(spaceId)))
+                .orElseThrow(() -> new IllegalArgumentException("unknown space " + spaceId));
+    }
+
+    private static Box box(CellSpace geometry, Cells taken, ServerLevel level) {
+        return geometry.box(taken.x(), taken.z(), taken.width(), taken.depth(), level.getMinBuildHeight(),
+                level.getMaxBuildHeight() - 1);
+    }
+
+    /** Des régions, ou dans la dimension spatiale les parcelles du prototype, navettes comprises. */
+    private boolean occupied(CellSpace geometry, Cells candidate, ServerLevel level) {
+        Box box = box(geometry, candidate, level);
+        if (!registry.overlapping(geometry.dimension(), List.of(box)).isEmpty()) {
+            return true;
+        }
+        if (level.dimension() != SpaceDimension.KEY) {
+            return false;
+        }
+        for (int x = box.minX(); ; x = Math.min(box.maxX(), x + Parcels.SPACING / 2)) {
+            for (int z = box.minZ(); ; z = Math.min(box.maxZ(), z + Parcels.SPACING / 2)) {
+                int parcel = Parcels.indexAt(x, z);
+                if (parcel == 0 || space.simulation().parcels().taken(parcel)) {
+                    return true;
+                }
+                if (z >= box.maxZ()) {
+                    break;
+                }
+            }
+            if (x >= box.maxX()) {
+                return false;
+            }
+        }
+    }
+
+    /** Un chevauchement demande l'accord des deux types ; un type absent ne l'accorde pas. */
+    private void checkOverlap(RegionImpl record, List<Box> shape) {
+        Region asked = view(record);
+        RegionType mine = types.regionTypes.get(record.type()).orElse(null);
+        for (RegionImpl other : registry.overlapping(record.dimension(), shape)) {
+            if (other.id().equals(record.id())) {
+                continue;
+            }
+            Region there = view(other);
+            RegionType theirs = types.regionTypes.get(other.type()).orElse(null);
+            if (mine == null || theirs == null
+                    || !ModCalls.allows("overlap rule of " + record.type(), () -> mine.mayOverlap(asked, there))
+                    || !ModCalls.allows("overlap rule of " + other.type(), () -> theirs.mayOverlap(there, asked))) {
+                throw Convert.refused(Refused.Reason.OVERLAP, "it would cover region " + other.id());
+            }
+        }
+    }
+
+    /** Le nombre de régions que ce propriétaire peut avoir, négatif pour aucune limite. */
+    private int limit(@Nullable Owner owner) {
+        OptionalInt ranked = owner == null ? OptionalInt.empty()
+                : Permissions.playerOf(owner).map(RankBridge::regionLimit).orElse(OptionalInt.empty());
+        if (ranked.isPresent()) {
+            return ranked.getAsInt();
+        }
+        int set = SpaceConfig.REGIONS_PER_OWNER.get();
+        return set == 0 ? -1 : set;
+    }
+
+    private Anchor checked(Anchor anchor) {
+        return new Anchor(anchor.around(), types.motions().current(anchor.motion()));
+    }
+
+    private double expiry(double seconds) {
+        if (!(seconds > 0)) {
+            throw new IllegalArgumentException("a lifetime must be positive, got " + seconds);
+        }
+        return seconds == Double.POSITIVE_INFINITY ? seconds : now() + seconds;
+    }
+
+    // Lectures et changements
+
+    @Override
+    public Optional<Region> get(UUID id) {
+        onServerThread();
+        return registry.get(id).map(RegionServiceImpl::view);
+    }
+
+    @Override
+    public List<Region> allAt(ServerLevel level, BlockPos pos) {
+        onServerThread();
+        return recordsAt(Convert.dimension(level), pos).stream().map(RegionServiceImpl::view).toList();
+    }
+
+    @Override
+    public Collection<Region> all() {
+        onServerThread();
+        return registry.all().stream().map(RegionServiceImpl::view).toList();
+    }
+
+    @Override
+    public Region setBoxes(UUID id, List<Box> boxes) {
+        RegionImpl changed = require(id).withBoxes(boxes);
+        checkOverlap(changed, changed.boxes());
+        return view(registry.update(changed));
+    }
+
+    @Override
+    public Region rename(UUID id, Label name) {
+        return view(registry.update(require(id).withName(Objects.requireNonNull(name, "name"))));
+    }
+
+    @Override
+    public Region transfer(UUID id, @Nullable Owner owner) {
+        RegionImpl region = require(id);
+        if (Objects.equals(region.owner(), owner)) {
+            return view(region);
+        }
+        int limit = limit(owner);
+        Convert.refusing(() -> {
+            registry.checkRoom(owner, limit);
+            return null;
+        });
+        return view(registry.update(region.withOwner(owner)));
+    }
+
+    @Override
+    public Region setData(UUID id, CompoundTag data) {
+        RegionImpl region = require(id);
+        RegionType type = types.regionTypes.get(region.type()).orElse(null);
+        if (type == null) {
+            throw Convert.refused(Refused.Reason.NEWER_DATA, "the mod of region type " + region.type() + " is missing");
+        }
+        Blob blob = Convert.refusing(() -> region.data().replacedBy(Convert.bytes(data), type.dataVersion()));
+        return view(registry.update(region.withData(blob)));
+    }
+
+    @Override
+    public Region setAnchor(UUID id, @Nullable Anchor anchor) {
+        return view(registry.update(require(id).withAnchor(anchor == null ? null : checked(anchor))));
+    }
+
+    @Override
+    public Region setLifetime(UUID id, double seconds) {
+        return view(registry.update(require(id).expiring(expiry(seconds))));
+    }
+
+    @Override
+    public void remove(UUID id) {
+        onServerThread();
+        RegionImpl region = registry.get(id).orElse(null);
+        if (region != null) {
+            ModCalls.publish(new RegionRemoveEvent(view(region), false));
+            drop(region);
+        }
+    }
+
+    private void drop(RegionImpl region) {
+        // Les parcelles d'abord : un arrêt entre les deux les laisse à effacer plutôt que libres avec leurs blocs.
+        if (region.cells() != null) {
+            cells.release(region.id(), region.cells());
+        }
+        registry.remove(region.id());
+    }
+
+    /** Les fichiers écartés au chargement. */
+    List<String> problems() {
+        List<String> all = new ArrayList<>(registry.problems());
+        all.addAll(cells.problems());
+        return all;
+    }
+
+    /** La pose d'une région ancrée, pour tout ce qui s'y réfère. */
+    Optional<Pose> pose(UUID id, MotionContext context) {
+        return registry.get(id).flatMap(region -> region.anchorIfAny())
+                .flatMap(anchor -> Optional.ofNullable(types.motions().at(anchor, context)));
+    }
+
+    /** Vrai si une région est placée autour de cet astre. */
+    boolean refersTo(Id body) {
+        Ref ref = Ref.body(body);
+        return registry.all().stream().anyMatch(region -> region.anchor() != null
+                && region.anchor().around().equals(ref));
+    }
+
+    /** Un bloc d'une région vient de changer de la main d'un joueur. */
+    void touched(ServerLevel level, BlockPos pos) {
+        recordsAt(Convert.dimension(level), pos).stream().findFirst().ifPresent(region -> types.regionTypes
+                .get(region.type()).ifPresent(type -> ModCalls.tell("change in region " + region.id(),
+                        () -> type.touched(level, view(region), pos))));
+    }
+
+    // Temps qui passe
+
+    void tick() {
+        for (RegionImpl region : registry.due(now())) {
+            RegionType type = types.regionTypes.get(region.type()).orElse(null);
+            if (type == null || !registry.get(region.id()).equals(Optional.of(region))) {
+                continue;
+            }
+            Region view = view(region);
+            ModCalls.accepted(new RegionRemoveEvent(view, true));
+            ModCalls.tell("expiry of " + region.type(), () -> type.expired(space.server(), view));
+            registry.get(region.id()).ifPresent(this::drop);
+        }
+    }
+
+    void forget(UUID player) {
+        inside.remove(player);
+    }
+
+    /** Ramène qui est sorti d'une région qui le retient ; les opérateurs vont où ils veulent. */
+    void recall() {
+        for (ServerPlayer player : List.copyOf(space.server().getPlayerList().getPlayers())) {
+            if (player.isSpectator() || !player.isAlive()) {
+                inside.remove(player.getUUID());
+                continue;
+            }
+            Id dimension = Convert.dimension(player.level());
+            BlockPos pos = player.blockPosition();
+            Inside last = inside.get(player.getUUID());
+            RegionImpl left = last == null ? null : registry.get(last.region()).orElse(null);
+            if (left != null && !(left.dimension().equals(dimension)
+                    && left.contains(pos.getX(), pos.getY(), pos.getZ())) && confines(player, left)
+                    && !space.isOperator(player)) {
+                ServerLevel level = Convert.level(space.server(), last.dimension());
+                if (level != null) {
+                    player.teleportTo(level, last.at().x, last.at().y, last.at().z, player.getYRot(),
+                            player.getXRot());
+                    player.resetFallDistance();
+                    continue;
+                }
+            }
+            List<RegionImpl> here = recordsAt(dimension, pos);
+            if (here.isEmpty()) {
+                inside.remove(player.getUUID());
+            } else {
+                inside.put(player.getUUID(), new Inside(here.get(0).id(), dimension, player.position()));
+            }
+        }
+    }
+
+    private boolean confines(ServerPlayer player, RegionImpl region) {
+        RegionType type = types.regionTypes.get(region.type()).orElse(null);
+        if (type == null) {
+            return false;
+        }
+        try {
+            return type.confines(player, view(region));
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("Confinement rule of {} failed", region.type(), e);
+            return false;
+        }
+    }
+
+    /** Vrai si une parcelle rendue et pas encore vidée touche cette boîte : rien de neuf ne doit s'y poser. */
+    boolean awaitingErasure(Id dimension, Box box) {
+        return cells.toErase().values().stream().anyMatch(freed -> {
+            CellSpace geometry = cells.frozen(freed.space()).orElse(null);
+            if (geometry == null || !geometry.dimension().equals(dimension)) {
+                return false;
+            }
+            return box.intersects(geometry.box(freed.x(), freed.z(), freed.width(), freed.depth(), box.minY(),
+                    box.maxY()));
+        });
+    }
+
+    /**
+     * Vide, quelques morceaux par tic, les parcelles rendues ; elles ne resservent qu'ensuite. Ce qu'une région
+     * couvre entre-temps est laissé, et une parcelle où quelqu'un se tient attend son départ.
+     */
+    void erase() {
+        // Les petites d'abord : une grande région rendue ne fait pas attendre toutes les autres.
+        List<Map.Entry<UUID, Cells>> queue = new ArrayList<>(cells.toErase().entrySet());
+        queue.sort(Comparator.comparingLong(entry -> (long) entry.getValue().width() * entry.getValue().depth()));
+        for (Map.Entry<UUID, Cells> waiting : queue) {
+            Cells freed = waiting.getValue();
+            CellSpace geometry = cells.frozen(freed.space()).orElse(null);
+            ServerLevel level = geometry == null ? null : Convert.level(space.server(), geometry.dimension());
+            if (level == null) {
+                continue;
+            }
+            Box box = box(geometry, freed, level);
+            if (level.players().stream()
+                    .noneMatch(p -> box.contains(p.getBlockX(), p.getBlockY(), p.getBlockZ()))) {
+                erase(waiting.getKey(), geometry.dimension(), level, box);
+                return;
+            }
+        }
+    }
+
+    private void erase(UUID freed, Id dimension, ServerLevel level, Box box) {
+        int minX = box.minX() >> 4;
+        int minZ = box.minZ() >> 4;
+        long width = (box.maxX() >> 4) - minX + 1;
+        long total = width * ((box.maxZ() >> 4) - minZ + 1);
+        long done = erased.getOrDefault(freed, 0L);
+        long start = System.nanoTime();
+        for (int cleared = 0; done < total && cleared < CHUNKS_CLEARED && System.nanoTime() - start < ERASE_NANOS;
+                done++) {
+            ChunkPos at = new ChunkPos((int) (minX + done % width), (int) (minZ + done / width));
+            if (level.getChunkSource().getChunkNow(at.x, at.z) != null
+                    || level.getChunkSource().chunkMap.read(at).join().isPresent()) {
+                clear(level, level.getChunk(at.x, at.z), box, pos -> !registry
+                        .at(dimension, pos.getX(), pos.getY(), pos.getZ()).isEmpty());
+                cleared++;
+            }
+        }
+        if (done < total) {
+            erased.put(freed, done);
+        } else {
+            erased.remove(freed);
+            cells.erased(freed);
+        }
+    }
+
+    private static void clear(ServerLevel level, LevelChunk chunk, Box box, Predicate<BlockPos> kept) {
+        LevelChunkSection[] sections = chunk.getSections();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int index = 0; index < sections.length; index++) {
+            if (sections[index].hasOnlyAir()) {
+                continue;
+            }
+            int bottom = level.getSectionYFromSectionIndex(index) << 4;
+            for (int i = 0; i < 4096; i++) {
+                pos.set(chunk.getPos().getMinBlockX() + (i & 15), bottom + (i >> 8),
+                        chunk.getPos().getMinBlockZ() + (i >> 4 & 15));
+                if (box.contains(pos.getX(), pos.getY(), pos.getZ()) && !chunk.getBlockState(pos).isAir()
+                        && !kept.test(pos)) {
+                    // L'inventaire d'abord : rien ne tombe au sol.
+                    level.removeBlockEntity(pos);
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(),
+                            Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                }
+            }
+        }
+        AABB area = new AABB(chunk.getPos().getMinBlockX(), box.minY(), chunk.getPos().getMinBlockZ(),
+                chunk.getPos().getMaxBlockX() + 1, box.maxY() + 1, chunk.getPos().getMaxBlockZ() + 1);
+        level.getEntities((net.minecraft.world.entity.Entity) null, area,
+                entity -> !(entity instanceof ServerPlayer) && !kept.test(entity.blockPosition()))
+                .forEach(net.minecraft.world.entity.Entity::discard);
+    }
+}

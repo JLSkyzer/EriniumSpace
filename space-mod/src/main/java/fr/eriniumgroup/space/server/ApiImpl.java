@@ -127,9 +127,9 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
-    @Temporary(until = "tâche 9", reason = "les régions ne sont pas encore construites")
     public RegionService regions() {
-        throw notYet("regions");
+        onServerThread();
+        return space.regions();
     }
 
     @Override
