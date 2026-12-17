@@ -22,8 +22,8 @@ configurations {
     filmCompileOnly.extendsFrom compileOnly
 }
 
-// -Pfilm=<scenario> : le client joue ce scénario, se filme et se ferme.
-def filmScenario = project.findProperty('film')
+// -PfilmScenario=<nom> (pas -Pfilm : ce serait le nom du jeu de sources) : le client joue ce scénario, se filme et se ferme.
+def filmScenario = project.findProperty('filmScenario')
 
 minecraft {
     mappings channel: 'official', version: minecraft_version
@@ -99,10 +99,8 @@ if (filmScenario) {
             def dir = project.file('run/film')
             delete new File(dir, 'saves/film'), new File(dir, 'frames'), new File(dir, 'done.txt')
             dir.mkdirs()
-            def options = new File(dir, 'options.txt')
-            if (!options.exists()) {
-                options.text = 'onboardAccessibility:false\npauseOnLostFocus:false\nsoundCategory_master:0.0\n'
-            }
+            new File(dir, 'options.txt').text =
+                    'onboardAccessibility:false\npauseOnLostFocus:false\nsoundCategory_master:0.0\nlang:fr_fr\n'
         }
     }
 }

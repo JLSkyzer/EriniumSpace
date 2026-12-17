@@ -13,8 +13,6 @@ import net.minecraft.world.level.block.Blocks;
 public final class SpaceDimension {
     public static final ResourceKey<Level> KEY = ResourceKey.create(Registries.DIMENSION,
             ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "space"));
-    static final int DECK_Y = 64;
-
     private SpaceDimension() {
     }
 

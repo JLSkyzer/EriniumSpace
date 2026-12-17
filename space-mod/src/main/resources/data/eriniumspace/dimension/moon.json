@@ -1,0 +1,11 @@
+{
+  "type": "eriniumspace:moon",
+  "generator": {
+    "type": "minecraft:noise",
+    "settings": "eriniumspace:moon",
+    "biome_source": {
+      "type": "minecraft:fixed",
+      "biome": "eriniumspace:moon"
+    }
+  }
+}

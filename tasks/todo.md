@@ -9,9 +9,9 @@ Exécution en autonomie, lot par lot.
 | 2 | Cœur : secteurs, stockage, journal, reprise, sauvegardes | fait | — |
 | 3 | Mod : configuration marche/arrêt, persistance, commandes, réseau | fait (3 GameTests) | — |
 | 4 | Dimension spatiale et ciel | codé, à filmer | oui |
-| 5 | Stations : parcelles, protection, miroir, vue de loin | codé, GameTests à passer | oui |
-| 6 | Navette, carte, voyages, pas de tir, astres posables | à faire | oui |
-| 7 | Astéroïdes, zones, événements, objets temporaires | à faire | oui |
+| 5 | Stations : parcelles, protection, miroir, vue de loin | fait (GameTests), à filmer | oui |
+| 6 | Navette, carte, voyages, pas de tir, astres posables | fait (7 GameTests au total), à filmer | oui |
+| 7 | Astéroïdes, zones, événements, objets temporaires | cœur fait, mod à faire | oui |
 | 8 | Mesures, charge, documentation, besoins AxionEngine, jar | à faire | — |
 
 ## Constaté
@@ -23,6 +23,9 @@ Exécution en autonomie, lot par lot.
 - Une dimension de datapack ajoutée à un monde existant est-elle prise en compte ?
 - Redémarrage et mod désactivé, sur un vrai serveur dédié (banc en deux phases).
 
-## Reporté au lot 6
+## Décidé en cours de route
 
-- `/space station create` et `go` sont réservés aux opérateurs tant que la navette n'existe pas.
+- `/space station create` et `go` restent des commandes d'opérateur : un joueur fonde sa station avec un noyau de
+  station à bord de sa navette et s'y rend par la navette.
+- La cabine a un plancher vitré au centre : sans lui, un astre situé sous la navette ne se voit pas.
+- Messages destinés aux joueurs traduits (en_us, fr_fr) ; les commandes d'administration restent en anglais.

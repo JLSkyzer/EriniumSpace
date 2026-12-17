@@ -3,11 +3,24 @@
 A Forge 1.20.1 mod that adds a data-driven space universe to Minecraft: celestial bodies on real orbits,
 block-built stations, voyages that continue while nobody is watching, landable planets and asteroid fields.
 
-**Status:** under construction. Today: the universe and its sky, and stations. No shuttle or voyages yet.
+**Status:** under construction. Today: the universe and its sky, stations, a shuttle that carries you between
+planets, moons and stations, and two landable example worlds. Asteroids and events are not in the game yet.
 
 - Java 17, pure Java. `space-core` has no Minecraft dependency; `space-mod` is the Forge mod.
 - Build: `./gradlew build`
 - Design: [docs/superpowers/specs](docs/superpowers/specs) (French)
+
+## Travelling
+
+1. Craft a **launch pad**, place it on the ground and use it: you board your shuttle, in orbit above that world.
+   Players standing next to the pad come along.
+2. In the cabin, use the **navigation console** to pick a destination. The voyage takes real time and goes on while
+   you are offline.
+3. Use the **airlock** to step out: onto a landing site, or onto the dock of a station.
+4. Craft a **station core** and use it aboard your idle shuttle to found a station in that orbit (rename the core on
+   an anvil to choose the station name).
+
+A shuttle stays where you left it. Using a launch pad elsewhere calls it, with the travel time it needs.
 
 ## Commands
 
@@ -17,7 +30,7 @@ block-built stations, voyages that continue while nobody is watching, landable p
 | `/space goto <body>` | operator | Watch the sky from an orbit around a body |
 | `/space time rate <rate>` | operator | Speed up or freeze universe time |
 | `/space station list`, `info <name>` | everyone | Stations you can see |
-| `/space station create <name>`, `go <name>` | operator (until shuttles exist) | Create a station, dock at it |
+| `/space station create <name>`, `go <name>` | operator | Create a station, teleport to its dock |
 | `/space station invite\|kick <name> <player>`, `public <name> <true\|false>`, `rename`, `delete <name> confirm` | owner | Manage a station |
 | `/space station restore <name> [backup]` | level 3 | Put missing blocks and lost block states back, from the current mirror or a dated backup |
 | `/space stats`, `check`, `backup` | operator | Maintenance |

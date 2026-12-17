@@ -1,5 +1,11 @@
 package fr.eriniumgroup.space.client;
 
+import java.util.List;
+import java.util.Comparator;
+import java.util.ArrayList;
+import fr.eriniumgroup.space.network.SpaceNetwork;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.bodies.Universe;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -10,7 +16,7 @@ import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.bodies.Anchor;
+import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.BodyType;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.view.BodyMesh;
@@ -45,12 +51,132 @@ final class SpaceSky {
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
         RenderSystem.setShaderColor(1, 1, 1, 1);
         renderStars(pose.last().pose(), projection);
-        Anchor anchor = ClientUniverse.viewpoint();
-        if (anchor != null && ClientUniverse.universe().body(anchor.body()).isPresent()) {
-            double time = ClientUniverse.time();
-            for (SkyView.Apparent seen : SkyView.of(ClientUniverse.universe(),
-                    anchor.position(ClientUniverse.universe(), time), time)) {
+        double time = ClientUniverse.time();
+        Universe universe = ClientUniverse.universe();
+        SpacePos observer = ClientUniverse.observer(time).orElse(null);
+        if (observer != null) {
+            List<Far> far = new ArrayList<>();
+            for (SpaceNetwork.StationView station : ClientUniverse.stations()) {
+                if (universe.body(station.anchor().body()).isPresent()) {
+                    Vec3d offset = station.anchor().position(universe, time).relativeTo(observer);
+                    // Celle où l'on se trouve est faite de blocs : on ne la dessine pas dans son propre ciel.
+                    if (offset.length() > 1) {
+                        far.add(new Far(station, offset));
+                    }
+                }
+            }
+            far.sort(Comparator.comparingDouble((Far f) -> f.offset().length()).reversed());
+            Vec3d light = starDirection(universe, observer, time);
+            int next = 0;
+            // Du plus loin au plus près, stations et astres mêlés.
+            for (SkyView.Apparent seen : SkyView.of(universe, observer, time)) {
+                while (next < far.size() && far.get(next).offset().length() > seen.distance()) {
+                    renderStation(pose.last().pose(), far.get(next++), light);
+                }
                 renderBody(pose.last().pose(), seen);
+            }
+            while (next < far.size()) {
+                renderStation(pose.last().pose(), far.get(next++), light);
+            }
+        }
+        RenderSystem.disableBlend();
+        RenderSystem.depthMask(true);
+    }
+
+    private record Far(SpaceNetwork.StationView station, Vec3d offset) {
+    }
+
+    private static Vec3d starDirection(Universe universe, SpacePos observer, double time) {
+        for (SkyView.Apparent seen : SkyView.of(universe, observer, time)) {
+            if (seen.body().type() == BodyType.STAR) {
+                return seen.direction();
+            }
+        }
+        return new Vec3d(0, 1, 0);
+    }
+
+    /** La silhouette si elle est assez grande pour se voir, un point sinon. */
+    private static void renderStation(Matrix4f matrix, Far far, Vec3d light) {
+        double distance = far.offset().length();
+        double scale = SHELL * 0.9 / distance;
+        byte[] shape = far.station().silhouette();
+        double size = shape.length > 0 ? shape[0] : 4;
+        double extent = 0;
+        List<Vec3d> cubes = new ArrayList<>();
+        for (int i = 1; i + 2 < shape.length; i += 3) {
+            Vec3d cube = new Vec3d((shape[i] + 0.5) * size, (shape[i + 1] + 0.5) * size, (shape[i + 2] + 0.5) * size);
+            cubes.add(cube);
+            extent = Math.max(extent, cube.length());
+        }
+        Vec3d direction = far.offset().scale(1 / distance);
+        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        if (extent / distance < 0.004) {
+            Vec3d u = perpendicular(direction).scale(SHELL * 0.9 * 0.0024);
+            Vec3d v = cross(direction, u);
+            Vec3d center = direction.scale(SHELL * 0.9);
+            for (Vec3d corner : new Vec3d[] {u, v, u.scale(-1), u.scale(-1), v.scale(-1), u}) {
+                vertex(buffer, matrix, center.plus(corner), 0.95f, 0.93f, 0.82f, 1);
+            }
+        } else {
+            cubes.sort(Comparator.comparingDouble((Vec3d c) -> far.offset().plus(c).length()).reversed());
+            for (Vec3d cube : cubes) {
+                cube(buffer, matrix, far.offset().plus(cube), size / 2, scale, light);
+            }
+        }
+        RenderSystem.disableCull();
+        BufferUploader.drawWithShader(buffer.end());
+        RenderSystem.enableCull();
+    }
+
+    /** Les seules faces tournées vers l'observateur, éclairées par l'étoile. */
+    private static void cube(BufferBuilder buffer, Matrix4f matrix, Vec3d center, double half, double scale,
+            Vec3d light) {
+        for (int axis = 0; axis < 3; axis++) {
+            for (int sign = -1; sign <= 1; sign += 2) {
+                Vec3d normal = new Vec3d(axis == 0 ? sign : 0, axis == 1 ? sign : 0, axis == 2 ? sign : 0);
+                Vec3d face = center.plus(normal.scale(half));
+                if (face.x() * normal.x() + face.y() * normal.y() + face.z() * normal.z() >= 0) {
+                    continue;
+                }
+                Vec3d u = new Vec3d(axis == 2 ? half : 0, axis == 0 ? half : 0, axis == 1 ? half : 0);
+                Vec3d v = new Vec3d(axis == 1 ? half : 0, axis == 2 ? half : 0, axis == 0 ? half : 0);
+                double facing = normal.x() * light.x() + normal.y() * light.y() + normal.z() * light.z();
+                float lit = (float) (0.18 + 0.72 * Math.max(0, facing));
+                Vec3d a = face.minus(u).minus(v).scale(scale);
+                Vec3d b = face.plus(u).minus(v).scale(scale);
+                Vec3d c = face.plus(u).plus(v).scale(scale);
+                Vec3d d = face.minus(u).plus(v).scale(scale);
+                for (Vec3d corner : new Vec3d[] {a, b, c, a, c, d}) {
+                    vertex(buffer, matrix, corner, lit, lit, lit * 1.04f > 1 ? 1 : lit * 1.04f, 1);
+                }
+            }
+        }
+    }
+
+    /**
+     * Dans le ciel d'un astre posable : les planètes et lunes voisines. L'étoile n'y est pas redessinée, le soleil
+     * du jeu la représente. La rotation de l'astre fait défiler ce ciel.
+     */
+    static void renderNeighbours(PoseStack pose, Body home) {
+        double time = ClientUniverse.time();
+        Universe universe = ClientUniverse.universe();
+        double turn = 2 * Math.PI * (time / home.rotationPeriod() % 1);
+        double cos = Math.cos(turn);
+        double sin = Math.sin(turn);
+        RenderSystem.depthMask(false);
+        RenderSystem.enableBlend();
+        RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+        RenderSystem.setShaderColor(1, 1, 1, 1);
+        for (SkyView.Apparent seen : SkyView.of(universe, universe.positionOf(home.id(), time), time)) {
+            if (seen.body().type() != BodyType.STAR && !seen.body().id().equals(home.id())) {
+                Vec3d d = seen.direction();
+                Vec3d l = seen.towardStar();
+                renderBody(pose.last().pose(), new SkyView.Apparent(seen.body(),
+                        new Vec3d(d.x() * cos - d.y() * sin, d.x() * sin + d.y() * cos, d.z()), seen.distance(),
+                        seen.angularRadius(),
+                        new Vec3d(l.x() * cos - l.y() * sin, l.x() * sin + l.y() * cos, l.z())));
             }
         }
         RenderSystem.disableBlend();
@@ -61,9 +187,12 @@ final class SpaceSky {
         if (stars == null) {
             stars = buildStars();
         }
+        // Les étoiles n'ont pas de dos : sans cela la moitié de leur sens de dessin les ferait disparaître.
+        RenderSystem.disableCull();
         stars.bind();
         stars.drawWithShader(matrix, projection, GameRenderer.getPositionColorShader());
         VertexBuffer.unbind();
+        RenderSystem.enableCull();
     }
 
     private static VertexBuffer buildStars() {
@@ -79,7 +208,7 @@ final class SpaceSky {
             direction = direction.scale(1 / direction.length());
             float bright = 0.35f + 0.65f * (float) Math.pow(random.nextDouble(), 3);
             float warm = (float) random.nextDouble();
-            float size = 0.07f + 0.16f * (float) Math.pow(random.nextDouble(), 4);
+            float size = 0.13f + 0.2f * (float) Math.pow(random.nextDouble(), 4);
             Vec3d u = perpendicular(direction);
             Vec3d v = cross(direction, u);
             Vec3d center = direction.scale(SHELL);
@@ -119,13 +248,14 @@ final class SpaceSky {
         Vec3d view = seen.direction();
         BufferBuilder buffer = Tesselator.getInstance().getBuilder();
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
-        // Une sphère est convexe : ne garder que les faces tournées vers nous suffit, sans tampon de profondeur.
+        // Une sphère est convexe : la carte graphique écarte les faces arrière, aucun tampon de profondeur n'est utile.
         buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
         float[] p = mesh.positions;
         float[] c = mesh.colors;
         for (int i = 0; i < mesh.triangles.length; i += 3) {
             int first = mesh.triangles[i] * 3;
-            if (p[first] * view.x() + p[first + 1] * view.y() + p[first + 2] * view.z() > 0.08) {
+            // Tri grossier qui évite d'envoyer l'hémisphère caché ; l'élimination exacte suit.
+            if (p[first] * view.x() + p[first + 1] * view.y() + p[first + 2] * view.z() > 0.1) {
                 continue;
             }
             for (int k = 0; k < 3; k++) {
@@ -142,9 +272,7 @@ final class SpaceSky {
                         (float) center.z() + p[at + 2] * radius).color(r, g, b, 1).endVertex();
             }
         }
-        RenderSystem.disableCull();
         BufferUploader.drawWithShader(buffer.end());
-        RenderSystem.enableCull();
     }
 
     /** Couronne face à l'observateur, opaque au bord intérieur et nulle au bord extérieur. */

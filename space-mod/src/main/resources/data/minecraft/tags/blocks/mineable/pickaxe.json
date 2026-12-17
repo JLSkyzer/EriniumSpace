@@ -1,0 +1,6 @@
+{
+  "replace": false,
+  "values": [
+    { "id": "eriniumspace:launch_pad", "required": false }
+  ]
+}

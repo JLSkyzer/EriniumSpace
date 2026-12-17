@@ -86,7 +86,8 @@ public final class FilmDriver {
             if (mc.level != null && mc.player != null && mc.getSingleplayerServer() != null
                     && mc.getSingleplayerServer().isReady() && mc.screen == null) {
                 if (elapsed(shotStart) > 6) {
-                    mc.options.hideGui = true;
+                    // Le voyage garde l'interface : les messages de la navette font partie de ce qu'on montre.
+                    mc.options.hideGui = !SCENARIO.equals("voyage");
                     phase = Phase.FILMING;
                     next(mc);
                 }
@@ -123,6 +124,9 @@ public final class FilmDriver {
         recording = false;
         if (shot.command() != null) {
             mc.player.connection.sendCommand(shot.command());
+        }
+        if (shot.action() != null) {
+            shot.action().run();
         }
         shotStart = System.nanoTime();
     }

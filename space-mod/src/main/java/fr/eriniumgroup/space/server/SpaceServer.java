@@ -6,6 +6,9 @@ import fr.eriniumgroup.space.core.bodies.Anchor;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.BodyType;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
+import fr.eriniumgroup.space.core.stations.Parcels;
+import fr.eriniumgroup.space.core.stations.Station;
+import fr.eriniumgroup.space.core.vessels.Vessel;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -23,10 +26,12 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.event.OnDatapackSyncEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.level.ChunkDataEvent;
 import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
@@ -49,6 +54,10 @@ public final class SpaceServer {
     });
     /** D'où chaque joueur regarde le ciel spatial. */
     private final Map<UUID, Anchor> viewpoints = new HashMap<>();
+    private final Stations stations;
+    private final Shuttles shuttles;
+    /** La version de la liste des stations que chaque joueur a reçue. */
+    private final Map<UUID, Long> stationsSent = new HashMap<>();
     private int ticks;
     private long tickNanos;
     private double averageTickMillis;
@@ -57,6 +66,17 @@ public final class SpaceServer {
     private SpaceServer(MinecraftServer server, SpaceSimulation simulation) {
         this.server = server;
         this.simulation = simulation;
+        this.stations = new Stations(server, simulation.stations(), simulation.mirror(), background,
+                parcel -> simulation.vessels().atParcel(parcel).isPresent());
+        this.shuttles = new Shuttles(server, simulation, stations, this::sendViewpoint);
+    }
+
+    public Shuttles shuttles() {
+        return shuttles;
+    }
+
+    public Stations stations() {
+        return stations;
     }
 
     /** {@code null} quand le mod est coupé ou n'a pas pu ouvrir ses données. */
@@ -72,6 +92,19 @@ public final class SpaceServer {
     /** Sans lieu connu, on regarde depuis une orbite basse de la planète de l'Overworld. */
     @Nullable
     public Anchor viewpointOf(ServerPlayer player) {
+        if (player.level().dimension() == SpaceDimension.KEY) {
+            Anchor shuttle = shuttles.boarded(player)
+                    .flatMap(vessel -> shuttles.navigation().anchor(vessel.at())).orElse(null);
+            if (shuttle != null) {
+                return shuttle;
+            }
+            Anchor station = simulation.stations()
+                    .atParcel(Parcels.indexAt(player.getBlockX(), player.getBlockZ()))
+                    .map(Station::anchor).orElse(null);
+            if (station != null) {
+                return station;
+            }
+        }
         Anchor known = viewpoints.get(player.getUUID());
         if (known != null) {
             return known;
@@ -88,16 +121,22 @@ public final class SpaceServer {
         if (level == null) {
             return false;
         }
-        viewpoints.put(player.getUUID(), Anchor.lowOrbit(body, 0.7));
-        BlockPos deck = new BlockPos(0, SpaceDimension.DECK_Y, 0);
+        // À cette phase on arrive plutôt du côté éclairé de l'astre.
+        viewpoints.put(player.getUUID(), Anchor.lowOrbit(body, 2.6));
+        BlockPos deck = Stations.dock(0);
         level.getChunkAt(deck);
-        SpaceDimension.buildDeck(level, deck, 3);
-        player.teleportTo(level, 0.5, SpaceDimension.DECK_Y + 1, 0.5, player.getYRot(), player.getXRot());
+        SpaceDimension.buildDeck(level, deck, Parcels.DOCK_RADIUS);
+        stations.arrive(player, level, 0);
         sendViewpoint(player);
         return true;
     }
 
-    private void sendViewpoint(ServerPlayer player) {
+    void sendViewpoint(ServerPlayer player) {
+        Vessel flying = shuttles.boarded(player).filter(Vessel::travelling).orElse(null);
+        if (flying != null) {
+            SpaceNetwork.sendViewpoint(player, flying.voyage());
+            return;
+        }
         Anchor anchor = viewpointOf(player);
         if (anchor != null) {
             SpaceNetwork.sendViewpoint(player, anchor);
@@ -118,6 +157,18 @@ public final class SpaceServer {
         }, background);
     }
 
+    private void sendStations() {
+        long revision = stations.revision();
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (!Long.valueOf(revision).equals(stationsSent.put(player.getUUID(), revision))) {
+                SpaceNetwork.sendStations(player, simulation.stations().visibleTo(player.getUUID()).stream()
+                        .limit(128).map(s -> new SpaceNetwork.StationView(s.id(), s.name(), s.anchor(),
+                                stations.silhouette(s.id())))
+                        .toList());
+            }
+        }
+    }
+
     private void tick() {
         long start = System.nanoTime();
         try {
@@ -125,6 +176,15 @@ public final class SpaceServer {
         } catch (RuntimeException e) {
             // Un défaut de l'espace ne doit pas faire tomber le serveur.
             EriniumSpace.LOGGER.error("Space storage error", e);
+        }
+        if (ticks % 10 == 0) {
+            stations.keepInBounds(this::sendViewpoint);
+        }
+        if (ticks % 40 == 0) {
+            sendStations();
+        }
+        if (ticks % 20 == 0) {
+            shuttles.tick();
         }
         tickNanos += System.nanoTime() - start;
         ticks++;
@@ -173,6 +233,7 @@ public final class SpaceServer {
                         SpaceConfig.BACKUPS_KEPT.get()), System.currentTimeMillis());
                 simulation.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
                 current = new SpaceServer(server, simulation);
+                current.stations.refreshSilhouettes();
             } catch (IOException | RuntimeException e) {
                 // Le monde doit se charger quand même : on coupe l'espace, sans rien effacer.
                 EriniumSpace.LOGGER.error("Space features are off: cannot open {}", directory, e);
@@ -211,6 +272,23 @@ public final class SpaceServer {
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
+            }
+        }
+
+        @SubscribeEvent
+        public void chunkSaved(ChunkDataEvent.Save event) {
+            if (current != null && event.getLevel() instanceof ServerLevel level
+                    && level.dimension() == SpaceDimension.KEY && event.getChunk() instanceof LevelChunk chunk) {
+                current.stations.capture(level, chunk);
+            }
+        }
+
+        @SubscribeEvent
+        public void left(PlayerEvent.PlayerLoggedOutEvent event) {
+            if (current != null) {
+                current.stations.forget(event.getEntity().getUUID());
+                current.viewpoints.remove(event.getEntity().getUUID());
+                current.stationsSent.remove(event.getEntity().getUUID());
             }
         }
 

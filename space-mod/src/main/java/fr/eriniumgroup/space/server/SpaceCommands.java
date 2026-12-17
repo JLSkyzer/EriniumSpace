@@ -41,6 +41,7 @@ public final class SpaceCommands {
                             return builder.buildFuture();
                         })
                         .executes(context -> run(context, SpaceCommands::body))))
+                .then(StationCommands.tree())
                 .then(Commands.literal("goto").requires(source -> source.hasPermission(2))
                         .then(Commands.argument("id", ResourceLocationArgument.id())
                                 .suggests((context, builder) -> {

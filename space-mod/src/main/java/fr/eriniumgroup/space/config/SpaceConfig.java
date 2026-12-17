@@ -10,6 +10,9 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue BACKUP_INTERVAL_MINUTES;
     public static final ForgeConfigSpec.IntValue BACKUPS_KEPT;
     public static final ForgeConfigSpec.IntValue EMPTY_SECTOR_GRACE_SECONDS;
+    public static final ForgeConfigSpec.IntValue MAX_STATIONS;
+    public static final ForgeConfigSpec.IntValue CRUISE_SPEED;
+    public static final ForgeConfigSpec.IntValue MINIMUM_VOYAGE_SECONDS;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -22,6 +25,12 @@ public final class SpaceConfig {
         BACKUPS_KEPT = builder.defineInRange("backupsKept", 6, 1, 1000);
         EMPTY_SECTOR_GRACE_SECONDS = builder.comment("Universe seconds an emptied sector is kept before deletion.")
                 .defineInRange("emptySectorGraceSeconds", 600, 0, 31_536_000);
+        MAX_STATIONS = builder.comment("Stations one player can own.")
+                .defineInRange("maxStationsPerPlayer", 3, 0, 1000);
+        CRUISE_SPEED = builder.comment("Shuttle speed, in blocks per universe second.")
+                .defineInRange("cruiseSpeed", 8000, 1, 1_000_000_000);
+        MINIMUM_VOYAGE_SECONDS = builder.comment("Duration of the shortest voyage, in universe seconds.")
+                .defineInRange("minimumVoyageSeconds", 30, 1, 86_400);
         SPEC = builder.build();
     }
 

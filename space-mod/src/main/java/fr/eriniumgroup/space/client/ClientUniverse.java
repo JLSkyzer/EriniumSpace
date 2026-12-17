@@ -1,11 +1,16 @@
 package fr.eriniumgroup.space.client;
 
+import java.util.List;
+import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Anchor;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.vessels.Vessel;
 
 /**
  * Ce que le client sait de l'univers. N'emploie aucune classe réservée au client : le canal réseau, commun aux
@@ -24,6 +29,8 @@ public final class ClientUniverse {
     private static double rate;
     private static long receivedAt;
     private static Anchor viewpoint;
+    private static Vessel.Voyage voyage;
+    private static List<SpaceNetwork.StationView> stations = List.of();
 
     private ClientUniverse() {
     }
@@ -59,6 +66,8 @@ public final class ClientUniverse {
         universe = DefinitionLoader.loadBodies(Map.of()).universe();
         sequence = -1;
         viewpoint = null;
+        voyage = null;
+        stations = List.of();
         time = 0;
         rate = 0;
     }
@@ -66,10 +75,34 @@ public final class ClientUniverse {
     /** Le lieu d'où le joueur regarde le ciel spatial ; nul tant que le serveur n'en a pas donné. */
     public static void viewpoint(Anchor anchor) {
         viewpoint = anchor;
+        voyage = null;
     }
 
-    public static Anchor viewpoint() {
-        return viewpoint;
+    public static void flying(Vessel.Voyage course) {
+        voyage = course;
+        viewpoint = null;
+    }
+
+    /** Le trajet de la navette où l'on est, ou {@code null} à l'arrêt. */
+    public static Vessel.Voyage voyage() {
+        return voyage;
+    }
+
+    /** D'où l'on regarde à l'instant {@code at} ; vide tant que le serveur n'a rien dit. */
+    public static Optional<SpacePos> observer(double at) {
+        if (voyage != null) {
+            return Optional.of(voyage.position(at));
+        }
+        return viewpoint == null || universe.body(viewpoint.body()).isEmpty() ? Optional.empty()
+                : Optional.of(viewpoint.position(universe, at));
+    }
+
+    public static void stations(List<SpaceNetwork.StationView> known) {
+        stations = known;
+    }
+
+    public static List<SpaceNetwork.StationView> stations() {
+        return stations;
     }
 
     public static boolean enabled() {
