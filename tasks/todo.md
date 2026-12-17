@@ -60,6 +60,24 @@ Moteur + AxionEngine 1.0.0-20261217.063803-224 + exemple, un vrai client connect
   les essais ne voyaient pas, corrigés puis refilmés : voile blanc figé 35 s en rembarquant depuis une station ou une
   épave (passage dans un même monde), nuages du jeu dans le ciel de Luna.
 
+## Relecture du lot 1 : défauts corrigés (17/12)
+
+Chacun reproduit par un essai tombé avant correction, puis passé : lot abandonné et registres, entités d'une parcelle
+rendue, point hors du pavé d'une surface, clés trop longues, distributeurs, blocs tombants, explosions sur les entités,
+commandes et astres cachés, envoi réparti sur l'intervalle, confinement après un passage, demandes en rafale, régions
+en parcelles déplacées ou rétrécies, boîte posée sur une parcelle à vider, donnée de mod impossible à écrire, vue du
+pont gardée après la déconnexion. Dernière passe : build complet (151 essais du cœur), moteur 48/48, exemple 10/10.
+
+Restent :
+
+- le contournement `SENT` de l'exemple (`server/Areas`) reste : il couvre ses propres `teleportTo`, que le moteur ne
+  voit pas. Un `RegionService.release(joueur)` public l'enlèverait (non ajouté) ;
+- un bloc tombant relu du disque en plein vol n'a plus son point de départ : il se pose sans être jugé ;
+- un composant d'astre dont le codec ne sait pas s'écrire ferait encore échouer l'envoi (seules les données montrées
+  aux clients sont isolées) ;
+- `/space check` et le journal des écritures ratées : essayés dans le cœur, pas en jeu ;
+- le feu et les blocs tombants quand un autre mod remplace ce code : le message du journal n'a pas d'essai.
+
 ## Reste à vérifier
 
 - Sons du passage (les films sont muets), et aspect des films voyage, exploration et ciel en multijoueur.

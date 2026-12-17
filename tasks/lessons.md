@@ -37,3 +37,19 @@ Format : [date] | ce qui a mal tourné | cause | règle.
   aussi ce que `ChunkMap` tient en attente (`pendingUnloads`) ; un essai de nettoyage attend le déchargement avant de
   nettoyer, et ne relit pas le morceau avant la fin.
 - [17/12] | Voile blanc figé 35 s en rembarquant depuis une station ou une épave ; films « ok » et essais verts | le client ne tenait un passage pour arrivé qu'au changement de monde ; départ et arrivée étaient tous deux dans l'espace | le serveur annonce l'arrivée quand le monde ne change pas ; un film « ok » ne prouve rien avant d'avoir regardé les planches de tous ses plans
+
+- [17/12] | Un lot abandonné laissait les registres en mémoire changés (parcelle détruite, véhicule gratuit) alors que
+  la javadoc de `StorageBatch` promettait le retour arrière | seul l'univers enregistrait un `onRollback` ; chaque
+  registre ajouté ensuite gardait sa copie en mémoire sans rien défaire | tout état gardé en mémoire à côté d'une
+  table enregistre son retour arrière, ce qui est hors du lot (fichiers, monde) attend `afterCommit`, et chaque registre
+  a son essai « lot abandonné ».
+- [17/12] | La parcelle vidée gardait ses entités | en 1.20.1 elles sont lues après leur morceau, par un autre fil :
+  `getEntities` au tick du chargement n'en voit aucune | pour agir sur les entités d'un morceau qu'on vient de charger,
+  le tenir par un ticket et attendre `ServerLevel.areEntitiesLoaded`.
+- [17/12] | Protections contournées par un distributeur, du sable qui tombe, une explosion sur les entités, et un
+  confinement qui défaisait les téléportations du moteur | la liste des chemins qui changent une région ou déplacent un
+  joueur n'était pas passée en entier | à la liste des zones protégées ajouter distributeur, dropper, bloc tombant et
+  entités des explosions ; tout déplacement fait par le moteur oublie la région quittée.
+- [17/12] | Un commit du cœur, essais tous verts, ne compilait pas : une classe publique (`Transaction`) appelait une
+  classe interne (`Names`) | `:space-core:test` ne passe pas `compilePublicCore`, qui compile les paquets publics seuls |
+  un changement du cœur se vérifie par `build` avant le commit, pas par ses seuls essais.

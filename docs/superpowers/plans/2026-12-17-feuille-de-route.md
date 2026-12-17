@@ -25,6 +25,14 @@ Chaque identifiant de l'audit est rangé **une fois**, dans le lot qui le termin
 | **9. Ce qui attend AxionEngine** | voir plus bas : sortie en apesanteur, gravité et air sur les véhicules, grands vaisseaux où l'on marche, étages, atmosphère ↔ espace | M03 |
 | **10. Finition et publication** | wiki français et anglais vérifié contre le code, mod d'exemple complet (recettes, textures, visuels, films), gel de l'API (`apiCompat`), publication sur `maven.eriniumlab.com` | L60 |
 
+**Envoi aux clients, ce que le lot 7 doit encore faire.** Depuis le 17/12 les joueurs sont répartis sur l'intervalle
+(chacun un tick sur `clients.syncIntervalTicks`). Il reste que chaque envoi reconstruit tout ce que le joueur voit :
+écrire une seule fois la part commune à tous (véhicules, objets, régions, par masque de champs cachés), et tenir des
+révisions pour ne pas refaire ce qui n'a pas changé. La première tient dans le moteur ; la seconde peut demander aux
+mods de signaler un changement, par une méthode à défaut ou un appel en plus : l'API actuelle n'a pas à changer pour le
+permettre, à condition que `visibleTo` et `clientData` restent sans effet de bord et sans nombre d'appels promis (écrit
+dans leur javadoc).
+
 L53 (client sans le mod accepté) est sans objet tant qu'AxionEngine est exigé des deux côtés ; à revérifier au lot 7.
 L51 (moteur plus ancien qui refuse les données) convient déjà : un essai le garde. L54 : le lot 1 rend le stockage
 remplaçable ; le partage entre serveurs est « plus tard » (décision de Killian).
