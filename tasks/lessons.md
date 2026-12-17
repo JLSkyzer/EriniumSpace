@@ -9,3 +9,5 @@ Format : [date] | ce qui a mal tourné | cause | règle.
   mod s'enregistre, on ne le redéduit pas des blocs.
 - [17/12] | Un joueur renvoyé sur le pont d'observation n'avait aucune sortie | repli « sûr » jamais essayé comme un
   joueur | toute téléportation de repli doit avoir son essai « et de là, comment on rentre ? ».
+
+- [2026-12-17] | Livré 7 lots sans API Java, avec peu de réglages et un rayon de planète purement décoratif ; Killian l'a découvert en posant la question. | Le cahier disait « un moddeur l'utilise » et « rayon (variable) » ; je n'ai posé aucune question là-dessus et ma conception promettait « toutes les valeurs configurables » sans le vérifier à la fin. | Pour un mod destiné à des moddeurs : demander au départ ce qu'un moddeur et un admin doivent pouvoir lire, régler, intercepter et remplacer ; à la fin de chaque lot, confronter chaque promesse de la conception au code.
