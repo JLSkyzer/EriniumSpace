@@ -1,99 +1,101 @@
-# Erinium Space 0.2 — API, réglages, planètes finies, pilotage
+# Erinium Space 0.2 — le moteur : API, réglages, planètes finies, pilotage
 
 2026-12-17. Complète `2026-12-17-erinium-space-design.md` ; en cas de désaccord, ce document l'emporte.
 **[Killian]** = décidé par lui ; **[mon choix]** = à corriger s'il ne convient pas. Valeurs chiffrées non mesurées.
 
 ## 1. Intention
 
-Un moddeur ou un administrateur peut **lire, réagir, agir et remplacer** depuis Java, et tout régler sans code.
-Les planètes ont une taille au sol ; on tourne autour, on vise un point sur le globe et on s'y pose. **[Killian]**
+Erinium Space est **un moteur et une passerelle**, un outil de développement. D'autres mods l'activent et le font
+vivre. **[Killian]**
 
-Contre-objectifs : une API qui expose les classes internes ; une planète finie imposée par surprise à un monde
-existant ; refaire les véhicules physiques d'AxionEngine.
+- **Aucun contenu** : ni bloc, ni objet, ni astre, ni recette, ni texture, ni événement. **[Killian]**
+- **Aucune interface** : ni carte, ni affichage de pilotage, ni ciel, ni planète dessinée, ni effet de transition. Le
+  moteur donne les données, la logique et les points d'accroche ; chaque mod dessine. **[Killian]**
+- Installé seul, il ne change rien au jeu.
+- **L'API ne limite pas** ce qu'un développeur peut construire. **[Killian]** Toute règle du moteur a un réglage ou un
+  remplacement.
 
-## 2. Approches
+## 2. Découpage
 
-| Sujet | Retenu | Écartés |
-|---|---|---|
-| Bord du monde | **Tour du monde raccordé** **[Killian]** | tour brut (rupture nette) ; mur |
-| Vol | **Poste de pilotage**, la cabine immobile, l'univers bouge **[Killian]** | sortie en apesanteur (plus tard) ; attendre AxionEngine M14 |
-| Monde existant | **Taille finie sur les mondes neufs seulement**, activable par l'admin **[Killian]** | partout |
-| API | **module `space-api` séparé** **[mon choix]** : la frontière est vérifiée par la compilation | un paquet `api` dans le mod (frontière facile à franchir) |
+| Partie | Contenu |
+|---|---|
+| `space-core` | logique pure (orbites, vaisseaux, lieux, événements, stockage) |
+| `space-api` | ce que les mods compilent : interfaces, événements Forge, types à enregistrer **[mon choix]** |
+| `space-mod` | le moteur : branche le cœur sur Minecraft, applique les réglages, implémente l'API |
+| `space-example` | mod séparé : tout le contenu et les visuels déjà faits, plus des recettes et textures. N'utilise que `space-api`. Sert de preuve, de modèle, de banc d'essai et de sujet aux films. **[Killian]** |
+
+Outils d'administration conservés dans le moteur : réglages, horloge, contrôle, sauvegarde, mesures. **[mon choix]**
 
 ## 3. API
 
-Module `space-api` (dépend de `space-core` et de Minecraft/Forge, jamais de `space-mod`), publié en jar. Le mod
-l'implémente. Numéro de version d'API ; rien n'est retiré sans avoir d'abord été déprécié.
+Numéro de version ; rien n'est retiré sans avoir d'abord été déprécié.
 
-- **Lire** : astres, hiérarchie, positions à toute date, horloge, taille et correspondance `x,z` ↔ latitude/longitude,
-  navettes, stations, lieux visités, événements actifs, zones en un point.
-- **Réagir** (événements Forge ; annulables quand c'est avant l'action) : embarquement, départ (durée modifiable),
-  arrivée, atterrissage (point modifiable), décollage, création et suppression de station, événement spatial,
-  matérialisation d'un lieu, contrôle de protection, passage du bord du monde.
-- **Agir** : envoyer une navette, poser un joueur en `x,z`, créer une station, déclencher ou annuler un événement,
-  régler l'horloge, enregistrer types d'événements, types de zones, destinations, règles de départ (carburant,
-  autorisation). Astres ajoutés en code au démarrage ; à chaud seulement les non posables (Minecraft fige ses
-  dimensions au chargement).
-- **Remplacer** (côté client) : ciel d'un astre, effet de transition, affichage de pilotage, couches de la carte.
-  Côté serveur : générateur de cabine, règles de propulsion.
+- **Lire** : univers, hiérarchie, positions à toute date, horloge, taille d'une planète et correspondance
+  `x,z` ↔ latitude/longitude, vaisseaux, lieux, événements, zones en un point.
+- **Réagir** (événements Forge, annulables avant l'action) : embarquement, départ, arrivée, atterrissage, décollage,
+  création et suppression d'un lieu, événement spatial, protection, passage d'un bord du monde.
+- **Agir** : créer et supprimer astres, systèmes, vaisseaux, lieux ; envoyer, piloter, poser ; déclencher un
+  événement ; régler l'horloge.
+- **Enregistrer et remplacer** : lois de mouvement (Kepler n'est que celle fournie), modèles de vol et de propulsion,
+  règles de départ, types d'événements, de zones et d'objets avec leurs données sauvegardées, destinations,
+  générateurs de lieux (forme et taille libres).
+- **Côté client** : l'état synchronisé, les calculs de position apparente, l'entrée de pilotage et les moments d'un
+  changement de monde (avant, pendant, terrain prêt), pour que le mod dessine ce qu'il veut.
 
-**Preuve** : un petit mod d'exemple dans le dépôt, compilé contre `space-api` seul, qui utilise les quatre usages ;
-ses GameTests passent avec le mod.
+Aucun plafond en dur : nombre de systèmes, d'astres, de vaisseaux par joueur ou faction, de stations, taille des
+parcelles. Les valeurs de départ se règlent.
+
+**Astres posables créés en cours de partie** : visé, pour ne pas borner les univers générés. Forge ne l'offre pas
+tel quel ; la méthode est **à vérifier**. Sinon les astres posables se déclarent au chargement, et je le dirai.
 
 ## 4. Réglages
 
-- `serverconfig/eriniumspace-server.toml` (par monde, synchronisé au client) : activation, planètes finies et mode de
-  bord, limites de stations et de parcelles, vitesses de vol et de croisière, carburant exigé ou non, transition
-  (active, durée), protections, atterrissage libre ou limité, stockage et sauvegardes, résolution du globe.
-- Data pack, astre par astre : taille au sol, bord, atterrissage (libre, points imposés, zones interdites), orbite,
-  aspect, ciel, atmosphère. Aussi : événements (actif, fréquence, durée, butin), champs, zones, cabine (structure NBT
-  remplaçable).
-- Plus aucune valeur de jeu figée dans le code ; un essai compare la liste des réglages à leur documentation.
+- `serverconfig/eriniumspace-server.toml` (par monde, synchronisé) : activation, planètes finies et mode de bord,
+  limites, vitesses, protections, atterrissage, stockage et sauvegardes, résolution de la carte du globe.
+- Data pack ou API, astre par astre : taille au sol, bord, règles d'atterrissage, mouvement, atmosphère. Événements,
+  champs et zones de même.
+- Aucune valeur de jeu figée dans le code ; un essai compare la liste des réglages à leur documentation.
 
 ## 5. Planètes finies
 
-- Tour `C` par astre, par défaut `2π × rayon` (Terra ≈ 63 000, Luna ≈ 12 500), réglable ; `x` = longitude sur
-  `[-C/2, C/2[`, `z` = latitude sur `[-C/4, C/4]`. **[mon choix]**
-- **Raccord** : près d'un bord, la génération mélange la valeur locale et celle de l'autre côté, pour valoir la même
-  chose des deux côtés ; au-delà du bord elle répète l'autre côté, de sorte que ce qu'on voit devant soi est ce qu'on
-  trouvera. Se fait sur le `NoiseRouter` de la dimension, donc compatible en principe avec les mods de génération
-  fondés sur lui. **À prototyper en premier ; non vérifié.** Repli si c'est impossible : tour brut, et je le dis.
-- Est/ouest : on réapparaît à l'autre bord, même vitesse, chunks préchargés. Nord/sud : on passe le pôle (longitude
-  + 180°, demi-tour). Joueurs et leurs montures seulement. **[mon choix]**
+- Tour `C` par astre, par défaut `2π × rayon`, réglable ; `x` = longitude sur `[-C/2, C/2[`, `z` = latitude sur
+  `[-C/4, C/4]`. **[mon choix]**
+- **Tour du monde raccordé** **[Killian]** : près d'un bord, la génération mélange la valeur locale et celle de
+  l'autre côté ; au-delà elle répète l'autre côté. Se fait sur le `NoiseRouter`, donc compatible en principe avec les
+  mods de génération fondés sur lui. **À prototyper en premier ; non vérifié.** Repli : tour brut, et je le dis.
+- Est/ouest : on réapparaît à l'autre bord, même vitesse, chunks préchargés. Nord/sud : on passe le pôle
+  (longitude + 180°, demi-tour). **[mon choix]**
 - Limites connues : structures et arbres peuvent différer au bord ; les constructions d'un côté ne se voient pas de
   l'autre ; seuls les chunks neufs sont raccordés.
-- Monde existant : désactivé tant que l'admin ne l'active pas. **[Killian]**
+- Mondes neufs seulement ; sur un monde existant, l'admin l'active. **[Killian]**
 
-## 6. Globe
+## 6. Carte du globe
 
-Le serveur échantillonne les biomes du monde sur une grille (défaut 512 × 256), sans générer de chunks, la met en
-cache et l'envoie au client, qui en habille la sphère : **la géographie vue de l'espace est celle du sol**. Les
-constructions des joueurs n'y figurent pas. **[mon choix]** Coût à mesurer.
+Le moteur échantillonne les biomes du monde sur une grille, sans générer de chunks, la met en cache et l'offre par
+l'API, côté serveur et client. Le mod en habille la sphère qu'il dessine. Coût à mesurer.
 
 ## 7. Pilotage
 
-- Poste dans la cabine : poussée, tangage, lacet, roulis, frein. Le serveur simule (cœur), le client interpole et
-  dessine l'univers tourné autour de la cabine immobile. Assistance : vitesse relative à l'astre dominant, pas de
-  mécanique orbitale à gérer. **[mon choix]**
-- Le pilote est un seul joueur ; l'équipage voit la même chose. Le pilotage automatique actuel reste pour les longues
-  distances.
-- Près d'un astre, un réticule montre le point visé et ses coordonnées ; « atterrir » joue la transition et pose la
-  navette là. Elle y dépose un pas de tir qu'elle reprend en partant, sans détruire de blocs. **[mon choix]**
+- Le moteur reçoit les commandes (poussée, tangage, lacet, roulis, frein), simule côté serveur, synchronise et
+  interpole. Le mod fournit le poste, les touches et l'affichage. La cabine reste immobile et l'univers bouge autour.
+  **[Killian]**
+- Modèle de vol fourni : vitesse relative à l'astre dominant, sans mécanique orbitale à gérer ; remplaçable.
+  **[mon choix]**
+- Atterrir : le moteur donne le point visé et ses coordonnées, puis pose le vaisseau là ; ce qui marque le lieu est
+  au mod.
+- AxionEngine (M14) donnera plus tard un corps au vaisseau : c'est une implémentation de plus derrière l'API.
 
-## 8. Aussi corrigé
+## 8. Ordre
 
-Au sol de Luna : étoiles visibles (pas d'atmosphère) et Terra au-dessus de l'horizon du point d'atterrissage.
-
-## 9. Ordre
-
-1. API et réglages (le reste s'appuie dessus).
-2. Prototype du raccord, puis tailles, passage des bords, globe.
+1. Découpage moteur / exemple, API, réglages.
+2. Prototype du raccord, puis tailles, passage des bords, carte du globe.
 3. Pilotage et atterrissage en un point.
-4. Mod d'exemple, documentation, vidéo, jar.
+4. Documentation pour les développeurs, vidéo (avec l'exemple), jars.
 
 Hors de ce lot : sortie en apesanteur, vaisseaux physiques, voir le relief approcher pendant la descente.
 
-## 10. Vérification
+## 9. Vérification
 
-JUnit (correspondance globe ↔ monde, continuité au bord, pilotage), GameTests (passage des bords, atterrissage en
-un point, événements annulés par le mod d'exemple), films, mesures du temps de génération avec et sans raccord.
+JUnit (correspondance globe ↔ monde, continuité au bord, pilotage) ; le moteur seul ne change rien (essai) ; le mod
+d'exemple compile contre `space-api` seul et ses GameTests passent ; films ; mesures de génération avec et sans
+raccord.

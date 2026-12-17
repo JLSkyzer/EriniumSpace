@@ -6,6 +6,8 @@ Suivi : `tasks/todo.md` ; leçons : `tasks/lessons.md`.
 
 ## Règles
 
+- **Erinium Space est un moteur** : aucun contenu ni interface dans son jar (tout va dans le mod d'exemple), et toute
+  règle a un réglage ou un remplacement par l'API (conception 0.2 dans `docs/superpowers/specs/`).
 - **Ne jamais modifier AxionEngine** (`M:\srv\projet\AXIONENGINE`, lecture seule). Ce qui lui manque va dans
   `docs/BESOINS-AXIONENGINE.md`, demandes génériques.
 - `space-core` n'importe ni Minecraft ni Forge. La logique métier y vit ; `space-mod` adapte et dessine.
