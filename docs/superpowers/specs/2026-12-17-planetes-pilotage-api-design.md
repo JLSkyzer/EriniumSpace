@@ -90,6 +90,15 @@ jour, la météo et la graine propres à chaque planète (à prototyper).
 - Mondes neufs seulement ; sur un monde existant, l'admin l'active. **[Killian]**
 - **Carte du globe** : biomes échantillonnés sans générer de chunks, offerts par l'API ; le mod la dessine.
 
+### Entrée et sortie d'atmosphère **[Killian]**
+
+- La transition ne pose jamais au sol : on entre dans la dimension **en altitude**, et on descend soi-même. Le moteur
+  prend la position d'arrivée qu'on lui donne, sans la rabattre sur le terrain.
+- Deux hauteurs par astre, réglables (data pack et API) : `exitY`, au-dessus de laquelle on repart dans l'espace, et
+  `entryY`, l'arrivée, placée sous `exitY` avec une marge pour ne pas repartir aussitôt. Le moteur refuse
+  `entryY >= exitY`.
+- La pose au sol actuelle n'existe que parce que la navette d'essai ne vole pas ; elle reste dans le mod d'exemple.
+
 ## 10. Plusieurs serveurs
 
 Plus tard : un serveur, un univers, mais le stockage est derrière une interface remplaçable. **[Killian]**
