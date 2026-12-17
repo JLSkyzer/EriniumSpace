@@ -34,6 +34,7 @@ gravité ou de monde. AxionEngine n'est jamais modifié depuis ce dépôt.
 | **S9** | Impacts venus de l'extérieur (météorite, tir) | `Assembly.applyImpact(ImpactSpec)` | le type `ImpactSpec` existe, aucune méthode ne l'applique |
 | **S8** | Corps statiques d'un mod (station en blocs, astéroïde) | déclarer une géométrie de collision sans assembly | absent |
 | **N3** | Une version stable et datée de `axion-api` | publication en `releases`, surfaces sorties de `@Experimental` | instantanés seulement |
+| **N4** | Voler au-dessus de la hauteur de construction | un véhicule habité entre dans un monde très haut et descend | CAP-112 d’AxionEngine le prévoit ; non essayé |
 | **S11** | Coût et étalement d'un transfert | dire le fil, le coût, ce qui peut se répartir sur plusieurs ticks | fils documentés ; transfert inexistant |
 
 ## Attendu du jalon M14 d'AxionEngine (déjà à sa feuille de route)
