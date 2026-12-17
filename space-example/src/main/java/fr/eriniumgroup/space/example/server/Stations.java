@@ -138,7 +138,7 @@ public final class Stations {
     static void arrive(ServerPlayer player, Region region) {
         ServerLevel level = level(player.server);
         BlockPos dock = Game.dock(region);
-        Areas.sent(player, region.id());
+        Areas.sent(player);
         Vec3 at = Arrival.near(level, dock.above(), dock, Vec3.atBottomCenterOf(dock.above()));
         player.teleportTo(level, at.x, at.y, at.z, player.getYRot(), player.getXRot());
         player.resetFallDistance();

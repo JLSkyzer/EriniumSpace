@@ -13,6 +13,7 @@ import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 
 /**
  * Les régions du serveur. Les méthodes qui changent une région lèvent {@link IllegalArgumentException} si elle n'existe
@@ -131,4 +132,13 @@ public interface RegionService {
 
     /** {@return les sauvegardes d'où une région peut être remise en état, la plus récente d'abord} */
     List<String> backups();
+
+    /**
+     * La région qui retient ce joueur ({@link RegionType#confines}) le laisse partir : à appeler juste avant de le
+     * déplacer soi-même, sinon elle le ramène. La région où il arrive le retient à son tour. Sans effet si aucune ne le
+     * retient.
+     *
+     * @param player le joueur
+     */
+    void release(ServerPlayer player);
 }

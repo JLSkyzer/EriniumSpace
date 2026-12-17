@@ -187,7 +187,7 @@ public final class Shuttles {
         Region cabin = cabin(server, vessel);
         BlockPos floor = Game.dock(cabin);
         buildCabin(space, floor);
-        Areas.sent(player, cabin.id());
+        Areas.sent(player);
         Vec3 at = Arrival.near(space, floor.above(), floor, Vec3.atBottomCenterOf(floor.above()));
         player.teleportTo(space, at.x, at.y, at.z, 180, 0);
         player.resetFallDistance();
@@ -428,7 +428,7 @@ public final class Shuttles {
     static void goHome(ServerPlayer player) {
         MinecraftServer server = player.server;
         leave(player);
-        Areas.forget(player.getUUID());
+        Areas.sent(player);
         CompoundTag tag = persisted(player).getCompound(EriniumSpaceExample.ID + ":" + RETURN_PAD);
         if (tag.contains("Dimension")) {
             ServerLevel level = server.getLevel(Ids.level(Id.parse(tag.getString("Dimension"))));
@@ -578,7 +578,7 @@ public final class Shuttles {
             return;
         }
         leave(player);
-        Areas.sent(player, site.region().id());
+        Areas.sent(player);
         stepOnto(player, Game.spaceLevel(player.server), site.pad());
     }
 
@@ -591,7 +591,7 @@ public final class Shuttles {
         }
         Consumer<ServerPlayer> down = who -> {
             leave(who);
-            Areas.forget(who.getUUID());
+            Areas.sent(who);
             stepOnto(who, level, landingPad(level, surface));
         };
         if (!entry) {

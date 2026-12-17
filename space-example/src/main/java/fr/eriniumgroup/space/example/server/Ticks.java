@@ -84,7 +84,6 @@ public final class Ticks {
     }
 
     private static void forget(Player player) {
-        Areas.forget(player.getUUID());
         if (player instanceof ServerPlayer online) {
             Deck.forget(online);
         }

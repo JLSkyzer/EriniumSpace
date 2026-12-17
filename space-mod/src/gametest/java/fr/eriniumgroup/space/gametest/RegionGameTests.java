@@ -250,22 +250,28 @@ public final class RegionGameTests {
         ServerLevel space = level(helper, open.dimension());
         ServerPlayer free = TestPlayers.connected(helper);
         ServerPlayer held = TestPlayers.connected(helper);
+        ServerPlayer let = TestPlayers.connected(helper);
         teleport(free, space, centre(open));
         teleport(held, space, centre(closed));
+        teleport(let, space, centre(closed));
         BlockPos beyond = centre(open).offset(700, 0, 0);
         BlockPos outside = centre(closed).offset(0, 0, 700);
         helper.runAfterDelay(20, () -> {
             teleport(free, space, beyond);
             teleport(held, space, outside);
+            regions.release(let);
+            teleport(let, space, outside);
         });
         helper.runAfterDelay(40, () -> {
             helper.assertTrue(free.level() == space && Math.abs(free.getBlockX() - beyond.getX()) <= 1,
                     "a player outside an open region was moved to " + free.blockPosition());
             helper.assertTrue(held.level() == space && Math.abs(held.getBlockZ() - centre(closed).getZ()) <= 1,
                     "the confined player was not called back: " + held.blockPosition());
+            helper.assertTrue(Math.abs(let.getBlockZ() - outside.getZ()) <= 1,
+                    "a released player was called back: " + let.blockPosition());
             regions.remove(open.id());
             regions.remove(closed.id());
-            leave(helper, free, held);
+            leave(helper, free, held, let);
             helper.succeed();
         });
     }

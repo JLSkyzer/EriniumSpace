@@ -474,6 +474,12 @@ final class RegionServiceImpl implements RegionService {
     }
 
     @Override
+    public void release(ServerPlayer player) {
+        onServerThread();
+        forget(player.getUUID());
+    }
+
+    @Override
     public void remove(UUID id) {
         onServerThread();
         RegionImpl region = registry.get(id).orElse(null);

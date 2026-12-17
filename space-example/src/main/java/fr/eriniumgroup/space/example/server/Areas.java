@@ -12,9 +12,7 @@ import fr.eriniumgroup.space.example.content.AirlockBlock;
 import fr.eriniumgroup.space.example.content.ExampleContent;
 import fr.eriniumgroup.space.example.content.LaunchPadBlock;
 import fr.eriniumgroup.space.example.content.NavConsoleBlock;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -41,25 +39,17 @@ public final class Areas {
     static final int DOCK_RADIUS = 3;
     private static final int DOCK_HEIGHT = 2;
 
-    /** La région où chaque joueur a été envoyé, quand ce n'est pas celle où il se trouvait. */
-    private static final Map<UUID, UUID> SENT = new HashMap<>();
-
     private Areas() {
     }
 
-    /** Déplace un joueur exprès : la région qu'il quitte ne le retient pas. */
-    static void sent(ServerPlayer player, UUID region) {
-        SENT.put(player.getUUID(), region);
-    }
-
-    static void forget(UUID player) {
-        SENT.remove(player);
+    /** Déplace un joueur exprès, juste avant de le faire : la région qu'il quitte ne le retient pas. */
+    static void sent(ServerPlayer player) {
+        SpaceApi.require(player.server).regions().release(player);
     }
 
     /** Retient qui sort de la parcelle sans qu'on l'y ait envoyé ; quitter la dimension reste permis. */
     private static boolean holds(ServerPlayer player, Region region) {
-        return player.level().dimension().location().equals(Ids.location(region.dimension()))
-                && SENT.getOrDefault(player.getUUID(), region.id()).equals(region.id());
+        return player.level().dimension().location().equals(Ids.location(region.dimension()));
     }
 
     public static List<RegionType> types() {
