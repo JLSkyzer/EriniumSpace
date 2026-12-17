@@ -2,9 +2,10 @@ package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.transit.ViewpointService;
-import fr.eriniumgroup.space.core.Temporary;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.universe.SpaceContext;
 import fr.eriniumgroup.space.core.internal.Wire;
+import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.storage.VersionedTable;
 import fr.eriniumgroup.space.core.view.ViewData;
@@ -51,6 +52,14 @@ final class Viewpoints implements ViewpointService {
     }
 
     @Override
+    public void follow(ServerPlayer player, Anchor anchor) {
+        onServerThread();
+        Anchor known = new Anchor(anchor.around(),
+                EriniumSpace.registrations().motions().current(anchor.motion()));
+        chosen.put(player.getUUID(), ViewData.ViewpointData.following(known));
+    }
+
+    @Override
     public void clear(ServerPlayer player) {
         onServerThread();
         chosen.remove(player.getUUID());
@@ -79,24 +88,17 @@ final class Viewpoints implements ViewpointService {
         }
         Optional<ViewData.ViewpointData> vessel = space.vessels().vesselOf(player.getUUID())
                 .map(boarded -> ViewData.ViewpointData.following(Ref.vessel(boarded.id())));
-        return vessel.or(() -> at(player.serverLevel(), player.blockPosition()))
-                .or(() -> prototype(player));
-    }
-
-    @Temporary(until = "tâche 12", reason = "les parcelles du prototype ne sont pas toutes des régions ancrées")
-    private Optional<ViewData.ViewpointData> prototype(ServerPlayer player) {
-        if (player.level().dimension() != SpaceDimension.KEY) {
-            return Optional.empty();
-        }
-        return space.positionOf(player).map(at -> ViewData.ViewpointData.at(Pose.at(
-                new fr.eriniumgroup.space.core.coordinates.SpacePos(
-                        fr.eriniumgroup.space.core.bodies.StarSystem.DEFAULT, at.x(), at.y(), at.z()))));
+        return vessel.or(() -> at(player.serverLevel(), player.blockPosition()));
     }
 
     private Optional<Pose> pose(ViewData.ViewpointData view) {
-        return view.follows()
-                .map(ref -> space.places().context(space.simulation().clock().time()).poseOf(ref))
-                .orElse(view.pose());
+        SpaceContext context = space.places().context(space.simulation().clock().time());
+        if (view.follows().isPresent()) {
+            return context.poseOf(view.follows().get());
+        }
+        return view.anchor().isPresent()
+                ? Optional.ofNullable(EriniumSpace.registrations().motions().at(view.anchor().get(), context))
+                : view.pose();
     }
 
     /**
@@ -105,7 +107,8 @@ final class Viewpoints implements ViewpointService {
      */
     Optional<ViewData.ViewpointData> view(Visibility.Sight sight) {
         ServerPlayer player = sight.player();
-        return current(player).flatMap(view -> view.follows().isPresent() && !sight.sees(view.follows().get())
+        return current(player).flatMap(view -> view.follows().map(ref -> !sight.sees(ref))
+                .or(() -> view.anchor().map(anchor -> !sight.anchor(anchor))).orElse(false)
                 ? pose(view).map(ViewData.ViewpointData::at) : Optional.of(view));
     }
 

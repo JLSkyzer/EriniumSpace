@@ -1,8 +1,0 @@
-{
-  "parent": "minecraft:block/slab",
-  "textures": {
-    "bottom": "eriniumspace:block/launch_pad_side",
-    "top": "eriniumspace:block/launch_pad_top",
-    "side": "eriniumspace:block/launch_pad_side"
-  }
-}

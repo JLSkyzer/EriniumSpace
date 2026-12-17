@@ -1,12 +1,27 @@
 package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.regions.RegionImpl;
-import fr.eriniumgroup.space.core.stations.MirrorCell;
-import fr.eriniumgroup.space.core.stations.Silhouette;
-import fr.eriniumgroup.space.core.stations.StationMirror;
+import fr.eriniumgroup.space.api.regions.Region;
+import fr.eriniumgroup.space.api.regions.RestoreReport;
+import fr.eriniumgroup.space.core.mirror.BlockMirror;
+import fr.eriniumgroup.space.core.mirror.MirrorCell;
+import fr.eriniumgroup.space.core.mirror.Silhouette;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,7 +47,7 @@ final class RegionMirrors {
     private static final int MAX_CUBES = 2000;
 
     private final SpaceServer space;
-    private final StationMirror mirror;
+    private final BlockMirror mirror;
     private final Executor background;
     private final Registrations types = EriniumSpace.registrations();
     private final Map<UUID, byte[]> miniatures = new ConcurrentHashMap<>();
@@ -63,7 +78,7 @@ final class RegionMirrors {
             if (!mirrored(region)) {
                 continue;
             }
-            Map<StationMirror.CellPos, MirrorCell> cells = cells(level, chunk, region.boxes());
+            Map<BlockMirror.CellPos, MirrorCell> cells = cells(level, chunk, region.boxes());
             UUID id = region.id();
             background.execute(() -> SpaceServer.guard("mirror of region " + id, () -> {
                 mirror.save(id, cells);
@@ -72,9 +87,9 @@ final class RegionMirrors {
         }
     }
 
-    private static Map<StationMirror.CellPos, MirrorCell> cells(ServerLevel level, LevelChunk chunk,
+    private static Map<BlockMirror.CellPos, MirrorCell> cells(ServerLevel level, LevelChunk chunk,
             List<Box> boxes) {
-        Map<StationMirror.CellPos, MirrorCell> cells = new LinkedHashMap<>();
+        Map<BlockMirror.CellPos, MirrorCell> cells = new LinkedHashMap<>();
         ChunkPos column = chunk.getPos();
         for (int index = 0; index < chunk.getSectionsCount(); index++) {
             int sectionY = level.getSectionYFromSectionIndex(index);
@@ -82,6 +97,7 @@ final class RegionMirrors {
             List<String> palette = new ArrayList<>(List.of(MirrorCell.AIR));
             Map<BlockState, Short> known = new LinkedHashMap<>();
             short[] blocks = new short[MirrorCell.VOLUME];
+            Map<Integer, byte[]> data = new LinkedHashMap<>();
             if (!section.hasOnlyAir()) {
                 for (int at = 0; at < MirrorCell.VOLUME; at++) {
                     int x = at & 15;
@@ -96,11 +112,18 @@ final class RegionMirrors {
                         palette.add(BlockStateParser.serialize(s));
                         return (short) (palette.size() - 1);
                     });
+                    if (state.hasBlockEntity()) {
+                        BlockEntity entity = chunk.getBlockEntity(new BlockPos(column.getMinBlockX() + x,
+                                (sectionY << 4) + y, column.getMinBlockZ() + z));
+                        if (entity != null) {
+                            data.put(MirrorCell.index(x, y, z), write(entity.saveWithFullMetadata()));
+                        }
+                    }
                 }
             }
             // Les sections vides comptent : elles effacent ce qui a été démoli.
-            cells.put(new StationMirror.CellPos(column.x, sectionY, column.z),
-                    new MirrorCell(palette, blocks, Map.of()));
+            cells.put(new BlockMirror.CellPos(column.x, sectionY, column.z),
+                    new MirrorCell(palette, blocks, data));
         }
         return cells;
     }
@@ -121,13 +144,102 @@ final class RegionMirrors {
 
     private void shape(UUID id, int x, int y, int z) {
         List<String> problems = new ArrayList<>();
-        Map<StationMirror.CellPos, MirrorCell> cells = mirror.load(id, problems);
+        Map<BlockMirror.CellPos, MirrorCell> cells = mirror.load(id, problems);
         problems.forEach(problem -> EriniumSpace.LOGGER.warn("{}", problem));
         if (!cells.isEmpty()) {
             miniatures.put(id, Silhouette.of(cells, x, y, z, MAX_CUBES));
         }
     }
 
+    /** Repose ce qui manque à la région d'après sa copie, courante ou d'une sauvegarde. */
+    RestoreReport restore(ServerLevel level, Region region, RegionType type, BlockMirror source) {
+        List<String> problems = new ArrayList<>();
+        Map<BlockMirror.CellPos, MirrorCell> cells = source.load(region.id(), problems);
+        RestoreReport done = restore(level, cells, region, type);
+        problems.addAll(done.problems());
+        return new RestoreReport(done.placed(), done.kept(), problems);
+    }
+
+    BlockMirror current() {
+        return mirror;
+    }
+
+    private static BlockPos position(BlockMirror.CellPos cell, int at) {
+        return new BlockPos((cell.x() << 4) + (at & 15), (cell.y() << 4) + (at >> 8),
+                (cell.z() << 4) + (at >> 4 & 15));
+    }
+
+    /**
+     * Repose les blocs manquants et les états perdus. Un autre bloc posé à la place est laissé, et rien n'est
+     * retiré. Rien de ce qu'un bloc contient n'est rendu : ce serait dupliqué.
+     */
+    private static RestoreReport restore(ServerLevel level, Map<BlockMirror.CellPos, MirrorCell> cells,
+            Region region, RegionType type) {
+        int placed = 0;
+        int kept = 0;
+        List<String> problems = new ArrayList<>();
+        var lookup = level.holderLookup(Registries.BLOCK);
+        for (Map.Entry<BlockMirror.CellPos, MirrorCell> entry : cells.entrySet()) {
+            BlockMirror.CellPos cell = entry.getKey();
+            BlockState[] states = new BlockState[entry.getValue().palette().size()];
+            for (int i = 0; i < states.length; i++) {
+                String text = entry.getValue().palette().get(i);
+                try {
+                    states[i] = BlockStateParser.parseForBlock(lookup, text, false).blockState();
+                } catch (CommandSyntaxException e) {
+                    problems.add("unknown block " + text);
+                }
+            }
+            for (int at = 0; at < MirrorCell.VOLUME; at++) {
+                BlockState wanted = states[entry.getValue().blocks()[at]];
+                if (wanted == null || wanted.isAir() || !region.contains(position(cell, at))) {
+                    continue;
+                }
+                BlockPos pos = position(cell, at);
+                BlockState present = level.getBlockState(pos);
+                if (present == wanted) {
+                    continue;
+                }
+                boolean sameBlock = present.is(wanted.getBlock());
+                if (!sameBlock && !present.canBeReplaced()) {
+                    kept++;
+                    continue;
+                }
+                // Sans mise à jour des voisins : une torche ou un fil reposé avant son support ne tombe pas.
+                level.setBlock(pos, wanted, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                placed++;
+                byte[] data = entry.getValue().data().get(at);
+                BlockEntity entity = level.getBlockEntity(pos);
+                if (!sameBlock && data != null && entity != null) {
+                    CompoundTag saved = read(data);
+                    entity.load(ModCalls.ask("restored block data of " + region.type(), new CompoundTag(),
+                            () -> type.restoredBlockData(region, entity, saved.copy())));
+                    entity.setChanged();
+                }
+            }
+        }
+        EriniumSpace.LOGGER.info("Restore of region {}: {} blocks placed, {} left as they are", region.id(), placed,
+                kept);
+        return new RestoreReport(placed, kept, problems);
+    }
+
+    private static byte[] write(CompoundTag tag) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream out = new DataOutputStream(bytes)) {
+            NbtIo.write(tag, out);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return bytes.toByteArray();
+    }
+
+    private static CompoundTag read(byte[] bytes) {
+        try {
+            return NbtIo.read(new DataInputStream(new ByteArrayInputStream(bytes)));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
     /** La région disparaît. */
     void delete(UUID region) {
         stale.remove(region);

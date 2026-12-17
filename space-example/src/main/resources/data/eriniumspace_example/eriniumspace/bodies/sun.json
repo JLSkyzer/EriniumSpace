@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "name": "Helios",
+  "type": "eriniumspace:star",
+  "radius": 40000,
+  "gravity": 27.0,
+  "sphere_of_influence": 1000000000,
+  "rotation_period": 36000,
+  "luminosity": 1,
+  "components": {"eriniumspace_example:colors": {"color": "#ffd27a"}, "eriniumspace_example:asteroid_field": {"name": "Helios Belt", "radius": 2600000, "width": 120000, "height": 40000, "period": 18000, "count": 600, "min_size": 6, "max_size": 13, "rock": "minecraft:tuff", "ores": [{"block": "minecraft:iron_ore", "chance": 0.04}, {"block": "minecraft:copper_ore", "chance": 0.03}, {"block": "minecraft:gold_ore", "chance": 0.008}, {"block": "minecraft:diamond_ore", "chance": 0.002}]}}
+}

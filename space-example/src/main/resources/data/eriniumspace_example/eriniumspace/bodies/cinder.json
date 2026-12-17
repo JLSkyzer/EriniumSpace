@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "Cinder",
+  "type": "eriniumspace:planet",
+  "parent": "eriniumspace_example:sun",
+  "motion": {"type": "eriniumspace:kepler", "params": {"semi_major_axis": 3500000, "eccentricity": 0.09, "period": 25200, "inclination": 0.03490658503988659, "ascending_node": 0.8726646259971648, "argument_of_periapsis": 0.3490658503988659, "mean_anomaly_at_epoch": 3.490658503988659}},
+  "radius": 6000,
+  "gravity": 3.7,
+  "sphere_of_influence": 120000,
+  "rotation_period": 1500,
+  "surfaces": [{"dimension": "eriniumspace_example:cinder", "arrival": [0, 0], "entry_y": 100, "exit_y": 500}],
+  "components": {"eriniumspace_example:colors": {"color": "#c4603a", "secondary_color": "#7a2f22"}, "eriniumspace_example:atmosphere": {"height": 400, "color": "#e09060"}, "eriniumspace_example:radiation": {"radius": 40000}}
+}

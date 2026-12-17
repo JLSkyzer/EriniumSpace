@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    { "id": "eriniumspace_example:launch_pad", "required": false },
+    { "id": "eriniumspace_example:nav_console", "required": false },
+    { "id": "eriniumspace_example:airlock", "required": false }
+  ]
+}

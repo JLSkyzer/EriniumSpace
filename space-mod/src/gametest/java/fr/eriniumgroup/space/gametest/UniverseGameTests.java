@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.gametest;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.server.Definitions;
 import fr.eriniumgroup.space.server.SpaceServer;
 import net.minecraft.core.registries.Registries;
@@ -23,8 +24,8 @@ public final class UniverseGameTests {
     @GameTest(template = "empty")
     public static void shippedUniverseIsLoaded(GameTestHelper helper) {
         helper.assertTrue(Definitions.problems().isEmpty(), "definition problems: " + Definitions.problems());
-        helper.assertTrue(Definitions.universe().bodies().size() == 4,
-                "expected 4 bodies, got " + Definitions.universe().bodies().size());
+        int bodies = SpaceApi.require(helper.getLevel().getServer()).universe().bodies().size();
+        helper.assertTrue(bodies == 4, "expected 4 bodies, got " + bodies);
         helper.succeed();
     }
 

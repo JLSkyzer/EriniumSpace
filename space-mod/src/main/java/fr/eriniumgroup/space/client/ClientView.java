@@ -64,12 +64,14 @@ public final class ClientView implements ClientSpace {
     /** Au-delà, une pose conduite de l'extérieur ne se prolonge plus. */
     private static final double MAX_EXTRAPOLATION = 3;
 
-    public static final ClientView INSTANCE = new ClientView(SpaceNetwork::sendRequest, ClientUniverse::time);
+    public static final ClientView INSTANCE =
+            new ClientView(SpaceNetwork::sendRequest, ClientClock::time, ClientClock::rate);
 
     private final Consumer<byte[]> sender;
     private final DoubleSupplier clock;
     private final List<ViewSync.Change> incoming = new ArrayList<>();
     private boolean resetting;
+    private boolean received;
     private final Map<Id, String> systemText = new LinkedHashMap<>();
     private final Map<Id, String> bodyText = new LinkedHashMap<>();
     private Universe universe = empty();
@@ -83,9 +85,16 @@ public final class ClientView implements ClientSpace {
     private final Map<Integer, BiConsumer<ViewData.ReplyData, Throwable>> waiting = new LinkedHashMap<>();
     private int number;
 
+    private final DoubleSupplier rate;
+
     public ClientView(Consumer<byte[]> sender, DoubleSupplier clock) {
+        this(sender, clock, () -> 1);
+    }
+
+    public ClientView(Consumer<byte[]> sender, DoubleSupplier clock, DoubleSupplier rate) {
         this.sender = sender;
         this.clock = clock;
+        this.rate = rate;
     }
 
     private static Universe empty() {
@@ -94,6 +103,11 @@ public final class ClientView implements ClientSpace {
 
     /** Un véhicule et l'instant où il a été reçu, pour prolonger une pose conduite. */
     private record Vessel(ViewData.VesselData data, double received) {
+    }
+
+    /** Vrai dès que le serveur a donné sa vue : l'espace tourne chez lui. */
+    boolean received() {
+        return received;
     }
 
     /** Un paquet de différences : rien n'est appliqué avant le dernier d'une mise à jour. */
@@ -106,6 +120,7 @@ public final class ClientView implements ClientSpace {
             return;
         }
         if (packet.reset()) {
+            received = true;
             incoming.clear();
             resetting = true;
         }
@@ -218,6 +233,7 @@ public final class ClientView implements ClientSpace {
     public void reset() {
         incoming.clear();
         resetting = false;
+        received = false;
         clearContents();
         universe = empty();
         List<BiConsumer<ViewData.ReplyData, Throwable>> left = List.copyOf(waiting.values());
@@ -309,6 +325,17 @@ public final class ClientView implements ClientSpace {
     }
 
     @Override
+    public double timeRate() {
+        return rate.getAsDouble();
+    }
+
+    @Override
+    public Optional<Pose> poseOf(Anchor anchor, double time) {
+        return Optional.ofNullable(EriniumSpace.registrations().motions().at(anchor,
+                new SpaceContext(universe, time, places)));
+    }
+
+    @Override
     public Runnable listen(Runnable changed) {
         listeners.add(changed);
         return () -> listeners.remove(changed);
@@ -321,8 +348,14 @@ public final class ClientView implements ClientSpace {
             return Optional.empty();
         }
         double now = clock.getAsDouble();
-        return view.follows().map(ref -> poseOf(ref, now))
-                .orElseGet(() -> view.pose().map(pose -> later(pose, now - viewpointAt)));
+        if (view.follows().isPresent()) {
+            return poseOf(view.follows().get(), now);
+        }
+        if (view.anchor().isPresent()) {
+            return Optional.ofNullable(EriniumSpace.registrations().motions().at(view.anchor().get(),
+                    new SpaceContext(universe, now, places)));
+        }
+        return view.pose().map(pose -> later(pose, now - viewpointAt));
     }
 
     private static Pose later(Pose pose, double seconds) {

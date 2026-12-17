@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "Luna",
+  "type": "eriniumspace:moon",
+  "parent": "eriniumspace_example:home",
+  "motion": {"type": "eriniumspace:kepler", "params": {"semi_major_axis": 120000, "eccentricity": 0.02, "period": 2400, "inclination": 0.08726646259971647, "mean_anomaly_at_epoch": 0.6981317007977318}},
+  "radius": 2000,
+  "gravity": 1.62,
+  "sphere_of_influence": 40000,
+  "rotation_period": 2400,
+  "surfaces": [{"dimension": "eriniumspace_example:moon", "arrival": [0, 0], "entry_y": 100, "exit_y": 500}],
+  "components": {"eriniumspace_example:colors": {"color": "#9a9a9a", "secondary_color": "#6f6f75"}}
+}

@@ -6,6 +6,11 @@ import fr.eriniumgroup.space.api.ownership.Actions;
 import fr.eriniumgroup.space.core.Id;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.world.level.block.entity.BannerBlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.entity.SkullBlockEntity;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -113,6 +118,26 @@ public interface RegionType extends DataType {
     /** {@return {@code true} si les blocs de ces régions sont reproduits en miniature pour qui les voit de l'espace} */
     default boolean mirrored() {
         return false;
+    }
+
+    /**
+     * {@return ce qu'une remise en état rend des données d'un bloc reposé} Par défaut les panneaux, bannières et têtes
+     * reviennent entiers, les autres blocs ne retrouvent que leur nom : rendre un contenu le dupliquerait.
+     *
+     * @param region la région
+     * @param entity le bloc qui vient d'être reposé, encore vide
+     * @param saved  les données qu'il avait dans la copie
+     */
+    default CompoundTag restoredBlockData(Region region, BlockEntity entity, CompoundTag saved) {
+        if (entity instanceof SignBlockEntity || entity instanceof BannerBlockEntity
+                || entity instanceof SkullBlockEntity) {
+            return saved;
+        }
+        CompoundTag tag = new CompoundTag();
+        if (saved.contains("CustomName", Tag.TAG_STRING)) {
+            tag.putString("CustomName", saved.getString("CustomName"));
+        }
+        return tag;
     }
 
     /**

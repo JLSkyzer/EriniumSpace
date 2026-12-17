@@ -15,7 +15,6 @@ import java.util.Optional;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -45,8 +44,9 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 /**
  * La protection des régions, dans toutes les dimensions. La plus intérieure décide ; un opérateur passe toujours. Hors
- * de toute région, la dimension spatiale n'est ouverte qu'aux opérateurs (réglage {@code protection.enabled}) et les
- * autres mondes sont ce que Minecraft en fait.
+ * de toute région, la dimension d'un espace à parcelles fermé n'est ouverte qu'aux opérateurs (réglage
+ * {@code protection.enabled}) et les autres mondes sont ce que Minecraft en fait. Un refus ne dit rien au joueur : un
+ * mod qui veut le lui dire écoute l'événement de Forge annulé.
  *
  * <p>La propagation du feu et l'écoulement des liquides n'ont pas d'événement chez Forge : des mixins ciblés
  * ({@code fr.eriniumgroup.space.mixin}) les interrogent ici.
@@ -81,22 +81,25 @@ public final class RegionProtection {
         }
     }
 
+    /** Vrai si cette dimension est celle d'un espace à parcelles fermé hors de ses régions. */
+    static boolean closed(Id dimension) {
+        return Definitions.spaces().values().stream()
+                .anyMatch(cells -> cells.closed() && cells.dimension().equals(dimension));
+    }
+
     /** La réponse pour ce bloc ou cette entité. */
     private static boolean decide(Attempt attempt) {
         SpaceServer space = SpaceServer.get();
-        boolean spaceLevel = attempt.level().dimension() == SpaceDimension.KEY;
+        Id dimension = Convert.dimension(attempt.level());
         if (space == null) {
-            // Espace coupé ou illisible : sa dimension reste protégée.
-            return !spaceLevel;
+            // Espace coupé ou illisible : ce qui est fermé le reste.
+            return !closed(dimension);
         }
         Player player = attempt.cause() instanceof Player known ? known : null;
         boolean operator = player instanceof ServerPlayer real && space.isOperator(real);
-        List<RegionImpl> here = space.regions().recordsAt(Convert.dimension(attempt.level()), attempt.pos());
+        List<RegionImpl> here = space.regions().recordsAt(dimension, attempt.pos());
         if (here.isEmpty()) {
-            // Cabines et pont d'observation du prototype : de quoi entrer, sortir et repartir reste à tous.
-            boolean passage = player != null && attempt.action().equals(Actions.INTERACT) && attempt.target() == null
-                    && attempt.state().map(state -> PrototypeRegions.passage(state.getBlock())).orElse(false);
-            return !spaceLevel || operator || passage || !SpaceConfig.PROTECTION.get();
+            return operator || !SpaceConfig.PROTECTION.get() || !closed(dimension);
         }
         if (operator) {
             return true;
@@ -164,22 +167,9 @@ public final class RegionProtection {
         });
     }
 
-    private static void refuse(Player player) {
-        player.displayClientMessage(Component.translatable("message.eriniumspace.protected"), true);
-    }
-
-    /** L'aire d'un point d'atterrissage : personne ne doit rester coincé sur un astre. */
-    private static boolean landingSite(Player player, LevelAccessor level, BlockPos pos) {
-        boolean operator = player instanceof ServerPlayer real && player.isCreative() && SpaceServer.get() != null
-                && SpaceServer.get().isOperator(real);
-        return !operator && LandingSite.guards(level, pos);
-    }
-
     @SubscribeEvent
     public void broke(BlockEvent.BreakEvent event) {
-        if (landingSite(event.getPlayer(), event.getLevel(), event.getPos())
-                || !mayModify(event.getPlayer(), event.getLevel(), event.getPos())) {
-            refuse(event.getPlayer());
+        if (!mayModify(event.getPlayer(), event.getLevel(), event.getPos())) {
             event.setCanceled(true);
         } else {
             touched(event.getLevel(), event.getPos());
@@ -203,9 +193,8 @@ public final class RegionProtection {
         }
         if (placer instanceof Player player) {
             // Le bloc qu'on pose, pas celui qu'il remplace.
-            if (!positions.stream().allMatch(pos -> !landingSite(player, world, pos)
-                    && player(player, world, Actions.BUILD, pos, event.getPlacedBlock(), null))) {
-                refuse(player);
+            if (!positions.stream().allMatch(pos -> player(player, world, Actions.BUILD, pos, event.getPlacedBlock(),
+                    null))) {
                 event.setCanceled(true);
             } else {
                 touched(world, event.getPos());
@@ -234,10 +223,6 @@ public final class RegionProtection {
         }
         event.setUseItem(Event.Result.DENY);
         event.setUseBlock(Event.Result.DENY);
-        BlockState state = event.getLevel().getBlockState(event.getPos());
-        if (state.hasBlockEntity() || state.getMenuProvider(event.getLevel(), event.getPos()) != null) {
-            refuse(event.getEntity());
-        }
     }
 
     @SubscribeEvent
@@ -287,11 +272,8 @@ public final class RegionProtection {
     public void bucket(FillBucketEvent event) {
         if (event.getTarget() instanceof BlockHitResult hit && hit.getType() == BlockHitResult.Type.BLOCK) {
             BlockPos beside = hit.getBlockPos().relative(hit.getDirection());
-            if (landingSite(event.getEntity(), event.getLevel(), hit.getBlockPos())
-                    || landingSite(event.getEntity(), event.getLevel(), beside)
-                    || !mayModify(event.getEntity(), event.getLevel(), hit.getBlockPos())
+            if (!mayModify(event.getEntity(), event.getLevel(), hit.getBlockPos())
                     || !mayModify(event.getEntity(), event.getLevel(), beside)) {
-                refuse(event.getEntity());
                 event.setCanceled(true);
             } else {
                 touched(event.getLevel(), beside);
@@ -327,7 +309,6 @@ public final class RegionProtection {
 
     @SubscribeEvent
     public void exploded(ExplosionEvent.Detonate event) {
-        event.getAffectedBlocks().removeIf(pos -> LandingSite.guards(event.getLevel(), pos));
         ServerLevel world = server(event.getLevel()).orElse(null);
         if (world == null) {
             return;
@@ -338,7 +319,7 @@ public final class RegionProtection {
         event.getAffectedBlocks().removeIf(pos -> !affects(world, RegionType.EXPLOSION, pos, null, actor, null));
     }
 
-    /** Un piston ne pousse rien là où la région ne le laisse pas, ni sur une aire d'atterrissage. */
+    /** Un piston ne pousse rien là où la région ne le laisse pas. */
     @SubscribeEvent
     public void piston(PistonEvent.Pre event) {
         ServerLevel world = server(event.getLevel()).orElse(null);
@@ -357,8 +338,7 @@ public final class RegionProtection {
             }
             touched.addAll(resolver.getToDestroy());
         }
-        if (touched.stream().anyMatch(pos -> LandingSite.guards(world, pos))
-                || !touched.stream().allMatch(pos -> affects(world, RegionType.PISTON, pos, base, null, null))) {
+        if (!touched.stream().allMatch(pos -> affects(world, RegionType.PISTON, pos, base, null, null))) {
             event.setCanceled(true);
         }
     }

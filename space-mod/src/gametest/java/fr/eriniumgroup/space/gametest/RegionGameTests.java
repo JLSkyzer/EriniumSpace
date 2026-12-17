@@ -12,12 +12,8 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Box;
-import fr.eriniumgroup.space.server.Definitions;
-import fr.eriniumgroup.space.core.stations.Station;
-import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.server.RegionProtection;
-import fr.eriniumgroup.space.server.Stations;
-import fr.eriniumgroup.space.server.SpaceServer;
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -101,15 +97,13 @@ public final class RegionGameTests {
         regions.remove(small.id());
         regions.remove(wide.id());
         helper.assertTrue(regions.get(small.id()).isEmpty(), "still there");
-        // Une parcelle pas encore vidée ne va à personne, station comprise.
-        Station station = SpaceServer.get().stations().create(UUID.randomUUID(), "gt freed", Anchor.lowOrbit(
-                Definitions.universe().body(Id.parse("eriniumspace:home")).orElseThrow(), 1.3));
-        BlockPos dock = Stations.dock(station.parcel());
+        // Une parcelle pas encore vidée ne va à personne.
+        Region next = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
         for (Box freed : List.of(a, b)) {
-            helper.assertTrue(!freed.contains(dock.getX(), dock.getY(), dock.getZ()),
-                    "a station was given cells still waiting to be emptied");
+            helper.assertTrue(!overlaps(freed, next.boxes().get(0)),
+                    "a region was given cells still waiting to be emptied");
         }
-        SpaceServer.get().stations().delete(station);
+        regions.remove(next.id());
         helper.succeed();
     }
 
@@ -133,6 +127,36 @@ public final class RegionGameTests {
             helper.assertTrue(space.getBlockState(covered).is(Blocks.GOLD_BLOCK), "another region lost a block");
             regions.remove(keeper.id());
         });
+    }
+
+    /** Un morceau déjà sorti de la mémoire, même pas encore écrit sur le disque, est vidé lui aussi. */
+    @GameTest(template = "empty", batch = "regions_erase", timeoutTicks = 6000)
+    public static void freedCellsAreEmptiedOnceUnloaded(GameTestHelper helper) {
+        RegionService regions = regions(helper);
+        Region gone = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
+        ServerLevel space = level(helper, gone.dimension());
+        BlockPos left = centre(gone).offset(0, 0, 64);
+        space.getChunkAt(left);
+        space.setBlockAndUpdate(left, Blocks.GOLD_BLOCK.defaultBlockState());
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(
+                        space.getChunkSource().getChunkNow(left.getX() >> 4, left.getZ() >> 4) == null,
+                        "still loaded"))
+                .thenExecute(() -> regions.remove(gone.id()))
+                // Rien ne doit la recharger avant la fin du vidage : on attend sans la lire.
+                .thenWaitUntil(() -> helper.assertTrue(!awaitingErasure(regions, gone), "still waiting to be emptied"))
+                .thenExecute(() -> helper.assertTrue(space.getBlockState(left).isAir(), "the block survived"))
+                .thenSucceed();
+    }
+
+    private static boolean awaitingErasure(RegionService regions, Region gone) {
+        try {
+            Method method = regions.getClass().getDeclaredMethod("awaitingErasure", Id.class, Box.class);
+            method.setAccessible(true);
+            return (boolean) method.invoke(regions, gone.dimension(), gone.boxes().get(0));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Une boîte posée dans l'Overworld est protégée ; qui n'en est pas propriétaire n'y touche pas. */

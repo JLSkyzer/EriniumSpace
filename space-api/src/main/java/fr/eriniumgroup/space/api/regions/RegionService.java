@@ -116,4 +116,19 @@ public interface RegionService {
      * @throws fr.eriniumgroup.space.api.SpaceRefusedException si un mod annule
      */
     void remove(UUID id);
+
+    /**
+     * Repose les blocs manquants d'une région dont le type est {@code mirrored}, d'après la copie que le moteur en tient.
+     * Un autre bloc posé à la place est laissé, rien n'est retiré, et des données des blocs ne revient que ce que
+     * {@link RegionType#restoredBlockData} permet. La copie suit les sauvegardes du jeu : elle peut avoir du retard.
+     *
+     * @param id     la région
+     * @param backup le nom d'une sauvegarde de {@link #backups}, {@code null} pour la copie courante
+     * @return le compte de ce qui a été fait
+     * @throws IllegalArgumentException si la région ou la sauvegarde n'existe pas, ou si sa dimension est absente
+     */
+    RestoreReport restore(UUID id, @Nullable String backup);
+
+    /** {@return les sauvegardes d'où une région peut être remise en état, la plus récente d'abord} */
+    List<String> backups();
 }

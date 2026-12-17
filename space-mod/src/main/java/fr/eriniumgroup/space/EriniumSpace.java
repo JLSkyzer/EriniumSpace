@@ -4,7 +4,6 @@ import com.mojang.logging.LogUtils;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.bridge.rank.RankBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
-import fr.eriniumgroup.space.content.SpaceContent;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.server.Definitions;
 import fr.eriniumgroup.space.server.Registrations;
@@ -36,7 +35,6 @@ public final class EriniumSpace {
                     ModLoader.get().postEventWrapContainerInModOrder(REGISTRATIONS);
                 }));
         SpaceApi.install(SpaceServer::service);
-        SpaceContent.register(context.getModEventBus());
         SpaceNetwork.register();
         MinecraftForge.EVENT_BUS.addListener((AddReloadListenerEvent event) -> event.addListener(new Definitions()));
         MinecraftForge.EVENT_BUS.register(new SpaceServer.Events());

@@ -19,7 +19,9 @@ import fr.eriniumgroup.space.core.vessels.Destination;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Function;
+import fr.eriniumgroup.space.core.regions.RegionImpl;
 
 /** Les lieux et le planificateur que le moteur fournit. */
 final class EngineTypes {
@@ -35,9 +37,11 @@ final class EngineTypes {
 
     static List<DestinationType> destinations() {
         return List.of(orbit(), surface(),
-                referred(Destination.VESSEL, "vessel", Ref::vessel),
-                referred(Destination.OBJECT, "object", Ref::object),
-                referred(Destination.REGION, "region", Ref::region));
+                referred(Destination.VESSEL, "vessel", "A vessel", Ref::vessel,
+                        (space, id) -> space.vessels().get(id).map(Vessel::name)),
+                referred(Destination.OBJECT, "object", "An object", Ref::object, (space, id) -> Optional.empty()),
+                referred(Destination.REGION, "region", "A region", Ref::region,
+                        (space, id) -> space.regions().record(id).map(RegionImpl::name)));
     }
 
     private static DestinationType type(Id id, Function<String, Optional<Anchor>> anchor,
@@ -88,15 +92,25 @@ final class EngineTypes {
                 key -> of.apply(key).map(Body::name).orElseGet(() -> Label.literal(key)));
     }
 
-    /** Rejoindre quelque chose qui bouge : le lieu le suit. */
-    private static DestinationType referred(Id id, String word, Function<UUID, Ref> ref) {
-        return type(id, key -> {
-            try {
-                return Optional.of(new Anchor(ref.apply(UUID.fromString(key)), Motion.still()));
-            } catch (IllegalArgumentException e) {
-                return Optional.empty();
-            }
-        }, key -> Label.translatable("destination.eriniumspace." + word));
+    /**
+     * Rejoindre quelque chose qui bouge : le lieu le suit. Son nom est celui de la chose quand le serveur la connaît.
+     */
+    private static DestinationType referred(Id id, String word, String fallback, Function<UUID, Ref> ref,
+            BiFunction<SpaceServer, UUID, Optional<Label>> named) {
+        return type(id, key -> uuid(key).map(found -> new Anchor(ref.apply(found), Motion.still())), key -> {
+            SpaceServer space = SpaceServer.get();
+            Optional<Label> own = space == null || !space.server().isSameThread() ? Optional.empty()
+                    : uuid(key).flatMap(found -> named.apply(space, found));
+            return own.orElseGet(() -> new Label("destination.eriniumspace." + word, fallback));
+        });
+    }
+
+    private static Optional<UUID> uuid(String key) {
+        try {
+            return Optional.of(UUID.fromString(key));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
     }
 
     static TrajectoryPlanner direct() {

@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/orientable",
+  "textures": {
+    "front": "eriniumspace_example:block/nav_console_front",
+    "side": "eriniumspace_example:block/nav_console_side",
+    "top": "eriniumspace_example:block/nav_console_side"
+  }
+}

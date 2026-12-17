@@ -6,7 +6,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
-import fr.eriniumgroup.space.core.asteroids.AsteroidField;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Surface;
@@ -16,7 +15,6 @@ import fr.eriniumgroup.space.core.events.EventOverride;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.MotionType;
 import fr.eriniumgroup.space.core.universe.Motions;
-import fr.eriniumgroup.space.core.zones.Zone;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -134,15 +132,6 @@ public final class DefinitionLoader {
         }
     }
 
-    public static Loaded<AsteroidField> loadFields(Map<Id, String> jsonById) {
-        return load(jsonById, DefinitionLoader::field);
-    }
-
-    public static Loaded<Zone> loadZones(Map<Id, String> jsonById) {
-        return load(jsonById, (id, fields) -> new Zone(id, fields.text("name"), fields.id("around"),
-                fields.positive("radius"), fields.text("warning")));
-    }
-
     private static final Set<String> EVENT_FIELDS = Set.of("format", "type", "enabled", "interval", "duration");
 
     /** Les réglages des types d'événements ; deux fichiers pour un même type : le premier par identifiant sert. */
@@ -176,20 +165,6 @@ public final class DefinitionLoader {
             }
         });
         return new Loaded<>(List.copyOf(items), List.copyOf(problems));
-    }
-
-    private static AsteroidField field(Id id, Fields fields) {
-        List<AsteroidField.Ore> ores = new ArrayList<>();
-        for (Fields ore : fields.list("ores")) {
-            ores.add(new AsteroidField.Ore(ore.id("block"), ore.atLeastZero("chance")));
-        }
-        // La carte et le ciel calculent la position de chacun : le nombre doit rester raisonnable.
-        if (fields.whole("count") > 5000) {
-            throw new IllegalArgumentException("field 'count' must be at most 5000");
-        }
-        return new AsteroidField(id, fields.text("name"), fields.id("around"), fields.positive("radius"),
-                fields.atLeastZero("width"), fields.atLeastZero("height"), fields.positive("period"),
-                fields.whole("count"), fields.whole("min_size"), fields.whole("max_size"), fields.id("rock"), ores);
     }
 
     private static JsonObject parse(String json) {

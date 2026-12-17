@@ -8,9 +8,14 @@ import java.util.Objects;
 
 /**
  * Un espace de parcelles : une grille de carrés d'une dimension, centrés tous les {@code spacing} blocs, de
- * {@code size} blocs de côté. {@code floorY} est la hauteur à laquelle on y pose les pieds.
+ * {@code size} blocs de côté. {@code floorY} est la hauteur à laquelle on y pose les pieds. Une dimension
+ * {@code closed} est fermée hors de toute région : seuls les opérateurs y bâtissent et s'y servent des blocs.
  */
-public record CellSpace(Id dimension, int spacing, int size, int floorY) {
+public record CellSpace(Id dimension, int spacing, int size, int floorY, boolean closed) {
+    public CellSpace(Id dimension, int spacing, int size, int floorY) {
+        this(dimension, spacing, size, floorY, true);
+    }
+
     public CellSpace {
         Objects.requireNonNull(dimension, "dimension");
         if (size < 16 || size > 1 << 16) {
@@ -46,8 +51,15 @@ public record CellSpace(Id dimension, int spacing, int size, int floorY) {
             throw new IllegalArgumentException("a parcel space cannot be in " + dimension
                     + ": freed cells are emptied, use a dimension made for it");
         }
+        boolean closed = true;
+        if (object.has("closed")) {
+            if (!object.get("closed").isJsonPrimitive() || !object.getAsJsonPrimitive("closed").isBoolean()) {
+                throw new IllegalArgumentException("field 'closed' must be true or false");
+            }
+            closed = object.get("closed").getAsBoolean();
+        }
         return new CellSpace(dimension, number(object, "cell_spacing"), number(object, "cell_size"),
-                number(object, "floor_y"));
+                number(object, "floor_y"), closed);
     }
 
     private static int number(JsonObject object, String name) {

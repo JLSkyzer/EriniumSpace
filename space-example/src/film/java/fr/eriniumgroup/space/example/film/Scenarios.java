@@ -1,0 +1,238 @@
+package fr.eriniumgroup.space.example.film;
+
+import fr.eriniumgroup.space.api.client.ClientSpace;
+import fr.eriniumgroup.space.api.client.SpaceClientApi;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.vessels.VesselState;
+import fr.eriniumgroup.space.example.common.Ids;
+import fr.eriniumgroup.space.example.content.ExampleContent;
+import java.util.List;
+import java.util.function.Supplier;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+
+/** Les scénarios, par nom (propriété {@code eriniumspace.film}). Ce qu'ils voient vient de l'API cliente. */
+final class Scenarios {
+    private Scenarios() {
+    }
+
+    static List<Shot> named(String name) {
+        return switch (name) {
+            case "sky" -> sky();
+            case "voyage" -> voyage();
+            case "exploration" -> exploration();
+            case "transit", "transit-mesure" -> transit();
+            default -> throw new IllegalArgumentException("unknown film scenario " + name);
+        };
+    }
+
+    private static ClientSpace space() {
+        return SpaceClientApi.get().orElseThrow(() -> new IllegalStateException("no space client"));
+    }
+
+    private static Vec3 from(SpacePos at) {
+        SpacePos observer = space().viewpoint().map(Pose::position)
+                .orElseThrow(() -> new IllegalStateException("no viewpoint"));
+        Vec3d offset = at.relativeTo(observer);
+        return new Vec3(offset.x(), offset.y(), offset.z()).normalize();
+    }
+
+    /** La direction d'un astre vu du lieu courant. */
+    static Supplier<Vec3> toward(String body) {
+        Id id = Ids.id(body);
+        return () -> {
+            ClientSpace space = space();
+            return from(space.universe().poseOf(Ref.body(id), space.time()).orElseThrow().position());
+        };
+    }
+
+    private static Supplier<Vec3> look(double x, double y, double z) {
+        Vec3 direction = new Vec3(x, y, z).normalize();
+        return () -> direction;
+    }
+
+    /** Vers le bloc de ce type le plus proche. */
+    private static Supplier<Vec3> at(Supplier<? extends Block> block) {
+        return () -> Vec3.atCenterOf(Actions.nearest(block.get()))
+                .subtract(Minecraft.getInstance().player.getEyePosition()).normalize();
+    }
+
+    /** Depuis le sol d'un astre, dont la rotation fait défiler le ciel. Sous l'horizon, on regarde son azimut. */
+    private static Supplier<Vec3> inSkyOf(String ground, String body) {
+        Supplier<Vec3> fixed = toward(body);
+        return () -> {
+            Body home = space().universe().body(Ids.id(ground)).orElseThrow();
+            double turn = 2 * Math.PI * (space().time() / home.rotationPeriod() % 1);
+            Vec3 d = fixed.get();
+            // L'axe vertical du jeu est y : sous l'horizon, on le relève pour regarder l'azimut de l'astre.
+            return new Vec3(d.x * Math.cos(turn) - d.y * Math.sin(turn),
+                    Math.max(0.12, d.x * Math.sin(turn) + d.y * Math.cos(turn)), d.z).normalize();
+        };
+    }
+
+    /** Accélère le temps pour que le trajet en cours s'achève en {@code seconds} secondes. */
+    private static Runnable arriveIn(double seconds) {
+        return () -> {
+            double remaining = space().vessels().stream().flatMap(vessel -> vessel.state().stream())
+                    .filter(VesselState.Travelling.class::isInstance)
+                    .mapToDouble(state -> ((VesselState.Travelling) state).arrival() - space().time())
+                    .max().orElseThrow(() -> new IllegalStateException("no shuttle in flight"));
+            int rate = (int) Math.max(1, Math.ceil(remaining / seconds));
+            Minecraft.getInstance().player.connection.sendCommand("space time rate " + rate);
+        };
+    }
+
+    private static Shot setup(String command) {
+        return new Shot(command, 0.4, 0, null, "");
+    }
+
+    private static Shot act(Runnable action, double settle, double seconds, Supplier<Vec3> look, String caption) {
+        return new Shot(null, action, settle, seconds, look, caption);
+    }
+
+    private static List<Shot> start(Shot... shots) {
+        List<Shot> all = new java.util.ArrayList<>(List.of(setup("gamerule sendCommandFeedback false"),
+                setup("gamerule doDaylightCycle false"), setup("time set day")));
+        all.addAll(List.of(shots));
+        return all;
+    }
+
+    private static Supplier<? extends Block> pad() {
+        return ExampleContent.LAUNCH_PAD;
+    }
+
+    /** Du pas de tir à Luna, une station fondée là-bas, et le retour. */
+    private static List<Shot> voyage() {
+        Supplier<Vec3> north = look(0, -0.15, -1);
+        Supplier<Vec3> down = look(0, -1, -0.35);
+        Supplier<Vec3> up = look(0, 1, -0.3);
+        return start(
+                new Shot("setblock ~ ~ ~3 eriniumspace_example:launch_pad", 1, 4, at(pad()),
+                        "Le pas de tir : un clic pour embarquer dans sa navette"),
+                act(Actions.use(ExampleContent.LAUNCH_PAD.get()), 3, 4, north,
+                        "La cabine de la navette, en orbite autour de Terra"),
+                new Shot(null, 0, 3, down, "Le plancher vitré"),
+                new Shot(null, 0, 3, up, "La verrière"),
+                act(Actions.use(ExampleContent.NAV_CONSOLE.get()), 1, 5, at(ExampleContent.NAV_CONSOLE),
+                        "La console ouvre la carte : destinations et durée de chaque trajet"),
+                act(Actions.click("Luna"), 0.5, 3, up, "Cap sur Luna : le voyage se déroule dans l'univers"),
+                act(arriveIn(9), 0.3, 11, down, "Temps accéléré pour le film"),
+                new Shot("space time rate 1", 0.5, 3, north, "Navette arrivée en orbite de Luna"),
+                act(Actions.use(ExampleContent.AIRLOCK.get()), 0, 8, null, "Le sas : on se pose sur Luna"),
+                new Shot(null, 0, 5, inSkyOf("moon", "home"), "Le ciel de Luna, sans air : les étoiles en plein jour"),
+                new Shot(null, 0, 2, at(pad()), ""),
+                act(Actions.use(ExampleContent.LAUNCH_PAD.get()), 0, 8, null, "On rembarque"),
+                new Shot("give @s eriniumspace_example:station_core", 0.5, 3, north, "Le noyau de station"),
+                act(Actions.useHeld(), 1, 5, down, "Utilisé à bord, il fonde une station à laquelle la navette s'amarre"),
+                act(Actions.use(ExampleContent.AIRLOCK.get()), 4, 4, look(1, -0.3, 0.2), "Le quai de la station"),
+                new Shot("fill ~4 ~-1 ~-3 ~9 ~-1 ~3 minecraft:iron_block", 1, 4, look(1, -0.4, 0),
+                        "Autour du quai, on construit avec ses propres blocs"),
+                new Shot(null, 0, 4, look(0, -0.3, -1), "Le quai, lui, reste protégé"),
+                act(Actions.use(ExampleContent.LAUNCH_PAD.get()), 3, 2, north, "Retour à bord"),
+                act(Actions.use(ExampleContent.NAV_CONSOLE.get()), 1, 4, at(ExampleContent.NAV_CONSOLE),
+                        "La station est maintenant sur la carte"),
+                act(Actions.click("Terra"), 0.5, 3, up, "Retour vers Terra"),
+                act(arriveIn(8), 0.3, 10, down, "Retour vers Terra"),
+                new Shot("space time rate 1", 0.5, 2, north, "En orbite autour de Terra"),
+                act(Actions.use(ExampleContent.AIRLOCK.get()), 4, 5, look(0, -0.4, 1),
+                        "Le sas ramène au pas de tir du départ"));
+    }
+
+    /** La direction de la comète que le serveur signale ; le nord tant qu'il n'en a pas signalé. */
+    private static Supplier<Vec3> comet() {
+        return () -> {
+            ClientSpace space = space();
+            double time = space.time();
+            return space.events().stream().filter(event -> event.type().equals(Ids.COMET)).findFirst()
+                    .flatMap(event -> event.anchor()).flatMap(anchor -> space.poseOf(anchor, time))
+                    .map(pose -> from(pose.position())).orElse(new Vec3(0, 0, -1));
+        };
+    }
+
+    /** Comète et tempête, une épave et son butin, un astéroïde. */
+    private static List<Shot> exploration() {
+        Supplier<Vec3> north = look(0, -0.15, -1);
+        Supplier<Vec3> down = look(0, -0.8, -0.5);
+        Supplier<Vec3> up = look(0, 1, -0.3);
+        return start(
+                setup("setblock ~ ~ ~3 eriniumspace_example:launch_pad"),
+                new Shot("space goto eriniumspace_example:home", 3, 2, north,
+                        "Des événements arrivent, avec ou sans joueur"),
+                new Shot("space event start eriniumspace_example:comet", 3, 8, comet(),
+                        "Une comète, sa queue fuit l'étoile"),
+                new Shot("space event start eriniumspace_example:solar_storm", 1, 4, comet(),
+                        "Une tempête solaire s'annonce"),
+                new Shot("execute in minecraft:overworld run tp @s 0 -60 0", 3, 1, look(0, -0.3, 1), ""),
+                new Shot("setblock ~ ~ ~3 eriniumspace_example:launch_pad", 1, 1, at(pad()), ""),
+                act(Actions.use(ExampleContent.LAUNCH_PAD.get()), 3, 1, north, ""),
+                new Shot("space event start eriniumspace_example:wreck", 1, 4, north,
+                        "Une balise de détresse : une épave"),
+                act(Actions.use(ExampleContent.NAV_CONSOLE.get()), 1, 5, at(ExampleContent.NAV_CONSOLE),
+                        "La carte : l'épave, les astéroïdes proches, les zones à éviter"),
+                act(Actions.click("Épave"), 0.5, 3, up, "Cap sur l'épave"),
+                act(arriveIn(7), 0.3, 9, down, "Temps accéléré pour le film"),
+                new Shot("space time rate 1", 0.5, 2, north, "Arrivée"),
+                act(Actions.use(ExampleContent.AIRLOCK.get()), 5, 4, look(0, -0.2, -1), "Le sas donne sur l'épave"),
+                new Shot(null, 0, 4, look(1, -0.3, -0.4), "Des pans de coque encore debout"),
+                act(Actions.use(Blocks.CHEST), 1.5, 4, look(0, -0.2, -1), "Et une soute à fouiller"),
+                act(Actions.close(), 0.5, 1, north, ""),
+                act(Actions.use(ExampleContent.LAUNCH_PAD.get()), 3, 1, north, "Retour à bord"),
+                act(Actions.use(ExampleContent.NAV_CONSOLE.get()), 1, 3, at(ExampleContent.NAV_CONSOLE),
+                        "La ceinture d'astéroïdes, entre Terra et Cinder"),
+                act(Actions.click("Belt"), 0.5, 3, up, "Cap sur un astéroïde"),
+                act(arriveIn(8), 0.3, 10, down, "Temps accéléré pour le film"),
+                new Shot("space time rate 1", 0.5, 2, north, "Arrivée"),
+                act(Actions.use(ExampleContent.AIRLOCK.get()), 5, 4, look(1, -0.5, 0.3),
+                        "L'astéroïde devient un lieu : on peut y miner et y construire"),
+                new Shot(null, 0, 4, look(-1, -0.6, -0.5), "Ses minerais sont les siens, toujours les mêmes"),
+                new Shot(null, 0, 4, look(0, -0.7, 1), "Ce qu'on a miné reste pour de bon"));
+    }
+
+    /** Entrée d'atmosphère et départ, sans air (Luna) puis avec (Cinder), filmés d'une traite. */
+    private static List<Shot> transit() {
+        Supplier<Vec3> window = look(0.15, 0.05, -1);
+        return start(
+                setup("setblock ~ ~ ~3 eriniumspace_example:launch_pad"),
+                act(Actions.use(ExampleContent.LAUNCH_PAD.get()), 3, 0.5, window, ""),
+                act(Actions.use(ExampleContent.NAV_CONSOLE.get()), 1, 0.5, window, ""),
+                act(Actions.click("Luna"), 0.5, 0.5, window, ""),
+                act(arriveIn(2), 4, 0.1, window, ""),
+                new Shot("space time rate 1", 1, 3, window, "En orbite autour de Luna, avant d'ouvrir le sas"),
+                act(Actions.use(ExampleContent.AIRLOCK.get()), 0, 9, null, ""),
+                new Shot(null, 0, 3, look(0, -0.1, -1), "Arrivé sur Luna, sans écran de chargement"),
+                new Shot(null, 0, 4, inSkyOf("moon", "home"), "Un ciel sans air : les étoiles restent visibles"),
+                new Shot(null, 0, 3, look(0.3, 0.7, -0.6), ""),
+                new Shot(null, 0, 1.5, at(pad()), "Retour au pas de tir"),
+                act(Actions.use(ExampleContent.LAUNCH_PAD.get()), 0, 8, null, "Départ : le souffle des moteurs"),
+                new Shot(null, 0, 2, window, "De retour à bord"),
+                act(Actions.use(ExampleContent.NAV_CONSOLE.get()), 1, 1, window, ""),
+                act(Actions.click("Cinder"), 0.5, 0.5, window, ""),
+                act(arriveIn(3), 5, 0.1, window, ""),
+                new Shot("space time rate 1", 1, 2, window, "En orbite autour de Cinder"),
+                act(Actions.use(ExampleContent.AIRLOCK.get()), 0, 9, null, "Cinder a de l'air : la rentrée s'enflamme"),
+                new Shot(null, 0, 2, at(pad()), ""),
+                act(Actions.use(ExampleContent.LAUNCH_PAD.get()), 0, 8, null, "Et le départ, à travers son atmosphère"),
+                new Shot(null, 0, 3, window, ""));
+    }
+
+    private static List<Shot> sky() {
+        return List.of(
+                new Shot("space goto eriniumspace_example:home", 3, 6, toward("home"),
+                        "En orbite autour de Terra : 25 km du centre, pour 10 km de rayon"),
+                new Shot(null, 0, 5, toward("sun"), "Hélios, l'étoile : sa direction éclaire tous les astres"),
+                new Shot(null, 0, 5, toward("moon"), "Luna, à 120 km"),
+                new Shot("space time rate 40", 0.5, 12, toward("home"),
+                        "Temps accéléré ×40 : l'orbite tourne, le jour et la nuit défilent"),
+                new Shot("space goto eriniumspace_example:moon", 2, 6, toward("moon"), "En orbite autour de Luna"),
+                new Shot(null, 0, 6, toward("home"), "Terra vue depuis Luna"),
+                new Shot("space goto eriniumspace_example:cinder", 2, 6, toward("cinder"), "Cinder et son atmosphère"),
+                new Shot("space time rate 1", 0.5, 2, toward("cinder"), "Cinder et son atmosphère"));
+    }
+}

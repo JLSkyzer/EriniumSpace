@@ -111,8 +111,8 @@ class ViewCodecTest {
         assertEquals(2, eventRead.end());
 
         assertEquals(Optional.of(Ref.body(HOME)),
-                ViewCodec.viewpoint(ViewCodec.encode(ViewData.ViewpointData.following(Ref.body(HOME)))).follows());
-        ViewData.ViewpointData fixed = ViewCodec.viewpoint(ViewCodec.encode(ViewData.ViewpointData.at(POSE)));
+                ViewCodec.viewpoint(ViewCodec.encode(ViewData.ViewpointData.following(Ref.body(HOME)), law -> 0)).follows());
+        ViewData.ViewpointData fixed = ViewCodec.viewpoint(ViewCodec.encode(ViewData.ViewpointData.at(POSE), law -> 0));
         assertEquals(Optional.of(POSE), fixed.pose());
         assertEquals(Optional.empty(), fixed.follows());
     }

@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
@@ -129,7 +130,7 @@ final class ClientRequests {
         if (type == null || !sight.destination(to) || !space.vessels().mayTravel(player, vessel.id(), to)) {
             return null;
         }
-        Optional<Double> duration;
+        OptionalDouble duration;
         try {
             duration = space.vessels().estimate(vessel.id(), to);
         } catch (IllegalArgumentException e) {
@@ -143,7 +144,7 @@ final class ClientRequests {
         return new ViewData.DestinationData(to,
                 ModCalls.ask("name of " + to.type(), fr.eriniumgroup.space.core.Label.literal(to.key()),
                         () -> type.name(to.key())),
-                anchor, duration.get(), Convert.bytes(ModCalls.ask("client data of " + to.type(), new CompoundTag(),
+                anchor, duration.getAsDouble(), Convert.bytes(ModCalls.ask("client data of " + to.type(), new CompoundTag(),
                         () -> type.clientData(player, to.key()))));
     }
 }

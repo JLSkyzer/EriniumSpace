@@ -27,12 +27,13 @@ only matter once it is awake.
 | `clients.requestsPerSecond` | `20` | Destination and departure requests answered per player and second |
 | `clock.maxRate` | `100000` | Highest number of universe seconds per real second that can be asked for |
 | `clock.policy` | `eriniumspace:elapsed` | What happens to universe time while the server is stopped: `eriniumspace:elapsed` (as if it had kept running), `eriniumspace:paused` (resumes where it was), or a policy a mod registers |
-| `protection.enabled` | `true` | Protect the space dimension against building outside one's own station |
+| `protection.enabled` | `true` | Keep closed parcel spaces to operators outside regions |
 
 ## Regions and parcel spaces
 
 A data pack or a mod declares a parcel space in `data/<namespace>/eriniumspace/spaces/<name>.json`:
-`{"format":1,"dimension":"mymod:void","cell_spacing":4096,"cell_size":512,"floor_y":96}`. The dimension must not be a
+`{"format":1,"dimension":"mymod:void","cell_spacing":4096,"cell_size":512,"floor_y":96}`. Outside its regions such a
+dimension is closed to players who are not operators (`"closed": false` opens it). The dimension must not be a
 `minecraft:` one: freed cells are emptied before they are used again. The grid is frozen in the world the first time
 a region is made in that space.
 
@@ -41,16 +42,6 @@ liquids, spreading fire and what a liquid turns into are judged like any other m
 region they start from and not into another one. Forge has no event for liquid flow nor fire spread, so two targeted
 mixins cover them. A modded fluid or fire that replaces the vanilla spreading code is not covered, nor are lightning or
 mods that write into the world directly.
-
-## Prototype content
-
-These settings belong to the shuttles, stations and asteroids still shipped in the engine; they leave with that
-content for the example mod.
-
-| Key | Default | Meaning |
-|---|---|---|
-| `prototype.maxStationsPerPlayer` | `3` | Stations one player can own |
-| `prototype.siteLifetimeSeconds` | `604800` | Universe seconds a visited asteroid or wreck lasts when nobody mined or built on it |
 
 ## Permissions with Erinium Rank Renewed
 
@@ -61,4 +52,4 @@ Erinium Rank Renewed is optional. When it is there, these keys are declared:
 | `eriniumspace.admin` | boolean | Counts as operator |
 | `eriniumspace.vessel.max` | integer | Vehicles this player may own; `-1` (default) keeps `limits.vesselsPerOwner`, `0` forbids |
 | `eriniumspace.region.max` | integer | Regions this player may own; `-1` (default) keeps `limits.regionsPerOwner`, `0` forbids |
-| `eriniumspace.command.<name>` | boolean | Use one administration command: `event`, `goto`, `time`, `stats`, `check`, `backup`, `station.create`, `station.go`, `station.restore` |
+| `eriniumspace.command.<name>` | boolean | Use one administration command: `event`, `time`, `stats`, `check`, `backup` |

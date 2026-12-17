@@ -89,13 +89,13 @@ class SpaceSimulationTest {
     }
 
     @Test
-    void aBackupKeepsTheStationMirrorAsItWas() throws IOException {
+    void aBackupKeepsTheRegionMirrorAsItWas() throws IOException {
         SpaceSimulation simulation = open(0);
         java.util.UUID station = java.util.UUID.randomUUID();
-        var pos = new fr.eriniumgroup.space.core.stations.StationMirror.CellPos(0, 0, 0);
+        var pos = new fr.eriniumgroup.space.core.mirror.BlockMirror.CellPos(0, 0, 0);
         short[] blocks = new short[4096];
         blocks[0] = 1;
-        var cell = new fr.eriniumgroup.space.core.stations.MirrorCell(
+        var cell = new fr.eriniumgroup.space.core.mirror.MirrorCell(
                 java.util.List.of("minecraft:air", "minecraft:stone"), blocks, java.util.Map.of());
         simulation.mirror().save(station, java.util.Map.of(pos, cell));
         simulation.backup(5_000);

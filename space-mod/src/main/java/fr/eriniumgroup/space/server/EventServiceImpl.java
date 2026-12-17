@@ -25,7 +25,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
 import java.util.UUID;
-import java.util.function.Consumer;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 
@@ -42,12 +41,9 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
     private final EventRegistry registry;
     /** L'heure d'univers au démarrage : ce qui est antérieur s'est passé sans le moteur. */
     private final double liveSince;
-    /** Qui est à prévenir d'un début, pour le contenu du prototype. */
-    private final Consumer<SpaceEvent> started;
 
-    EventServiceImpl(SpaceServer space, Consumer<SpaceEvent> started) {
+    EventServiceImpl(SpaceServer space) {
         this.space = space;
-        this.started = started;
         this.liveSince = space.simulation().clock().time();
         this.registry = new EventRegistry(space.simulation().store(), space.simulation().worldSeed(),
                 SpaceConfig.EVENT_HISTORY.get(), SpaceConfig.EVENT_CATCH_UP.get(),
@@ -194,16 +190,14 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
 
     @Override
     public boolean starting(SpaceEventImpl event) {
-        SpaceEvent view = view(event);
         try {
-            if (!ModCalls.accepted(new SpaceEventStartEvent(view))) {
+            if (!ModCalls.accepted(new SpaceEventStartEvent(view(event)))) {
                 return false;
             }
         } catch (SpaceRefusedException e) {
             EriniumSpace.LOGGER.warn("Space event {} refused: {}", event.type(), e.getMessage());
             return false;
         }
-        SpaceServer.guard("space event announcement", () -> started.accept(view));
         return true;
     }
 

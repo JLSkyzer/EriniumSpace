@@ -3,15 +3,17 @@ package fr.eriniumgroup.space.server;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import fr.eriniumgroup.space.core.vessels.VesselState;
-import fr.eriniumgroup.space.core.sites.Site;
+import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.core.events.SpaceEventImpl;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.legacy.bodies.Body;
-import fr.eriniumgroup.space.core.legacy.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.time.UniverseClock;
 import java.util.ArrayList;
 import java.util.List;
@@ -22,7 +24,6 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
@@ -44,11 +45,10 @@ public final class SpaceCommands {
                 .then(Commands.literal("bodies").executes(context -> run(context, SpaceCommands::bodies)))
                 .then(Commands.literal("body").then(Commands.argument("id", ResourceLocationArgument.id())
                         .suggests((context, builder) -> {
-                            Definitions.universe().bodies().forEach(body -> builder.suggest(body.id().toString()));
+                            suggestBodies(builder);
                             return builder.buildFuture();
                         })
                         .executes(context -> run(context, SpaceCommands::body))))
-                .then(StationCommands.tree())
                 .then(Commands.literal("event").requires(Permissions.command("event", 0))
                         .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::events)))
                         .then(Commands.literal("start").then(Commands.argument("type", ResourceLocationArgument.id())
@@ -58,14 +58,6 @@ public final class SpaceCommands {
                                     return builder.buildFuture();
                                 })
                                 .executes(context -> run(context, SpaceCommands::startEvent)))))
-                .then(Commands.literal("goto").requires(Permissions.command("goto", 0))
-                        .then(Commands.argument("id", ResourceLocationArgument.id())
-                                .suggests((context, builder) -> {
-                                    Definitions.universe().bodies()
-                                            .forEach(body -> builder.suggest(body.id().toString()));
-                                    return builder.buildFuture();
-                                })
-                                .executes(context -> run(context, SpaceCommands::observe))))
                 .then(Commands.literal("time").executes(context -> run(context, SpaceCommands::time))
                         .then(Commands.literal("rate").requires(Permissions.command("time", 0))
                                 .then(Commands.argument("rate", DoubleArgumentType.doubleArg(0))
@@ -92,45 +84,41 @@ public final class SpaceCommands {
         context.getSource().sendSuccess(() -> Component.literal(text), false);
     }
 
-    private static int bodies(CommandContext<CommandSourceStack> context, SpaceServer space) {
-        Definitions.universe().bodies().forEach(body -> reply(context, body.id() + " - " + body.name() + " ("
-                + body.type().name().toLowerCase(Locale.ROOT) + (body.surface() == null ? "" : ", landable") + ")"));
-        Definitions.problems().forEach(problem -> context.getSource().sendFailure(Component.literal(problem)));
-        return Definitions.universe().bodies().size();
+    private static void suggestBodies(SuggestionsBuilder builder) {
+        SpaceServer space = SpaceServer.get();
+        if (space != null) {
+            space.universe().universe().bodies().forEach(body -> builder.suggest(body.id().toString()));
+        }
     }
 
-    private static Body namedBody(CommandContext<CommandSourceStack> context) {
+    private static int bodies(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        var bodies = space.universe().universe().bodies();
+        bodies.forEach(body -> reply(context, body.id() + " - " + body.name().fallback() + " (" + body.type()
+                + (body.surfaces().isEmpty() ? "" : ", landable") + ")"));
+        Definitions.problems().forEach(problem -> context.getSource().sendFailure(Component.literal(problem)));
+        return bodies.size();
+    }
+
+    private static Body namedBody(CommandContext<CommandSourceStack> context, SpaceServer space) {
         ResourceLocation name = ResourceLocationArgument.getId(context, "id");
         Id id = new Id(name.getNamespace(), name.getPath());
-        Body body = Definitions.universe().body(id).orElse(null);
+        Body body = space.universe().universe().body(id).orElse(null);
         if (body == null) {
             context.getSource().sendFailure(Component.literal("Unknown body " + id));
         }
         return body;
     }
 
-    private static int observe(CommandContext<CommandSourceStack> context, SpaceServer space) {
-        ServerPlayer player = context.getSource().getPlayer();
-        Body body = namedBody(context);
-        if (player == null || body == null) {
-            return 0;
-        }
-        if (!space.observe(player, body)) {
-            context.getSource().sendFailure(Component.literal("The space dimension is missing"));
-            return 0;
-        }
-        reply(context, "Orbiting " + body.name());
-        return 1;
-    }
-
     private static int body(CommandContext<CommandSourceStack> context, SpaceServer space) {
-        Body body = namedBody(context);
+        Body body = namedBody(context, space);
         if (body == null) {
             return 0;
         }
-        SpacePos position = Definitions.universe().positionOf(body.id(), space.simulation().clock().time());
-        reply(context, String.format(Locale.ROOT, "%s: radius %.0f, gravity %.2f m/s2, position %d %d %d",
-                body.name(), body.radius(), body.surfaceGravity(), position.x(), position.y(), position.z()));
+        SpacePos position = space.universe().universe()
+                .poseOf(Ref.body(body.id()), space.simulation().clock().time()).map(Pose::position).orElse(null);
+        reply(context, String.format(Locale.ROOT, "%s: radius %.0f, gravity %.2f m/s2, position %s",
+                body.name().fallback(), body.radius(), body.gravity(), position == null ? "unknown"
+                        : position.x() + " " + position.y() + " " + position.z()));
         return 1;
     }
 
@@ -156,8 +144,8 @@ public final class SpaceCommands {
         for (SpaceEventImpl event : active) {
             String left = event.end() == Double.POSITIVE_INFINITY ? "lasting"
                     : "ends in " + Math.round(event.end() - now) + " universe seconds";
-            context.getSource().sendSuccess(() -> Component.literal(event.type() + ", " + left + ": ")
-                    .append(Exploration.describe(event.type(), event.anchor())), false);
+            String where = event.anchor() == null ? "nowhere in particular" : "around " + event.anchor().around().key();
+            reply(context, event.type() + ", " + left + ", " + where);
         }
         int past = space.events().finished();
         context.getSource().sendSuccess(
@@ -183,13 +171,12 @@ public final class SpaceCommands {
     }
 
     private static int stats(CommandContext<CommandSourceStack> context, SpaceServer space) {
-        SpaceSimulation simulation = space.simulation();
         reply(context, String.format(Locale.ROOT, "tick %.3f ms (average of the last second), free objects %d,"
-                        + " bodies %d", space.averageTickMillis(), space.objects().all().size(), Definitions.universe().bodies().size()));
-        reply(context, String.format(Locale.ROOT, "stations %d, vehicles %d (%d travelling), visited sites %d (%d kept),"
-                        + " active events %d", space.stations().registry().all().size(), space.vessels().all().size(),
+                        + " bodies %d", space.averageTickMillis(), space.objects().all().size(),
+                space.universe().universe().bodies().size()));
+        reply(context, String.format(Locale.ROOT, "regions %d, vehicles %d (%d travelling), active events %d",
+                space.regions().records().size(), space.vessels().all().size(),
                 space.vessels().all().stream().filter(v -> v.state() instanceof VesselState.Travelling).count(),
-                space.sites().all().size(), space.sites().all().stream().filter(Site::permanent).count(),
                 space.events().running().size()));
         return 1;
     }

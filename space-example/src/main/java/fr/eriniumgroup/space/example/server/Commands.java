@@ -1,0 +1,277 @@
+package fr.eriniumgroup.space.example.server;
+
+import com.mojang.authlib.GameProfile;
+import com.mojang.brigadier.arguments.BoolArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.regions.Region;
+import fr.eriniumgroup.space.api.regions.RestoreReport;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.example.common.Ids;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.arguments.GameProfileArgument;
+import net.minecraft.commands.arguments.ResourceLocationArgument;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+
+/**
+ * Ce que l'exemple ajoute sous {@code /space} : les stations et le pont d'observation. La voie normale est la navette ;
+ * créer une station ou la rejoindre par commande demande un opérateur.
+ */
+public final class Commands {
+    private interface Action {
+        int run(CommandContext<CommandSourceStack> context, SpaceService space) throws CommandSyntaxException;
+    }
+
+    @SubscribeEvent
+    public void register(RegisterCommandsEvent event) {
+        event.getDispatcher().register(literal("space")
+                .then(stations())
+                .then(literal("goto").requires(source -> source.hasPermission(2))
+                        .then(net.minecraft.commands.Commands.argument("id", ResourceLocationArgument.id())
+                                .suggests((context, builder) -> {
+                                    Game.running().ifPresent(space -> space.universe().bodies()
+                                            .forEach(body -> builder.suggest(body.id().toString())));
+                                    return builder.buildFuture();
+                                })
+                                .executes(context -> run(context, Commands::observe)))));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> literal(String name) {
+        return net.minecraft.commands.Commands.literal(name);
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> stations() {
+        return literal("station")
+                .then(literal("list").executes(context -> run(context, Commands::list)))
+                .then(literal("create").requires(source -> source.hasPermission(2))
+                        .then(net.minecraft.commands.Commands.argument("name", StringArgumentType.string())
+                                .executes(context -> run(context, Commands::create))))
+                .then(literal("go").requires(source -> source.hasPermission(2))
+                        .then(station().executes(context -> run(context, Commands::go))))
+                .then(literal("info").then(station().executes(context -> run(context, Commands::info))))
+                .then(literal("invite").then(station()
+                        .then(net.minecraft.commands.Commands.argument("player", GameProfileArgument.gameProfile())
+                                .executes(context -> run(context, (c, s) -> member(c, s, true))))))
+                .then(literal("kick").then(station()
+                        .then(net.minecraft.commands.Commands.argument("player", GameProfileArgument.gameProfile())
+                                .executes(context -> run(context, (c, s) -> member(c, s, false))))))
+                .then(literal("public").then(station()
+                        .then(net.minecraft.commands.Commands.argument("open", BoolArgumentType.bool())
+                                .executes(context -> run(context, Commands::open)))))
+                .then(literal("rename").then(station()
+                        .then(net.minecraft.commands.Commands.argument("newName", StringArgumentType.string())
+                                .executes(context -> run(context, Commands::rename)))))
+                .then(literal("delete").then(station()
+                        .then(literal("confirm").executes(context -> run(context, Commands::delete)))))
+                .then(literal("restore").requires(source -> source.hasPermission(3))
+                        .then(station().executes(context -> run(context, Commands::restore))
+                                .then(net.minecraft.commands.Commands.argument("backup", StringArgumentType.word())
+                                        .suggests((context, builder) -> {
+                                            Game.running().ifPresent(space -> space.regions().backups()
+                                                    .forEach(builder::suggest));
+                                            return builder.buildFuture();
+                                        })
+                                        .executes(context -> run(context, Commands::restore)))));
+    }
+
+    private static RequiredArgumentBuilder<CommandSourceStack, String> station() {
+        return net.minecraft.commands.Commands.argument("station", StringArgumentType.string())
+                .suggests((context, builder) -> {
+                    if (Game.running().isPresent()) {
+                        visible(context.getSource()).forEach(s -> builder.suggest(StringArgumentType
+                                .escapeIfRequired(s.name().fallback())));
+                    }
+                    return builder.buildFuture();
+                });
+    }
+
+    private static int run(CommandContext<CommandSourceStack> context, Action action) throws CommandSyntaxException {
+        SpaceService space = Game.running().orElse(null);
+        if (space == null) {
+            context.getSource().sendFailure(Component.literal("Erinium Space is not running on this server"));
+            return 0;
+        }
+        try {
+            return action.run(context, space);
+        } catch (IllegalArgumentException | SpaceRefusedException e) {
+            context.getSource().sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static List<Region> visible(CommandSourceStack source) {
+        ServerPlayer player = source.getPlayer();
+        return player == null || source.hasPermission(2) ? Stations.all(source.getServer())
+                : Stations.visibleTo(source.getServer(), player.getUUID());
+    }
+
+    /** Par son nom (la sienne d'abord) ou par son identifiant. */
+    private static Region named(CommandContext<CommandSourceStack> context) {
+        String name = StringArgumentType.getString(context, "station");
+        List<Region> matches = visible(context.getSource()).stream()
+                .filter(s -> s.name().fallback().equalsIgnoreCase(name) || s.id().toString().equals(name)).toList();
+        ServerPlayer player = context.getSource().getPlayer();
+        if (player != null) {
+            List<Region> own = matches.stream().filter(s -> Stations.owns(s, player.getUUID())).toList();
+            if (!own.isEmpty()) {
+                return own.get(0);
+            }
+        }
+        if (matches.size() == 1) {
+            return matches.get(0);
+        }
+        throw new IllegalArgumentException(matches.isEmpty() ? "No station named " + name
+                : "Several stations are named " + name + ", use one of: "
+                        + matches.stream().map(s -> s.id().toString()).collect(Collectors.joining(", ")));
+    }
+
+    /** La station, si l'appelant en est propriétaire ou opérateur. */
+    private static Region owned(CommandContext<CommandSourceStack> context) {
+        Region station = named(context);
+        ServerPlayer player = context.getSource().getPlayer();
+        if (player != null && !context.getSource().hasPermission(2) && !Stations.owns(station, player.getUUID())) {
+            throw new IllegalArgumentException("Only its owner can do that");
+        }
+        return station;
+    }
+
+    private static void reply(CommandContext<CommandSourceStack> context, String text) {
+        context.getSource().sendSuccess(() -> Component.literal(text), false);
+    }
+
+    private static String ownerName(CommandSourceStack source, Region station) {
+        return station.owner().map(owner -> {
+            var cache = source.getServer().getProfileCache();
+            try {
+                UUID id = UUID.fromString(owner.key());
+                return cache == null ? owner.key() : cache.get(id).map(GameProfile::getName).orElse(owner.key());
+            } catch (IllegalArgumentException e) {
+                return owner.key();
+            }
+        }).orElse("nobody");
+    }
+
+    private static String around(Region station) {
+        return station.anchor().map(anchor -> anchor.around().key()).orElse("nowhere");
+    }
+
+    private static boolean isOpen(Region station) {
+        return station.data().getBoolean(Areas.OPEN);
+    }
+
+    private static int list(CommandContext<CommandSourceStack> context, SpaceService space) {
+        List<Region> stations = visible(context.getSource());
+        stations.forEach(s -> reply(context, s.name().fallback() + " - " + ownerName(context.getSource(), s)
+                + (isOpen(s) ? ", public" : ", private") + ", around " + around(s)));
+        if (stations.isEmpty()) {
+            reply(context, "No station");
+        }
+        return stations.size();
+    }
+
+    private static int create(CommandContext<CommandSourceStack> context, SpaceService space)
+            throws CommandSyntaxException {
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        Body body = space.universe().bodyByDimension(Ids.of(player.level().dimension()))
+                .orElseGet(() -> Shuttles.home(space.universe()));
+        Region station = Stations.create(player, StringArgumentType.getString(context, "name"), body);
+        Shuttles.leave(player);
+        Stations.sendTo(player, station);
+        reply(context, "Station " + station.name().fallback() + " created around " + body.name().fallback());
+        return 1;
+    }
+
+    private static int go(CommandContext<CommandSourceStack> context, SpaceService space)
+            throws CommandSyntaxException {
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        Region station = named(context);
+        Shuttles.leave(player);
+        Stations.sendTo(player, station);
+        reply(context, "Docked at " + station.name().fallback());
+        return 1;
+    }
+
+    private static int info(CommandContext<CommandSourceStack> context, SpaceService space) {
+        Region s = named(context);
+        reply(context, s.name().fallback() + " (" + s.id() + "), owner " + ownerName(context.getSource(), s) + ", "
+                + (isOpen(s) ? "public" : "private") + ", " + Areas.members(s.data()).size() + " guest(s), around "
+                + around(s));
+        return 1;
+    }
+
+    private static int member(CommandContext<CommandSourceStack> context, SpaceService space, boolean invite)
+            throws CommandSyntaxException {
+        Region station = owned(context);
+        for (GameProfile profile : GameProfileArgument.getGameProfiles(context, "player")) {
+            Stations.invite(context.getSource().getServer(),
+                    Stations.get(context.getSource().getServer(), station.id()).orElseThrow(), profile.getId(),
+                    invite);
+            reply(context, profile.getName() + (invite ? " can now build at " : " no longer a guest of ")
+                    + station.name().fallback());
+        }
+        return 1;
+    }
+
+    private static int open(CommandContext<CommandSourceStack> context, SpaceService space) {
+        Region station = owned(context);
+        boolean open = BoolArgumentType.getBool(context, "open");
+        Stations.setOpen(context.getSource().getServer(), station, open);
+        reply(context, station.name().fallback() + " is now " + (open ? "public" : "private"));
+        return 1;
+    }
+
+    private static int rename(CommandContext<CommandSourceStack> context, SpaceService space) {
+        String name = StringArgumentType.getString(context, "newName");
+        Stations.rename(context.getSource().getServer(), owned(context), name);
+        reply(context, "Station renamed to " + Stations.cleanName(name));
+        return 1;
+    }
+
+    private static int delete(CommandContext<CommandSourceStack> context, SpaceService space) {
+        Region station = owned(context);
+        Stations.delete(context.getSource().getServer(), station);
+        reply(context, "Station " + station.name().fallback() + " deleted");
+        return 1;
+    }
+
+    private static int restore(CommandContext<CommandSourceStack> context, SpaceService space) {
+        Region station = named(context);
+        String backup = context.getNodes().stream().anyMatch(node -> node.getNode().getName().equals("backup"))
+                ? StringArgumentType.getString(context, "backup") : null;
+        RestoreReport result = space.regions().restore(station.id(), backup);
+        reply(context, "Restored " + station.name().fallback() + ": " + result.placed() + " block(s) placed, "
+                + result.kept() + " other block(s) left as they are");
+        result.problems().forEach(p -> context.getSource().sendFailure(Component.literal(p)));
+        return result.placed();
+    }
+
+    private static int observe(CommandContext<CommandSourceStack> context, SpaceService space)
+            throws CommandSyntaxException {
+        ServerPlayer player = context.getSource().getPlayerOrException();
+        var name = ResourceLocationArgument.getId(context, "id");
+        Id id = new Id(name.getNamespace(), name.getPath());
+        Body body = space.universe().body(id).orElse(null);
+        if (body == null) {
+            context.getSource().sendFailure(Component.literal("Unknown body " + id));
+            return 0;
+        }
+        if (!Deck.observe(player, body)) {
+            context.getSource().sendFailure(Component.literal("The space dimension is missing"));
+            return 0;
+        }
+        reply(context, "Orbiting " + body.name().fallback());
+        return 1;
+    }
+}

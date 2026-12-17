@@ -94,9 +94,14 @@ dependencies {
     runtimeOnly fg.deobf("dev.axion:axion:${axion_version}")
     gametestImplementation sourceSets.main.output
     filmImplementation sourceSets.main.output
-    // Les films pilotent encore le contenu resté dans le moteur ; ils le quitteront avec lui.
-    filmCompileOnly engine.sourceSets.main.output
+    // Essais sans jeu des règles du contenu.
+    testImplementation core.sourceSets.main.output
+    testImplementation api.sourceSets.main.output
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
 }
+
+tasks.named('test') { useJUnitPlatform() }
 
 // mods {} ne crée aucune dépendance de tâche entre projets (piège noté dans D:\BDC).
 tasks.matching { it.name.startsWith('prepareRun') }.configureEach {
@@ -117,8 +122,7 @@ tasks.named('processResources', ProcessResources).configure {
     filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) { expand values }
 }
 
-// L'exemple ne doit citer que l'API et les paquets publics du cœur. Les sources film compilent encore contre le
-// moteur : elles ne sont pas vérifiées tant que le contenu n'a pas déménagé.
+// L'exemple ne doit citer que l'API et les paquets publics du cœur.
 def publicNames = ['api', 'example'] +
         ['Id', 'Label', 'Owner', 'Temporary'].collect { "core.${it}".toString() } +
         rootProject.ext.publicCorePackages.collect { "core.${it}".toString() } +
@@ -127,7 +131,8 @@ def publicNames = ['api', 'example'] +
 tasks.register('checkPublicApiOnly') {
     group = 'verification'
     description = 'Refuse tout usage d\'un paquet du moteur qui n\'est pas public.'
-    def sources = files(sourceSets.main.java.srcDirs, sourceSets.gametest.java.srcDirs).asFileTree
+    def sources = files(sourceSets.main.java.srcDirs, sourceSets.gametest.java.srcDirs, sourceSets.film.java.srcDirs,
+            sourceSets.test.java.srcDirs).asFileTree
     inputs.files sources
     doLast {
         def refused = []

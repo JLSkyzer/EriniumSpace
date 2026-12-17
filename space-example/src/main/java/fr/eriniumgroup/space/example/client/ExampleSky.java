@@ -1,0 +1,459 @@
+package fr.eriniumgroup.space.example.client;
+
+import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.BufferUploader;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexBuffer;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.math.Axis;
+import fr.eriniumgroup.space.api.client.ClientSpace;
+import fr.eriniumgroup.space.api.client.EventView;
+import fr.eriniumgroup.space.api.client.RegionView;
+import fr.eriniumgroup.space.api.client.SpaceClientApi;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.orbits.Orbits;
+import fr.eriniumgroup.space.example.common.AsteroidField;
+import fr.eriniumgroup.space.example.common.Ids;
+import fr.eriniumgroup.space.example.common.Looks;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import net.minecraft.client.renderer.GameRenderer;
+import org.joml.Matrix4f;
+
+/** Le ciel de l'espace : étoiles, puis les astres et les stations du plus lointain au plus proche, sur une sphère. */
+final class ExampleSky {
+    /** Rayon de la sphère sur laquelle tout est projeté, quelle que soit la vraie distance. */
+    private static final float SHELL = 100;
+    /** En dessous, un astre reste visible comme un point. */
+    private static final double SMALLEST = 0.0022;
+    private static final int STARS = 2200;
+    /** Les astéroïdes dessinés : les plus proches, jusqu'à cette distance. */
+    private static final int ASTEROIDS = 24;
+    private static final double ASTEROID_RANGE = 250_000;
+
+    private static final Map<Id, BodyMesh> meshes = new HashMap<>();
+    private static VertexBuffer stars;
+    private static List<Rock> rocks = List.of();
+    private static long rocksAt;
+
+    private ExampleSky() {
+    }
+
+    static void forget() {
+        meshes.clear();
+        rocks = List.of();
+        rocksAt = 0;
+    }
+
+    static void render(PoseStack pose, Matrix4f projection) {
+        RenderSystem.depthMask(false);
+        RenderSystem.enableBlend();
+        RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+        RenderSystem.setShaderColor(1, 1, 1, 1);
+        renderStars(pose.last().pose(), projection);
+        ClientSpace space = SpaceClientApi.get().orElse(null);
+        SpacePos observer = space == null ? null : space.viewpoint().map(Pose::position).orElse(null);
+        if (observer != null) {
+            double time = space.time();
+            Universe universe = space.universe();
+            List<Far> far = new ArrayList<>();
+            for (RegionView station : space.regions()) {
+                if (!station.type().equals(Ids.STATION)) {
+                    continue;
+                }
+                station.anchor().flatMap(anchor -> space.poseOf(anchor, time)).map(Pose::position)
+                        .filter(at -> at.system().equals(observer.system())).ifPresent(at -> {
+                            Vec3d offset = at.relativeTo(observer);
+                            // Celle où l'on se trouve est faite de blocs : on ne la dessine pas dans son propre ciel.
+                            if (offset.length() > 1) {
+                                far.add(new Far(station.miniature().orElse(new byte[0]), offset));
+                            }
+                        });
+            }
+            far.sort(Comparator.comparingDouble((Far f) -> f.offset().length()).reversed());
+            List<SkyView.Apparent> bodies = SkyView.of(universe, observer, time);
+            Vec3d light = SkyView.unit(SkyView.star(universe, observer, time).relativeTo(observer));
+            int next = 0;
+            // Du plus loin au plus près, stations et astres mêlés.
+            for (SkyView.Apparent seen : bodies) {
+                while (next < far.size() && far.get(next).offset().length() > seen.distance()) {
+                    renderStation(pose.last().pose(), far.get(next++), light);
+                }
+                renderBody(pose.last().pose(), seen);
+            }
+            while (next < far.size()) {
+                renderStation(pose.last().pose(), far.get(next++), light);
+            }
+            renderObjects(pose.last().pose(), space, observer, time, light);
+        }
+        RenderSystem.disableBlend();
+        RenderSystem.depthMask(true);
+    }
+
+    /** Les petits objets, par-dessus les astres : astéroïdes, comète avec sa queue, épave. */
+    private static void renderObjects(Matrix4f matrix, ClientSpace space, SpacePos observer, double time,
+            Vec3d light) {
+        for (Rock rock : asteroids(space.universe(), observer, time)) {
+            SpacePos center = SkyView.position(space.universe(), rock.around(), time);
+            if (center == null) {
+                continue;
+            }
+            Vec3d offset = center.plus(Orbits.positionAt(rock.asteroid().orbit(), time)).relativeTo(observer);
+            double distance = offset.length();
+            // Celui sur lequel on se tient est fait de blocs.
+            if (distance >= 64) {
+                Vec3d direction = offset.scale(1 / distance);
+                float lit = (float) (0.55 + 0.25 * Math.max(0,
+                        direction.x() * light.x() + direction.y() * light.y() + direction.z() * light.z()));
+                speck(matrix, direction, Math.max(0.0016, rock.asteroid().size() / distance), lit, lit * 0.92f,
+                        lit * 0.82f);
+            }
+        }
+        for (EventView event : space.events()) {
+            boolean comet = event.type().equals(Ids.COMET);
+            if (!comet && !event.type().equals(Ids.WRECK)) {
+                continue;
+            }
+            SpacePos at = event.anchor().flatMap(anchor -> space.poseOf(anchor, time)).map(Pose::position)
+                    .orElse(null);
+            if (at == null || !at.system().equals(observer.system())) {
+                continue;
+            }
+            Vec3d offset = at.relativeTo(observer);
+            double distance = offset.length();
+            if (distance < 64) {
+                continue;
+            }
+            Vec3d direction = offset.scale(1 / distance);
+            if (comet) {
+                comet(matrix, SkyView.unit(at.relativeTo(SkyView.star(space.universe(), observer, time))), direction);
+            } else {
+                speck(matrix, direction, Math.max(0.0035, 12 / distance), 0.95f, 0.72f, 0.3f);
+            }
+        }
+    }
+
+    /** Les astéroïdes proches ; le tri parcourt tout l'anneau, il n'est refait qu'une fois par seconde. */
+    private static List<Rock> asteroids(Universe universe, SpacePos observer, double time) {
+        long now = System.nanoTime();
+        if (rocksAt != 0 && now - rocksAt < 1_000_000_000L) {
+            return rocks;
+        }
+        rocksAt = now;
+        record Near(Rock rock, double distance) {
+        }
+        List<Near> near = new ArrayList<>();
+        for (Body body : universe.bodies()) {
+            AsteroidField field = AsteroidField.of(body).orElse(null);
+            SpacePos center = field == null ? null : SkyView.position(universe, body, time);
+            if (center == null || !center.system().equals(observer.system())) {
+                continue;
+            }
+            for (int i = 0; i < field.count(); i++) {
+                AsteroidField.Asteroid asteroid = field.asteroid(body.id(), i);
+                double distance = center.plus(Orbits.positionAt(asteroid.orbit(), time)).distanceTo(observer);
+                if (distance < ASTEROID_RANGE) {
+                    near.add(new Near(new Rock(body, asteroid), distance));
+                }
+            }
+        }
+        near.sort(Comparator.comparingDouble(Near::distance));
+        rocks = near.stream().limit(ASTEROIDS).map(Near::rock).toList();
+        return rocks;
+    }
+
+    /** Un petit losange de taille apparente {@code angle}. */
+    private static void speck(Matrix4f matrix, Vec3d direction, double angle, float r, float g, float b) {
+        Vec3d u = perpendicular(direction);
+        Vec3d v = cross(direction, u);
+        double half = SHELL * 0.85 * Math.min(angle, 0.2);
+        Vec3d center = direction.scale(SHELL * 0.85);
+        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        for (Vec3d corner : new Vec3d[] {u, v, u.scale(-1), u.scale(-1), v.scale(-1), u}) {
+            vertex(buffer, matrix, center.plus(corner.scale(half)), r, g, b, 1);
+        }
+        RenderSystem.disableCull();
+        BufferUploader.drawWithShader(buffer.end());
+        RenderSystem.enableCull();
+    }
+
+    /** Une tête brillante et une queue qui fuit toujours l'étoile ({@code away}, à défaut vers le haut). */
+    private static void comet(Matrix4f matrix, Vec3d fromStar, Vec3d direction) {
+        Vec3d away = fromStar.length() > 0 ? fromStar : new Vec3d(0, 1, 0);
+        // La queue, ramenée dans le plan du ciel.
+        double along = away.x() * direction.x() + away.y() * direction.y() + away.z() * direction.z();
+        Vec3d flat = away.plus(direction.scale(-along));
+        Vec3d tail = flat.length() < 1e-3 ? perpendicular(direction) : flat.scale(1 / flat.length());
+        Vec3d side = cross(direction, tail);
+        Vec3d head = direction.scale(SHELL * 0.85);
+        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        vertex(buffer, matrix, head.plus(side.scale(1.3)), 0.75f, 0.88f, 1, 0.75f);
+        vertex(buffer, matrix, head.plus(side.scale(-1.3)), 0.75f, 0.88f, 1, 0.75f);
+        vertex(buffer, matrix, head.plus(tail.scale(34)), 0.6f, 0.75f, 1, 0);
+        RenderSystem.disableCull();
+        BufferUploader.drawWithShader(buffer.end());
+        RenderSystem.enableCull();
+        speck(matrix, direction, 0.014, 0.92f, 0.97f, 1);
+    }
+
+    private record Far(byte[] silhouette, Vec3d offset) {
+    }
+
+    private record Rock(Body around, AsteroidField.Asteroid asteroid) {
+    }
+
+    /** La silhouette si elle est assez grande pour se voir, un point sinon. */
+    private static void renderStation(Matrix4f matrix, Far far, Vec3d light) {
+        double distance = far.offset().length();
+        double scale = SHELL * 0.9 / distance;
+        byte[] shape = far.silhouette();
+        double size = shape.length > 0 ? shape[0] : 4;
+        double extent = 0;
+        List<Vec3d> cubes = new ArrayList<>();
+        for (int i = 1; i + 2 < shape.length; i += 3) {
+            Vec3d cube = new Vec3d((shape[i] + 0.5) * size, (shape[i + 1] + 0.5) * size, (shape[i + 2] + 0.5) * size);
+            cubes.add(cube);
+            extent = Math.max(extent, cube.length());
+        }
+        Vec3d direction = far.offset().scale(1 / distance);
+        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        if (extent / distance < 0.004) {
+            Vec3d u = perpendicular(direction).scale(SHELL * 0.9 * 0.0024);
+            Vec3d v = cross(direction, u);
+            Vec3d center = direction.scale(SHELL * 0.9);
+            for (Vec3d corner : new Vec3d[] {u, v, u.scale(-1), u.scale(-1), v.scale(-1), u}) {
+                vertex(buffer, matrix, center.plus(corner), 0.95f, 0.93f, 0.82f, 1);
+            }
+        } else {
+            cubes.sort(Comparator.comparingDouble((Vec3d c) -> far.offset().plus(c).length()).reversed());
+            for (Vec3d cube : cubes) {
+                cube(buffer, matrix, far.offset().plus(cube), size / 2, scale, light);
+            }
+        }
+        RenderSystem.disableCull();
+        BufferUploader.drawWithShader(buffer.end());
+        RenderSystem.enableCull();
+    }
+
+    /** Les seules faces tournées vers l'observateur, éclairées par l'étoile. */
+    private static void cube(BufferBuilder buffer, Matrix4f matrix, Vec3d center, double half, double scale,
+            Vec3d light) {
+        for (int axis = 0; axis < 3; axis++) {
+            for (int sign = -1; sign <= 1; sign += 2) {
+                Vec3d normal = new Vec3d(axis == 0 ? sign : 0, axis == 1 ? sign : 0, axis == 2 ? sign : 0);
+                Vec3d face = center.plus(normal.scale(half));
+                if (face.x() * normal.x() + face.y() * normal.y() + face.z() * normal.z() >= 0) {
+                    continue;
+                }
+                Vec3d u = new Vec3d(axis == 2 ? half : 0, axis == 0 ? half : 0, axis == 1 ? half : 0);
+                Vec3d v = new Vec3d(axis == 1 ? half : 0, axis == 2 ? half : 0, axis == 0 ? half : 0);
+                double facing = normal.x() * light.x() + normal.y() * light.y() + normal.z() * light.z();
+                float lit = (float) (0.18 + 0.72 * Math.max(0, facing));
+                Vec3d a = face.minus(u).minus(v).scale(scale);
+                Vec3d b = face.plus(u).minus(v).scale(scale);
+                Vec3d c = face.plus(u).plus(v).scale(scale);
+                Vec3d d = face.minus(u).plus(v).scale(scale);
+                for (Vec3d corner : new Vec3d[] {a, b, c, a, c, d}) {
+                    vertex(buffer, matrix, corner, lit, lit, lit * 1.04f > 1 ? 1 : lit * 1.04f, 1);
+                }
+            }
+        }
+    }
+
+    /**
+     * Dans le ciel d'un astre posable : les planètes et lunes voisines, et les étoiles là où il n'y a pas d'air pour
+     * les effacer. L'étoile du système n'y est pas redessinée, le soleil du jeu la représente. La rotation de l'astre
+     * fait défiler ce ciel.
+     */
+    static void renderNeighbours(PoseStack pose, Matrix4f projection, Body home) {
+        ClientSpace space = SpaceClientApi.get().orElse(null);
+        if (space == null) {
+            return;
+        }
+        double time = space.time();
+        Universe universe = space.universe();
+        SpacePos here = SkyView.position(universe, home, time);
+        if (here == null) {
+            return;
+        }
+        double turn = home.rotationPeriod() > 0 ? 2 * Math.PI * (time / home.rotationPeriod() % 1) : 0;
+        double cos = Math.cos(turn);
+        double sin = Math.sin(turn);
+        RenderSystem.depthMask(false);
+        RenderSystem.enableBlend();
+        RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+        RenderSystem.setShaderColor(1, 1, 1, 1);
+        if (!Looks.hasAir(home)) {
+            pose.pushPose();
+            pose.mulPose(Axis.ZP.rotation((float) turn));
+            renderStars(pose.last().pose(), projection);
+            pose.popPose();
+        }
+        for (SkyView.Apparent seen : SkyView.of(universe, here, time)) {
+            if (!seen.body().type().equals(Body.STAR) && !seen.body().id().equals(home.id())) {
+                Vec3d d = seen.direction();
+                Vec3d l = seen.towardStar();
+                renderBody(pose.last().pose(), new SkyView.Apparent(seen.body(),
+                        new Vec3d(d.x() * cos - d.y() * sin, d.x() * sin + d.y() * cos, d.z()), seen.distance(),
+                        seen.angularRadius(),
+                        new Vec3d(l.x() * cos - l.y() * sin, l.x() * sin + l.y() * cos, l.z())));
+            }
+        }
+        RenderSystem.disableBlend();
+        RenderSystem.depthMask(true);
+    }
+
+    private static void renderStars(Matrix4f matrix, Matrix4f projection) {
+        if (stars == null) {
+            stars = buildStars();
+        }
+        // Les étoiles n'ont pas de dos : sans cela la moitié de leur sens de dessin les ferait disparaître.
+        RenderSystem.disableCull();
+        stars.bind();
+        stars.drawWithShader(matrix, projection, GameRenderer.getPositionColorShader());
+        VertexBuffer.unbind();
+        RenderSystem.enableCull();
+    }
+
+    private static VertexBuffer buildStars() {
+        Random random = new Random(20261217L);
+        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        for (int i = 0; i < STARS; i++) {
+            Vec3d direction;
+            do {
+                direction = new Vec3d(random.nextGaussian(), random.nextGaussian(), random.nextGaussian());
+            } while (direction.length() < 1e-3);
+            direction = direction.scale(1 / direction.length());
+            float bright = 0.35f + 0.65f * (float) Math.pow(random.nextDouble(), 3);
+            float warm = (float) random.nextDouble();
+            float size = 0.13f + 0.2f * (float) Math.pow(random.nextDouble(), 4);
+            Vec3d u = perpendicular(direction);
+            Vec3d v = cross(direction, u);
+            Vec3d center = direction.scale(SHELL);
+            float r = bright;
+            float g = bright * (0.9f + 0.1f * warm);
+            float b = bright * (0.8f + 0.2f * (1 - warm));
+            for (Vec3d corner : new Vec3d[] {u, v, u.scale(-1), u.scale(-1), v.scale(-1), u}) {
+                Vec3d p = center.plus(corner.scale(size));
+                buffer.vertex(p.x(), p.y(), p.z()).color(r, g, b, 1).endVertex();
+            }
+        }
+        VertexBuffer result = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        result.bind();
+        result.upload(buffer.end());
+        VertexBuffer.unbind();
+        return result;
+    }
+
+    private static void renderBody(Matrix4f matrix, SkyView.Apparent seen) {
+        double angle = Math.max(seen.angularRadius(), SMALLEST);
+        double distance = SHELL * 0.9;
+        float radius = (float) (distance * Math.sin(Math.min(angle, 1.45)));
+        Vec3d center = seen.direction().scale(distance);
+        if (seen.body().type().equals(Body.STAR)) {
+            glow(matrix, seen.direction(), center, radius, radius * 6, Looks.colors(seen.body()).main(), 0.55f);
+        } else if (Looks.hasAir(seen.body())) {
+            glow(matrix, seen.direction(), center, radius * 0.98f, radius * 1.13f,
+                    Looks.ATMOSPHERE.read(seen.body()).orElseThrow().color(), 0.75f);
+        }
+        sphere(matrix, seen, center, radius);
+    }
+
+    private static void sphere(Matrix4f matrix, SkyView.Apparent seen, Vec3d center, float radius) {
+        boolean star = seen.body().type().equals(Body.STAR);
+        BodyMesh mesh = meshes.computeIfAbsent(seen.body().id(), id -> BodyMesh.of(seen.body(), 5));
+        Vec3d light = seen.towardStar();
+        Vec3d view = seen.direction();
+        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        // Une sphère est convexe : la carte graphique écarte les faces arrière, aucun tampon de profondeur n'est utile.
+        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        float[] p = mesh.positions;
+        float[] c = mesh.colors;
+        for (int i = 0; i < mesh.triangles.length; i += 3) {
+            int first = mesh.triangles[i] * 3;
+            // Tri grossier qui évite d'envoyer l'hémisphère caché ; l'élimination exacte suit.
+            if (p[first] * view.x() + p[first + 1] * view.y() + p[first + 2] * view.z() > 0.1) {
+                continue;
+            }
+            for (int k = 0; k < 3; k++) {
+                int at = mesh.triangles[i + k] * 3;
+                float lit = 1;
+                if (!star) {
+                    double facing = p[at] * light.x() + p[at + 1] * light.y() + p[at + 2] * light.z();
+                    lit = (float) (0.05 + 0.95 * Math.max(0, Math.min(1, facing * 1.6 + 0.12)));
+                }
+                float r = star ? 0.55f + 0.45f * c[at] : c[at] * lit;
+                float g = star ? 0.55f + 0.45f * c[at + 1] : c[at + 1] * lit;
+                float b = star ? 0.55f + 0.45f * c[at + 2] : c[at + 2] * lit;
+                buffer.vertex(matrix, (float) center.x() + p[at] * radius, (float) center.y() + p[at + 1] * radius,
+                        (float) center.z() + p[at + 2] * radius).color(r, g, b, 1).endVertex();
+            }
+        }
+        BufferUploader.drawWithShader(buffer.end());
+    }
+
+    /** Couronne face à l'observateur, opaque au bord intérieur et nulle au bord extérieur. */
+    private static void glow(Matrix4f matrix, Vec3d direction, Vec3d center, float inner, float outer, int color,
+            float strength) {
+        Vec3d u = perpendicular(direction);
+        Vec3d v = cross(direction, u);
+        float r = (color >> 16 & 0xff) / 255f;
+        float g = (color >> 8 & 0xff) / 255f;
+        float b = (color & 0xff) / 255f;
+        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        int steps = 72;
+        for (int i = 0; i < steps; i++) {
+            double a = Math.PI * 2 * i / steps;
+            double next = Math.PI * 2 * (i + 1) / steps;
+            Vec3d from = u.scale(Math.cos(a)).plus(v.scale(Math.sin(a)));
+            Vec3d to = u.scale(Math.cos(next)).plus(v.scale(Math.sin(next)));
+            vertex(buffer, matrix, center.plus(from.scale(inner)), r, g, b, strength);
+            vertex(buffer, matrix, center.plus(from.scale(outer)), r, g, b, 0);
+            vertex(buffer, matrix, center.plus(to.scale(outer)), r, g, b, 0);
+            vertex(buffer, matrix, center.plus(from.scale(inner)), r, g, b, strength);
+            vertex(buffer, matrix, center.plus(to.scale(outer)), r, g, b, 0);
+            vertex(buffer, matrix, center.plus(to.scale(inner)), r, g, b, strength);
+        }
+        RenderSystem.disableCull();
+        BufferUploader.drawWithShader(buffer.end());
+        RenderSystem.enableCull();
+    }
+
+    private static void vertex(BufferBuilder buffer, Matrix4f matrix, Vec3d p, float r, float g, float b, float a) {
+        buffer.vertex(matrix, (float) p.x(), (float) p.y(), (float) p.z()).color(r, g, b, a).endVertex();
+    }
+
+    private static Vec3d perpendicular(Vec3d direction) {
+        Vec3d other = Math.abs(direction.y()) < 0.9 ? new Vec3d(0, 1, 0) : new Vec3d(1, 0, 0);
+        Vec3d result = cross(direction, other);
+        return result.scale(1 / result.length());
+    }
+
+    private static Vec3d cross(Vec3d a, Vec3d b) {
+        return new Vec3d(a.y() * b.z() - a.z() * b.y(), a.z() * b.x() - a.x() * b.z(), a.x() * b.y() - a.y() * b.x());
+    }
+}

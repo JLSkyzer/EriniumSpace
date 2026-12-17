@@ -48,6 +48,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.UUID;
 import javax.annotation.Nullable;
@@ -405,15 +406,15 @@ final class VesselServiceImpl implements VesselService {
         return plan.duration() >= minimum ? plan : new TrajectoryPlanner.Plan(minimum, plan.params());
     }
 
-    /** La durée en secondes d'univers qu'aurait ce trajet, pour une carte ; vide s'il est impossible. */
-    Optional<Double> estimate(UUID id, Destination to) {
+    @Override
+    public OptionalDouble estimate(UUID id, Destination to) {
         FleetVessel vessel = require(id);
         SpaceContext context = context(now());
         try {
             Pose from = departure(vessel, to, context);
-            return Optional.of(plan(plannerOf(vessel), vessel, from, to, context).duration());
+            return OptionalDouble.of(plan(plannerOf(vessel), vessel, from, to, context).duration());
         } catch (SpaceRefusedException e) {
-            return Optional.empty();
+            return OptionalDouble.empty();
         }
     }
 

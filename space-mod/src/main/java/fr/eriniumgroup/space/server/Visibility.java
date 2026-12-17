@@ -265,7 +265,7 @@ final class Visibility {
             event(sight, event, visible, laws);
         }
         space.viewpoints().view(sight).ifPresent(viewpoint -> visible.put(
-                new ViewSync.Entry(ViewSync.Kind.VIEWPOINT, ""), ViewCodec.encode(viewpoint)));
+                new ViewSync.Entry(ViewSync.Kind.VIEWPOINT, ""), ViewCodec.encode(viewpoint, laws)));
         return visible;
     }
 

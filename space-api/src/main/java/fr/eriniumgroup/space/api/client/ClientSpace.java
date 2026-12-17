@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.api.client;
 
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import java.util.Collection;
@@ -21,6 +22,9 @@ public interface ClientSpace {
     /** {@return l'heure d'univers estimée, en secondes} */
     double time();
 
+    /** {@return le nombre de secondes d'univers par seconde réelle, 0 quand le temps est arrêté} */
+    double timeRate();
+
     /** {@return d'où le joueur regarde l'espace, vide là où il n'y a pas de ciel spatial} */
     Optional<Pose> viewpoint();
 
@@ -38,6 +42,14 @@ public interface ClientSpace {
      * @param time l'instant en secondes d'univers
      */
     Optional<Pose> poseOf(Ref ref, double time);
+
+    /**
+     * {@return la pose d'une place connue du client, comme celle d'un événement ou d'une destination}
+     *
+     * @param anchor la place
+     * @param time   l'instant en secondes d'univers
+     */
+    Optional<Pose> poseOf(Anchor anchor, double time);
 
     /** {@return les véhicules connus} */
     Collection<VesselView> vessels();

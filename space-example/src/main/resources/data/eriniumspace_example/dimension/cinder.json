@@ -1,0 +1,11 @@
+{
+  "type": "eriniumspace_example:cinder",
+  "generator": {
+    "type": "minecraft:noise",
+    "settings": "eriniumspace_example:cinder",
+    "biome_source": {
+      "type": "minecraft:fixed",
+      "biome": "eriniumspace_example:cinder"
+    }
+  }
+}

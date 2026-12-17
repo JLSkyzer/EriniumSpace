@@ -10,8 +10,6 @@ import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.coordinates.GalacticPos;
-import fr.eriniumgroup.space.core.legacy.bodies.BodyType;
-import fr.eriniumgroup.space.core.legacy.bodies.LegacyBodies;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.core.universe.Motions;
@@ -142,31 +140,25 @@ class DefinitionLoaderTest {
     }
 
     @Test
-    void theShippedPrototypeUniverseStillServesThePrototype() throws IOException {
-        Path folder = Path.of("../space-mod/src/main/resources/data/eriniumspace/eriniumspace/bodies");
+    void theShippedExampleUniverseIsValid() throws IOException {
+        Path folder = Path.of("../space-example/src/main/resources/data/eriniumspace_example/eriniumspace/bodies");
         Map<Id, String> json = new HashMap<>();
         try (var files = Files.list(folder)) {
             for (Path file : files.toList()) {
                 String name = file.getFileName().toString().replace(".json", "");
-                json.put(new Id("eriniumspace", name), Files.readString(file));
+                json.put(new Id("eriniumspace_example", name), Files.readString(file));
             }
         }
         DefinitionLoader.Loaded<Body> loaded = loader.loadBodies(json);
         assertEquals(List.of(), loaded.problems());
         Universes.Built built = Universes.of(List.of(), loaded.items(), new Motions());
         assertEquals(List.of(), built.problems());
-        var legacy = LegacyBodies.from(built.universe());
-        assertEquals(List.of(), legacy.problems());
-        assertEquals(4, legacy.universe().bodies().size());
-        var home = legacy.universe().bodyByDimension(Id.parse("minecraft:overworld")).orElseThrow();
-        assertEquals("eriniumspace:home", home.id().toString());
-        assertEquals("Terra", home.name());
-        assertEquals(BodyType.PLANET, home.type());
-        assertEquals(0x3f76c4, home.color());
-        assertEquals(100, home.surface().landingY());
-        assertEquals(900, home.atmosphere().height());
-        var moon = legacy.universe().body(Id.parse("eriniumspace:moon")).orElseThrow();
-        assertEquals(Math.toRadians(5), moon.orbit().inclination(), 1e-12);
-        assertEquals(Math.toRadians(40), moon.orbit().meanAnomalyAtEpoch(), 1e-12);
+        assertEquals(4, built.universe().bodies().size());
+        Body home = built.universe().bodyByDimension(Id.parse("minecraft:overworld")).orElseThrow();
+        assertEquals("eriniumspace_example:home", home.id().toString());
+        assertEquals("Terra", home.name().fallback());
+        assertEquals(100, home.surface(Surface.MAIN).orElseThrow().entryY());
+        Body moon = built.universe().body(Id.parse("eriniumspace_example:moon")).orElseThrow();
+        assertEquals(Optional.of(home.id()), moon.parent());
     }
 }

@@ -24,8 +24,7 @@ final class RankPermissions {
     private static final Map<String, PermissionKey<Boolean>> COMMANDS = new LinkedHashMap<>();
 
     static {
-        for (String command : List.of("event", "goto", "time", "stats", "check", "backup", "station.create",
-                "station.go", "station.restore")) {
+        for (String command : List.of("event", "time", "stats", "check", "backup")) {
             COMMANDS.put(command, PermissionKey.bool("eriniumspace.command." + command, false,
                     "Use /space " + command.replace('.', ' ')));
         }

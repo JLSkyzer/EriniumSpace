@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RegionRequest;
 import fr.eriniumgroup.space.api.regions.RegionService;
 import fr.eriniumgroup.space.api.regions.RegionType;
+import fr.eriniumgroup.space.api.regions.RestoreReport;
 import fr.eriniumgroup.space.bridge.rank.RankBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
@@ -16,6 +17,7 @@ import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.internal.Refused;
+import fr.eriniumgroup.space.core.mirror.BlockMirror;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.MotionContext;
 import fr.eriniumgroup.space.core.motion.MotionType;
@@ -25,7 +27,9 @@ import fr.eriniumgroup.space.core.regions.CellSpace;
 import fr.eriniumgroup.space.core.regions.Cells;
 import fr.eriniumgroup.space.core.regions.RegionImpl;
 import fr.eriniumgroup.space.core.regions.RegionRegistry;
-import fr.eriniumgroup.space.core.stations.Parcels;
+import fr.eriniumgroup.space.mixin.ChunkMapAccessor;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -40,11 +44,14 @@ import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ImposterProtoChunk;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
@@ -250,7 +257,8 @@ final class RegionServiceImpl implements RegionService {
                             + geometry.dimension());
                 }
                 CellSpace found = geometry;
-                taken = Convert.refusing(() -> cells.find(spaceId, width, depth, c -> occupied(found, c, level)));
+                taken = Convert.refusing(() -> cells.find(spaceId, width, depth,
+                        c -> !registry.overlapping(found.dimension(), List.of(box(found, c, level))).isEmpty()));
                 where = geometry.dimension();
                 shape = List.of(box(geometry, taken, level));
             }
@@ -279,31 +287,6 @@ final class RegionServiceImpl implements RegionService {
     private static Box box(CellSpace geometry, Cells taken, ServerLevel level) {
         return geometry.box(taken.x(), taken.z(), taken.width(), taken.depth(), level.getMinBuildHeight(),
                 level.getMaxBuildHeight() - 1);
-    }
-
-    /** Des régions, ou dans la dimension spatiale les parcelles du prototype, navettes comprises. */
-    private boolean occupied(CellSpace geometry, Cells candidate, ServerLevel level) {
-        Box box = box(geometry, candidate, level);
-        if (!registry.overlapping(geometry.dimension(), List.of(box)).isEmpty()) {
-            return true;
-        }
-        if (level.dimension() != SpaceDimension.KEY) {
-            return false;
-        }
-        for (int x = box.minX(); ; x = Math.min(box.maxX(), x + Parcels.SPACING / 2)) {
-            for (int z = box.minZ(); ; z = Math.min(box.maxZ(), z + Parcels.SPACING / 2)) {
-                int parcel = Parcels.indexAt(x, z);
-                if (parcel == 0 || space.simulation().parcels().taken(parcel)) {
-                    return true;
-                }
-                if (z >= box.maxZ()) {
-                    break;
-                }
-            }
-            if (x >= box.maxX()) {
-                return false;
-            }
-        }
     }
 
     /** Un chevauchement demande l'accord des deux types ; un type absent ne l'accorde pas. */
@@ -430,6 +413,30 @@ final class RegionServiceImpl implements RegionService {
         }
         registry.remove(region.id());
         space.mirrors().delete(region.id());
+    }
+
+    @Override
+    public RestoreReport restore(UUID id, @Nullable String backup) {
+        RegionImpl region = require(id);
+        RegionType type = types.regionTypes.get(region.type())
+                .orElseThrow(() -> new IllegalArgumentException("unknown region type " + region.type()));
+        ServerLevel level = Convert.level(space.server(), region.dimension());
+        if (level == null) {
+            throw new IllegalArgumentException("missing dimension " + region.dimension());
+        }
+        BlockMirror source;
+        try {
+            source = backup == null ? space.mirrors().current() : space.simulation().mirrorOf(backup);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return space.mirrors().restore(level, view(region), type, source);
+    }
+
+    @Override
+    public List<String> backups() {
+        onServerThread();
+        return space.simulation().backups();
     }
 
     /** Les fichiers écartés au chargement. */
@@ -568,8 +575,7 @@ final class RegionServiceImpl implements RegionService {
         for (int cleared = 0; done < total && cleared < CHUNKS_CLEARED && System.nanoTime() - start < ERASE_NANOS;
                 done++) {
             ChunkPos at = new ChunkPos((int) (minX + done % width), (int) (minZ + done / width));
-            if (level.getChunkSource().getChunkNow(at.x, at.z) != null
-                    || level.getChunkSource().chunkMap.read(at).join().isPresent()) {
+            if (exists(level, at)) {
                 clear(level, level.getChunk(at.x, at.z), box, pos -> !registry
                         .at(dimension, pos.getX(), pos.getY(), pos.getZ()).isEmpty());
                 cleared++;
@@ -581,6 +587,25 @@ final class RegionServiceImpl implements RegionService {
             erased.remove(freed);
             cells.erased(freed);
         }
+    }
+
+    /**
+     * Vrai si ce morceau a pu recevoir des blocs : entier en mémoire, même déjà rendu et en attente d'écriture, ou écrit
+     * sur le disque. Un morceau jamais généré n'est pas fabriqué pour être vidé.
+     */
+    private static boolean exists(ServerLevel level, ChunkPos at) {
+        ChunkMapAccessor map = (ChunkMapAccessor) level.getChunkSource().chunkMap;
+        return held(map.eriniumspace$visible(at.toLong()))
+                || held(map.eriniumspace$pendingUnloads().get(at.toLong()))
+                || level.getChunkSource().chunkMap.read(at).join().isPresent();
+    }
+
+    private static boolean held(@Nullable ChunkHolder holder) {
+        if (holder == null) {
+            return false;
+        }
+        ChunkAccess chunk = holder.getChunkToSave().getNow(null);
+        return chunk instanceof LevelChunk || chunk instanceof ImposterProtoChunk;
     }
 
     private static void clear(ServerLevel level, LevelChunk chunk, Box box, Predicate<BlockPos> kept) {

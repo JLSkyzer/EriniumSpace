@@ -13,15 +13,21 @@ def api = project(':space-api')
 evaluationDependsOn(':space-core')
 evaluationDependsOn(':space-api')
 
-// gametest : essais en jeu. Jamais livrés.
+// gametest : essais en jeu ; alonetest : ceux du moteur seul, sans rien qui le réveille. Jamais livrés.
 sourceSets {
     gametest
+    alonetest
 }
 
 configurations {
     gametestImplementation.extendsFrom implementation
     gametestCompileOnly.extendsFrom compileOnly
+    alonetestImplementation.extendsFrom implementation
+    alonetestCompileOnly.extendsFrom compileOnly
 }
+
+// -Palone : la passe d'essais du moteur sans contenu.
+def alone = project.hasProperty('alone')
 
 minecraft {
     mappings channel: 'official', version: minecraft_version
@@ -46,7 +52,7 @@ minecraft {
             args '--nogui'
         }
         gameTestServer {
-            workingDirectory project.file('run/gametest')
+            workingDirectory project.file(alone ? 'run/alone' : 'run/gametest')
             // Un essai vérifie que chaque réglage y est décrit.
             property 'eriniumspace.docs', rootProject.file('docs/CONFIGURATION.md').absolutePath
             // -PaxionOff : AxionEngine chargé mais désactivé, comme sans sa bibliothèque native.
@@ -54,7 +60,7 @@ minecraft {
                 property 'axion.general.enabled', 'false'
             }
             mods {
-                eriniumspace { source sourceSets.gametest }
+                eriniumspace { source alone ? sourceSets.alonetest : sourceSets.gametest }
             }
         }
     }
@@ -100,6 +106,7 @@ dependencies {
     }
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
     gametestImplementation sourceSets.main.output
+    alonetestImplementation sourceSets.main.output
 }
 
 // mods {} ne crée aucune dépendance de tâche entre projets (piège noté dans D:\BDC).
@@ -107,9 +114,9 @@ tasks.matching { it.name.startsWith('prepareRun') }.configureEach {
     dependsOn ':space-core:classes', ':space-api:classes'
 }
 tasks.matching { it.name == 'prepareRunGameTestServer' }.configureEach {
-    dependsOn 'gametestClasses'
+    dependsOn 'gametestClasses', 'alonetestClasses'
     // Un monde gardé d'une passe à l'autre accumule parcelles et lieux, et les essais finissent par en dépendre.
-    doFirst { delete project.file('run/gametest/world') }
+    doFirst { delete project.file(alone ? 'run/alone/world' : 'run/gametest/world') }
 }
 
 tasks.named('processResources', ProcessResources).configure {
@@ -124,7 +131,7 @@ tasks.named('processResources', ProcessResources).configure {
 }
 
 // Les essais en jeu compilent avec le build, même sans les lancer.
-tasks.named('check') { dependsOn 'gametestClasses' }
+tasks.named('check') { dependsOn 'gametestClasses', 'alonetestClasses' }
 
 tasks.named('jar', Jar).configure {
     dependsOn ':space-core:classes', ':space-api:classes'

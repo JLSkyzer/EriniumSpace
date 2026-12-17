@@ -37,8 +37,6 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue OBJECT_SECTOR_SIZE;
     public static final ForgeConfigSpec.IntValue SYNC_INTERVAL_TICKS;
     public static final ForgeConfigSpec.IntValue REQUESTS_PER_SECOND;
-    public static final ForgeConfigSpec.IntValue MAX_STATIONS;
-    public static final ForgeConfigSpec.IntValue SITE_LIFETIME_SECONDS;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -104,16 +102,11 @@ public final class SpaceConfig {
         builder.pop();
 
         builder.push("protection");
-        PROTECTION = builder.comment("Protect the space dimension against building outside one's own station.")
+        PROTECTION = builder.comment("Keep closed parcel spaces (dimensions of eriniumspace/spaces/*.json) to "
+                + "operators outside regions.")
                 .define("enabled", true);
         builder.pop();
 
-        builder.comment("Content still shipped in the engine; it leaves for the example mod.").push("prototype");
-        MAX_STATIONS = builder.comment("Stations one player can own.")
-                .defineInRange("maxStationsPerPlayer", 3, 0, 1000);
-        SITE_LIFETIME_SECONDS = builder.comment("Universe seconds a visited asteroid or wreck lasts when nobody "
-                + "mined or built anything on it.").defineInRange("siteLifetimeSeconds", 604_800, 60, 1_000_000_000);
-        builder.pop();
         SPEC = builder.build();
     }
 

@@ -1,7 +1,7 @@
 package fr.eriniumgroup.space.server;
 
 import net.minecraft.nbt.CompoundTag;
-import fr.eriniumgroup.space.network.SpaceNetwork;
+import fr.eriniumgroup.space.api.transit.TransitService;
 import fr.eriniumgroup.space.api.event.AtmosphereEntryEvent;
 import fr.eriniumgroup.space.api.event.AtmosphereExitEvent;
 import fr.eriniumgroup.space.api.vessels.Vessel;
@@ -87,7 +87,7 @@ final class Atmospheres {
         }
         entering.add(vessel.id());
         space.transits().request(level, at).passengers(together).preload(ARRIVAL_RADIUS)
-                .effect(SpaceNetwork.ATMOSPHERE_VEIL, new CompoundTag())
+                .effect(TransitService.ATMOSPHERE, veil(body, false))
                 .validIf(entity -> entity.isAlive() && vessels().stillOn(vessel.id(), leg) && vessels()
                         .vesselOf(entity.getUUID()).map(aboard -> aboard.id().equals(vessel.id())).orElse(false))
                 .mover(moved -> {
@@ -110,6 +110,14 @@ final class Atmospheres {
                 .sorted(Comparator.comparing((CrewMember m) -> !m.role().equals(CrewMember.PILOT)))
                 .map(member -> Convert.entity(space.server(), member.entity())).filter(Objects::nonNull)
                 .filter(Entity::isAlive).toList();
+    }
+
+    /** Les données de l'effet annoncé aux clients, décrites par {@link TransitService#ATMOSPHERE}. */
+    private static CompoundTag veil(Body body, boolean exit) {
+        CompoundTag data = new CompoundTag();
+        data.putBoolean("exit", exit);
+        data.putString("body", body.id().toString());
+        return data;
     }
 
     private static boolean above(Surface surface, double x, double y, double z) {
@@ -193,7 +201,7 @@ final class Atmospheres {
                     .filter(e -> e.level() == from && !space.transits().pending(e.getUUID())).toList();
             if (!together.isEmpty()) {
                 space.transits().request(to, at).passengers(together).preload(ARRIVAL_RADIUS)
-                        .effect(SpaceNetwork.ATMOSPHERE_VEIL, new CompoundTag()).start();
+                        .effect(TransitService.ATMOSPHERE, veil(body, true)).start();
             }
         }
     }

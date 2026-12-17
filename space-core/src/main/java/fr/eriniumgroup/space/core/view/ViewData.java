@@ -51,13 +51,17 @@ public final class ViewData {
     }
 
     /** D'où le joueur regarde : une chose qu'il suit, ou une pose donnée par le serveur. */
-    public record ViewpointData(Optional<Ref> follows, Optional<Pose> pose) {
+    public record ViewpointData(Optional<Ref> follows, Optional<Anchor> anchor, Optional<Pose> pose) {
         public static ViewpointData following(Ref ref) {
-            return new ViewpointData(Optional.of(ref), Optional.empty());
+            return new ViewpointData(Optional.of(ref), Optional.empty(), Optional.empty());
+        }
+
+        public static ViewpointData following(Anchor anchor) {
+            return new ViewpointData(Optional.empty(), Optional.of(anchor), Optional.empty());
         }
 
         public static ViewpointData at(Pose pose) {
-            return new ViewpointData(Optional.empty(), Optional.of(pose));
+            return new ViewpointData(Optional.empty(), Optional.empty(), Optional.of(pose));
         }
     }
 }

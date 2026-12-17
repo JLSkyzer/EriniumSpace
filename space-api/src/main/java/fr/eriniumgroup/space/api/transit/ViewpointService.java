@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.api.transit;
 
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Ref;
 import java.util.Optional;
 import java.util.UUID;
@@ -29,6 +30,15 @@ public interface ViewpointService {
      * @param ref    ce qu'il suit
      */
     void follow(ServerPlayer player, Ref ref);
+
+    /**
+     * Place le point de vue d'un joueur sur un mouvement autour d'une chose, une orbite par exemple, jusqu'à
+     * {@link #clear}.
+     *
+     * @param player le joueur
+     * @param anchor la place suivie
+     */
+    void follow(ServerPlayer player, Anchor anchor);
 
     /**
      * Rend au moteur le choix du point de vue.

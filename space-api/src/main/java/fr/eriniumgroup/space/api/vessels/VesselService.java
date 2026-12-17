@@ -10,6 +10,7 @@ import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import java.util.Collection;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
@@ -93,6 +94,16 @@ public interface VesselService {
      * @param to la destination
      */
     Vessel redirect(UUID id, Destination to);
+
+    /**
+     * {@return la durée en secondes d'univers d'un trajet vers ce lieu, sans rien changer ; vide si le véhicule ne peut
+     * pas y aller d'où il est}
+     *
+     * @param id le véhicule
+     * @param to le lieu
+     * @throws IllegalArgumentException si le véhicule n'existe pas
+     */
+    OptionalDouble estimate(UUID id, Destination to);
 
     /**
      * {@return le véhicule, libre à sa position actuelle ; inchangé s'il n'était pas en route}

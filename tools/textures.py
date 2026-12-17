@@ -1,8 +1,8 @@
 """Dessine les textures du mod (16x16). Usage : python tools/textures.py"""
 import os, struct, zlib
 
-OUT = os.path.join(os.path.dirname(__file__), '..', 'space-mod', 'src', 'main', 'resources', 'assets',
-                   'eriniumspace', 'textures')
+OUT = os.path.join(os.path.dirname(__file__), '..', 'space-example', 'src', 'main', 'resources', 'assets',
+                   'eriniumspace_example', 'textures')
 
 
 def png(path, pixels):

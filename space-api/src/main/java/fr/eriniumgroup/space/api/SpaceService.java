@@ -11,6 +11,7 @@ import fr.eriniumgroup.space.api.transit.ViewpointService;
 import fr.eriniumgroup.space.api.vessels.VesselService;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Ref;
 import java.util.Optional;
 
@@ -50,6 +51,15 @@ public interface SpaceService {
      * @param time l'instant en secondes d'univers
      */
     Optional<Pose> poseOf(Ref ref, double time);
+
+    /**
+     * {@return la pose d'une place : le mouvement d'une ancre évalué à un instant ; vide si son repère n'existe pas ou
+     * si sa loi est d'un mod absent}
+     *
+     * @param anchor la place, par exemple celle d'un événement ou d'une région
+     * @param time   l'instant en secondes d'univers
+     */
+    Optional<Pose> poseOf(Anchor anchor, double time);
 
     /** {@return les astres et systèmes posés par le code} */
     BodyService bodies();

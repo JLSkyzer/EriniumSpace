@@ -22,6 +22,7 @@ import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.simulation.LiveUniverse;
 import fr.eriniumgroup.space.core.storage.CachedStore;
@@ -99,6 +100,13 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
         onServerThread();
         Objects.requireNonNull(ref, "ref");
         return space.places().context(time).poseOf(ref);
+    }
+
+    @Override
+    public Optional<Pose> poseOf(Anchor anchor, double time) {
+        onServerThread();
+        Objects.requireNonNull(anchor, "anchor");
+        return Optional.ofNullable(EriniumSpace.registrations().motions().at(anchor, space.places().context(time)));
     }
 
     @Override

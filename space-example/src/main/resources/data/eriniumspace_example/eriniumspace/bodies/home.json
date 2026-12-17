@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "Terra",
+  "type": "eriniumspace:planet",
+  "parent": "eriniumspace_example:sun",
+  "motion": {"type": "eriniumspace:kepler", "params": {"semi_major_axis": 2000000, "eccentricity": 0.01, "period": 14400}},
+  "radius": 10000,
+  "gravity": 9.81,
+  "sphere_of_influence": 200000,
+  "rotation_period": 1200,
+  "surfaces": [{"dimension": "minecraft:overworld", "arrival": [0, 0], "entry_y": 100, "exit_y": 500}],
+  "components": {"eriniumspace_example:colors": {"color": "#3f76c4", "secondary_color": "#4f8f45"}, "eriniumspace_example:atmosphere": {"height": 900, "color": "#7fb2ff"}}
+}

@@ -1,8 +1,7 @@
 package fr.eriniumgroup.space.core.simulation;
 
 import fr.eriniumgroup.space.core.persistence.UniverseState;
-import fr.eriniumgroup.space.core.stations.ParcelAllocator;
-import fr.eriniumgroup.space.core.stations.StationMirror;
+import fr.eriniumgroup.space.core.mirror.BlockMirror;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.CachedStore;
 import fr.eriniumgroup.space.core.storage.RecordBackend;
@@ -10,7 +9,6 @@ import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.StorageBackend;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import fr.eriniumgroup.space.core.time.UniverseClock;
-import fr.eriniumgroup.space.core.legacy.vessels.VesselRegistry;
 import java.nio.ByteBuffer;
 import java.util.concurrent.ThreadLocalRandom;
 import java.io.IOException;
@@ -53,9 +51,7 @@ public final class SpaceSimulation {
     private final Settings settings;
     private final StorageBackend backend;
     private final CachedStore store;
-    private final VesselRegistry vessels;
-    private final ParcelAllocator parcels;
-    private final StationMirror mirror;
+    private final BlockMirror mirror;
     private final UniverseClock clock;
     private final List<String> problems = new ArrayList<>();
     private final List<String> writeFailures = new ArrayList<>();
@@ -71,10 +67,8 @@ public final class SpaceSimulation {
                 writeFailures.add("a write failed and will be retried: " + failure.getMessage());
             }
         });
-        this.parcels = new ParcelAllocator(store);
-        this.vessels = new VesselRegistry(store, parcels);
         // Écrit depuis d'autres fils et volumineux : il va droit au support.
-        this.mirror = new StationMirror(Records.direct(backend));
+        this.mirror = new BlockMirror(Records.direct(backend));
         this.clock = loadClock(nowMillis);
     }
 
@@ -170,17 +164,8 @@ public final class SpaceSimulation {
         return clock;
     }
 
-    public VesselRegistry vessels() {
-        return vessels;
-    }
-
-    /** Les places du prototype dans la dimension spatiale. */
-    public ParcelAllocator parcels() {
-        return parcels;
-    }
-
     /** Seul objet de la simulation utilisable d'un autre fil. */
-    public StationMirror mirror() {
+    public BlockMirror mirror() {
         return mirror;
     }
 
@@ -230,12 +215,12 @@ public final class SpaceSimulation {
         }
     }
 
-    /** Le miroir des stations tel qu'il était dans une sauvegarde. */
-    public StationMirror mirrorOf(String backup) throws IOException {
+    /** Le miroir des régions tel qu'il était dans une sauvegarde. */
+    public BlockMirror mirrorOf(String backup) throws IOException {
         if (!backups().contains(backup)) {
             throw new IllegalArgumentException("No backup named " + backup);
         }
-        return new StationMirror(Records.direct(RecordBackend.open(directory.resolve("backups").resolve(backup))));
+        return new BlockMirror(Records.direct(RecordBackend.open(directory.resolve("backups").resolve(backup))));
     }
 
     /** Relit tous les fichiers. */
@@ -246,7 +231,6 @@ public final class SpaceSimulation {
 
     public List<String> problems() {
         List<String> all = new ArrayList<>(problems);
-        all.addAll(vessels.problems());
         if (backend instanceof RecordBackend files) {
             all.addAll(files.problems());
         }
