@@ -42,10 +42,20 @@ final class AxionSeats implements SeatListener {
     }
 
     @Override
+    public String allowSwitch(Assembly assembly, String from, String to, Entity passenger) {
+        // Prendre un autre siège se juge comme y monter.
+        return allowEnter(assembly, to, passenger);
+    }
+
+    @Override
+    public void switched(Assembly assembly, String from, String to, Entity passenger) {
+        // Il n'est pas descendu : seulement assis ailleurs.
+        entered(assembly, to, passenger);
+    }
+
+    @Override
     public void exited(Assembly assembly, String seat, Entity passenger, String cause) {
-        // Un AxionEngine plus récent que l'épingle dit ainsi un changement de siège, suivi d'une montée : personne ne
-        // quitte l'engin.
-        if (server(passenger) && !"switched".equals(cause)) {
+        if (server(passenger)) {
             rules.exited(assembly.id(), AxionBody.seat(assembly, seat), passenger);
         }
     }

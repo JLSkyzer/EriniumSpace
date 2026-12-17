@@ -4,7 +4,6 @@ import dev.axion.api.AxionApi;
 import dev.axion.api.assembly.Assembly;
 import dev.axion.api.assembly.EnergyStore;
 import dev.axion.api.assembly.Seat;
-import dev.axion.api.assembly.SeatListener;
 import dev.axion.api.assembly.Transform;
 import dev.axion.api.content.DefinitionDescription;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
@@ -21,7 +20,6 @@ import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -36,9 +34,6 @@ import org.joml.Quaternionf;
 final class AxionBody implements PilotableBody {
     /** L'espace de noms des données que le moteur range sur l'engin : l'identifiant du véhicule. */
     private static final String MARK = "eriniumspace";
-    /** Un AxionEngine plus récent que l'épingle juge et dit lui-même un changement de siège dans le même engin. */
-    private static final boolean JUDGES_SWITCHES = Arrays.stream(SeatListener.class.getMethods())
-            .anyMatch(method -> method.getName().equals("allowSwitch"));
 
     private final Assembly assembly;
     private final Supplier<Pose> pose;
@@ -230,23 +225,7 @@ final class AxionBody implements PilotableBody {
 
     @Override
     public boolean sit(String seat, Entity entity) {
-        SeatRules rules = AxionSeats.INSTANCE.rules;
-        if (rules == null || JUDGES_SWITCHES || entity.getVehicle() != assembly.entity() || !has(seat)) {
-            return assembly.seat(seat, entity).seated();
-        }
-        // Déjà à bord, AxionEngine change de siège sans le dire à personne : les règles sont demandées ici.
-        if (assembly.occupant(seat).orElse(null) == entity) {
-            return true;
-        }
-        BodySeat wanted = seat(assembly, seat);
-        if (rules.mayEnter(assembly.id(), wanted, entity) != null) {
-            return false;
-        }
-        boolean seated = assembly.seat(seat, entity).seated();
-        if (seated) {
-            rules.entered(assembly.id(), wanted, entity);
-        }
-        return seated;
+        return assembly.seat(seat, entity).seated();
     }
 
     @Override

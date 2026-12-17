@@ -4,6 +4,7 @@ import dev.axion.api.AxionApi;
 import dev.axion.api.RuntimeState;
 import dev.axion.api.assembly.Assembly;
 import dev.axion.api.assembly.AssemblyService;
+import dev.axion.api.assembly.SeatListener;
 import dev.axion.api.content.AxionContent;
 import dev.axion.api.content.ContentProvider;
 import dev.axion.api.content.ContentQuery;
@@ -99,7 +100,9 @@ public final class AxionBridge {
         if (compatible == null) {
             try {
                 compatible = has(AssemblyService.class, "byId") && has(Assembly.class, "setLinearVelocity")
-                        && has(PhysicsService.class, "setEnvironment") && has(ContentQuery.class, "describe");
+                        && has(PhysicsService.class, "setEnvironment") && has(ContentQuery.class, "describe")
+                        // Sans elle, un changement de siège ne passe par aucune règle.
+                        && has(SeatListener.class, "allowSwitch");
             } catch (LinkageError e) {
                 compatible = false;
             }

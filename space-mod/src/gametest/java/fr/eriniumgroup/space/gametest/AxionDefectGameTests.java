@@ -2,7 +2,6 @@ package fr.eriniumgroup.space.gametest;
 
 import dev.axion.api.AxionApi;
 import dev.axion.api.assembly.Assembly;
-import dev.axion.api.assembly.SeatListener;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
@@ -23,7 +22,6 @@ import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -212,9 +210,9 @@ public final class AxionDefectGameTests {
         });
     }
 
-    /** Un client modifié change de siège sans qu'AxionEngine le dise à personne : le moteur le rassoit. */
+    /** Un changement de siège vers les commandes, sans le droit, n'a pas lieu : d'où qu'il vienne. */
     @GameTest(template = "empty", batch = "defects_seats", timeoutTicks = 800)
-    public static void aSilentChangeToTheDriverSeatIsUndone(GameTestHelper helper) {
+    public static void aRefusedSeatSwitchDoesNotHappen(GameTestHelper helper) {
         if (AxionBodyGameTests.skipped(helper)) {
             return;
         }
@@ -233,39 +231,27 @@ public final class AxionDefectGameTests {
                 .thenExecute(() -> {
                     craft[0] = AxionApi.get().assemblies().byId(site.body().key().orElseThrow()).orElseThrow();
                     // Ce que fait le paquet du client : un changement de siège dans le même engin.
-                    helper.assertTrue(craft[0].seat(DRIVER, player).seated(), "the engine refused the change");
+                    helper.assertTrue(!craft[0].seat(DRIVER, player).seated(), "took the controls");
                 })
                 .thenIdle(3)
                 .thenExecute(() -> {
                     helper.assertTrue(craft[0].occupant(DRIVER).isEmpty(), "still at the controls");
-                    helper.assertTrue(craft[0].occupant(PASSENGER).orElse(null) == player, "not back in their seat");
+                    helper.assertTrue(craft[0].occupant(PASSENGER).orElse(null) == player, "lost their seat");
                     close(site, player);
                 })
                 .thenSucceed();
     }
 
-    /**
-     * AxionEngine d'après l'épingle dit un changement de siège, à un écouteur qui ne le suit pas, par une descente de
-     * cause {@code switched} puis une montée : personne ne quitte l'équipage.
-     */
+    /** Un changement de siège permis, fait par AxionEngine, est suivi : on reste de l'équipage, au poste du siège. */
     @GameTest(template = "empty", batch = "defects_seats", timeoutTicks = 800)
-    public static void aSeatSwitchToldAsAnExitKeepsTheCrew(GameTestHelper helper) {
+    public static void aSeatSwitchByTheEngineIsFollowed(GameTestHelper helper) {
         seated(helper, 35, (site, player) -> {
             helper.assertTrue(site.body().sit(PASSENGER, player), "not seated");
             Assembly craft = AxionApi.get().assemblies().byId(site.body().key().orElseThrow()).orElseThrow();
-            listener().exited(craft, PASSENGER, player, "switched");
-            helper.assertTrue(aboard(site, player.getUUID()), "a seat switch left the crew " + site.vessel().crew());
+            helper.assertTrue(craft.seat(DRIVER, player).seated(), "the engine refused the change");
+            helper.assertTrue(site.vessel().crew().equals(List.of(new CrewMember(player.getUUID(), CrewMember.PILOT))),
+                    "crew " + site.vessel().crew());
         });
-    }
-
-    private static SeatListener listener() {
-        try {
-            Field instance = Class.forName("fr.eriniumgroup.space.bridge.axion.AxionSeats").getDeclaredField("INSTANCE");
-            instance.setAccessible(true);
-            return (SeatListener) instance.get(null);
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     @GameTest(template = "empty", batch = "defects_seats", timeoutTicks = 800)

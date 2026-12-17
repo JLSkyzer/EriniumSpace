@@ -62,6 +62,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -99,8 +100,10 @@ final class VesselServiceImpl implements VesselService {
     private final Set<UUID> repaired = new HashSet<>();
     /** Les corps pas encore annoncés aux mods : ils attendent d'être prêts. */
     private final Map<UUID, BodyCause> unannounced = new LinkedHashMap<>();
-    /** Le siège de chaque assis, pour voir les changements qu'AxionEngine ne dit à personne. */
+    /** Le siège de chaque assis. */
     private final Map<UUID, Seated> seated = new HashMap<>();
+    /** Les véhicules où quelqu'un a pris place sans avoir été jugé : rassis de mémoire, ou siège renommé. */
+    private final Set<UUID> unjudged = new LinkedHashSet<>();
     /** Jusqu'à quel tick un joueur revenu a pour être rassis. */
     private final Map<UUID, Integer> reseating = new HashMap<>();
     /** Sur le joueur : le véhicule à un siège duquel il est, pour le savoir à son retour. */
@@ -1032,19 +1035,15 @@ final class VesselServiceImpl implements VesselService {
         }
     }
 
-    /**
-     * À chaque tick : qui n'est plus au siège où on le savait. Un client modifié change de siège sans qu'AxionEngine
-     * appelle personne, et un équipier rassis de mémoire n'a pas été jugé.
-     */
-    @Temporary(until = "AxionEngine D3", reason = "a seat change inside a craft calls no listener")
-    private void watchSeats() {
-        for (FleetVessel vessel : fleet.all()) {
-            if (vessel.crew().isEmpty()) {
-                continue;
-            }
-            PilotableBody body = pilotable(vessel.id()).orElse(null);
-            if (body != null) {
-                ModCalls.tell("seats of vessel " + vessel.id(), () -> watch(vessel.id(), body));
+    /** Juge ceux qui ont pris place sans l'avoir été, dès que le corps a ses sièges. */
+    private void reviewSeats() {
+        for (UUID id : List.copyOf(unjudged)) {
+            PilotableBody body = pilotable(id).orElse(null);
+            if (fleet.get(id).isEmpty()) {
+                unjudged.remove(id);
+            } else if (body != null && ModCalls.allows("vessel body", body::ready)) {
+                unjudged.remove(id);
+                ModCalls.tell("seats of vessel " + id, () -> watch(id, body));
             }
         }
     }
@@ -1146,7 +1145,7 @@ final class VesselServiceImpl implements VesselService {
     /** À chaque tick. */
     void tickSeats() {
         announce();
-        watchSeats();
+        reviewSeats();
         releaseUnseated();
     }
 
@@ -1224,8 +1223,9 @@ final class VesselServiceImpl implements VesselService {
             }
             toSeat.remove(entity);
             if (!judged) {
-                // Jugé à ce tick par la veille, qui connaît les sièges ; son poste ne change pas.
+                // Jugé au tick suivant, quand le corps est là avec ses sièges ; son poste ne change pas.
                 seated.remove(entity);
+                unjudged.add(vessel.id());
                 return true;
             }
             if (!fleet.board(vessel.id(), entity, roleAt(vessel, member, seat), Integer.MAX_VALUE)) {

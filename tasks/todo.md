@@ -80,16 +80,16 @@ Restent :
 
 | Tâche | Contenu | État |
 |---|---|---|
-| 1 | Épingle, garde de version, sondes | fait ; la sonde d'échelle à 500 blocs échoue (demande D1) |
+| 1 | Épingle, garde de version, sondes | fait ; épingle déplacée le 17/12 au soir (D1 et D3 livrées) |
 | 2 | Forme de l'API du pilotage | fait, **non relue** |
-| 3 | Repère de vol | fait (rapprochement replanifié : 200 / 280 m en attendant D1) |
+| 3 | Repère de vol | fait (rapprochement à 1 000 / 1 500 m, D1 livrée) |
 | 4 | Corps AxionEngine d'un véhicule posé | fait |
 | 5 | Sièges et équipage | fait |
 | Relecture de 1, 2, 4, 5 | Neuf défauts signalés et la forme de l'API (voir « Écarts à l'exécution » du plan) | fait |
 | 6 et suivantes | Zone de vol, passages, énergie et amarrage | à faire |
 
-**À la prochaine publication d'AxionEngine** (`dbbff3ae` ou après : D1 et D3) : déplacer l'épingle, suivre
-`allowSwitch`/`switched`, rendre la sonde à 500 blocs obligatoire et revenir à 1 000 / 1 500 m si elle passe.
+**D1 et D3 livrées** (épingle `203940`, 17/12 au soir) : sièges suivis par `allowSwitch`/`switched` sans
+surveillance à chaque tick ; sonde à 500 blocs obligatoire et verte ; rapprochement revenu à 1 000 / 1 500 m.
 
 `RegionService.release(joueur)` ajouté ; le contournement `SENT` de l'exemple est retiré.
 

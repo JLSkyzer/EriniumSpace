@@ -204,7 +204,7 @@ Exemple : `{"format":1,"dimension":"mymod:flight","system":"mymod:sol","cell_spa
 - Modify: `server/{SpaceServer,Definitions,VesselServiceImpl,Places}.java`, `config/SpaceConfig.java`, `network/*`, `client/*` (vues), `docs/CONFIGURATION.md`
 - Test: `FlightGameTests.java` + `data/eriniumspace/eriniumspace/flight/test.json` des essais
 
-**Réglages :** `flight.recenterRadius` 4096, `flight.joinDistance` 200, `flight.splitDistance` 280, `flight.clusterReach` 320 (les trois provisoires, `@Temporary(until = "AxionEngine D1")`), `flight.maxStep` 64 (blocs par tick), `flight.holdUnmanned` true, `flight.recallSeconds` 2, `clients.flightSyncTicks` 2. Au chargement, une zone incompatible avec eux est refusée avec la raison : `join < split < near`, `split < clusterReach` et `cell_spacing - 2 * recenterRadius - 2 * split > far`.
+**Réglages :** `flight.recenterRadius` 4096, `flight.joinDistance` 1000, `flight.splitDistance` 1500, `flight.maxStep` 64 (blocs par tick), `flight.holdUnmanned` true, `flight.recallSeconds` 2, `clients.flightSyncTicks` 2. Au chargement, une zone incompatible avec eux est refusée avec la raison : `join < split < near` et `cell_spacing - 2 * recenterRadius - 2 * split > far`.
 
 **Comportement :**
 - Au démarrage : environnement nul et échelle de la zone posés sur sa dimension (le fichier de réglage d'AxionEngine du serveur l'emporte ; le calcul utilise `distanceFactor()` réellement lu).
@@ -215,7 +215,7 @@ Exemple : `{"format":1,"dimension":"mymod:flight","system":"mymod:sol","cell_spa
 - Point de vue d'un équipage en vol : état envoyé tous les `flightSyncTicks`, interpolé côté client.
 - Sans fichier de zone pour un système : rien ne change par rapport au lot 1.
 
-- [ ] **Step 1: essais.** `aFlyingCraftMovesFartherThanItsBlocks` (position d'univers = blocs × 20 ± 10 %) ; `itDoesNotFall` ; `recentringKeepsTheUniversePosition` (écart < 1 m, passager toujours assis, entité debout toujours dessus) ; `twoCraftShareACellWhenClose` (écart en blocs = écart en mètres ± 2 ; `distanceScale()` = 1 pour les deux en moins de 40 ticks, y compris à 270 blocs) puis `splitWhenTheyLeave` ; `anUnmannedCraftWaits` ; `aStrayPlayerIsBroughtBack` ; `aSecondStartFindsTheSameZoneAndState` (état relu). Essai cœur : l'interpolation ne dépasse jamais la dernière position reçue. Sans AxionEngine : aucune zone posée, un véhicule `Flying` relu garde sa pose.
+- [ ] **Step 1: essais.** `aFlyingCraftMovesFartherThanItsBlocks` (position d'univers = blocs × 20 ± 10 %) ; `itDoesNotFall` ; `recentringKeepsTheUniversePosition` (écart < 1 m, passager toujours assis, entité debout toujours dessus) ; `twoCraftShareACellWhenClose` (écart en blocs = écart en mètres ± 2 ; `distanceScale()` = 1 pour les deux en moins de 40 ticks, y compris à 500 blocs) puis `splitWhenTheyLeave` ; `anUnmannedCraftWaits` ; `aStrayPlayerIsBroughtBack` ; `aSecondStartFindsTheSameZoneAndState` (état relu). Essai cœur : l'interpolation ne dépasse jamais la dernière position reçue. Sans AxionEngine : aucune zone posée, un véhicule `Flying` relu garde sa pose.
 - [ ] **Step 2–4:** échec, code, les deux passes vertes. Mesurer et noter le temps de tick avec `near` 2000 et dix engins (une valeur, pas un objectif).
 - [ ] **Step 5: Commit** `feat: zone de vol (échelle, recentrage, rapprochement des véhicules)`
 
@@ -304,7 +304,7 @@ Modèle : reprendre par référence celui de la luge d'AxionEngine (`axion:model
   distance de rapprochement » ne tient que sous 320 blocs, alors que les réglages prévus rapprochent à 1 000 m et
   séparent à 1 500 m. Comme le plan le demande, la ligne du repère de vol est arrêtée : **tâche 3 non faite**, à
   replanifier avec les tâches 6 et 7 (rapprochement sous la portée d'une grappe, ou attente de D1).
-- La sonde à 500 blocs reste, facultative (`probeDistanceScaleBeyondACluster`) : elle passera au vert quand D1 sera là.
+- La sonde à 500 blocs reste, facultative (`probeDistanceScaleBeyondACluster`) : elle passera au vert quand D1 sera là (fait le soir même : obligatoire et verte).
 - Les engins d'exemple d'AxionEngine ne se chargent que sous `axion.content.examples=true` (posé pour les essais du moteur).
 
 ### Tâches 2, 4 et 5 (17/12)
@@ -319,7 +319,7 @@ Modèle : reprendre par référence celui de la luge d'AxionEngine (`axion:model
   poste de l'équipage ne le suit pas. `VesselService.board` assoit au premier siège libre, quel que soit le poste.
 - L'état `Flying` n'est atteint par aucun chemin avant les tâches 6 et 7 : l'essai « en vol » le pose dans la flotte.
 
-### Replanification du vol après la sonde à 500 blocs (17/12)
+### Replanification du vol après la sonde à 500 blocs (17/12, levée le soir : D1 livrée)
 
 - **On n'attend pas D1** (règle « jamais à l'arrêt ») : le rapprochement passe sous la portée d'une grappe, soit 200 m pour
   se rejoindre et 280 m pour se séparer au lieu de 1 000 et 1 500. Ce sont des réglages : un serveur qui agrandit
@@ -344,13 +344,13 @@ Neuf défauts signalés : huit reproduits par un essai tombé avant correction, 
   `VesselService.wreck`. Un corps qui manque est `Vessel.bodyMissing` ; `repair` en demande un autre, et l'ancien,
   s'il reparaît, est figé et jamais retiré (table `fleet_replaced`).
 - **Sièges :** le siège de conduite donne `CrewMember.PILOT` et demande `mayCommand` ; `board` assoit au siège du poste
-  demandé, jamais un passager aux commandes ; un poste propre à un mod est gardé. Les sièges sont regardés à chaque
-  tick tant que la demande D3 n'est pas servie (`@Temporary`).
+  demandé, jamais un passager aux commandes ; un poste propre à un mod est gardé.
 - **Retour :** un assis qui revient et n'est pas rassis quitte l'équipage après `vessels.reseatSeconds` (15).
 - **Forme de l'API changée** (rien n'est publié) : `BodySeat`, `BodyCause`, `BodyLink` en interface à builder,
   `DockResult` en classe, `dock`/`undock` avec le joueur, événements de corps, de siège et de couplage, énergie en
   écriture. La tâche 8 reste à faire : `dock` rend `REFUSED` et `undock` `false`.
-- **D1 et D3 corrigées dans AxionEngine (`dbbff3ae`), pas encore publiées :** l'épingle, la sonde et les distances ne
-  bougent pas. Le pont ignore déjà une descente de cause `switched` et ne juge pas deux fois un changement de siège
-  avec un moteur plus récent.
+- **D1 et D3 livrées dans la journée** (`dbbff3ae`, instantanés `203940`) : épingle déplacée ; la garde de version
+  exige `allowSwitch` ; les changements de siège passent par les écouteurs (plus de surveillance à chaque tick, seuls les
+  rassis de mémoire sont jugés au tick suivant) ; la sonde à 500 blocs est obligatoire et verte. La replanification
+  ci-dessous ne tient plus : 1 000 m pour se rejoindre, 1 500 m pour se séparer, pas de `flight.clusterReach`.
 - **Nouvelle demande D4** (`docs/BESOINS-AXIONENGINE.md`) : AxionEngine ne dit pas le déchargement ordinaire.

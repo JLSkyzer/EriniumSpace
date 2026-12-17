@@ -132,12 +132,8 @@ public final class AxionProbeGameTests {
         twoCraftUnderScale(helper, 20000, 200);
     }
 
-    /**
-     * La même chose à 500 blocs, en deçà de {@code near} : attendu 1 pour les deux. Facultatif tant qu'AxionEngine ne
-     * juge {@code near} que dans la grappe de simulation de l'engin (2 × rayon de simulation + 64, soit 320 blocs par
-     * défaut) : voir docs/BESOINS-AXIONENGINE.md.
-     */
-    @GameTest(template = "empty", batch = "axionScaleFar", timeoutTicks = 1200, required = false)
+    /** La même chose à 500 blocs, au-delà d'une grappe de simulation : 1 pour les deux aussi. */
+    @GameTest(template = "empty", batch = "axionScaleFar", timeoutTicks = 1200)
     public static void probeDistanceScaleBeyondACluster(GameTestHelper helper) {
         twoCraftUnderScale(helper, 30000, 500);
     }
