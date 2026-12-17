@@ -15,26 +15,36 @@ public final class Navigation {
     private final Function<UUID, Optional<Station>> stations;
     private final double speed;
     private final double minimumSeconds;
+    private final Function<String, Optional<Anchor>> sites;
+
+    public Navigation(Universe universe, Function<UUID, Optional<Station>> stations, double speed,
+            double minimumSeconds) {
+        this(universe, stations, key -> Optional.empty(), speed, minimumSeconds);
+    }
 
     /**
+     * @param sites          l'orbite d'un astéroïde ou d'une épave d'après sa clé
      * @param speed          blocs par seconde d'univers
      * @param minimumSeconds durée du plus court trajet
      */
-    public Navigation(Universe universe, Function<UUID, Optional<Station>> stations, double speed,
-            double minimumSeconds) {
+    public Navigation(Universe universe, Function<UUID, Optional<Station>> stations,
+            Function<String, Optional<Anchor>> sites, double speed, double minimumSeconds) {
+        this.sites = sites;
         this.universe = universe;
         this.stations = stations;
         this.speed = speed;
         this.minimumSeconds = minimumSeconds;
     }
 
-    /** L'orbite où se tient qui est à {@code destination} ; vide si l'astre ou la station n'existe plus. */
+    /** L'orbite où se tient qui est à {@code destination} ; vide si ce lieu n'existe plus. */
     public Optional<Anchor> anchor(Destination destination) {
         if (destination instanceof Destination.Orbit orbit) {
             return universe.body(orbit.body()).map(body -> Anchor.lowOrbit(body, 0.7));
         }
-        return stations.apply(((Destination.Dock) destination).station()).map(Station::anchor)
-                .filter(anchor -> universe.body(anchor.body()).isPresent());
+        Optional<Anchor> found = destination instanceof Destination.Dock dock
+                ? stations.apply(dock.station()).map(Station::anchor)
+                : sites.apply(((Destination.Site) destination).key());
+        return found.filter(anchor -> universe.body(anchor.body()).isPresent());
     }
 
     /** La position du vaisseau à {@code time} : sur son trajet, ou à son lieu d'arrêt. */

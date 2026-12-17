@@ -224,9 +224,12 @@ public final class VesselRegistry {
         if (destination instanceof Destination.Orbit orbit) {
             out.writeByte(0);
             out.writeUTF(orbit.body().toString());
-        } else {
+        } else if (destination instanceof Destination.Dock dock) {
             out.writeByte(1);
-            write(out, ((Destination.Dock) destination).station());
+            write(out, dock.station());
+        } else {
+            out.writeByte(2);
+            out.writeUTF(((Destination.Site) destination).key());
         }
     }
 
@@ -234,6 +237,7 @@ public final class VesselRegistry {
         return switch (in.readByte()) {
             case 0 -> new Destination.Orbit(Id.parse(in.readUTF()));
             case 1 -> new Destination.Dock(readUuid(in));
+            case 2 -> new Destination.Site(in.readUTF());
             default -> throw new IOException("unknown destination");
         };
     }

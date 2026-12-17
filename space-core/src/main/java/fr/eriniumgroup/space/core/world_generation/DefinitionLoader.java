@@ -5,17 +5,20 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.asteroids.AsteroidField;
 import fr.eriniumgroup.space.core.bodies.Atmosphere;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.BodyType;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
+import fr.eriniumgroup.space.core.zones.Zone;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.BiFunction;
 
 /** Lit les définitions JSON du moddeur. Un fichier invalide est écarté et signalé, jamais fatal. */
 public final class DefinitionLoader {
@@ -37,6 +40,46 @@ public final class DefinitionLoader {
         Universe.Built built = Universe.of(bodies);
         problems.addAll(built.problems());
         return new Universe.Built(built.universe(), problems);
+    }
+
+    /** Ce qu'on a pu lire, et pourquoi le reste a été écarté. */
+    public record Loaded<T>(List<T> items, List<String> problems) {
+    }
+
+    public static Loaded<AsteroidField> loadFields(Map<Id, String> jsonById) {
+        return load(jsonById, DefinitionLoader::field);
+    }
+
+    public static Loaded<Zone> loadZones(Map<Id, String> jsonById) {
+        return load(jsonById, (id, fields) -> new Zone(id, fields.text("name"), fields.id("around"),
+                fields.positive("radius"), fields.text("warning")));
+    }
+
+    private static <T> Loaded<T> load(Map<Id, String> jsonById, BiFunction<Id, Fields, T> reader) {
+        List<T> items = new ArrayList<>();
+        List<String> problems = new ArrayList<>();
+        new TreeMap<>(jsonById).forEach((id, json) -> {
+            try {
+                Fields fields = new Fields(parse(json), "");
+                if (fields.number("format") != FORMAT) {
+                    throw new IllegalArgumentException("unsupported 'format', expected " + FORMAT);
+                }
+                items.add(reader.apply(id, fields));
+            } catch (IllegalArgumentException e) {
+                problems.add(id + ": " + e.getMessage());
+            }
+        });
+        return new Loaded<>(List.copyOf(items), List.copyOf(problems));
+    }
+
+    private static AsteroidField field(Id id, Fields fields) {
+        List<AsteroidField.Ore> ores = new ArrayList<>();
+        for (Fields ore : fields.list("ores")) {
+            ores.add(new AsteroidField.Ore(ore.id("block"), ore.atLeastZero("chance")));
+        }
+        return new AsteroidField(id, fields.text("name"), fields.id("around"), fields.positive("radius"),
+                fields.atLeastZero("width"), fields.atLeastZero("height"), fields.positive("period"),
+                fields.whole("count"), fields.whole("min_size"), fields.whole("max_size"), fields.id("rock"), ores);
     }
 
     private static JsonObject parse(String json) {
@@ -150,6 +193,33 @@ public final class DefinitionLoader {
                 throw error(name, "must be an object");
             }
             return new Fields(element.getAsJsonObject(), prefix + name + ".");
+        }
+
+        int whole(String name) {
+            double value = number(name);
+            if (value != Math.rint(value) || Math.abs(value) > Integer.MAX_VALUE) {
+                throw error(name, "must be a whole number");
+            }
+            return (int) value;
+        }
+
+        /** Une liste d'objets ; absente, elle est vide. */
+        List<Fields> list(String name) {
+            if (!has(name)) {
+                return List.of();
+            }
+            JsonElement element = get(name);
+            if (!element.isJsonArray()) {
+                throw error(name, "must be a list");
+            }
+            List<Fields> items = new ArrayList<>();
+            for (JsonElement item : element.getAsJsonArray()) {
+                if (!item.isJsonObject()) {
+                    throw error(name, "must hold objects");
+                }
+                items.add(new Fields(item.getAsJsonObject(), prefix + name + "."));
+            }
+            return items;
         }
 
         int color(String name) {

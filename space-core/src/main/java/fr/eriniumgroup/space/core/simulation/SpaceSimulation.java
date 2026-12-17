@@ -1,5 +1,7 @@
 package fr.eriniumgroup.space.core.simulation;
 
+import fr.eriniumgroup.space.core.events.EventManager;
+import fr.eriniumgroup.space.core.sites.SiteRegistry;
 import fr.eriniumgroup.space.core.persistence.UniverseState;
 import fr.eriniumgroup.space.core.sectors.SectorStore;
 import fr.eriniumgroup.space.core.stations.ParcelAllocator;
@@ -10,6 +12,8 @@ import fr.eriniumgroup.space.core.storage.RecordStore;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import fr.eriniumgroup.space.core.time.UniverseClock;
 import fr.eriniumgroup.space.core.vessels.VesselRegistry;
+import java.nio.ByteBuffer;
+import java.util.concurrent.ThreadLocalRandom;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -38,6 +42,8 @@ public final class SpaceSimulation {
     private final SectorStore sectors;
     private final StationRegistry stations;
     private final VesselRegistry vessels;
+    private final SiteRegistry sites;
+    private final EventManager events;
     private final StationMirror mirror;
     private final UniverseClock clock;
     private final List<String> problems = new ArrayList<>();
@@ -51,12 +57,26 @@ public final class SpaceSimulation {
         ParcelAllocator parcels = new ParcelAllocator(store);
         this.stations = new StationRegistry(store, parcels);
         this.vessels = new VesselRegistry(store, parcels);
+        this.sites = new SiteRegistry(store, parcels);
+        this.events = new EventManager(store, worldSeed());
         this.mirror = new StationMirror(store);
         this.clock = loadClock(nowMillis);
     }
 
     public static SpaceSimulation open(Path directory, Settings settings, long nowMillis) throws IOException {
         return new SpaceSimulation(directory, settings, nowMillis);
+    }
+
+    /** Propre à ce monde : deux mondes n'ont pas les mêmes événements. */
+    private long worldSeed() {
+        Key key = new Key("meta", "world", "seed");
+        Optional<byte[]> saved = store.get(key);
+        if (saved.isPresent() && saved.get().length == Long.BYTES) {
+            return ByteBuffer.wrap(saved.get()).getLong();
+        }
+        long seed = ThreadLocalRandom.current().nextLong();
+        store.commit(new Transaction().put(key, ByteBuffer.allocate(Long.BYTES).putLong(seed).array()));
+        return seed;
     }
 
     private UniverseClock loadClock(long nowMillis) {
@@ -90,6 +110,14 @@ public final class SpaceSimulation {
 
     public VesselRegistry vessels() {
         return vessels;
+    }
+
+    public SiteRegistry sites() {
+        return sites;
+    }
+
+    public EventManager events() {
+        return events;
     }
 
     /** Seul objet de la simulation utilisable d'un autre fil. */
@@ -147,6 +175,8 @@ public final class SpaceSimulation {
         List<String> all = new ArrayList<>(problems);
         all.addAll(stations.problems());
         all.addAll(vessels.problems());
+        all.addAll(sites.problems());
+        all.addAll(events.problems());
         all.addAll(store.problems());
         return all;
     }

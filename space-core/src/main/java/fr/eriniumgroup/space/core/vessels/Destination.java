@@ -11,4 +11,8 @@ public sealed interface Destination {
 
     record Dock(UUID station) implements Destination {
     }
+
+    /** Un astéroïde ({@code asteroid:champ#rang}) ou une épave ({@code wreck:événement}). */
+    record Site(String key) implements Destination {
+    }
 }
