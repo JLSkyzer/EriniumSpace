@@ -1,0 +1,286 @@
+# Erinium Space moteur — plan du lot 2 (pont AxionEngine)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task, **one task at a time** (they share files). Steps use checkbox (`- [ ]`) syntax for tracking. Ne pas commencer avant la fin de la relecture du lot 1.
+
+**Goal:** un véhicule du moteur a un vrai corps AxionEngine : on le pilote dans son monde, on monte, on arrive dans l'espace aux commandes, on s'amarre, on redescend sur un autre astre, sans perte ni doublon.
+
+**Architecture:** la logique de repère de vol (cases, recentrage, rapprochement, position d'univers) est en Java pur dans `space-core/.../flight`. `space-api` ne gagne que des interfaces (aucun type d'AxionEngine). Tout appel à AxionEngine reste dans `space-mod/.../bridge/axion/`. Le moteur orchestre (`server/Flights`, `server/Passages`), l'exemple fournit l'engin, son pilotage et le film.
+
+**Tech Stack:** Java 17, Forge 1.20.1-47.4.23, ForgeGradle 6, JUnit 5.10.2, AxionEngine 1.0.0-SNAPSHOT (nouvelle épingle, tâche 1).
+
+**Spec:** `docs/superpowers/specs/2026-12-17-planetes-pilotage-api-design.md` §4 et §9. **Limites traitées** (`docs/AUDIT-API-LIMITES.md`, identifiants de l'audit, à ne pas confondre avec les jalons d'AxionEngine) : M11 (véhicules), M13 (amarrage), et l'écart §5 du cahier (recentrage local). Ordre des lots : `2026-12-17-feuille-de-route.md`.
+
+## Ce qu'AxionEngine offre aujourd'hui
+
+Relevé en lecture seule au commit `6db09de6` (17/12, API `@Experimental`).
+
+**Dépendance.** `space-mod/build.gradle` : `compileOnly dev.axion:axion-api:${axion_api_version}`, `runtimeOnly fg.deobf("dev.axion:axion:${axion_version}")`, dépôt `maven.eriniumlab.com/snapshots`. Épingle actuelle (`gradle.properties`) : api `1.0.0-20261217.063803-231`, mod `1.0.0-20261217.063803-224`. **Elle est trop ancienne** : ni `byId`, ni `all`, ni les vitesses imposées, ni l'environnement. Nouvelle épingle : api `1.0.0-20261217.164308-236`, mod `1.0.0-20261217.164308-229`, publiés par la CI depuis `6db09de6` (le passage CI est marqué en échec par son seul banc de rendu, dont la publication ne dépend pas). Aucune version numérotée n'est publiée.
+
+| Ce que le lot 2 demande | API publique d'aujourd'hui | Suite |
+|---|---|---|
+| Moteur prêt | `AxionApi.getIfReady()`, `state()` | fait (`AxionBridge`) |
+| Faire apparaître un engin | `AssemblyService.spawn(Level, DefinitionRef, Vec3, Quaternionf)` | utiliser |
+| Déclarer modèle, definition, pilotage | `ContentProvider` par `InterModComms`, `ContentRegistrar.registerFolder`, `registerController` ; `ContentQuery.isLoaded` | utiliser (exemple) |
+| Retrouver l'engin après redémarrage | `AssemblyService.byId(UUID)` (chargés seulement), `byEntity` | utiliser (nouvelle épingle) |
+| Vie de l'engin | `AssemblyListener.added/removed(Cause)` | utiliser |
+| Le marquer comme nôtre | `Assembly.customData()` | utiliser |
+| Pose, vitesses lues et imposées | `transform()`, `linearVelocity()`, `angularVelocity()`, `setLinearVelocity`, `setAngularVelocity` | utiliser |
+| Recentrer | `Assembly.teleport(Transform, false)`, `carried()` | utiliser ; le moteur déplace lui-même ceux qui sont debout dessus |
+| Échelle de distance | `PhysicsService.setDistanceScale(dim, DistanceScale)`, `Assembly.distanceScale()` | utiliser. **Par dimension seulement** : d'où les cases de la tâche 3 |
+| Espace sans pesanteur ni air | `PhysicsService.setEnvironment(dim, DimensionEnvironment)` | utiliser (l'environnement complet reste au lot 4) |
+| Sièges | `seats()`, `occupant`, `seat(nom, entité)`, `eject`, `SeatListener` ; siège rendu à la reconnexion | utiliser |
+| Énergie lue | `energy()` : `fuel`, `battery`, `stores()` | utiliser |
+| Amarrage par attaches | `attachments().attach/detach/list` | utiliser (même dimension seulement) |
+| Contact avec le sol | `vehicle().state().body().onGround()` et roues | utiliser |
+| Immobiliser | `freeze(cause)`, `unfreeze` | utiliser |
+| **Changer de monde, occupants compris** | **absent** (jalon M11 ; `capture()/restore()` : M10) | **`@Temporary(until = "AxionEngine M11")`** : recopie de l'entité par Minecraft (`Assembly.entity().teleportTo(autreMonde, …)`, essayée par AxionEngine : `adr183_unChangementDeMondeEmporteSesCorps`), puis `byId`, sièges et vitesses remis |
+| **Joueur en apesanteur, marcher à bord** | **absent** (M13) | on ne quitte pas son siège en vol ; lot 9 |
+| **Amarrage avec passage d'équipage** | **absent** (M13) | attache seule ; lot 9 |
+| **Voler sans terrain chargé** | **absent** (M5b, CAP-112 non fait) : un chunk non chargé est un mur | un engin de l'espace sans personne à bord est immobilisé (réglage) ; simulation hors ligne : lot 5 |
+| **Échelle par engin** | **absent** | demande générique à ajouter à `BESOINS-AXIONENGINE.md` (tâche 1) |
+
+## Global Constraints
+
+Celles du lot 1 restent (ni contenu ni interface dans le moteur, tout réglable, interfaces et builders pour les types évolutifs, javadoc, `space-core` sans Minecraft, services sur le fil serveur, code d'un mod qui lève : journalisé et refus pour les autorisations, données d'un type absent gardées, données versionnées, serveur faisant autorité). En plus :
+
+- AxionEngine n'est jamais modifié ni copié. Aucun type `dev.axion.*` hors de `space-mod/.../bridge/axion/` et du contenu de l'exemple.
+- **Un engin porte son état** (énergie, dégâts, variables) : le moteur ne retire son corps que sur `remove`. Jamais de destruction puis réapparition pour le déplacer.
+- **Au plus un corps par véhicule** : tant qu'un corps est noté et introuvable, on attend ; on n'en recrée pas.
+- AxionEngine absent, désactivé ou trop ancien : le moteur démarre, les données sont intactes, aucun corps, aucun lien effacé.
+- Un provisoire est marqué `@Temporary` derrière la signature définitive (`gradlew listTemporary` le montre).
+- Build et essais sur le mini PC par le lanceur ; lire `All N required tests passed`. Commit et push depuis `M:`.
+
+**Preuve commune à toutes les tâches.** Essais cœur : `.\gradlew.bat :space-core:test`. En jeu avec AxionEngine : `.\gradlew.bat :space-mod:runGameTestServer`. En jeu sans : `.\gradlew.bat :space-mod:runGameTestServer -PaxionOff`. Chaque essai en jeu qui touche un corps a une branche « AxionEngine désactivé » qui affirme : aucun corps, `VesselService` ne lève pas, état et lien du véhicule inchangés. En fin de lot seulement : passe complète des quatre commandes (moteur et exemple, avec et sans).
+
+## Review Focus
+
+1. Arrêt brutal pendant un changement de monde : ni engin perdu ni engin en double (tâche 7).
+2. Second corps créé parce que le premier n'est pas encore chargé (tâche 4).
+3. Joueur éjecté dans le vide de la zone de vol (tâches 5 et 6).
+4. Client modifié : monter, descendre en vol, amarrer le véhicule d'un autre sans droit (tâches 5 et 8).
+5. AxionEngine désactivé ou plus ancien que l'épingle (tâches 1 et 4).
+6. Recentrage ou téléportation comptés comme du chemin parcouru (tâches 3 et 6).
+
+---
+
+### Task 1: Épingle, garde de version et sondes
+
+Les sondes décident de la suite : **si l'une échoue, arrêter et replanifier** (et noter le manque dans `BESOINS-AXIONENGINE.md`).
+
+**Files:**
+- Modify: `gradle.properties`, `space-mod/.../bridge/axion/AxionBridge.java`, `space-example/build.gradle` (`compileOnly "dev.axion:axion-api:${axion_api_version}"`, interrupteur `-PaxionOff` comme dans `space-mod`), `docs/BESOINS-AXIONENGINE.md` (relevé à `6db09de6`)
+- Create: `space-mod/src/gametest/.../gametest/AxionProbeGameTests.java`, une dimension vide d'essai dans `space-mod/src/gametest/resources/data/eriniumspace/{dimension,dimension_type}/test_flight.json`
+
+**Interfaces (Produces):** `static boolean AxionBridge.ready()` rend aussi `false`, avec une seule ligne d'erreur claire, quand l'API chargée n'a pas `AssemblyService.byId`, `Assembly.setLinearVelocity` et `PhysicsService.setEnvironment` (tous les instantanés se déclarent `1.0.0-SNAPSHOT` : `mods.toml` ne peut pas l'exiger).
+
+- [ ] **Step 1: essais.** Engins d'essai : ceux que le jar d'AxionEngine enregistre lui-même (`axion:example/buggy` : siège `conducteur`, carburant, batterie, attache `attelage` ; `axion:example/winch_rope` : attache `sortie_cable`). Observateur : un joueur d'essai à vrai canal réseau posé à côté (sans observateur, tout corps dort).
+  - `probeSpawnAndSpeed` : vitesse imposée 10 m/s, déplacé de 20 ± 3 blocs en 40 ticks.
+  - `probeAboveBuildHeight` : chunk chargé, montée de y = 300 à y > 400 sans blocage.
+  - `probeZeroGravity` : dimension d'essai, pesanteur et air nuls, déplacement < 0,1 bloc en 100 ticks.
+  - `probeDistanceScale` : échelle 20, `near` 2000, `far` 4000, axes `ALL` ; seul : `distanceScale()` = 20 ± 0,5 et blocs parcourus = v·t/20 ± 10 % ; deux engins à 500 blocs : 1 pour les deux.
+  - `probeWorldCopy` : après `entity().teleportTo(autreMonde)`, `byId` rend l'engin dans le monde d'arrivée, aucun dans le départ ; `customData`, quantité de batterie et de carburant, variable `sport` identiques.
+  - `probeSeatSurvivesRelog` : joueur assis, déconnecté puis reconnecté : même siège.
+- [ ] **Step 2:** lancer avec l'ancienne épingle : échec de compilation attendu (`byId`).
+- [ ] **Step 3:** monter l'épingle, écrire la garde.
+- [ ] **Step 4:** les deux passes vertes ; relever dans le plan (section « Écarts à l'exécution ») ce que chaque sonde a montré.
+- [ ] **Step 5: Commit** `build(axion): épingle du 17/12 au soir, garde de version et sondes du pont`
+
+### Task 2: Forme de l'API du pilotage
+
+Types, javadoc et stockage seulement. **Faire relire avant de continuer.**
+
+**Files:** `space-api/.../api/{vessels,event}/**`, `space-core/.../vessels/VesselState.java`, `space-core/.../fleet/{Fleet,FleetVessel}.java`, `space-core/.../internal/Wire.java`
+
+**Interfaces (Produces):**
+```java
+// cœur : un véhicule qui vole avec son corps (étiquette 5 dans la flotte)
+record VesselState.Flying(Ref around, Vec3d offset, Quat orientation, Vec3d velocity, WorldPos at)
+   // offset : mètres depuis « around » ; velocity : mètres d'espace par seconde réelle ; at : place dans la zone de vol
+
+// api/vessels
+interface PilotableBody extends VesselBody {
+    Vec3d velocity();                       // dans son monde, m/s
+    Vec3d angularVelocity();
+    double distanceFactor();                // mètres d'espace par bloc parcouru au dernier tick, 1 sans échelle
+    boolean grounded();
+    void setMotion(Vec3d velocity, Vec3d angularVelocity);
+    void moveTo(WorldPos at, boolean keepMotion);                       // même monde, ceux qui sont dessus suivent
+    Optional<PilotableBody> changeWorld(ServerLevel to, WorldPos at);   // vide : refusé, corps inchangé
+    void hold(Id cause);
+    void unhold(Id cause);
+    List<String> seats();
+    Optional<UUID> occupant(String seat);
+    boolean sit(String seat, Entity entity);
+    void unseat(Entity entity);
+    Optional<EnergyReading> energy();
+    DockResult dock(String socket, PilotableBody other, String otherSocket);
+    void undock(String socket);
+    List<BodyLink> links();                 // record BodyLink(String socket, UUID otherVessel, String otherSocket)
+}
+interface EnergyReading { List<Store> stores(); record Store(String name, String carrier, double amount, double capacity) {} }
+enum DockResult { DOCKED, UNKNOWN_SOCKET, INCOMPATIBLE, SOCKET_BUSY, UNREACHABLE, REFUSED, NO_BODY }
+
+// ajouts à l'existant (tous avec valeur par défaut)
+VesselBodyProvider: default boolean persistent()                                            // false
+                    default Optional<VesselBody> find(Vessel v, ServerLevel level)          // vide
+                    default Optional<PilotableBody> embodyInFlight(Vessel v, ServerLevel level, WorldPos at)  // vide
+VesselType:         default Optional<Id> definition(Vessel v)                               // vide : pas de corps AxionEngine
+                    default Id role(Vessel v, String seat)                                  // eriniumspace:<siège>
+                    default boolean mayLeaveSeat(ServerPlayer p, Vessel v, boolean inFlight) // !inFlight
+                    default void bodyLost(MinecraftServer s, Vessel v)                      // rien
+Vessel:             boolean wrecked()
+VesselService:      Vessel repair(UUID id);
+                    DockResult dock(UUID vessel, String socket, UUID other, String otherSocket);
+                    void undock(UUID vessel, String socket);
+                    List<BodyLink> links(UUID vessel);
+
+// api/event
+VesselBodyLostEvent(Vessel) ; VesselDockEvent(Vessel a, String socketA, Vessel b, String socketB)  // annulable
+VesselUndockEvent(Vessel vessel, String socket, UUID other)
+```
+`FleetVessel` gagne un lien de corps facultatif (fournisseur, monde, position, épave). Version non publiée : pas de migration.
+
+- [ ] **Step 1: essais** (`FleetTest`) : `Flying` et le lien de corps écrits puis relus à l'identique ; `drive` refusé (`BUSY`) sur un véhicule `Flying` ou à corps persistant ; une étiquette inconnue reste gardée et ignorée ; `refersTo` vrai pour `Flying` autour de l'astre.
+- [ ] **Step 2–4:** échec, types, vert ; `.\gradlew.bat check` (javadoc, `checkPublicApiOnly`).
+- [ ] **Step 5: Commit** `api: forme du pilotage (corps pilotable, état en vol, amarrage, énergie)`
+
+### Task 3: Le repère de vol (Java pur)
+
+Une seule dimension de vol par système. L'échelle d'AxionEngine vaut pour toute la dimension et ramène chaque engin séparément : des engins éloignés occupent des **cases** distinctes ; deux engins proches passent dans la même case, à leur écart réel (échelle 1 entre eux, `near` > distance de rapprochement).
+
+**Files:** Create `space-core/src/main/java/fr/eriniumgroup/space/core/flight/{FlightZone,FlightGrid,FlightMath}.java` et leurs essais.
+
+**Interfaces (Produces):**
+```java
+record FlightZone(Id dimension, Id system, int cellSpacing, int height, double scale, double near, double far)
+    static FlightZone parse(String json)   // data/<ns>/eriniumspace/flight/<nom>.json, "format": 1
+record FlightGrid.Cell(int x, int z)
+Cell FlightGrid.free(Set<Cell> used)                                   // en spirale depuis l'origine
+WorldPos FlightGrid.origin(FlightZone zone, Cell cell)
+static Vec3d FlightMath.advance(Vec3d offset, Vec3d before, Vec3d now, double factor, double maxStep)
+static Optional<Vec3d> FlightMath.recentre(Vec3d fromOrigin, double radius)   // décalage à appliquer à tout le groupe
+static boolean FlightMath.join(double metres, double joinDistance)
+static boolean FlightMath.split(double metres, double splitDistance)
+static Vec3d FlightMath.reanchor(Vec3d offset, Vec3d oldCentre, Vec3d newCentre)
+```
+Exemple : `{"format":1,"dimension":"mymod:flight","system":"mymod:sol","cell_spacing":16384,"height":128,"scale":20,"near":2000,"far":4000}`.
+
+- [ ] **Step 1: essais.** `parse` refuse : dimension `minecraft:`, `scale` hors [1 ; 10000], `near >= far`, `cell_spacing < 2 * far`, format inconnu, champ absent (message qui nomme le champ). `advance` : 10 blocs à facteur 20 ajoutent 200 m ; un saut de plus de `maxStep` n'ajoute rien ; facteur 1 ajoute les blocs. `recentre` : vide sous le rayon, sinon ramène à l'origine en hauteur et en plan. `join`/`split` : à 1200 m, ni l'un ni l'autre avec 1000/1500 (hystérésis). `free` : jamais une case prise ; `reanchor` conserve la position absolue.
+- [ ] **Step 2–4:** échec, code, vert.
+- [ ] **Step 5: Commit** `core: repère de vol (zones, cases, recentrage, rapprochement)`
+
+### Task 4: Le corps AxionEngine
+
+**Files:**
+- Create: `space-mod/.../bridge/axion/{AxionBodyProvider,AxionBody,AxionLifecycle}.java`
+- Modify: `EriniumSpace.java` (écouteurs d'AxionEngine envoyés à `InterModEnqueueEvent`, fournisseur `eriniumspace:axion` essayé **après** ceux des mods), `server/VesselServiceImpl.java`
+- Test: `space-mod/src/gametest/.../AxionBodyGameTests.java` (+ type de véhicule d'essai dans `TestDeclarations` dont `definition` rend `axion:example/buggy`)
+
+**Comportement :**
+- `embody` : `spawn`, puis `customData` `eriniumspace` = identifiant du véhicule ; lien noté. Definition inconnue ou limite d'AxionEngine atteinte : journalisé une fois, véhicule sans corps.
+- Lien présent : seulement `find` (`byId`). Jamais de second corps. Le lien suit la position à chaque `tickBodies`.
+- Corps persistant : ni `travel`, ni `park`, ni `release`, ni `land`, ni `leaveWorld` n'appellent `release()` ; seul `remove` le fait.
+- Détruit (`Cause.DESTROYED`, ou introuvable 100 ticks après le chargement des entités de sa place) : `wrecked`, `VesselBodyLostEvent`, `VesselType.bodyLost`. La fiche reste ; `repair` rend un corps neuf.
+- Doublon (journal d'AxionEngine après un arrêt brutal) : un engin chargé portant l'identifiant d'un véhicule dont le corps noté est **aussi chargé ailleurs** est retiré et journalisé ; dans le doute il est immobilisé, jamais supprimé.
+
+- [ ] **Step 1: essais.** `aLandedVesselGetsOneAssembly` (un seul engin, `customData`) ; `theSavedBodyIsFoundNotRespawned` (chunk déchargé puis rechargé : même UUID, un seul) ; `travelNeverDestroysTheBody` ; `removingTheVesselRemovesTheAssembly` ; `aDestroyedBodyLeavesAWreck` puis `repair` ; `aTooManyOrUnknownDefinitionKeepsTheVessel` ; les essais de `test_hull` restent verts. Sans AxionEngine : aucun engin, lien inchangé après dix `tickBodies`.
+- [ ] **Step 2–4:** échec, code, les deux passes vertes.
+- [ ] **Step 5: Commit** `feat(axion): un véhicule posé a son assembly, retrouvée et jamais doublée`
+
+### Task 5: Sièges et équipage
+
+**Files:** Create `bridge/axion/AxionSeats.java` ; modify `server/VesselServiceImpl.java`. Test : `AxionSeatGameTests.java`.
+
+**Comportement :** `allowEnter` applique `mayBoard`, `crewCapacity` et `VesselBoardEvent` (refus : clé de traduction) ; `entered` inscrit à l'équipage avec `VesselType.role` ; `exited` retire, sauf déconnexion et déplacement fait par le moteur ; `allowExit` suit `mayLeaveSeat` (le moteur passe `inFlight`). `VesselService.board` assoit aussi le joueur au premier siège libre ; `leave`, retrait du véhicule et mort l'éjectent. Passagers non joueurs : mêmes règles sans `mayBoard`.
+
+- [ ] **Step 1: essais.** `sittingBoardsAndLeavingLeaves` ; `aRefusedPlayerDoesNotSit` (règle fausse, événement annulé, règle qui lève) ; `boardSeatsTheEntity` ; `theCrewSurvivesARelog` (équipage et siège) ; `inFlightTheDefaultRuleKeepsThePilotSeated` ; `removingTheVesselFreesTheSeats`. Sans AxionEngine : `board`/`leave` comme au lot 1.
+- [ ] **Step 2–4:** échec, code, les deux passes vertes.
+- [ ] **Step 5: Commit** `feat(axion): les sièges et l'équipage d'un véhicule ne font qu'un`
+
+### Task 6: La zone de vol
+
+**Files:**
+- Create: `server/Flights.java`, `bridge/axion/AxionZones.java`
+- Modify: `server/{SpaceServer,Definitions,VesselServiceImpl,Places}.java`, `config/SpaceConfig.java`, `network/*`, `client/*` (vues), `docs/CONFIGURATION.md`
+- Test: `FlightGameTests.java` + `data/eriniumspace/eriniumspace/flight/test.json` des essais
+
+**Réglages :** `flight.recenterRadius` 4096, `flight.joinDistance` 1000, `flight.splitDistance` 1500, `flight.maxStep` 64 (blocs par tick), `flight.holdUnmanned` true, `flight.recallSeconds` 2, `clients.flightSyncTicks` 2. Au chargement, une zone incompatible avec eux est refusée avec la raison : `join < split < near` et `cell_spacing - 2 * recenterRadius - 2 * split > far`.
+
+**Comportement :**
+- Au démarrage : environnement nul et échelle de la zone posés sur sa dimension (le fichier de réglage d'AxionEngine du serveur l'emporte ; le calcul utilise `distanceFactor()` réellement lu).
+- Chaque tick, par véhicule `Flying` chargé : `offset = FlightMath.advance(...)`, `velocity` = vitesse réelle × facteur, repère changé quand l'astre dominant change.
+- Recentrage du groupe (case + attaches), rapprochement et séparation ; les débouts sur l'engin suivent, et ce déplacement n'est pas compté comme du chemin.
+- Sans personne à bord ni à proximité : `hold("eriniumspace:unmanned")`, vitesse rendue au retour.
+- Joueur dans la zone ni assis ni porté depuis `recallSeconds` (hors créatif et spectateur) : rassis dans son véhicule, sinon renvoyé à son point de réapparition.
+- Point de vue d'un équipage en vol : état envoyé tous les `flightSyncTicks`, interpolé côté client.
+- Sans fichier de zone pour un système : rien ne change par rapport au lot 1.
+
+- [ ] **Step 1: essais.** `aFlyingCraftMovesFartherThanItsBlocks` (position d'univers = blocs × 20 ± 10 %) ; `itDoesNotFall` ; `recentringKeepsTheUniversePosition` (écart < 1 m, passager toujours assis, entité debout toujours dessus) ; `twoCraftShareACellWhenClose` (écart en blocs = écart en mètres ± 2) puis `splitWhenTheyLeave` ; `anUnmannedCraftWaits` ; `aStrayPlayerIsBroughtBack` ; `aSecondStartFindsTheSameZoneAndState` (état relu). Essai cœur : l'interpolation ne dépasse jamais la dernière position reçue. Sans AxionEngine : aucune zone posée, un véhicule `Flying` relu garde sa pose.
+- [ ] **Step 2–4:** échec, code, les deux passes vertes. Mesurer et noter le temps de tick avec `near` 2000 et dix engins (une valeur, pas un objectif).
+- [ ] **Step 5: Commit** `feat: zone de vol (échelle, recentrage, rapprochement des véhicules)`
+
+### Task 7: Passages entre mondes, décollage et atterrissage
+
+**Files:**
+- Create: `server/Passages.java`
+- Modify: `bridge/axion/AxionBody.java`, `server/{Atmospheres,Transits,VesselServiceImpl}.java`, `core/fleet` (passage en cours)
+- Test: `PassageGameTests.java`
+
+**Comportement :**
+- `AxionBody.changeWorld`, **`@Temporary(until = "AxionEngine M11", reason = "recopie de l'assembly par Minecraft ; sièges, attaches et vitesses remis par le moteur")`**.
+- `Passages`, dans l'ordre : précharger l'arrivée (billet des transits) ; noter « passage de A vers B » et les sièges (écriture immédiate) ; détacher les attaches (`VesselUndockEvent`) ; immobiliser ; éjecter et emmener les occupants avec le voile habituel ; `changeWorld` ; reposer orientation et vitesses ; rasseoir ; effacer la note. Tout échec laisse l'engin et l'équipage au départ. Une note trouvée au démarrage est résolue par l'endroit où est réellement l'engin.
+- Sortie : au-dessus de `exitY`, avec une zone pour le système, `AtmosphereExitEvent` comme au lot 1 puis passage dans une case libre, état `Flying` autour de l'astre à l'ancre de l'événement.
+- Entrée : à moins de `radius × flight.entryFactor` (1,2) d'un astre à surface, `AtmosphereEntryEvent`, arrivée à `(arrivalX, entryY, arrivalZ)`, vitesse vers le bas bornée par `flight.entrySpeed` (20 m/s). Jamais au sol. La sortie pose le véhicule au-delà du seuil d'entrée.
+- Trajets : un véhicule à corps part dans la zone puis est immobilisé (`Travelling`) ; à l'arrivée il est `Flying` à la position de la destination, ou passe en surface. Sans zone de vol, un corps persistant rend le trajet impossible (`UNREACHABLE`). `park`, `release`, `land` déplacent le corps.
+- `TakeoffEvent` : plus aucun contact depuis 10 ticks et 2 blocs gagnés ; annulé : engin reposé à sa dernière place au sol, vitesse nulle. `LandingEvent` : contact depuis 10 ticks après un vol.
+
+- [ ] **Step 1: essais.** `climbingOutArrivesFlyingWithTheSameAssembly` (même UUID, batterie, carburant, variables, `customData`, équipage aux mêmes sièges, un seul engin au total) ; `enteringArrivesAtTheEntryHeight` ; `noBounceBetweenExitAndEntry` (200 ticks, un passage) ; `aRefusedWorldChangeLeavesEverythingWhereItWas` (arrivée annulée par `EntityTravelToDimensionEvent`) ; `aPassageInterruptedBeforeTheCopyResolvesAtStart` et `...AfterTheCopy` (note forcée, redémarrage du service) ; `aTripCarriesTheBodyWithIt` ; `takeoffCanBeRefused`, `landingIsAnnouncedOnce` ; les essais de sortie et d'entrée du lot 1 (véhicules sans corps) inchangés. Sans AxionEngine : sortie et entrée se comportent comme au lot 1.
+- [ ] **Step 2–4:** échec, code, les deux passes vertes ; `.\gradlew.bat listTemporary` montre `AxionBody.changeWorld`.
+- [ ] **Step 5: Commit** `feat: un engin passe d'un monde à l'espace avec son équipage et son état`
+
+### Task 8: Amarrage et énergie
+
+**Files:** Modify `bridge/axion/AxionBody.java`, `server/VesselServiceImpl.java`, `command/SpaceCommands.java` (`dock`, `undock`, lecture d'énergie : administration seulement). Test : `DockingGameTests.java`.
+
+**Comportement :** `dock` exige deux corps du même monde, publie `VesselDockEvent`, traduit `AttachResult` en `DockResult` (`CYCLE`, `CHAIN`, `NOT_ANCHORABLE`, `MAGNET_OFF`, `REFUSED` : `REFUSED`). Le droit (`mayCommand` sur les deux) est vérifié quand un joueur demande. L'attache est rétablie par AxionEngine après rechargement ; `links` la relit.
+
+- [ ] **Step 1: essais.** Treuil `sortie_cable` et buggy `attelage` : `DOCKED`, `links` des deux côtés ; `UNKNOWN_SOCKET`, `UNREACHABLE` (deux mondes), `NO_BODY`, `REFUSED` (événement annulé) ; le groupe se recentre ensemble ; un changement de monde détache et le dit ; `energy` rend deux réserves du buggy avec capacité 20 (carburant) et 1 (batterie), vide pour un corps sans énergie. Sans AxionEngine : `NO_BODY`, aucune exception.
+- [ ] **Step 2–4:** échec, code, les deux passes vertes.
+- [ ] **Step 5: Commit** `feat: amarrage par attaches et lecture de l'énergie`
+
+### Task 9: L'exemple vole, documentation, vidéo
+
+La navette à cabine immobile **reste** (lieu provisoire, déjà `@Temporary`). On ajoute un petit engin.
+
+**Files:**
+- Create: `space-example/src/main/resources/axion/definitions/skiff.json` (deux sièges `pilote` conducteur et `passager`, énergie, une attache), `space-example/.../example/content/SkiffController.java` (`VehicleController` : poussée, tangage, roulis, lacet ; maintien en altitude sous pesanteur, amortissement sans), `data/eriniumspace_example/{dimension,dimension_type}/flight.json`, `data/eriniumspace_example/eriniumspace/flight/sol.json`
+- Modify: `EriniumSpaceExample.java` (contenu envoyé à AxionEngine), le type de véhicule et la commande de l'exemple (créer un skiff au pas de tir, amarrer), l'affichage (énergie, distance à l'astre visé), `space-example/src/film/.../Scenarios.java`, `docs/{MODDING,CONFIGURATION}.md`, `tasks/todo.md`
+- Create: `tools/film-pilotage.cmd`
+- Test: `space-example/src/gametest/.../SkiffGameTests.java`
+
+Modèle : reprendre par référence celui de la luge d'AxionEngine (`axion:models/example/jet_sled.glb`) ; si une definition d'un autre espace de noms ne peut pas le désigner, faire un modèle propre à l'exemple. Aucun fichier d'AxionEngine n'est copié.
+
+- [ ] **Step 1: essais.** `theSkiffDefinitionLoads` (`ContentQuery.isLoaded`) ; `theSkiffTakesOffOnCommand` (`vehicle().drive`, monte de 10 blocs) ; `theSkiffReachesSpaceAndComesDownOnTheMoon` (bout en bout, un seul engin, énergie décroissante) ; les essais de la navette inchangés. Sans AxionEngine : l'exemple charge, la création d'un skiff garde un véhicule sans corps.
+- [ ] **Step 2–4:** échec, code, les quatre passes complètes vertes (moteur et exemple, avec et sans).
+- [ ] **Step 5: film** `pilotage`, dans un vrai client (assis en passager, l'engin conduit par le scénario via `drive`, refusé quand un joueur conduit) :
+  1. au pas de tir, le skiff posé, on monte à bord ;
+  2. décollage, montée au-delà de `exitY`, voile ;
+  3. dans l'espace : pas de chute, Terra qui s'éloigne, vol vers Luna à l'échelle (distance et énergie affichées), recentrages invisibles ;
+  4. approche d'un second skiff, amarrage, remorquage court, désamarrage ;
+  5. entrée sur Luna en altitude, descente, atterrissage.
+
+  Vérifier la vidéo (images tirées aux cinq moments), la copier dans `C:\Users\killi\Videos\Erinium Space\` (10 au plus), puis supprimer les images extraites, les brouillons et le monde de film. Prévenir Killian. **Le dire dans le brief du sous-agent.**
+- [ ] **Step 6:** essai à la main par Killian conseillé (le clavier n'est joué ni par les essais ni par le film) : noter dans `tasks/todo.md` ce qui reste à essayer.
+- [ ] **Step 7: Commit** `feat(exemple): un engin qui décolle, vole dans l'espace, s'amarre et se pose`
+
+---
+
+## Ce que le lot 2 laisse
+
+| Manque | Attend |
+|---|---|
+| Changement de monde propre (remplace le `@Temporary`) | AxionEngine M11 (`capture()/restore()` : M10) |
+| Marcher à bord, apesanteur des joueurs, amarrage avec passage d'équipage | AxionEngine M13, lot 9 |
+| Engin sans personne qui continue sa route | lot 5 (simulation), AxionEngine CAP-112 |
+| Pesanteur, air, vent, entrée chauffante | lot 4 |
+| Collisions avec les objets et régions de l'espace | lots 7 et 8 |
