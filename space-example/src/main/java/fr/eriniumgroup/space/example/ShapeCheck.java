@@ -2,16 +2,20 @@ package fr.eriniumgroup.space.example;
 
 import fr.eriniumgroup.space.api.RegisterSpaceEvent;
 import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.VisibilityFilter;
 import fr.eriniumgroup.space.api.bodies.ComponentKey;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
+import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.environment.EnvironmentProvider;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
+import fr.eriniumgroup.space.api.regions.Access;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.scheduling.ScheduledTask;
+import fr.eriniumgroup.space.api.spaceevents.EventContext;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.storage.Durability;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
@@ -19,6 +23,7 @@ import fr.eriniumgroup.space.api.storage.TableMigration;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
 import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.api.vessels.VesselAttachmentType;
 import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
 import fr.eriniumgroup.space.api.vessels.VesselType;
@@ -32,16 +37,20 @@ import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.GalacticPos;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.MotionContext;
 import fr.eriniumgroup.space.core.motion.MotionType;
 import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.core.storage.StorageBackend;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -77,6 +86,11 @@ final class ShapeCheck {
         event.component(ALBEDO);
         event.motionType(new Wobble());
         event.vesselType(new Cargo());
+        event.trajectoryPlanner(new Hop());
+        event.vesselAttachment(new Drive());
+        event.visibilityFilter(new Fog());
+        event.levelClock(new Noon());
+        event.levelWeather(new Drizzle());
         event.destinationType(new Beacon());
         event.vesselBodyProvider(new Bodies());
         event.objectType(new Debris());
@@ -90,19 +104,27 @@ final class ShapeCheck {
 
     static void use(SpaceService space, ServerPlayer player, ServerLevel level) {
         Owner owner = space.ownership().of(player);
-        Vessel ship = space.vessels().create(id("cargo"), owner, Label.literal("Mule"),
-                Destination.orbit(id("rock")));
+        Vessel ship = space.vessels().request(id("cargo")).owner(owner).name(Label.literal("Mule"))
+                .at(Destination.surface(id("rock"), Surface.MAIN, 10, -20)).create();
         space.vessels().board(ship.id(), player, CrewMember.PILOT);
+        space.vessels().attach(ship.id(), id("drive"), new CompoundTag());
+        space.vessels().land(ship.id(), id("rock"), Surface.MAIN,
+                new WorldPos(id("rock"), new Vec3d(10, 300, -20), Quat.IDENTITY));
+        space.vessels().bodyOf(ship.id()).map(VesselBody::location);
         space.vessels().travel(player, ship.id(), new Destination(id("beacon"), "one"));
-        space.objects().spawn(id("debris"), new Anchor(ship.ref(), Motion.still()), new CompoundTag(), 600);
+        space.objects().spawn(id("debris"), new Anchor(ship.ref(), Motion.fixed(0, 0, 20)), new CompoundTag(), 600);
         space.regions().request(id("claim")).at(id("rock"), List.of()).owner(owner).name(Label.literal("Base"))
-                .create();
+                .anchor(new Anchor(ship.ref(), Motion.still())).create();
+        space.regions().allAt(level, BlockPos.ZERO);
         space.events().request(id("storm")).duration(60).start();
         space.storage().batch(Durability.IMMEDIATE, batch -> batch.table(id("ledger")).remove(owner.key()));
         space.viewpoints().follow(player, ship.ref());
-        space.transits().move(List.of(player), level, BlockPos.ZERO, e -> e.isAlive(), moved -> {
-        }, null, new CompoundTag());
-        space.bodies().put(space.universe().body(id("rock")).orElseThrow().toBuilder().gravity(1).build());
+        space.transits().request(level, BlockPos.ZERO).passengers(List.of(player)).validIf(e -> e.isAlive())
+                .effect(null, new CompoundTag()).preload(2).start();
+        space.bodies().put(space.universe().body(id("rock")).orElseThrow().toBuilder().gravity(1)
+                .motion(Motion.kepler(new OrbitElements(10_000, 0, 0, 0, 0, 0, 600))).build());
+        space.bodies().reset(id("rock"));
+        space.ownership().isOperator(player);
     }
 
     private static final class Wobble implements MotionType {
@@ -119,25 +141,90 @@ final class ShapeCheck {
         }
     }
 
-    private static final class Cargo implements VesselType, TrajectoryPlanner {
+    private static final class Cargo implements VesselType {
         @Override
         public Id id() {
             return ShapeCheck.id("cargo");
         }
 
         @Override
-        public TrajectoryPlanner planner() {
-            return this;
-        }
-
-        @Override
-        public double duration(Vessel vessel, Pose from, Destination to, MotionContext context) {
-            return 60 + 10.0 * vessel.crew().size();
+        public Id planner(Vessel vessel) {
+            return ShapeCheck.id("hop");
         }
 
         @Override
         public int crewCapacity(Vessel vessel) {
             return 4;
+        }
+    }
+
+    private static final class Hop implements TrajectoryPlanner {
+        @Override
+        public Id id() {
+            return ShapeCheck.id("hop");
+        }
+
+        @Override
+        public Plan plan(Vessel vessel, Pose from, Destination to, MotionContext context) {
+            return Plan.of(60 + 10.0 * vessel.crew().size());
+        }
+
+        @Override
+        public Pose position(VesselState.Travelling leg, double time, MotionContext context) {
+            return leg.progress(time) < 1 ? leg.start() : context.poseOf(leg.to()).orElse(leg.start());
+        }
+    }
+
+    private static final class Drive implements VesselAttachmentType {
+        @Override
+        public Id id() {
+            return ShapeCheck.id("drive");
+        }
+
+        @Override
+        public CompoundTag clientData(ServerPlayer player, Vessel vessel, CompoundTag data) {
+            return data.copy();
+        }
+    }
+
+    private static final class Fog implements VisibilityFilter {
+        @Override
+        public Id id() {
+            return ShapeCheck.id("fog");
+        }
+
+        @Override
+        public boolean body(ServerPlayer player, Body body) {
+            return body.gravity() > 0;
+        }
+
+        @Override
+        public boolean vesselField(ServerPlayer player, Vessel vessel, Id field) {
+            return !VisibilityFilter.CREW.equals(field);
+        }
+    }
+
+    private static final class Noon implements LevelClock {
+        @Override
+        public Id id() {
+            return ShapeCheck.id("noon");
+        }
+
+        @Override
+        public long dayTime(ServerLevel level, double universeTime, CompoundTag params) {
+            return 6000;
+        }
+    }
+
+    private static final class Drizzle implements LevelWeather {
+        @Override
+        public Id id() {
+            return ShapeCheck.id("drizzle");
+        }
+
+        @Override
+        public Conditions at(ServerLevel level, double universeTime, CompoundTag params) {
+            return new Conditions(0.5f, 0);
         }
     }
 
@@ -167,8 +254,13 @@ final class ShapeCheck {
         }
 
         @Override
-        public Optional<VesselBody> embody(Vessel vessel, ServerLevel level) {
+        public Optional<VesselBody> embody(Vessel vessel, ServerLevel level, WorldPos at) {
             return Optional.empty();
+        }
+
+        @Override
+        public WorldPos location() {
+            return new WorldPos(ShapeCheck.id("rock"), Vec3d.ZERO, Quat.IDENTITY);
         }
 
         @Override
@@ -212,8 +304,26 @@ final class ShapeCheck {
         }
 
         @Override
-        public boolean mayAffect(Region region, BlockPos at, Id cause, net.minecraft.world.entity.Entity source) {
-            return RegionType.FLUID.equals(cause);
+        public boolean mayModify(ServerPlayer player, Region region, Access access) {
+            return access.state().isPresent();
+        }
+
+        @Override
+        public boolean mayAffect(Region region, Access access) {
+            return RegionType.FLUID.equals(access.action());
+        }
+
+        @Override
+        public boolean mayOverlap(Region region, Region other) {
+            return region.owner().equals(other.owner());
+        }
+
+        @Override
+        public void touched(ServerLevel level, Region region, BlockPos at) {
+        }
+
+        @Override
+        public void expired(MinecraftServer server, Region region) {
         }
     }
 
@@ -231,6 +341,13 @@ final class ShapeCheck {
         @Override
         public double duration() {
             return 120;
+        }
+
+        @Override
+        public Optional<Anchor> place(EventContext context) {
+            return context.catchUp() ? Optional.empty()
+                    : context.universe().bodies().stream().findFirst()
+                            .map(body -> new Anchor(Ref.body(body.id()), Motion.still()));
         }
     }
 
@@ -286,6 +403,12 @@ final class ShapeCheck {
         }
 
         @Override
+        public synchronized List<String> tables() {
+            return shards.entrySet().stream().filter(e -> !e.getValue().isEmpty())
+                    .map(e -> e.getKey().substring(0, e.getKey().indexOf('/'))).distinct().toList();
+        }
+
+        @Override
         public synchronized List<String> shards(String table) {
             return shards.keySet().stream().filter(k -> k.startsWith(table + '/'))
                     .map(k -> k.substring(table.length() + 1)).toList();
@@ -322,8 +445,6 @@ final class ShapeCheck {
                 return new Later();
             }
         };
-        static final LevelClock NOON = (level, universeTime) -> 6000;
-
         @Override
         public Id id() {
             return ShapeCheck.id("later");

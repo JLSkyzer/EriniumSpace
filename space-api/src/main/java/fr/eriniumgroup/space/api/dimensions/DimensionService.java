@@ -1,6 +1,9 @@
 package fr.eriniumgroup.space.api.dimensions;
 
+import fr.eriniumgroup.space.core.Id;
 import java.util.Optional;
+import javax.annotation.Nullable;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
@@ -12,12 +15,32 @@ public interface DimensionService {
     /**
      * {@return le monde créé et chargé ; rouvert s'il avait déjà été créé}
      *
-     * @param key   sa clé
-     * @param stem  son type et son générateur
-     * @param seed  sa graine
-     * @param clock son heure du jour
+     * @param key  sa clé
+     * @param stem son type et son générateur
+     * @param seed sa graine
      */
-    ServerLevel create(ResourceKey<Level> key, LevelStem stem, long seed, LevelClock clock);
+    ServerLevel create(ResourceKey<Level> key, LevelStem stem, long seed);
+
+    /**
+     * Donne à un monde, créé par ce service ou non, l'heure du jour d'une horloge déclarée. Sauvegardé avec le monde.
+     * Tant que le mod de l'horloge manque, le monde garde l'heure de Minecraft, et le réglage est conservé.
+     *
+     * @param key    le monde
+     * @param clock  une {@link LevelClock} déclarée, {@code null} pour l'heure de Minecraft
+     * @param params ses paramètres, copiés
+     * @throws IllegalArgumentException si l'horloge n'est pas déclarée
+     */
+    void setClock(ResourceKey<Level> key, @Nullable Id clock, CompoundTag params);
+
+    /**
+     * Donne à un monde le temps d'une météo déclarée, avec les mêmes règles que {@link #setClock}.
+     *
+     * @param key     le monde
+     * @param weather une {@link LevelWeather} déclarée, {@code null} pour celle de Minecraft
+     * @param params  ses paramètres, copiés
+     * @throws IllegalArgumentException si la météo n'est pas déclarée
+     */
+    void setWeather(ResourceKey<Level> key, @Nullable Id weather, CompoundTag params);
 
     /**
      * {@return {@code true} si le monde a été déchargé ; {@code false} s'il a encore des joueurs ou n'est pas chargé}

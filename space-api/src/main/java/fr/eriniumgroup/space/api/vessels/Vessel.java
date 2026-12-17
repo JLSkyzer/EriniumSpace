@@ -8,6 +8,7 @@ import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 
@@ -32,11 +33,28 @@ public interface Vessel {
     /** {@return qui est à bord} */
     List<CrewMember> crew();
 
-    /** {@return une copie des données du mod} */
+    /** {@return une copie des données du type du véhicule} */
     CompoundTag data();
 
     /** {@return la version sous laquelle ces données sont écrites} */
     int dataVersion();
+
+    /** {@return les identifiants des attaches, ceux de mods retirés compris} */
+    Set<Id> attachmentKeys();
+
+    /**
+     * {@return une copie des données d'une attache, vide s'il n'en a pas}
+     *
+     * @param key l'identifiant de l'attache
+     */
+    Optional<CompoundTag> attachment(Id key);
+
+    /**
+     * {@return la version sous laquelle une attache est écrite, zéro s'il n'en a pas}
+     *
+     * @param key l'identifiant de l'attache
+     */
+    int attachmentVersion(Id key);
 
     /** {@return la référence de ce véhicule, pour ancrer quelque chose à lui ou demander sa pose} */
     default Ref ref() {

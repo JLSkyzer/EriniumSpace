@@ -15,6 +15,10 @@ public class SpaceRefusedException extends RuntimeException {
     public static final Id OVERLAP = new Id("eriniumspace", "overlap");
     /** La destination n'existe pas, ou ne s'atteint pas dans l'état actuel. */
     public static final Id UNREACHABLE = new Id("eriniumspace", "unreachable");
+    /** La chose est occupée : en route, ou menée par son corps. */
+    public static final Id BUSY = new Id("eriniumspace", "busy");
+    /** La donnée en place vient d'une version plus récente du mod : elle ne sera pas écrasée. */
+    public static final Id NEWER_DATA = new Id("eriniumspace", "newer_data");
 
     private static final long serialVersionUID = 1L;
 

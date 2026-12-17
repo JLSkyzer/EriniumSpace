@@ -1,15 +1,22 @@
 package fr.eriniumgroup.space.core.vessels;
 
+import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import java.util.Objects;
 import java.util.Optional;
 
-/** Ce que fait un véhicule. */
+/**
+ * Ce que fait un véhicule.
+ *
+ * <p><strong>Des états peuvent être ajoutés.</strong> Un {@code switch} ou une suite de {@code instanceof} d'un mod
+ * garde donc une branche pour ce qu'il ne connaît pas.
+ */
 public sealed interface VesselState {
 
     /**
-     * À l'arrêt en un lieu.
+     * À l'arrêt en un lieu de l'espace, sans être dans un monde.
      *
      * @param at le lieu
      */
@@ -25,17 +32,43 @@ public sealed interface VesselState {
     }
 
     /**
-     * En trajet. Sa position à tout instant est donnée par le planificateur de son type : le trajet continue sans joueur
-     * et après un redémarrage.
+     * Dans le monde d'une surface, à une place précise : posé au sol ou en vol dans son ciel. Tant que le véhicule a un
+     * corps, le moteur tient cette place d'après lui.
+     *
+     * @param body    l'astre
+     * @param surface la surface
+     * @param at      la place dans le monde, dans la dimension de la surface
+     */
+    record Landed(Id body, Id surface, WorldPos at) implements VesselState {
+        /**
+         * Refuse les valeurs nulles.
+         *
+         * @param body    l'astre
+         * @param surface la surface
+         * @param at      la place dans le monde
+         */
+        public Landed {
+            Objects.requireNonNull(body, "body");
+            Objects.requireNonNull(surface, "surface");
+            Objects.requireNonNull(at, "at");
+        }
+    }
+
+    /**
+     * En trajet. La position à tout instant est donnée par le planificateur nommé, à partir de ce seul enregistrement :
+     * le serveur et le client la calculent de même, le trajet continue sans joueur et après un redémarrage.
      *
      * @param from      le lieu quitté, vide s'il est parti d'ailleurs que d'un lieu (libre, piloté, détourné)
      * @param to        la destination
      * @param departure l'instant du départ, en secondes d'univers
      * @param arrival   l'instant prévu d'arrivée
      * @param start     la pose au départ
+     * @param planner   le planificateur de trajet qui l'a calculé
+     * @param params    ce qu'il a retenu, en JSON ; visible de tout client qui voit cet état
+     * @param version   la version de la forme de {@code params}
      */
-    record Travelling(Optional<Destination> from, Destination to, double departure, double arrival, Pose start)
-            implements VesselState {
+    record Travelling(Optional<Destination> from, Destination to, double departure, double arrival, Pose start,
+            Id planner, String params, int version) implements VesselState {
         /**
          * Vérifie l'ordre des instants.
          *
@@ -44,14 +77,23 @@ public sealed interface VesselState {
          * @param departure l'instant du départ, en secondes d'univers
          * @param arrival   l'instant prévu d'arrivée
          * @param start     la pose au départ
-         * @throws IllegalArgumentException si l'arrivée précède le départ ou si un instant n'est pas fini
+         * @param planner   le planificateur de trajet qui l'a calculé
+         * @param params    ce qu'il a retenu, en JSON
+         * @param version   la version de la forme de {@code params}
+         * @throws IllegalArgumentException si l'arrivée précède le départ, si un instant n'est pas fini ou si la
+         *                                  version est négative
          */
         public Travelling {
             Objects.requireNonNull(from, "from");
             Objects.requireNonNull(to, "to");
             Objects.requireNonNull(start, "start");
+            Objects.requireNonNull(planner, "planner");
+            Objects.requireNonNull(params, "params");
             if (!(arrival >= departure) || !Double.isFinite(arrival) || !Double.isFinite(departure)) {
                 throw new IllegalArgumentException("a leg cannot arrive before it departs");
+            }
+            if (version < 0) {
+                throw new IllegalArgumentException("invalid planner version " + version);
             }
         }
 
@@ -85,8 +127,8 @@ public sealed interface VesselState {
     }
 
     /**
-     * Mené par un mod ou un moteur physique : la pose est celle qu'on lui donne, tenue en mémoire et sauvegardée de loin
-     * en loin.
+     * Mené par un mod ou un moteur physique dans l'espace : la pose est celle qu'on lui donne, tenue en mémoire et
+     * sauvegardée de loin en loin.
      *
      * @param pose la dernière pose donnée
      */

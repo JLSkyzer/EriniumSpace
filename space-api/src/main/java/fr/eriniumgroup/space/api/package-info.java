@@ -8,6 +8,11 @@
  * l'instantané rendu par {@code SpaceService.universe()} se lit depuis n'importe quel fil. Les événements Forge de
  * {@code api.event} sont publiés sur le bus {@code MinecraftForge.EVENT_BUS}, depuis le fil du serveur sauf mention.
  *
+ * <h2>Des deux côtés</h2>
+ * Ce que le client calcule lui-même doit rendre la même réponse qu'au serveur : {@code MotionType},
+ * {@code TrajectoryPlanner.position} et {@code DestinationType.anchor}. Ce code ne dépend que de ses paramètres et du
+ * contexte, ne garde pas d'état modifiable partagé et peut être appelé de plusieurs fils à la fois.
+ *
  * <h2>Erreurs</h2>
  * <ul>
  * <li>{@link IllegalStateException} : mauvais fil, moteur endormi, identifiant enregistré deux fois ;</li>

@@ -1,7 +1,8 @@
 package fr.eriniumgroup.space.core.coordinates;
 
 /**
- * Orientation, en quaternion unitaire. La valeur donnée est ramenée à la longueur un.
+ * Orientation, en quaternion unitaire : la rotation du repère d'une chose vers celui qui la contient (les axes sont
+ * décrits sur {@link Pose}). La valeur donnée est ramenée à la longueur un.
  *
  * @param x partie vectorielle, est
  * @param y partie vectorielle, haut

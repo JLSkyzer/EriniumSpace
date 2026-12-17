@@ -19,21 +19,57 @@ import java.util.Optional;
  * Optional<Atmosphere> air = ATMOSPHERE.read(body);
  * }</pre>
  *
- * @param <T>   le type de la valeur
- * @param id    l'identifiant sous lequel les data packs l'écrivent
- * @param codec la lecture et l'écriture
+ *
+ * <p>Quand le mod change la forme du JSON, il augmente la version et convertit : le moteur écrit avec chaque composant
+ * qu'il sauvegarde la version de sa clé. Un composant d'une version plus récente que la clé chargée est gardé tel quel.
+ *
+ * @param <T>      le type de la valeur
+ * @param id       l'identifiant sous lequel les data packs l'écrivent
+ * @param codec    la lecture et l'écriture
+ * @param version  la version actuelle de la forme
+ * @param upgrader convertit un JSON d'une version plus ancienne
  */
-public record ComponentKey<T>(Id id, Codec<T> codec) {
+public record ComponentKey<T>(Id id, Codec<T> codec, int version, Upgrader upgrader) {
+
+    /** Convertit le JSON d'un composant écrit par une version plus ancienne. */
+    @FunctionalInterface
+    public interface Upgrader {
+
+        /**
+         * {@return le JSON à la version actuelle} S'il lève, le composant est gardé tel quel, à sa version.
+         *
+         * @param json        le JSON lu
+         * @param fromVersion la version sous laquelle il a été écrit
+         */
+        String upgrade(String json, int fromVersion);
+    }
 
     /**
-     * Refuse les valeurs nulles.
+     * Refuse les valeurs nulles et une version négative.
      *
-     * @param id    l'identifiant sous lequel les data packs l'écrivent
-     * @param codec la lecture et l'écriture
+     * @param id       l'identifiant sous lequel les data packs l'écrivent
+     * @param codec    la lecture et l'écriture
+     * @param version  la version actuelle de la forme
+     * @param upgrader convertit un JSON d'une version plus ancienne
+     * @throws IllegalArgumentException si la version est négative
      */
     public ComponentKey {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(codec, "codec");
+        Objects.requireNonNull(upgrader, "upgrader");
+        if (version < 0) {
+            throw new IllegalArgumentException("invalid component version " + version);
+        }
+    }
+
+    /**
+     * Un composant dont la forme n'a jamais changé : version zéro.
+     *
+     * @param id    l'identifiant sous lequel les data packs l'écrivent
+     * @param codec la lecture et l'écriture
+     */
+    public ComponentKey(Id id, Codec<T> codec) {
+        this(id, codec, 0, (json, fromVersion) -> json);
     }
 
     /**

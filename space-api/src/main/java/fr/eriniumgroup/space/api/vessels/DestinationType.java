@@ -12,19 +12,41 @@ import net.minecraft.server.level.ServerPlayer;
 
 /**
  * Une sorte de lieu où aller : point de Lagrange, porte de saut, champ d'astéroïdes. Le moteur fournit l'orbite, la
- * surface, le véhicule, l'objet et la région. Appelé depuis le fil du serveur.
+ * surface, le véhicule, l'objet et la région. S'enregistre sur le serveur et le client.
+ *
+ * <p>{@link #anchor} et {@link #name} sont <strong>appelées des deux côtés</strong>, depuis n'importe quel fil,
+ * plusieurs à la fois : leur réponse ne dépend que de la clé et du contexte, sinon le client place le lieu ailleurs
+ * que le serveur. Ce qui est propre à un monde va dans la clé, ou dans des composants d'astres, que le client reçoit.
+ * Les autres méthodes sont appelées depuis le fil du serveur.
  */
 public interface DestinationType {
 
     /** {@return l'identifiant du type, celui de {@link Destination#type()}} */
     Id id();
 
+    /** {@return la version actuelle de la forme des clés ; à augmenter quand elle change} */
+    default int keyVersion() {
+        return 0;
+    }
+
+    /**
+     * {@return la clé convertie à la version actuelle} Appliqué au chargement aux clés sauvegardées par le moteur. Si la
+     * méthode lève, la clé est gardée telle quelle ; une clé d'une version plus récente que {@link #keyVersion()} n'est
+     * ni convertie ni réécrite. Dans les deux cas le lieu est inatteignable.
+     *
+     * @param key         la clé lue
+     * @param fromVersion la version sous laquelle elle a été écrite
+     */
+    default String upgradeKey(String key, int fromVersion) {
+        return key;
+    }
+
     /**
      * {@return la place du lieu, vide s'il n'existe plus} Un véhicule en route vers un lieu disparu reste libre là où il
      * est.
      *
      * @param key     la clé du lieu
-     * @param context l'univers à l'instant demandé
+     * @param context l'univers à l'instant demandé ; sur un client, seulement ce que le joueur en voit
      */
     Optional<Anchor> anchor(String key, MotionContext context);
 

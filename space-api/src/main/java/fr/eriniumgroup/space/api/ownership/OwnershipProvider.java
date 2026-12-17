@@ -7,7 +7,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.server.level.ServerPlayer;
 
 /**
  * Une sorte de propriétaire : faction, ville, île, entreprise. Le moteur fournit le joueur et l'équipe de Minecraft.
@@ -59,7 +59,7 @@ public interface OwnershipProvider {
      *
      * @param player le joueur
      */
-    default Optional<Owner> defaultOwner(Player player) {
+    default Optional<Owner> defaultOwner(ServerPlayer player) {
         return Optional.empty();
     }
 }

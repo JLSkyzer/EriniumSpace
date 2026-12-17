@@ -117,10 +117,10 @@ tasks.named('processResources', ProcessResources).configure {
 
 // L'exemple ne doit citer que l'API et les paquets publics du cœur. Les sources film compilent encore contre le
 // moteur : elles ne sont pas vérifiées tant que le contenu n'a pas déménagé.
-def publicNames = ['api', 'example', 'core.Id', 'core.Label', 'core.Owner', 'core.Temporary',
-                   'core.storage.Key', 'core.storage.Transaction', 'core.storage.StorageBackend', 'core.bodies', 'core.coordinates', 'core.orbits', 'core.motion',
-                   'core.vessels', 'core.objects', 'core.regions', 'core.events', 'core.zones', 'core.view',
-                   'core.asteroids']
+def publicNames = ['api', 'example'] +
+        ['Id', 'Label', 'Owner', 'Temporary'].collect { "core.${it}".toString() } +
+        rootProject.ext.publicCorePackages.collect { "core.${it}".toString() } +
+        rootProject.ext.publicCoreStorage.collect { "core.storage.${it}".toString() }
 
 tasks.register('checkPublicApiOnly') {
     group = 'verification'

@@ -4,7 +4,7 @@ import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import java.util.Objects;
 
-/** Un véhicule est arrivé. */
+/** Un véhicule est arrivé : il est à l'arrêt à sa destination, ou dans le monde si c'est une surface. */
 public class VesselArriveEvent extends VesselEvent {
 
     private final Destination at;
@@ -12,7 +12,7 @@ public class VesselArriveEvent extends VesselEvent {
     /**
      * Construit par le moteur.
      *
-     * @param vessel le véhicule, à l'arrêt
+     * @param vessel le véhicule, arrivé
      * @param at     le lieu atteint
      */
     public VesselArriveEvent(Vessel vessel, Destination at) {

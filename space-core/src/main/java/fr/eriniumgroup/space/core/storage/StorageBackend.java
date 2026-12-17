@@ -32,6 +32,14 @@ public interface StorageBackend extends AutoCloseable {
     void commit(Transaction transaction);
 
     /**
+     * {@return les tables qui contiennent au moins un enregistrement} Le moteur les parcourt pour convertir ou
+     * transférer les données d'un support.
+     *
+     * @throws java.io.UncheckedIOException si la lecture échoue
+     */
+    List<String> tables();
+
+    /**
      * {@return les fragments existants d'une table}
      *
      * @param table la table

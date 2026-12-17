@@ -5,10 +5,9 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import java.util.Collection;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Consumer;
+import java.util.concurrent.CompletionStage;
 
 /**
  * La vue que le serveur donne à ce joueur : seulement ce qui lui est visible. Les poses se calculent sur place, à
@@ -60,18 +59,19 @@ public interface ClientSpace {
     Runnable listen(Runnable changed);
 
     /**
-     * Demande au serveur les destinations d'un véhicule.
+     * {@return les destinations d'un véhicule, demandées au serveur} Se complète sur le fil du client ; exceptionnellement
+     * si la connexion se ferme avant la réponse.
      *
      * @param vessel le véhicule
-     * @param reply  appelé sur le fil du client avec la réponse, vide si le joueur n'a pas le droit
      */
-    void requestDestinations(UUID vessel, Consumer<List<MapEntry>> reply);
+    CompletionStage<DestinationsReply> requestDestinations(UUID vessel);
 
     /**
-     * Demande au serveur un départ. Il revérifie tout ; le résultat se lit dans {@link #vessels()}.
+     * {@return la réponse du serveur à une demande de départ} Il revérifie tout ; le nouvel état se lit ensuite dans
+     * {@link #vessels()}. Se complète comme {@link #requestDestinations}.
      *
      * @param vessel le véhicule
      * @param to     la destination
      */
-    void requestTravel(UUID vessel, Destination to);
+    CompletionStage<TravelReply> requestTravel(UUID vessel, Destination to);
 }

@@ -1,14 +1,15 @@
 package fr.eriniumgroup.space.api.scheduling;
 
-import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.api.DataType;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 
-/** Ce qu'une tâche programmée exécute. Seuls son identifiant et ses données sont sauvegardés. */
-public interface ScheduledTask {
-
-    /** {@return son identifiant} */
-    Id id();
+/**
+ * Ce qu'une tâche programmée exécute. Seuls son identifiant, ses données et leur version sont sauvegardés :
+ * {@link #dataVersion()} et {@link #upgrade} convertissent celles d'une version plus ancienne avant {@link #run}. Une
+ * programmation dont la tâche manque, ou dont les données sont plus récentes, attend sans s'exécuter.
+ */
+public interface ScheduledTask extends DataType {
 
     /**
      * Exécute la tâche, sur le fil du serveur.

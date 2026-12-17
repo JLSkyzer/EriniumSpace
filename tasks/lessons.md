@@ -13,3 +13,11 @@ Format : [date] | ce qui a mal tourné | cause | règle.
 - [2026-12-17] | Livré 7 lots sans API Java, avec peu de réglages et un rayon de planète purement décoratif ; Killian l'a découvert en posant la question. | Le cahier disait « un moddeur l'utilise » et « rayon (variable) » ; je n'ai posé aucune question là-dessus et ma conception promettait « toutes les valeurs configurables » sans le vérifier à la fin. | Pour un mod destiné à des moddeurs : demander au départ ce qu'un moddeur et un admin doivent pouvoir lire, régler, intercepter et remplacer ; à la fin de chaque lot, confronter chaque promesse de la conception au code.
 
 - [2026-12-17] | Un essai en jeu existant a échoué dès la deuxième passe (« built in someone else's cell ») et semblait lié à AxionEngine éteint. | Le monde des GameTests (`run/gametest/world`) restait d'une passe à l'autre : la parcelle voisine appartenait déjà à un joueur factice d'une passe précédente. | Un essai en jeu part d'un monde neuf (`prepareRunGameTestServer` l'efface) ; avant d'imputer un échec à la variable qu'on essaie, le rejouer sans elle sur le même état.
+
+- [17/12] | La forme de l'API 0.2 avait 19 défauts à la relecture : trajets incalculables côté client, véhicule dans un
+  monde sans place, règle de protection sans les informations pour décider, horloge en lambda impossible à sauvegarder,
+  données sans version, jar de l'API embarquant le cœur interne | types écrits depuis le serveur et pour la première
+  session seulement | avant de figer une signature, passer chaque pièce remplaçable par la liste : le client peut-il la
+  calculer avec ce qu'il reçoit ; que retrouve-t-on après redémarrage (jamais de lambda dans un état) ; quelle version
+  est écrite et que fait-on d'une plus récente ; la règle reçoit-elle de quoi décider ; deux mods peuvent-ils s'y
+  brancher sans s'écraser.

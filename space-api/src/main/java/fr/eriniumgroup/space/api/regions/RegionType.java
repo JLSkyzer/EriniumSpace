@@ -4,15 +4,17 @@ import fr.eriniumgroup.space.api.DataType;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.ownership.Actions;
 import fr.eriniumgroup.space.core.Id;
-import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
 
 /**
  * Les règles d'une sorte de région. Appelé depuis le fil du serveur. Une méthode de droit qui lève vaut un refus.
+ *
+ * <p>Quand plusieurs régions couvrent un bloc, la protection interroge la plus intérieure seule. Un opérateur
+ * ({@code OwnershipService.isOperator}) passe toujours : le moteur ne demande rien au type pour lui.
  */
 public interface RegionType extends DataType {
     /** Cause de {@link #mayAffect} : explosion. */
@@ -27,43 +29,54 @@ public interface RegionType extends DataType {
     Id MOB = new Id("eriniumspace", "mob");
     /** Cause de {@link #mayAffect} : projectile. */
     Id PROJECTILE = new Id("eriniumspace", "projectile");
-    /** Cause de {@link #mayAffect} : machine ou faux joueur d'un mod. */
+    /** Cause de {@link #mayAffect} : machine d'un mod. */
     Id MACHINE = new Id("eriniumspace", "machine");
 
     /**
      * {@return {@code true} si ce joueur peut y poser ou casser ce bloc} Par défaut : le droit {@link Actions#BUILD}
-     * auprès du propriétaire ; sans propriétaire, les opérateurs.
+     * auprès du propriétaire ; sans propriétaire, les opérateurs seuls.
      *
      * @param player le joueur
      * @param region la région
-     * @param at     le bloc
+     * @param access ce qui est tenté
      */
-    default boolean mayModify(Player player, Region region, BlockPos at) {
-        return allows(player, region, Actions.BUILD);
+    default boolean mayModify(ServerPlayer player, Region region, Access access) {
+        return SpaceApi.require(player.server).ownership().allows(player, region.owner(), Actions.BUILD);
     }
 
     /**
      * {@return {@code true} si ce joueur peut y utiliser ce bloc ou cette entité} Par défaut : le droit
-     * {@link Actions#INTERACT} ; sans propriétaire, les opérateurs.
+     * {@link Actions#INTERACT} ; sans propriétaire, les opérateurs seuls.
      *
      * @param player le joueur
      * @param region la région
-     * @param at     le bloc
+     * @param access ce qui est tenté
      */
-    default boolean mayInteract(Player player, Region region, BlockPos at) {
-        return allows(player, region, Actions.INTERACT);
+    default boolean mayInteract(ServerPlayer player, Region region, Access access) {
+        return SpaceApi.require(player.server).ownership().allows(player, region.owner(), Actions.INTERACT);
     }
 
     /**
-     * {@return {@code true} si un bloc de la région peut être changé quand aucun joueur n'agit directement} Non par
-     * défaut.
+     * {@return {@code true} si la région peut être changée quand aucun joueur n'agit directement} Par défaut : seulement
+     * par un mécanisme parti de l'intérieur ({@link Access#origin()}), pour que les pistons, l'eau ou les distributeurs
+     * d'une base y marchent. Ce qui vient de dehors, et ce qu'une entité fait ou porte (créature, projectile,
+     * explosif amorcé), est refusé.
      *
      * @param region la région
-     * @param at     le bloc
-     * @param cause  ce qui agit : une des constantes de cette interface, ou celle d'un mod
-     * @param source l'entité à l'origine, {@code null} s'il n'y en a pas
+     * @param access ce qui est tenté
      */
-    default boolean mayAffect(Region region, BlockPos at, Id cause, @Nullable Entity source) {
+    default boolean mayAffect(Region region, Access access) {
+        return access.origin().filter(region::contains).isPresent();
+    }
+
+    /**
+     * {@return {@code true} si ces deux régions peuvent se chevaucher} Non par défaut. Il faut que le type de chacune
+     * réponde oui : personne ne s'étend sur une région dont le type ne l'accepte pas.
+     *
+     * @param region la région de ce type, existante ou demandée
+     * @param other  l'autre, existante ou demandée
+     */
+    default boolean mayOverlap(Region region, Region other) {
         return false;
     }
 
@@ -105,15 +118,19 @@ public interface RegionType extends DataType {
     /**
      * Appelé quand un bloc d'une région de ce type change.
      *
+     * @param level  le monde
      * @param region la région
      * @param at     le bloc
      */
-    default void touched(Region region, BlockPos at) {
+    default void touched(ServerLevel level, Region region, BlockPos at) {
     }
 
-    private static boolean allows(Player player, Region region, Id action) {
-        return region.owner()
-                .map(owner -> SpaceApi.require(player.getServer()).ownership().may(owner, player.getUUID(), action))
-                .orElseGet(() -> player.hasPermissions(2));
+    /**
+     * Appelé quand une région arrive au bout de sa durée de vie, avant son retrait.
+     *
+     * @param server le serveur
+     * @param region la région
+     */
+    default void expired(MinecraftServer server, Region region) {
     }
 }

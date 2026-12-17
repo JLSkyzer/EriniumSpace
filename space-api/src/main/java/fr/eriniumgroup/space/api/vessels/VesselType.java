@@ -3,29 +3,50 @@ package fr.eriniumgroup.space.api.vessels;
 import fr.eriniumgroup.space.api.DataType;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.ownership.Actions;
+import fr.eriniumgroup.space.core.Id;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
  * Une sorte de véhicule : navette, cargo, sonde, station mobile. Appelé depuis le fil du serveur.
+ *
+ * <p>Un opérateur ({@code OwnershipService.isOperator}) passe toujours : le moteur ne demande pas au type s'il peut
+ * commander ou embarquer.
  */
 public interface VesselType extends DataType {
 
-    /** {@return comment ses trajets se calculent} */
-    TrajectoryPlanner planner();
+    /**
+     * {@return l'identifiant du planificateur de ses trajets} Celui du moteur par défaut.
+     *
+     * @param vessel le véhicule
+     */
+    default Id planner(Vessel vessel) {
+        return TrajectoryPlanner.DIRECT;
+    }
 
     /**
      * {@return {@code true} si ce joueur peut le commander} Par défaut : le droit {@link Actions#PILOT} auprès de son
-     * propriétaire ; sans propriétaire, les opérateurs.
+     * propriétaire ; sans propriétaire, les opérateurs seuls.
      *
      * @param player le joueur
      * @param vessel le véhicule
      */
     default boolean mayCommand(ServerPlayer player, Vessel vessel) {
-        return vessel.owner()
-                .map(owner -> SpaceApi.require(player.server).ownership().may(owner, player.getUUID(), Actions.PILOT))
-                .orElseGet(() -> player.hasPermissions(2));
+        return SpaceApi.require(player.server).ownership().allows(player, vessel.owner(), Actions.PILOT);
+    }
+
+    /**
+     * {@return {@code true} si ce joueur peut monter à bord à ce poste} Par défaut : le droit {@link Actions#BOARD}
+     * auprès de son propriétaire ; sans propriétaire, les opérateurs seuls. N'est demandé que par
+     * {@code VesselService.mayBoard} : {@code VesselService.board} ne vérifie rien.
+     *
+     * @param player le joueur
+     * @param vessel le véhicule
+     * @param role   le poste
+     */
+    default boolean mayBoard(ServerPlayer player, Vessel vessel, Id role) {
+        return SpaceApi.require(player.server).ownership().allows(player, vessel.owner(), Actions.BOARD);
     }
 
     /**
@@ -63,7 +84,7 @@ public interface VesselType extends DataType {
      * Appelé quand un trajet se termine, joueur présent ou non.
      *
      * @param server le serveur
-     * @param vessel le véhicule, à l'arrêt à sa destination
+     * @param vessel le véhicule, à l'arrêt à sa destination, ou dans le monde si elle est une surface
      */
     default void arrived(MinecraftServer server, Vessel vessel) {
     }

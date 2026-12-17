@@ -46,7 +46,8 @@ public interface RegionRequest {
     RegionRequest name(Label name);
 
     /**
-     * {@return cette demande}
+     * {@return cette demande} Ancrer la région sur un véhicule ({@code Ref.vessel}) la déclare comme lui appartenant :
+     * c'est le lien officiel entre les deux.
      *
      * @param anchor la place dans l'espace
      */
@@ -71,8 +72,9 @@ public interface RegionRequest {
      *
      * @throws IllegalStateException                           si la place n'a pas été donnée
      * @throws IllegalArgumentException                        si le type ou l'espace est inconnu
-     * @throws fr.eriniumgroup.space.api.SpaceRefusedException si les boîtes chevauchent une autre région, si la limite
-     *                                                         par propriétaire est atteinte ou si un mod annule
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException si les boîtes chevauchent une région qui ne
+     *                                                         l'accepte pas, si la limite par propriétaire est
+     *                                                         atteinte ou si un mod annule
      */
     Region create();
 }

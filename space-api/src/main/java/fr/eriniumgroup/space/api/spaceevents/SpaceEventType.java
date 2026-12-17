@@ -1,10 +1,8 @@
 package fr.eriniumgroup.space.api.spaceevents;
 
 import fr.eriniumgroup.space.api.DataType;
-import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import java.util.Optional;
-import java.util.Random;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -20,19 +18,18 @@ public interface SpaceEventType extends DataType {
     /**
      * {@return où un nouvel événement a lieu, vide s'il n'a pas de place}
      *
-     * @param universe l'univers
-     * @param random   le hasard à employer
+     * @param context le serveur, l'instant et le hasard
      */
-    default Optional<Anchor> place(Universe universe, Random random) {
+    default Optional<Anchor> place(EventContext context) {
         return Optional.empty();
     }
 
     /**
      * {@return les données d'un nouvel événement}
      *
-     * @param random le hasard à employer
+     * @param context le serveur, l'instant et le hasard
      */
-    default CompoundTag data(Random random) {
+    default CompoundTag data(EventContext context) {
         return new CompoundTag();
     }
 

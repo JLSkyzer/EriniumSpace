@@ -33,10 +33,16 @@ tasks.named('javadoc', Javadoc) {
 }
 tasks.named('check') { dependsOn 'javadoc' }
 
-// L'artefact se suffit : les types du cœur que les signatures nomment sont dedans.
+// L'artefact se suffit : les paquets publics du cœur sont dedans, et eux seuls.
 tasks.named('jar', Jar).configure {
     dependsOn ':space-core:classes'
-    from core.sourceSets.main.output
+    from(core.sourceSets.main.output) {
+        def root = 'fr/eriniumgroup/space/core'
+        include "${root}/*.class"
+        rootProject.ext.publicCorePackages.each { include "${root}/${it}/**" }
+        rootProject.ext.publicCoreStorage.each { include "${root}/storage/${it}.class", "${root}/storage/${it}\$*.class" }
+        include "${root}/storage/package-info.class"
+    }
     from(rootProject.file('LICENSE'))
     finalizedBy 'reobfJar'
 }

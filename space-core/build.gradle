@@ -23,8 +23,8 @@ tasks.register('publicJavadoc', Javadoc) {
     def core = 'fr/eriniumgroup/space/core'
     source = sourceSets.main.allJava
     include "${core}/*.java"
-    ['bodies', 'coordinates', 'motion', 'orbits', 'vessels'].each { include "${core}/${it}/**" }
-    ['package-info', 'Key', 'Transaction', 'StorageBackend'].each { include "${core}/storage/${it}.java" }
+    rootProject.ext.publicCorePackages.each { include "${core}/${it}/**" }
+    (['package-info'] + rootProject.ext.publicCoreStorage).each { include "${core}/storage/${it}.java" }
     classpath = sourceSets.main.output + sourceSets.main.compileClasspath
     destinationDir = layout.buildDirectory.dir('docs/publicJavadoc').get().asFile
     options.encoding = 'UTF-8'
@@ -32,3 +32,18 @@ tasks.register('publicJavadoc', Javadoc) {
     options.addBooleanOption('Werror', true)
 }
 tasks.named('check') { dependsOn 'publicJavadoc' }
+
+// Les paquets publics doivent se compiler sans le reste du cœur : sinon le jar de l'API, qui ne porte qu'eux,
+// laisserait des mods sur une classe introuvable.
+def compilePublicCore = tasks.register('compilePublicCore', JavaCompile) {
+    group = 'verification'
+    description = 'Compile les paquets publics du cœur seuls.'
+    def core = 'fr/eriniumgroup/space/core'
+    source = sourceSets.main.java
+    include "${core}/*.java"
+    rootProject.ext.publicCorePackages.each { include "${core}/${it}/**" }
+    ([ 'package-info' ] + rootProject.ext.publicCoreStorage).each { include "${core}/storage/${it}.java" }
+    classpath = sourceSets.main.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('classes/publicCore')
+}
+tasks.named('check') { dependsOn compilePublicCore }

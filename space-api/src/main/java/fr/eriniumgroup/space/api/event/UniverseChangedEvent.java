@@ -7,8 +7,8 @@ import java.util.Set;
 import net.minecraftforge.eventbus.api.Event;
 
 /**
- * Les astres ou les systèmes ont changé, par {@code /reload} ou par le code. Publié sur le serveur, et sur le client
- * quand il reçoit le changement : {@link #clientSide()} dit lequel.
+ * Les astres ou les systèmes ont changé sur le serveur, par {@code /reload} ou par le code. Le client a son propre
+ * événement, {@code api.client.UniverseChangedEvent}, qui ne porte que ce que le joueur voit.
  */
 public class UniverseChangedEvent extends Event {
 
@@ -16,7 +16,6 @@ public class UniverseChangedEvent extends Event {
     private final Set<Ref> added;
     private final Set<Ref> removed;
     private final Set<Ref> changed;
-    private final boolean clientSide;
 
     /**
      * Construit par le moteur.
@@ -25,15 +24,12 @@ public class UniverseChangedEvent extends Event {
      * @param added      ce qui est apparu
      * @param removed    ce qui a disparu
      * @param changed    ce qui a changé
-     * @param clientSide si c'est le client qui l'apprend
      */
-    public UniverseChangedEvent(Universe universe, Set<Ref> added, Set<Ref> removed, Set<Ref> changed,
-            boolean clientSide) {
+    public UniverseChangedEvent(Universe universe, Set<Ref> added, Set<Ref> removed, Set<Ref> changed) {
         this.universe = Objects.requireNonNull(universe, "universe");
         this.added = Set.copyOf(added);
         this.removed = Set.copyOf(removed);
         this.changed = Set.copyOf(changed);
-        this.clientSide = clientSide;
     }
 
     /** {@return le nouvel instantané} */
@@ -54,10 +50,5 @@ public class UniverseChangedEvent extends Event {
     /** {@return les astres et systèmes modifiés} */
     public Set<Ref> changed() {
         return changed;
-    }
-
-    /** {@return si c'est le client qui l'apprend} */
-    public boolean clientSide() {
-        return clientSide;
     }
 }

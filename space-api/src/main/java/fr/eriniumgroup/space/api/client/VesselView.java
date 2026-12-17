@@ -10,7 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 
-/** Un véhicule vu du client. */
+/** Un véhicule vu du client. Le serveur peut en cacher des champs à ce joueur ({@code VisibilityFilter}). */
 public interface VesselView {
 
     /** {@return son identifiant} */
@@ -19,18 +19,25 @@ public interface VesselView {
     /** {@return son type} */
     Id type();
 
-    /** {@return son propriétaire} */
+    /** {@return son propriétaire, vide s'il n'en a pas ou s'il est caché} */
     Optional<Owner> owner();
 
-    /** {@return son nom} */
-    Label name();
+    /** {@return son nom, vide s'il est caché} */
+    Optional<Label> name();
 
-    /** {@return ce qu'il fait} */
-    VesselState state();
+    /** {@return ce qu'il fait, vide si c'est caché : il n'a alors pas de pose} */
+    Optional<VesselState> state();
 
-    /** {@return qui est à bord} */
+    /** {@return qui est à bord, vide aussi si c'est caché} */
     List<CrewMember> crew();
 
     /** {@return ce que son type a choisi d'envoyer à ce joueur} */
     CompoundTag clientData();
+
+    /**
+     * {@return ce que le type d'une attache a choisi d'envoyer à ce joueur, vide si rien}
+     *
+     * @param key l'identifiant de l'attache
+     */
+    Optional<CompoundTag> attachmentData(Id key);
 }

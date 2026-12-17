@@ -5,6 +5,7 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import java.util.Collection;
@@ -18,24 +19,29 @@ import net.minecraft.world.entity.Entity;
 /**
  * Les véhicules du serveur.
  *
- * <p>Sauf celles qui prennent un joueur, les méthodes exécutent la demande sans vérifier de droit : c'est à
- * l'appelant de le faire quand la demande vient d'un joueur. Toutes celles qui changent un véhicule lèvent
- * {@link IllegalArgumentException} s'il n'existe pas, et {@link SpaceRefusedException} si un mod annule
- * l'événement correspondant.
+ * <p><strong>Droits.</strong> Seul {@link #travel(ServerPlayer, UUID, Destination)} en vérifie un ; {@link #mayCommand},
+ * {@link #mayTravel} et {@link #mayBoard} répondent à la question. Toutes les autres méthodes, {@link #board} et
+ * {@link #leave} comprises, exécutent la demande sans rien vérifier, même quand l'entité est un joueur : c'est à
+ * l'appelant de le faire quand la demande vient d'un joueur.
+ *
+ * <p><strong>Erreurs.</strong> Celles qui changent un véhicule lèvent {@link IllegalArgumentException} s'il n'existe
+ * pas, et {@link SpaceRefusedException} si un mod annule l'événement correspondant.
+ *
+ * <p><strong>Événements.</strong> Création : {@code VesselCreateEvent} ; {@link #travel}, {@link #redirect} :
+ * {@code VesselDepartEvent} ; {@link #abort}, {@link #park}, {@link #release}, {@link #land} : {@code VesselPlaceEvent} ;
+ * {@link #transfer}, {@link #board}, {@link #leave}, {@link #remove} : l'événement du même nom. {@link #drive},
+ * {@link #rename}, {@link #setData}, {@link #attach} et {@link #detach} n'en publient aucun.
+ *
+ * <p><strong>Corps.</strong> Toute méthode qui sort un véhicule d'un monde retire son corps.
  */
 public interface VesselService {
 
     /**
-     * {@return le véhicule créé, à l'arrêt}
+     * {@return une demande de véhicule, à compléter}
      *
-     * @param type  son type
-     * @param owner son propriétaire, {@code null} pour aucun
-     * @param name  son nom
-     * @param at    le lieu où il apparaît
-     * @throws IllegalArgumentException si le type ou le lieu est inconnu
-     * @throws SpaceRefusedException    si la limite par propriétaire est atteinte ou si un mod annule
+     * @param type le type
      */
-    Vessel create(Id type, @Nullable Owner owner, Label name, Destination at);
+    VesselRequest request(Id type);
 
     /**
      * {@return le véhicule de cet identifiant}
@@ -62,11 +68,21 @@ public interface VesselService {
     Optional<Vessel> vesselOf(UUID entity);
 
     /**
-     * {@return le véhicule, parti vers la destination} Depuis l'arrêt, la dérive ou le pilotage.
+     * {@return le corps du véhicule dans un monde, vide s'il n'en a pas en ce moment}
+     *
+     * @param id le véhicule
+     */
+    Optional<VesselBody> bodyOf(UUID id);
+
+    /**
+     * {@return le véhicule, parti vers la destination} Depuis l'arrêt, un monde, la dérive ou le pilotage. Un trajet vers
+     * une surface se termine par l'entrée d'atmosphère : le véhicule passe dans son monde, à l'altitude d'arrivée ; si
+     * elle est annulée, il reste à l'arrêt à ce lieu.
      *
      * @param id le véhicule
      * @param to la destination
-     * @throws SpaceRefusedException s'il est déjà en route, si le lieu est inatteignable ou si un mod annule
+     * @throws SpaceRefusedException s'il est déjà en route, si le lieu est inatteignable, si son planificateur refuse ou
+     *                               si un mod annule
      */
     Vessel travel(UUID id, Destination to);
 
@@ -102,11 +118,26 @@ public interface VesselService {
     Vessel release(UUID id, Anchor anchor);
 
     /**
-     * Donne la pose d'un véhicule piloté par un mod. Appelable à chaque tick : rien n'est écrit sur disque à ce rythme,
-     * et aucun événement n'est publié.
+     * {@return le véhicule, placé dans le monde d'une surface sans trajet} La surface n'ajuste rien : la place est prise
+     * telle quelle.
+     *
+     * @param id      le véhicule
+     * @param body    l'astre
+     * @param surface la surface
+     * @param at      la place dans le monde
+     * @throws IllegalArgumentException si l'astre ou la surface est inconnu, ou la place hors de la surface
+     */
+    Vessel land(UUID id, Id body, Id surface, WorldPos at);
+
+    /**
+     * Donne la pose d'un véhicule piloté par un mod dans l'espace. Appelable à chaque tick : rien n'est écrit sur disque à
+     * ce rythme, et aucun événement n'est publié. Un véhicule à l'arrêt, libre ou piloté devient piloté à cette pose.
      *
      * @param id   le véhicule
      * @param pose sa pose
+     * @throws SpaceRefusedException ({@link SpaceRefusedException#BUSY}) s'il est en route ({@link #abort} d'abord), dans
+     *                               un monde ou doté d'un corps : le corps fait foi, on le déplace par
+     *                               {@link #bodyOf}
      */
     void drive(UUID id, Pose pose);
 
@@ -120,7 +151,7 @@ public interface VesselService {
 
     /**
      * {@return {@code true} si l'entité est à bord après l'appel ; {@code false} s'il n'y a plus de place, si elle est à
-     * bord d'un autre véhicule ou si un mod annule} Pour une entité déjà à bord, change son rôle.
+     * bord d'un autre véhicule ou si un mod annule} Pour une entité déjà à bord, change son rôle. Ne vérifie aucun droit.
      *
      * @param id     le véhicule
      * @param entity l'entité
@@ -129,7 +160,7 @@ public interface VesselService {
     boolean board(UUID id, Entity entity, Id role);
 
     /**
-     * Fait descendre une entité, présente ou non. Sans effet si elle n'est pas à bord.
+     * Fait descendre une entité, présente ou non. Sans effet si elle n'est pas à bord. Ne vérifie aucun droit.
      *
      * @param id     le véhicule
      * @param entity son UUID
@@ -147,12 +178,34 @@ public interface VesselService {
     }
 
     /**
-     * {@return le véhicule avec ces données, à la version actuelle de son type}
+     * {@return le véhicule avec ces données, à la version actuelle de son type} Les attaches ne bougent pas.
      *
      * @param id   le véhicule
      * @param data les données, copiées
+     * @throws SpaceRefusedException ({@link SpaceRefusedException#NEWER_DATA}) si les données en place viennent d'une
+     *                               version plus récente du mod
      */
     Vessel setData(UUID id, CompoundTag data);
+
+    /**
+     * {@return le véhicule avec cette attache posée ou remplacée, à la version actuelle de son type}
+     *
+     * @param id   le véhicule
+     * @param key  un {@link VesselAttachmentType} déclaré
+     * @param data ses données, copiées
+     * @throws IllegalArgumentException si l'attache n'est pas déclarée
+     * @throws SpaceRefusedException    ({@link SpaceRefusedException#NEWER_DATA}) si l'attache en place vient d'une
+     *                                  version plus récente du mod
+     */
+    Vessel attach(UUID id, Id key, CompoundTag data);
+
+    /**
+     * {@return le véhicule sans cette attache ; inchangé s'il ne l'avait pas}
+     *
+     * @param id  le véhicule
+     * @param key l'identifiant de l'attache, déclarée ou non
+     */
+    Vessel detach(UUID id, Id key);
 
     /**
      * {@return le véhicule renommé}
@@ -170,8 +223,8 @@ public interface VesselService {
     void remove(UUID id);
 
     /**
-     * {@return {@code true} si ce joueur peut commander ce véhicule, selon son type ; {@code false} s'il n'existe pas ou
-     * si le type est inconnu}
+     * {@return {@code true} si ce joueur peut commander ce véhicule : un opérateur toujours, sinon selon son type ;
+     * {@code false} s'il n'existe pas, ou si le type est inconnu et que le joueur n'est pas opérateur}
      *
      * @param player le joueur
      * @param id     le véhicule
@@ -179,13 +232,23 @@ public interface VesselService {
     boolean mayCommand(ServerPlayer player, UUID id);
 
     /**
-     * {@return {@code true} si ce joueur peut commander ce véhicule et que la destination l'y autorise}
+     * {@return {@code true} si ce joueur peut commander ce véhicule et que la destination l'y autorise ; un opérateur
+     * passe toujours}
      *
      * @param player le joueur
      * @param id     le véhicule
      * @param to     la destination
      */
     boolean mayTravel(ServerPlayer player, UUID id, Destination to);
+
+    /**
+     * {@return {@code true} si ce joueur peut monter à bord à ce poste : un opérateur toujours, sinon selon son type}
+     *
+     * @param player le joueur
+     * @param id     le véhicule
+     * @param role   le poste
+     */
+    boolean mayBoard(ServerPlayer player, UUID id, Id role);
 
     /**
      * {@return le véhicule parti, après vérification des droits du joueur} La forme à employer pour toute demande venue

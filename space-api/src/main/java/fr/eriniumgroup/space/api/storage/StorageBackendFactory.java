@@ -9,7 +9,8 @@ import net.minecraft.server.MinecraftServer;
 public interface StorageBackendFactory {
 
     /**
-     * {@return le support de ce monde}
+     * {@return le support de ce monde} Si la configuration nomme un support qu'aucun mod ne déclare (mod retiré), le
+     * serveur refuse de démarrer : il ne se rabat jamais sur les fichiers, qui seraient vides.
      *
      * @param server    le serveur
      * @param directory le dossier de l'espace dans le monde, que le support peut utiliser ou non

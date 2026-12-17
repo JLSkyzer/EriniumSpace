@@ -16,7 +16,7 @@
 - Toute règle du moteur a un réglage ou un remplacement ; aucun plafond en dur.
 - Types évolutifs en **interfaces et builders**, jamais en records publics : `Vessel`, `Region`, `Body`, `SpaceObject`, `Zone`, `SpaceEvent`, `Environment`. Records réservés aux valeurs fermées : `Id`, `Vec3d`, `Quat`, `SpacePos`, `GalacticPos`, `Pose`, `Ref`, `Anchor`, `Motion`, `Destination`, `Owner`, `Box`.
 - Javadoc sur tout type et membre public de `space-api` et des paquets exposés du cœur (`-Xdoclint:all -Werror` dans `check`).
-- `space-core` n'importe ni Minecraft, ni Forge, ni bibliothèque de Mojang. `space-example` n'importe que `space-api` et `core.{Id,bodies,coordinates,orbits,motion,vessels,objects,regions,events,zones,view,asteroids}`.
+- `space-core` n'importe ni Minecraft, ni Forge, ni bibliothèque de Mojang. `space-example` n'importe que `space-api` et les paquets publics du cœur (liste dans le `build.gradle` de la racine).
 - Les services ne s'appellent que sur le fil serveur (sinon `IllegalStateException`) ; `universe()` rend un instantané immuable lisible de partout.
 - Le serveur fait autorité ; le client ne reçoit que ce que `visibleTo` permet. Code d'un mod qui lève une exception : journalisé ; protection, visibilité et autorisation **refusent**.
 - Donnée d'un type absent : conservée telle quelle. Toute donnée persistée porte une version.
@@ -157,6 +157,23 @@ interface PassageVeil { void begin(Minecraft mc, CompoundTag data); void cover()
 - [ ] **Step 3:** Dans `space-example`, une classe `ShapeCheck` compilée (non enregistrée) qui implémente chaque interface remplaçable : elle prouve que rien n'exige `space-mod`.
 - [ ] **Step 4: Commit** `feat(api): forme de l'API 0.2`
 
+**Révision après relecture (17/12).** Les signatures ci-dessus sont celles d'avant : la javadoc de `space-api` et des
+paquets publics du cœur fait foi. Ce qui change pour les tâches suivantes (décisions : conception §13) :
+
+- Trajets : `TrajectoryPlanner` s'enregistre par identifiant ; `plan` (serveur) rend durée et paramètres,
+  `position(leg, time, context)` tourne des deux côtés ; `VesselDepartEvent` peut changer de planificateur.
+- Véhicules : état `Landed`, `WorldPos`, `VesselService.{request, land, bodyOf, attach, detach, mayBoard}` ;
+  `VesselPlaceEvent` pour `park`, `abort`, `release`, `land` ; `drive` refusé (`BUSY`) en route ou dans un monde.
+- Régions : les règles reçoivent un `Access` ; chevauchement si les deux types l'acceptent ; `allAt` ; `expired`.
+- Propriété : `OwnershipService.{isOperator, allows}` ; les opérateurs passent toujours (tâche 7).
+- Stockage (tâche 4) : versions conservées, donnée plus récente jamais réécrite, `StorageBackend.tables()`, refus de
+  démarrer si le support configuré manque.
+- Astres (tâches 3 et 5) : changements en jeu au-dessus des data packs, eux-mêmes au-dessus du code ; marque de retrait
+  et `reset`.
+- Passages : `TransitService.request(...)....start()`. Client : réponses avec raison de refus, filtre de visibilité
+  (tâche 11), horloges et météos enregistrées (lot 3).
+- Cœur public : la liste est dans le `build.gradle` de la racine (sans `events`, `zones`, `view`, `asteroids`, internes).
+
 ### Task 3: Univers (cœur)
 
 **Files:** `core/{coordinates,bodies,motion,view,world_generation}`, `server/Definitions.java` ; Test : `UniverseTest`, `MotionTest`, `DefinitionLoaderTest`.
@@ -176,7 +193,7 @@ assertTrue(motions.at(hyperbolic, atLaterTime).position().distanceTo(focus) > st
 assertEquals(2, body.surfaces().size());                   // surface et sous-sol
 ```
 - [ ] **Step 2:** `:space-core:test` : échec attendu.
-- [ ] **Step 3:** Implémenter. Un cycle de références entre mouvements (A autour de B autour de A) est refusé avec un message. Astres ajoutés en jeu : reconstruction incrémentale, un fichier de data pack de même identifiant l'emporte.
+- [ ] **Step 3:** Implémenter. Un cycle de références entre mouvements (A autour de B autour de A) est refusé avec un message. Astres changés en jeu : reconstruction incrémentale ; ils l'emportent sur le data pack, qui l'emporte sur le code.
 - [ ] **Step 4:** Vert.
 - [ ] **Step 5: Commit** `feat(core): systèmes, poses et mouvements ouverts`
 
@@ -216,7 +233,7 @@ assertEquals(30, slowPlannerDuration(heavyVessel));               // le planific
 assertThrows(…, () -> service.travel(a, forbiddenByDestinationType));
 assertEquals("gone:ship", reopened.get(c).orElseThrow().type().toString());
 ```
-En jeu : une entrée place le joueur à `entryY` exactement, au-dessus d'un sol plus bas comme à l'intérieur d'un relief ; un véhicule au-dessus de `exitY` repart une seule fois et pas à son arrivée ; `AtmosphereExit` annulé → il reste. `VesselDepartEvent` annulé → le véhicule reste `Parked` ; `board` au-delà de `crewCapacity` → refusé ; `TransitService.move` emporte un joueur **et** un animal ; retrait d'un véhicule occupé → l'équipage reçoit `VesselLeaveEvent` d'abord.
+En jeu : une entrée place le joueur à `entryY` exactement, au-dessus d'un sol plus bas comme à l'intérieur d'un relief ; un véhicule au-dessus de `exitY` repart une seule fois et pas à son arrivée ; `AtmosphereExit` annulé → il reste. `VesselDepartEvent` annulé → le véhicule reste `Parked` ; `board` au-delà de `crewCapacity` → refusé ; `TransitService.request` emporte un joueur **et** un animal ; retrait d'un véhicule occupé → l'équipage reçoit `VesselLeaveEvent` d'abord.
 - [ ] **Step 2–4:** échec, implémentation, vert. La navette reste dans `space-mod` mais passe par `VesselService`.
 - [ ] **Step 5: Commit** `feat: véhicules multiples, équipage, poses, trajets ouverts`
 

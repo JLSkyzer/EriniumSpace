@@ -22,6 +22,9 @@ public interface ObjectView {
     /** {@return son propriétaire} */
     Optional<Owner> owner();
 
+    /** {@return son rayon en mètres, zéro pour un point} */
+    double radius();
+
     /** {@return l'heure d'univers à laquelle il disparaît} */
     double expiresAt();
 

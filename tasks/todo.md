@@ -19,8 +19,8 @@ Exécution en autonomie, lot par lot.
 | Tâche | Contenu | État |
 |---|---|---|
 | 1 | Modules, AxionEngine et Rank en dépendances, code provisoire `@Temporary` | fait |
-| 2 | Forme de l'API 0.2 | à faire relire avant la suite |
-| 3 et suivantes | Implémentation | en attente de la relecture |
+| 2 | Forme de l'API 0.2 | fait, relue et corrigée le 17/12 (conception §13) |
+| 3 et suivantes | Implémentation | à faire |
 
 `gradlew listTemporary` liste le code provisoire ; `gradlew release` échoue tant qu'il en reste.
 

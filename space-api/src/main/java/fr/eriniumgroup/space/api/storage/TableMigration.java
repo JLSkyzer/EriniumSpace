@@ -13,8 +13,10 @@ public interface TableMigration {
     int version();
 
     /**
-     * {@return la valeur convertie à la version actuelle} Appliqué une fois par valeur. Si la méthode lève, la valeur
-     * est gardée telle quelle.
+     * {@return la valeur convertie à la version actuelle} Appliqué une fois par valeur d'une version plus ancienne. Si la
+     * méthode lève, la valeur est gardée telle quelle, à sa version. Une valeur d'une version plus récente que
+     * {@link #version()} n'est ni convertie ni réécrite : la lire, l'écrire ou la retirer lève
+     * {@code SpaceRefusedException} ({@code NEWER_DATA}).
      *
      * @param key         la clé
      * @param value       la valeur lue

@@ -2,6 +2,8 @@ package fr.eriniumgroup.space.api;
 
 import fr.eriniumgroup.space.api.bodies.ComponentKey;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
+import fr.eriniumgroup.space.api.dimensions.LevelClock;
+import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.RegionType;
@@ -9,6 +11,8 @@ import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.api.storage.TableMigration;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
+import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
+import fr.eriniumgroup.space.api.vessels.VesselAttachmentType;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
 import fr.eriniumgroup.space.api.vessels.VesselType;
 import fr.eriniumgroup.space.core.Id;
@@ -36,14 +40,16 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
     }
 
     /**
-     * Déclare un système stellaire. Un data pack de même identifiant l'emporte.
+     * Déclare un système stellaire. Un data pack de même identifiant l'emporte, et un changement par
+     * {@code BodyService} l'emporte sur les deux.
      *
      * @param system le système
      */
     public abstract void system(StarSystem system);
 
     /**
-     * Déclare un astre. Un data pack de même identifiant l'emporte.
+     * Déclare un astre. Un data pack de même identifiant l'emporte, et un changement par {@code BodyService} l'emporte
+     * sur les deux.
      *
      * @param body l'astre
      */
@@ -77,6 +83,41 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param type le type
      */
     public abstract void destinationType(DestinationType type);
+
+    /**
+     * Déclare une façon de calculer les trajets. Le type de véhicule la désigne par son identifiant.
+     *
+     * @param planner le planificateur
+     */
+    public abstract void trajectoryPlanner(TrajectoryPlanner planner);
+
+    /**
+     * Déclare des données qu'un mod attache aux véhicules, les siens ou ceux d'un autre.
+     *
+     * @param type l'attache
+     */
+    public abstract void vesselAttachment(VesselAttachmentType type);
+
+    /**
+     * Déclare un filtre sur ce que les clients reçoivent.
+     *
+     * @param filter le filtre
+     */
+    public abstract void visibilityFilter(VisibilityFilter filter);
+
+    /**
+     * Déclare une heure du jour pour des mondes.
+     *
+     * @param clock l'horloge
+     */
+    public abstract void levelClock(LevelClock clock);
+
+    /**
+     * Déclare une météo pour des mondes.
+     *
+     * @param weather la météo
+     */
+    public abstract void levelWeather(LevelWeather weather);
 
     /**
      * Propose de donner un corps physique aux véhicules. Les fournisseurs sont essayés dans l'ordre de leur
@@ -123,6 +164,7 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
 
     /**
      * Propose un support de stockage. La configuration choisit lequel sert ; par défaut des fichiers.
+     * Une configuration qui nomme un support non déclaré empêche le serveur de démarrer.
      *
      * @param id      l'identifiant à écrire dans la configuration
      * @param factory la fabrique

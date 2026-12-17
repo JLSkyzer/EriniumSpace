@@ -1,4 +1,4 @@
-package fr.eriniumgroup.space.api.spatial;
+package fr.eriniumgroup.space.api.event;
 
 import fr.eriniumgroup.space.core.motion.Ref;
 import java.util.Objects;

@@ -18,6 +18,9 @@ import net.minecraftforge.eventbus.api.Event;
  * Quelque chose dépasse l'altitude de sortie d'une surface. Si {@link #leaving()} est vrai et que l'événement n'est pas
  * annulé, il repart : le véhicule est placé à {@link #anchor()} dans l'espace, et les entités sont déplacées à
  * {@link #destination()} si elle est donnée. Un véhicule habité ou incarné repart par défaut ; une entité seule, non.
+ *
+ * <p>Publié <strong>une fois par franchissement</strong>, à la montée. Annulé ou non suivi d'un départ, il ne revient
+ * qu'après que la chose est redescendue sous l'altitude de sortie et l'a franchie de nouveau.
  */
 @Cancelable
 public class AtmosphereExitEvent extends Event {

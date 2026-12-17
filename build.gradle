@@ -3,6 +3,13 @@ plugins {
     id 'net.minecraftforge.gradle' version '[6.0.16,6.2)' apply false
 }
 
+// Ce que les mods voient du cœur. Une seule liste pour le jar de l'API, la javadoc et la vérification de l'exemple ;
+// tous les types à la racine du cœur en font partie, avec ces paquets et ces quelques types de stockage.
+ext {
+    publicCorePackages = ['bodies', 'coordinates', 'motion', 'orbits', 'vessels']
+    publicCoreStorage = ['Key', 'Transaction', 'StorageBackend']
+}
+
 // Le code provisoire (@Temporary, dans space-core) : on le liste, et rien ne se publie tant qu'il en reste.
 def temporaryCode = {
     def found = []

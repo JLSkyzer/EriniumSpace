@@ -17,6 +17,9 @@ import net.minecraft.server.level.ServerLevel;
 /**
  * Les régions du serveur. Les méthodes qui changent une région lèvent {@link IllegalArgumentException} si elle n'existe
  * pas.
+ *
+ * <p>Une région ancrée sur un véhicule ({@code Ref.vessel}) est <strong>le</strong> lien officiel entre un véhicule et
+ * une région : son intérieur, sa soute. On les retrouve en filtrant {@link #all} sur {@code anchor().around()}.
  */
 public interface RegionService {
 
@@ -35,12 +38,24 @@ public interface RegionService {
     Optional<Region> get(UUID id);
 
     /**
-     * {@return la région qui couvre ce bloc ; les régions ne se chevauchent pas}
+     * {@return la région la plus intérieure qui couvre ce bloc}
      *
      * @param level le monde
      * @param pos   le bloc
      */
-    Optional<Region> at(ServerLevel level, BlockPos pos);
+    default Optional<Region> at(ServerLevel level, BlockPos pos) {
+        return allAt(level, pos).stream().findFirst();
+    }
+
+    /**
+     * {@return les régions qui couvrent ce bloc, la plus intérieure d'abord} La plus intérieure est celle dont les boîtes
+     * ont le plus petit volume total ; à volume égal, l'ordre des identifiants. Les régions ne se chevauchent que si
+     * leurs types l'acceptent ({@link RegionType#mayOverlap}).
+     *
+     * @param level le monde
+     * @param pos   le bloc
+     */
+    List<Region> allAt(ServerLevel level, BlockPos pos);
 
     /** {@return toutes les régions} */
     Collection<Region> all();
@@ -50,7 +65,7 @@ public interface RegionService {
      *
      * @param id    la région
      * @param boxes ses nouvelles boîtes, dans la même dimension
-     * @throws fr.eriniumgroup.space.api.SpaceRefusedException si elles en chevauchent une autre
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException si elles en chevauchent une qui ne l'accepte pas
      */
     Region setBoxes(UUID id, List<Box> boxes);
 

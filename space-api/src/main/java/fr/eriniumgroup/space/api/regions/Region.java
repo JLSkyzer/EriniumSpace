@@ -33,7 +33,10 @@ public interface Region {
     /** {@return son nom} */
     Label name();
 
-    /** {@return sa place dans l'espace, vide pour une région qui n'en a pas (une base au sol)} */
+    /**
+     * {@return sa place dans l'espace, vide pour une région qui n'en a pas (une base au sol)} Ancrée sur un véhicule, la
+     * région est celle de ce véhicule ; elle reste, sans place, s'il est retiré.
+     */
     Optional<Anchor> anchor();
 
     /** {@return une copie des données du mod} */

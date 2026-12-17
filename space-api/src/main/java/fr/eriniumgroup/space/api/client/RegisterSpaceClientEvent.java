@@ -16,7 +16,7 @@ public abstract class RegisterSpaceClientEvent extends Event implements IModBusE
 
     /**
      * Déclare un voile de passage. Le serveur le désigne par son identifiant dans
-     * {@code TransitService.move}.
+     * {@code TransitRequest.effect}.
      *
      * @param effect son identifiant
      * @param veil   le voile

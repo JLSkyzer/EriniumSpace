@@ -124,3 +124,29 @@ Plus tard : un serveur, un univers, mais le stockage est derrière une interface
 Compatibilité à essayer avec Distant Horizons, pour voir le sol depuis une arrivée en altitude **[Killian]** ; le
 moteur ne doit rien faire qui l'empêche. JUnit ; le moteur seul ne change rien (essai) ; le mod d'exemple compile contre `space-api` seul et ses GameTests
 passent ; films ; mesures.
+
+## 13. Comportements arrêtés à la relecture de la forme de l'API
+
+17/12, **[mon choix]**. La javadoc de `space-api` fait foi pour le détail.
+
+**Priorité des définitions d'astres et de systèmes.** Ce qui est changé en jeu (`BodyService`, sauvegardé avec le monde)
+l'emporte sur les data packs, qui l'emportent sur les déclarations du code. Un retrait laisse une marque : l'astre ne
+revient pas. `reset(id)` annule le changement. `put` ne peut pas échouer en silence.
+
+**Opérateurs.** Ce qui n'a pas de propriétaire n'est, par défaut, qu'aux opérateurs. Les opérateurs peuvent toujours
+intervenir, y compris sur ce qui a un propriétaire et quand son fournisseur a disparu. Qui est opérateur se règle :
+`permissions.operator_level` (2 par défaut) ou la permission `eriniumspace.admin` avec Erinium Rank Renewed.
+
+**Petits déplacements.** `SpacePos` garde des mètres entiers et, par axe, une fraction dans `[0, 1[` : un mouvement
+de moins d'un demi-mètre n'est plus perdu.
+
+Autres règles fixées au même moment, à corriger si elles ne conviennent pas :
+
+- Un trajet se calcule sur le serveur (durée et paramètres) ; la pose se calcule des deux côtés à partir de
+  l'enregistrement du trajet.
+- Un trajet vers une surface finit dans son monde (état `Landed`, à l'altitude d'arrivée).
+- Angles en radians partout ; avant d'un véhicule en `-Z` ; ce qui est fixé à un véhicule tourne avec lui.
+- Deux régions ne se chevauchent que si les deux types l'acceptent ; la plus intérieure décide de la protection.
+- Par défaut, une région laisse agir les mécanismes partis de chez elle (piston, liquide, feu, distributeur), pas ce
+  qu'une entité fait ou porte : une créature entrée ne doit pas pouvoir y exploser.
+- `drive` est refusé pour un véhicule en route, dans un monde ou doté d'un corps.

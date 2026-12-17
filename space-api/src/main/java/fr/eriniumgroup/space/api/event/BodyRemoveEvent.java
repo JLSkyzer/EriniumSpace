@@ -6,7 +6,7 @@ import java.util.Objects;
 import net.minecraftforge.eventbus.api.Cancelable;
 import net.minecraftforge.eventbus.api.Event;
 
-/** Un astre posé par le code va être retiré. */
+/** Un astre va être retiré par le code, qu'il vienne du code ou d'un data pack. */
 @Cancelable
 public class BodyRemoveEvent extends Event {
 
