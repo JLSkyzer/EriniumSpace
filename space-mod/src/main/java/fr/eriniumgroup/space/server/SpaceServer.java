@@ -29,6 +29,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.event.OnDatapackSyncEvent;
@@ -153,9 +154,7 @@ public final class SpaceServer {
         }
         // À cette phase on arrive plutôt du côté éclairé de l'astre.
         viewpoints.put(player.getUUID(), Anchor.lowOrbit(body, 2.6));
-        BlockPos deck = Stations.dock(0);
-        level.getChunkAt(deck);
-        SpaceDimension.buildDeck(level, deck, Parcels.DOCK_RADIUS);
+        stations.buildDock(level, 0);
         stations.arrive(player, level, 0);
         sendViewpoint(player);
         return true;
@@ -170,6 +169,15 @@ public final class SpaceServer {
         Anchor anchor = viewpointOf(player);
         if (anchor != null) {
             SpaceNetwork.sendViewpoint(player, anchor);
+        }
+    }
+
+    /** Un défaut de l'espace (disque plein, fichier verrouillé, pack incomplet) ne doit pas faire tomber le serveur. */
+    public static void guard(String what, Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("Space: {} failed", what, e);
         }
     }
 
@@ -201,21 +209,19 @@ public final class SpaceServer {
 
     private void tick() {
         long start = System.nanoTime();
-        try {
-            simulation.tick(0.05);
-        } catch (RuntimeException e) {
-            // Un défaut de l'espace ne doit pas faire tomber le serveur.
-            EriniumSpace.LOGGER.error("Space storage error", e);
-        }
+        guard("storage", () -> simulation.tick(0.05));
         if (ticks % 10 == 0) {
-            stations.keepInBounds(this::sendViewpoint);
+            guard("bounds", () -> stations.keepInBounds(shuttles::evict));
         }
         if (ticks % 40 == 0) {
-            sendStations();
+            guard("station sync", this::sendStations);
+        }
+        if (ticks % 100 == 0) {
+            guard("silhouettes", stations::refreshStale);
         }
         if (ticks % 20 == 0) {
-            shuttles.tick();
-            exploration.beat();
+            guard("voyages", shuttles::tick);
+            guard("exploration", exploration::beat);
         }
         tickNanos += System.nanoTime() - start;
         ticks++;
@@ -324,6 +330,27 @@ public final class SpaceServer {
             }
         }
 
+        /** Espace coupé ou illisible : personne n'y reste coincé. */
+        @SubscribeEvent
+        public void joined(PlayerEvent.PlayerLoggedInEvent event) {
+            if (current == null && event.getEntity() instanceof ServerPlayer player && !player.hasPermissions(2)
+                    && player.level().dimension() == SpaceDimension.KEY) {
+                ServerLevel overworld = player.server.overworld();
+                BlockPos spawn = overworld.getSharedSpawnPos();
+                overworld.getChunkAt(spawn);
+                BlockPos top = overworld.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn);
+                player.teleportTo(overworld, top.getX() + 0.5, top.getY(), top.getZ() + 0.5, 0, 0);
+            }
+        }
+
+        /** Mourir ou quitter l'espace détache le joueur : rien ne doit l'y ramener. */
+        @SubscribeEvent
+        public void respawned(PlayerEvent.PlayerRespawnEvent event) {
+            if (current != null) {
+                current.stations.forget(event.getEntity().getUUID());
+            }
+        }
+
         @SubscribeEvent
         public void datapackSync(OnDatapackSyncEvent event) {
             if (event.getPlayer() != null) {
@@ -336,9 +363,12 @@ public final class SpaceServer {
 
         @SubscribeEvent
         public void changedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
-            if (current != null && event.getEntity() instanceof ServerPlayer player
-                    && event.getTo() == SpaceDimension.KEY) {
-                current.sendViewpoint(player);
+            if (current != null && event.getEntity() instanceof ServerPlayer player) {
+                if (event.getTo() == SpaceDimension.KEY) {
+                    current.sendViewpoint(player);
+                } else if (event.getFrom() == SpaceDimension.KEY) {
+                    current.stations.forget(player.getUUID());
+                }
             }
         }
     }

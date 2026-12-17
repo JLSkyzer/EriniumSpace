@@ -21,13 +21,15 @@ import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BannerBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.entity.SkullBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -83,7 +85,7 @@ final class StationBlocks {
 
     /**
      * Repose les blocs manquants et les états perdus. Un autre bloc posé à la place est laissé, et rien n'est
-     * retiré. Les piles d'objets ne sont pas rendues : elles seraient dupliquées.
+     * retiré. Rien de ce qu'un bloc contient n'est rendu : ce serait dupliqué.
      */
     static Restored restore(ServerLevel level, Map<StationMirror.CellPos, MirrorCell> cells) {
         int placed = 0;
@@ -123,9 +125,7 @@ final class StationBlocks {
                 byte[] data = entry.getValue().data().get(at);
                 BlockEntity entity = level.getBlockEntity(pos);
                 if (!sameBlock && data != null && entity != null) {
-                    CompoundTag tag = read(data);
-                    stripItems(tag);
-                    entity.load(tag);
+                    entity.load(restorable(entity, read(data)));
                     entity.setChanged();
                 }
             }
@@ -134,39 +134,20 @@ final class StationBlocks {
         return new Restored(placed, kept, problems);
     }
 
-    /** Retire, à toute profondeur, ce qui ressemble à une pile d'objets ({@code id} et {@code Count}). */
-    static void stripItems(CompoundTag tag) {
-        for (String key : List.copyOf(tag.getAllKeys())) {
-            Tag value = tag.get(key);
-            if (value instanceof CompoundTag child) {
-                if (isStack(child)) {
-                    tag.remove(key);
-                } else {
-                    stripItems(child);
-                }
-            } else if (value instanceof ListTag list) {
-                strip(list);
-            }
+    /**
+     * Les panneaux, bannières et têtes reviennent entiers. Des autres blocs à données on ne rend que le nom : aucun
+     * format de stockage, connu ou venu d'un mod, ne doit pouvoir rendre son contenu.
+     */
+    private static CompoundTag restorable(BlockEntity entity, CompoundTag saved) {
+        if (entity instanceof SignBlockEntity || entity instanceof BannerBlockEntity
+                || entity instanceof SkullBlockEntity) {
+            return saved;
         }
-    }
-
-    private static void strip(ListTag list) {
-        for (int i = list.size() - 1; i >= 0; i--) {
-            Tag value = list.get(i);
-            if (value instanceof CompoundTag child) {
-                if (isStack(child)) {
-                    list.remove(i);
-                } else {
-                    stripItems(child);
-                }
-            } else if (value instanceof ListTag inner) {
-                strip(inner);
-            }
+        CompoundTag tag = new CompoundTag();
+        if (saved.contains("CustomName", Tag.TAG_STRING)) {
+            tag.putString("CustomName", saved.getString("CustomName"));
         }
-    }
-
-    private static boolean isStack(CompoundTag tag) {
-        return tag.contains("id", Tag.TAG_STRING) && tag.contains("Count");
+        return tag;
     }
 
     private static byte[] write(CompoundTag tag) {

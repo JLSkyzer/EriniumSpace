@@ -45,7 +45,7 @@ Fluids or energy stored by other mods inside their block entities are restored a
 ## Data
 
 Celestial bodies, asteroid fields and zones are JSON files in `data/<namespace>/eriniumspace/bodies/`, `fields/`
-and `zones/` of any data pack or mod. Other mods can add event types with `SpaceEventTypes.register`.
+and `zones/` of any data pack or mod. See [docs/MODDING.md](docs/MODDING.md). Other mods can add event types with `SpaceEventTypes.register`.
 World data lives in `<world>/eriniumspace/` (`data/` and dated `backups/`).
 
 Licensed under Apache-2.0.

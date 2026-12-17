@@ -148,13 +148,13 @@ final class SpaceSky {
         BufferBuilder buffer = Tesselator.getInstance().getBuilder();
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
         buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
-        vertex(buffer, matrix, head.plus(side.scale(0.55)), 0.75f, 0.88f, 1, 0.75f);
-        vertex(buffer, matrix, head.plus(side.scale(-0.55)), 0.75f, 0.88f, 1, 0.75f);
-        vertex(buffer, matrix, head.plus(tail.scale(14)), 0.6f, 0.75f, 1, 0);
+        vertex(buffer, matrix, head.plus(side.scale(1.3)), 0.75f, 0.88f, 1, 0.75f);
+        vertex(buffer, matrix, head.plus(side.scale(-1.3)), 0.75f, 0.88f, 1, 0.75f);
+        vertex(buffer, matrix, head.plus(tail.scale(34)), 0.6f, 0.75f, 1, 0);
         RenderSystem.disableCull();
         BufferUploader.drawWithShader(buffer.end());
         RenderSystem.enableCull();
-        speck(matrix, direction, 0.006, 0.92f, 0.97f, 1);
+        speck(matrix, direction, 0.014, 0.92f, 0.97f, 1);
     }
 
     private record Far(SpaceNetwork.StationView station, Vec3d offset) {

@@ -98,7 +98,7 @@ public final class MapScreen extends Screen {
             graphics.fill(at[0] - size, at[1] - size, at[0] + size, at[1] + size, 0xff000000 | body.color());
             graphics.drawString(font, body.name(), at[0] + size + 3, at[1] - 4, 0xc8d0dc, false);
         }
-        int line = top + 6;
+        int line = bottom - 3 - 11 * zones.size();
         for (SpaceNetwork.MapZone zone : zones) {
             Id around = Id.parse(zone.body());
             if (ClientUniverse.universe().body(around).isPresent()) {

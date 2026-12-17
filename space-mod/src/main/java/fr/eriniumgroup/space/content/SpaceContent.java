@@ -10,6 +10,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.PushReaction;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
@@ -24,8 +25,8 @@ public final class SpaceContent {
             DeferredRegister.create(Registries.CREATIVE_MODE_TAB, EriniumSpace.ID);
 
     public static final RegistryObject<Block> LAUNCH_PAD = BLOCKS.register("launch_pad",
-            () -> new LaunchPadBlock(BlockBehaviour.Properties.of().strength(3, 6).sound(SoundType.METAL)
-                    .lightLevel(state -> 7).requiresCorrectToolForDrops()));
+            () -> new LaunchPadBlock(BlockBehaviour.Properties.of().strength(3, 1200).sound(SoundType.METAL)
+                    .lightLevel(state -> 7).pushReaction(PushReaction.BLOCK).requiresCorrectToolForDrops()));
     public static final RegistryObject<Block> NAV_CONSOLE = BLOCKS.register("nav_console",
             () -> new NavConsoleBlock(BlockBehaviour.Properties.of().strength(-1, 3_600_000).sound(SoundType.METAL)
                     .lightLevel(state -> 7).noLootTable()));

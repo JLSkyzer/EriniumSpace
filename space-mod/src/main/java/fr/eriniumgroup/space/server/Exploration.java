@@ -138,26 +138,24 @@ public final class Exploration {
                 SpaceConfig.SITE_LIFETIME_SECONDS.get());
         BlockPos centre = Stations.dock(site.parcel());
         space.getChunkAt(centre);
-        BlockPos pad = padIn(space, centre);
-        if (pad != null) {
+        if (site.pad() != null) {
+            BlockPos known = new BlockPos(site.pad().x(), site.pad().y(), site.pad().z());
+            BlockPos pad = Arrival.restorePad(space, known);
+            if (!pad.equals(known)) {
+                simulation.sites().built(key, spot(pad));
+            }
             return Optional.of(pad);
         }
-        if (SiteKeys.isWreck(key)) {
-            return Optional.of(buildWreck(space, centre, key.hashCode()));
-        }
-        return SiteKeys.asteroid(key, Definitions.fields())
-                .map(ref -> buildAsteroid(space, centre, ref.field(), ref.index()));
+        Optional<BlockPos> built = SiteKeys.isWreck(key)
+                ? Optional.of(buildWreck(space, centre, key.hashCode()))
+                : SiteKeys.asteroid(key, Definitions.fields())
+                        .map(ref -> buildAsteroid(space, centre, ref.field(), ref.index()));
+        built.ifPresent(pad -> simulation.sites().built(key, spot(pad)));
+        return built;
     }
 
-    @Nullable
-    private static BlockPos padIn(ServerLevel space, BlockPos centre) {
-        for (int y = centre.getY() + 40; y >= centre.getY() - 8; y--) {
-            BlockPos pos = new BlockPos(centre.getX(), y, centre.getZ());
-            if (space.getBlockState(pos).is(SpaceContent.LAUNCH_PAD.get())) {
-                return pos;
-            }
-        }
-        return null;
+    private static Site.Spot spot(BlockPos pos) {
+        return new Site.Spot(pos.getX(), pos.getY(), pos.getZ());
     }
 
     private static BlockState block(Id id) {
@@ -223,13 +221,11 @@ public final class Exploration {
     @Nullable
     BlockPos padAt(int parcel) {
         Site site = simulation.sites().atParcel(parcel).orElse(null);
-        ServerLevel space = server.getLevel(SpaceDimension.KEY);
-        if (site == null || space == null) {
+        if (site == null) {
             return null;
         }
-        BlockPos centre = Stations.dock(site.parcel());
-        BlockPos pad = padIn(space, centre);
-        return pad != null ? pad : centre.above(30);
+        return site.pad() == null ? Stations.dock(site.parcel()).above(30)
+                : new BlockPos(site.pad().x(), site.pad().y(), site.pad().z());
     }
 
     // Événements

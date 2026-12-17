@@ -178,7 +178,7 @@ public final class SpaceNetwork {
                 .consumerMainThread((message, context) -> handled(context, () -> {
                     ServerPlayer sender = context.get().getSender();
                     if (sender != null && SpaceServer.get() != null) {
-                        SpaceServer.get().shuttles().travel(sender, message.target);
+                        SpaceServer.guard("travel", () -> SpaceServer.get().shuttles().travel(sender, message.target));
                     }
                 }))
                 .add();

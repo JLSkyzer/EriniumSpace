@@ -22,7 +22,7 @@ public final class AirlockBlock extends Block {
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand,
             BlockHitResult hit) {
         if (player instanceof ServerPlayer who && !(who instanceof FakePlayer) && SpaceServer.get() != null) {
-            SpaceServer.get().shuttles().airlockUsed(who);
+            SpaceServer.guard("airlock", () -> SpaceServer.get().shuttles().airlockUsed(who));
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }

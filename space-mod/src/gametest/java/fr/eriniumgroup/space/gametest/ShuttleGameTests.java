@@ -20,6 +20,10 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -49,8 +53,17 @@ public final class ShuttleGameTests {
         BlockPos home = helper.absolutePos(new BlockPos(1, 1, 1));
         helper.getLevel().setBlockAndUpdate(home, SpaceContent.LAUNCH_PAD.get().defaultBlockState());
 
+        // Seul qui se tient sur le pas de tir part avec le propriétaire.
+        ServerPlayer rider = TestPlayers.connected(helper);
+        rider.teleportTo(helper.getLevel(), home.getX() + 0.5, home.getY() + 0.5, home.getZ() + 0.5, 0, 0);
+        ServerPlayer bystander = TestPlayers.connected(helper);
+        bystander.teleportTo(helper.getLevel(), home.getX() + 1.5, home.getY(), home.getZ() + 0.5, 0, 0);
+
         space.shuttles().padUsed(player, helper.getLevel(), home);
         standsIn(helper, player, "eriniumspace:space");
+        standsIn(helper, rider, "eriniumspace:space");
+        standsIn(helper, bystander, "minecraft:overworld");
+        helper.getLevel().getServer().getPlayerList().remove(bystander);
         Vessel vessel = space.shuttles().boarded(player).orElseThrow();
         helper.assertTrue(player.level().getBlockState(player.blockPosition().offset(0, 0, -2))
                 .is(SpaceContent.NAV_CONSOLE.get()), "there is no console in the cabin");
@@ -73,6 +86,10 @@ public final class ShuttleGameTests {
         Station station = space.shuttles().foundStation(player, "journey " + player.getUUID().toString()
                 .substring(0, 8));
         helper.assertTrue(station.anchor().body().toString().equals("eriniumspace:moon"), "wrong body");
+        // Le passager, resté à bord, n'a pas accès à cette station privée : le sas le renvoie chez lui.
+        space.shuttles().airlockUsed(rider);
+        standsIn(helper, rider, "minecraft:overworld");
+        helper.getLevel().getServer().getPlayerList().remove(rider);
         space.shuttles().airlockUsed(player);
         BlockPos dock = Stations.dock(station.parcel());
         helper.assertTrue(player.blockPosition().closerThan(dock, 3), "the airlock did not lead to the dock");
@@ -81,9 +98,13 @@ public final class ShuttleGameTests {
 
         space.shuttles().travel(player, new Destination.Orbit(Id.parse("eriniumspace:home")));
         arrive(helper, player, "home");
+        // La place habituelle est murée : on arrive à côté, pas dans la pierre.
+        helper.getLevel().setBlockAndUpdate(home.east(), Blocks.STONE.defaultBlockState());
         space.shuttles().airlockUsed(player);
         standsIn(helper, player, "minecraft:overworld");
         helper.assertTrue(player.blockPosition().closerThan(home, 3), "not back at the departure pad");
+        helper.assertTrue(helper.getLevel().noCollision(player), "arrived inside a block");
+        helper.getLevel().setBlockAndUpdate(home.east(), Blocks.AIR.defaultBlockState());
 
         space.stations().delete(station);
         helper.getLevel().getServer().getPlayerList().remove(player);
@@ -105,6 +126,19 @@ public final class ShuttleGameTests {
             helper.assertTrue(!level.getBlockState(pad.below(8).east(9)).isAir(), name + " has no rock underfoot");
             helper.assertTrue(pad.equals(SpaceServer.get().shuttles().landingPad(level, body.surface())),
                     "a second landing built a second pad");
+            Player passer = helper.makeMockSurvivalPlayer();
+            BlockEvent.BreakEvent broke = new BlockEvent.BreakEvent(level, pad.below().east(2),
+                    level.getBlockState(pad.below().east(2)), passer);
+            MinecraftForge.EVENT_BUS.post(broke);
+            helper.assertTrue(broke.isCanceled(), "the landing area of " + name + " can be dug");
+            // Un pas de tir disparu revient sans rien effacer autour.
+            level.setBlockAndUpdate(pad.north(), Blocks.GOLD_BLOCK.defaultBlockState());
+            level.setBlockAndUpdate(pad, Blocks.AIR.defaultBlockState());
+            helper.assertTrue(pad.equals(SpaceServer.get().shuttles().landingPad(level, body.surface())),
+                    "the pad of " + name + " moved");
+            helper.assertTrue(level.getBlockState(pad).is(SpaceContent.LAUNCH_PAD.get()), "the pad did not come back");
+            helper.assertTrue(level.getBlockState(pad.north()).is(Blocks.GOLD_BLOCK), "a block was erased");
+            level.setBlockAndUpdate(pad.north(), Blocks.AIR.defaultBlockState());
         }
         helper.succeed();
     }

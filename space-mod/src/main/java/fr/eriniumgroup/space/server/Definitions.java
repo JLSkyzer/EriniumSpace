@@ -36,6 +36,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     private static volatile int version;
     private static volatile List<AsteroidField> fields = List.of();
     private static volatile List<Zone> zones = List.of();
+    private static volatile List<String> problems = List.of();
 
     @Override
     protected Raw prepare(ResourceManager resources, ProfilerFiller profiler) {
@@ -69,8 +70,9 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
         fields = loadedFields.items();
         zones = loadedZones.items();
         version++;
-        Stream.of(built.problems(), loadedFields.problems(), loadedZones.problems()).flatMap(List::stream)
-                .forEach(problem -> EriniumSpace.LOGGER.error("Invalid space definition: {}", problem));
+        problems = Stream.of(built.problems(), loadedFields.problems(), loadedZones.problems())
+                .flatMap(List::stream).toList();
+        problems.forEach(problem -> EriniumSpace.LOGGER.error("Invalid space definition: {}", problem));
         EriniumSpace.LOGGER.info("Erinium Space: {} bodies loaded", built.universe().bodies().size());
     }
 
@@ -86,8 +88,9 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
         return zones;
     }
 
+    /** Les fichiers écartés au dernier chargement, et pourquoi. */
     public static List<String> problems() {
-        return built.problems();
+        return problems;
     }
 
     public static Map<Id, String> bodyJson() {

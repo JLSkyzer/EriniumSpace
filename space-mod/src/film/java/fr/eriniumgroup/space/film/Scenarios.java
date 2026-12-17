@@ -164,7 +164,7 @@ final class Scenarios {
                 act(Actions.use(SpaceContent.AIRLOCK.get()), 5, 4, look(1, -0.5, 0.3),
                         "L'astéroïde devient un lieu : on peut y miner et y construire"),
                 new Shot(null, 0, 4, look(-1, -0.6, -0.5), "Ses minerais sont les siens, toujours les mêmes"),
-                new Shot(null, 0, 4, look(0, 0.4, 1), "Ce qu'on a miné reste pour de bon"));
+                new Shot(null, 0, 4, look(0, -0.7, 1), "Ce qu'on a miné reste pour de bon"));
     }
 
     private static List<Shot> sky() {

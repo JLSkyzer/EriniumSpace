@@ -22,11 +22,12 @@ import java.util.Optional;
 /** Les lieux visités, chacun écrit aussitôt. */
 public final class SiteRegistry {
     private static final String TABLE = "sites";
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
 
     private final RecordStore store;
     private final ParcelAllocator parcels;
     private final Map<String, Site> byKey = new HashMap<>();
+    private final Map<Integer, Site> byParcel = new HashMap<>();
     private final List<String> problems = new ArrayList<>();
 
     public SiteRegistry(RecordStore store, ParcelAllocator parcels) {
@@ -36,7 +37,7 @@ public final class SiteRegistry {
             store.readShard(TABLE, shard).forEach((key, bytes) -> {
                 try {
                     Site site = decode(key, bytes);
-                    byKey.put(key, site);
+                    index(site);
                     parcels.used(site.parcel());
                 } catch (IOException | IllegalArgumentException e) {
                     problems.add("unreadable site " + key + ": " + e.getMessage());
@@ -53,22 +54,38 @@ public final class SiteRegistry {
         }
         Transaction transaction = new Transaction();
         int parcel = parcels.reserve(transaction);
-        Site site = new Site(key, name, anchor, parcel, now, now + lifetime);
+        Site site = new Site(key, name, anchor, parcel, now, now + lifetime, null);
         transaction.put(key(key), encode(site));
         store.commit(transaction);
         parcels.used(parcel);
-        byKey.put(key, site);
+        index(site);
         return site;
+    }
+
+    /** Le lieu a désormais ses blocs et son pas de tir. */
+    public void built(String key, Site.Spot pad) {
+        Site site = byKey.get(key);
+        if (site != null) {
+            save(new Site(key, site.name(), site.anchor(), site.parcel(), site.createdAt(), site.expiresAt(), pad));
+        }
+    }
+
+    private void save(Site site) {
+        store.commit(new Transaction().put(key(site.key()), encode(site)));
+        index(site);
+    }
+
+    private void index(Site site) {
+        byKey.put(site.key(), site);
+        byParcel.put(site.parcel(), site);
     }
 
     /** Un joueur y a changé quelque chose : ce lieu n'expire plus jamais. */
     public void keep(String key) {
         Site site = byKey.get(key);
         if (site != null && !site.permanent()) {
-            Site kept = new Site(site.key(), site.name(), site.anchor(), site.parcel(), site.createdAt(),
-                    Double.POSITIVE_INFINITY);
-            store.commit(new Transaction().put(key(key), encode(kept)));
-            byKey.put(key, kept);
+            save(new Site(site.key(), site.name(), site.anchor(), site.parcel(), site.createdAt(),
+                    Double.POSITIVE_INFINITY, site.pad()));
         }
     }
 
@@ -79,7 +96,7 @@ public final class SiteRegistry {
     public void forget(String key) {
         if (byKey.containsKey(key)) {
             store.commit(new Transaction().remove(key(key)));
-            byKey.remove(key);
+            byParcel.remove(byKey.remove(key).parcel());
         }
     }
 
@@ -88,7 +105,7 @@ public final class SiteRegistry {
     }
 
     public Optional<Site> atParcel(int parcel) {
-        return byKey.values().stream().filter(site -> site.parcel() == parcel).findFirst();
+        return Optional.ofNullable(byParcel.get(parcel));
     }
 
     public List<Site> all() {
@@ -120,6 +137,12 @@ public final class SiteRegistry {
             out.writeInt(site.parcel());
             out.writeDouble(site.createdAt());
             out.writeDouble(site.expiresAt());
+            out.writeBoolean(site.pad() != null);
+            if (site.pad() != null) {
+                out.writeInt(site.pad().x());
+                out.writeInt(site.pad().y());
+                out.writeInt(site.pad().z());
+            }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -129,14 +152,19 @@ public final class SiteRegistry {
     private static Site decode(String key, byte[] bytes) throws IOException {
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
             int version = in.readByte();
-            if (version != VERSION) {
+            if (version != 1 && version != VERSION) {
                 throw new IllegalArgumentException("written by another version of the mod: " + version);
             }
             String name = in.readUTF();
             Id body = Id.parse(in.readUTF());
             OrbitElements orbit = new OrbitElements(in.readDouble(), in.readDouble(), in.readDouble(), in.readDouble(),
                     in.readDouble(), in.readDouble(), in.readDouble());
-            return new Site(key, name, new Anchor(body, orbit), in.readInt(), in.readDouble(), in.readDouble());
+            int parcel = in.readInt();
+            double createdAt = in.readDouble();
+            double expiresAt = in.readDouble();
+            Site.Spot pad = version > 1 && in.readBoolean()
+                    ? new Site.Spot(in.readInt(), in.readInt(), in.readInt()) : null;
+            return new Site(key, name, new Anchor(body, orbit), parcel, createdAt, expiresAt, pad);
         }
     }
 }

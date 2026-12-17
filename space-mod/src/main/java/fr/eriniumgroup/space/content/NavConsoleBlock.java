@@ -35,7 +35,7 @@ public final class NavConsoleBlock extends HorizontalDirectionalBlock {
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand,
             BlockHitResult hit) {
         if (player instanceof ServerPlayer who && !(who instanceof FakePlayer) && SpaceServer.get() != null) {
-            SpaceServer.get().shuttles().consoleUsed(who);
+            SpaceServer.guard("console", () -> SpaceServer.get().shuttles().consoleUsed(who));
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }

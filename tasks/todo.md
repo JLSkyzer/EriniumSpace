@@ -29,3 +29,7 @@ Exécution en autonomie, lot par lot.
   station à bord de sa navette et s'y rend par la navette.
 - La cabine a un plancher vitré au centre : sans lui, un astre situé sous la navette ne se voit pas.
 - Messages destinés aux joueurs traduits (en_us, fr_fr) ; les commandes d'administration restent en anglais.
+- Seuls les joueurs debout sur le pas de tir partent avec le propriétaire (la spec le disait ; un rayon de 3 blocs
+  embarquait des passants). Un passager que le sas ne peut poser nulle part rentre chez lui.
+- `/space station restore` ne rend des blocs à données que leur nom, sauf panneaux, bannières et têtes.
+- Le pas de tir résiste aux explosions et aux pistons.

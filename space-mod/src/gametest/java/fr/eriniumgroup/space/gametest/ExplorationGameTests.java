@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.gametest;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceEventTypes;
 import fr.eriniumgroup.space.content.SpaceContent;
+import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.asteroids.AsteroidField;
 import fr.eriniumgroup.space.core.events.BuiltinEvents;
 import fr.eriniumgroup.space.core.events.SpaceEvent;
@@ -13,6 +14,7 @@ import fr.eriniumgroup.space.core.vessels.Vessel;
 import fr.eriniumgroup.space.server.Definitions;
 import fr.eriniumgroup.space.server.SpaceDimension;
 import fr.eriniumgroup.space.server.SpaceServer;
+import fr.eriniumgroup.space.server.Stations;
 import java.util.List;
 import java.util.stream.IntStream;
 import net.minecraft.core.BlockPos;
@@ -21,9 +23,16 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.level.BlockEvent;
+import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -78,8 +87,16 @@ public final class ExplorationGameTests {
         helper.assertTrue(breaks(player, level, pad.below(5)), "the asteroid cannot be mined");
         helper.assertTrue(space.simulation().sites().get(rock).orElseThrow().permanent(), "mining did not keep it");
 
+        level.setBlockAndUpdate(pad.below(5), Blocks.AIR.defaultBlockState());
         space.shuttles().padUsed(player, level, pad);
         helper.assertTrue(space.shuttles().boarded(player).isPresent(), "could not board again from the asteroid");
+
+        // Un pas de tir disparu revient seul : l'astéroïde n'est pas rebâti, ce qu'on a miné reste miné.
+        level.setBlockAndUpdate(pad, Blocks.AIR.defaultBlockState());
+        space.shuttles().airlockUsed(player);
+        helper.assertTrue(level.getBlockState(pad).is(SpaceContent.LAUNCH_PAD.get()), "the pad did not come back");
+        helper.assertTrue(level.getBlockState(pad.below(5)).isAir(), "the asteroid was built a second time");
+        space.shuttles().padUsed(player, level, pad);
 
         SpaceEvent wreck = space.exploration().start(SpaceEventTypes.all().stream()
                 .filter(type -> type.id().equals(BuiltinEvents.WRECK)).findFirst().orElseThrow());
@@ -100,6 +117,19 @@ public final class ExplorationGameTests {
         for (var type : List.of(BuiltinEvents.COMET, BuiltinEvents.SOLAR_STORM)) {
             helper.assertTrue(active.stream().anyMatch(e -> e.type().equals(type)), type + " did not start");
         }
+        // Sur le pont d'observation : un visiteur n'actionne rien, et le pas de tir ramène chez soi.
+        space.observe(player, Definitions.universe().body(Id.parse("eriniumspace:home")).orElseThrow());
+        BlockPos deck = Stations.dock(0);
+        BlockPos tnt = deck.offset(-2, 1, 0);
+        level.setBlockAndUpdate(tnt, Blocks.TNT.defaultBlockState());
+        PlayerInteractEvent.RightClickBlock click = new PlayerInteractEvent.RightClickBlock(player,
+                InteractionHand.MAIN_HAND, tnt, new BlockHitResult(Vec3.atCenterOf(tnt), Direction.UP, tnt, false));
+        MinecraftForge.EVENT_BUS.post(click);
+        helper.assertTrue(click.getUseBlock() == Event.Result.DENY, "a visitor could prime TNT");
+        level.setBlockAndUpdate(tnt, Blocks.AIR.defaultBlockState());
+        space.shuttles().padUsed(player, level, deck.offset(2, 1, 0));
+        helper.assertTrue(player.level().dimension() == Level.OVERWORLD, "stuck on the observation deck");
+
         helper.getLevel().getServer().getPlayerList().remove(player);
         helper.succeed();
     }

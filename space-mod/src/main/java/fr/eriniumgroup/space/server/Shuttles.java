@@ -30,11 +30,13 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Les navettes dans le jeu : la cabine, le pas de tir, le sas, la carte et les voyages. Une navette reste où elle
@@ -134,6 +136,11 @@ public final class Shuttles {
         Destination here;
         if (level.dimension() == SpaceDimension.KEY) {
             int parcel = Parcels.indexAt(pos.getX(), pos.getZ());
+            // Le pont d'observation n'est nulle part : son pas de tir ramène chez soi.
+            if (parcel == 0) {
+                goHome(player);
+                return;
+            }
             Station station = simulation.stations().atParcel(parcel).orElse(null);
             Site site = simulation.sites().atParcel(parcel).orElse(null);
             if (site != null) {
@@ -166,7 +173,7 @@ public final class Shuttles {
         return new Id(location.getNamespace(), location.getPath());
     }
 
-    /** Ceux qui se tiennent autour du pas de tir partent avec le propriétaire. */
+    /** Ceux qui se tiennent sur le pas de tir avec le propriétaire partent avec lui, et eux seuls. */
     private void board(ServerPlayer owner, ServerLevel from, BlockPos pad, Vessel vessel) {
         ServerLevel space = server.getLevel(SpaceDimension.KEY);
         if (space == null) {
@@ -174,7 +181,7 @@ public final class Shuttles {
             return;
         }
         List<ServerPlayer> party = new ArrayList<>(from.players().stream()
-                .filter(p -> p != owner && !p.isSpectator() && p.blockPosition().closerThan(pad, HALF)).toList());
+                .filter(p -> p != owner && !p.isSpectator() && p.blockPosition().equals(pad)).toList());
         party.add(0, owner);
         buildCabin(space, vessel.parcel());
         for (ServerPlayer player : party) {
@@ -248,7 +255,7 @@ public final class Shuttles {
         if (vessel.at() instanceof Destination.Dock dock) {
             Station station = simulation.stations().get(dock.station()).orElse(null);
             if (station == null || !station.mayVisit(player.getUUID())) {
-                tell(player, "station.no_access");
+                refused(player, vessel, "station.no_access");
                 return;
             }
             stations.sendTo(player, station);
@@ -256,24 +263,38 @@ public final class Shuttles {
             return;
         }
         if (vessel.at() instanceof Destination.Site site) {
-            disembark(player, site.key());
+            disembark(player, vessel, site.key());
             return;
         }
         Body body = Definitions.universe().body(((Destination.Orbit) vessel.at()).body()).orElseThrow();
         if (body.surface() == null) {
-            tell(player, "shuttle.no_surface", body.name());
+            refused(player, vessel, "shuttle.no_surface", body.name());
         } else if (body.surface().dimension().equals(Definitions.OVERWORLD)) {
             goHome(player);
         } else {
-            land(player, body.surface());
+            land(player, vessel, body.surface());
         }
     }
 
-    private void disembark(ServerPlayer player, String key) {
+    /** Un passager ne pilote pas : quand le sas ne mène nulle part, il le ramène chez lui. */
+    private void refused(ServerPlayer player, Vessel vessel, String key, Object... args) {
+        tell(player, key, args);
+        if (!vessel.owner().equals(player.getUUID())) {
+            goHome(player);
+        }
+    }
+
+    /** Renvoie chez lui qui n'a plus le droit d'être où il est. */
+    void evict(ServerPlayer player) {
+        tell(player, "station.no_access");
+        goHome(player);
+    }
+
+    private void disembark(ServerPlayer player, Vessel vessel, String key) {
         ServerLevel space = server.getLevel(SpaceDimension.KEY);
         BlockPos pad = space == null ? null : exploration.open(space, key).orElse(null);
         if (pad == null) {
-            tell(player, "site.gone");
+            refused(player, vessel, "site.gone");
             return;
         }
         stations.enter(player, Parcels.indexAt(pad.getX(), pad.getZ()));
@@ -286,10 +307,10 @@ public final class Shuttles {
                 ResourceLocation.fromNamespaceAndPath(dimension.namespace(), dimension.path())));
     }
 
-    private void land(ServerPlayer player, Surface surface) {
+    private void land(ServerPlayer player, Vessel vessel, Surface surface) {
         ServerLevel level = level(surface.dimension());
         if (level == null) {
-            tell(player, "shuttle.no_dimension", surface.dimension().toString());
+            refused(player, vessel, "shuttle.no_dimension", surface.dimension().toString());
             return;
         }
         stepOnto(player, level, landingPad(level, surface));
@@ -300,10 +321,13 @@ public final class Shuttles {
         int x = surface.landingX();
         int z = surface.landingZ();
         level.getChunk(x >> 4, z >> 4);
-        for (int y = level.getMaxBuildHeight() - 1; y >= level.getMinBuildHeight(); y--) {
-            if (level.getBlockState(new BlockPos(x, y, z)).is(SpaceContent.LAUNCH_PAD.get())) {
-                return new BlockPos(x, y, z);
+        BlockPos known = LandingSite.of(level);
+        if (known != null) {
+            BlockPos restored = Arrival.restorePad(level, known);
+            if (!restored.equals(known)) {
+                LandingSite.set(level, restored);
             }
+            return restored;
         }
         int ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
         if (ground < level.getMinBuildHeight()) {
@@ -319,11 +343,13 @@ public final class Shuttles {
             }
         }
         level.setBlockAndUpdate(pad, SpaceContent.LAUNCH_PAD.get().defaultBlockState());
+        LandingSite.set(level, pad);
         return pad;
     }
 
     private static void stepOnto(ServerPlayer player, ServerLevel level, BlockPos pad) {
-        player.teleportTo(level, pad.getX() + 1.5, pad.getY(), pad.getZ() + 0.5, 90, 0);
+        Vec3 at = Arrival.byPad(level, pad);
+        player.teleportTo(level, at.x, at.y, at.z, 90, 0);
         player.resetFallDistance();
     }
 
@@ -341,15 +367,21 @@ public final class Shuttles {
                 }
             }
         }
-        ServerLevel level = server.getLevel(player.getRespawnDimension());
-        BlockPos respawn = player.getRespawnPosition();
-        if (level == null || respawn == null) {
+        // Un lit dans l'espace ne compte pas : on rentre sur une planète.
+        BlockPos bed = player.getRespawnPosition();
+        ServerLevel level = player.getRespawnDimension() == SpaceDimension.KEY ? null
+                : server.getLevel(player.getRespawnDimension());
+        Vec3 at = level == null || bed == null ? null : Player
+                .findRespawnPositionAndUseSpawnBlock(level, bed, player.getRespawnAngle(), player.isRespawnForced(), true)
+                .orElse(null);
+        if (at == null) {
             level = server.overworld();
             BlockPos spawn = level.getSharedSpawnPos();
             level.getChunkAt(spawn);
-            respawn = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn);
+            BlockPos top = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn);
+            at = Arrival.near(level, top, top, Vec3.atBottomCenterOf(top));
         }
-        player.teleportTo(level, respawn.getX() + 0.5, respawn.getY() + 0.6, respawn.getZ() + 0.5, 0, 0);
+        player.teleportTo(level, at.x, at.y, at.z, 0, 0);
         player.resetFallDistance();
     }
 

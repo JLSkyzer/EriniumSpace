@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -24,11 +25,11 @@ import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.Vec3;
 
 /** Les stations dans le jeu : quai, arrivée, retour de qui sort des limites, copie des blocs. */
 public final class Stations {
@@ -99,6 +100,16 @@ public final class Stations {
         registry.all().forEach(station -> background.execute(() -> refresh(station)));
     }
 
+    /** Les stations modifiées dont la silhouette reste à refaire : une grosse station s'enregistre chunk par chunk. */
+    private final Set<UUID> stale = ConcurrentHashMap.newKeySet();
+
+    void refreshStale() {
+        for (UUID id : List.copyOf(stale)) {
+            stale.remove(id);
+            registry.get(id).ifPresent(station -> background.execute(() -> refresh(station)));
+        }
+    }
+
     private void refresh(Station station) {
         BlockPos dock = dock(station.parcel());
         List<String> problems = new ArrayList<>();
@@ -109,7 +120,7 @@ public final class Stations {
         }
     }
 
-    private void buildDock(ServerLevel level, int parcel) {
+    void buildDock(ServerLevel level, int parcel) {
         BlockPos dock = dock(parcel);
         level.getChunkAt(dock);
         SpaceDimension.buildDeck(level, dock, Parcels.DOCK_RADIUS);
@@ -128,8 +139,8 @@ public final class Stations {
     void arrive(ServerPlayer player, ServerLevel level, int parcel) {
         BlockPos dock = dock(parcel);
         attached.put(player.getUUID(), parcel);
-        player.teleportTo(level, dock.getX() + 0.5, dock.getY() + 1, dock.getZ() + 0.5, player.getYRot(),
-                player.getXRot());
+        Vec3 at = Arrival.near(level, dock.above(), dock, Vec3.atBottomCenterOf(dock.above()));
+        player.teleportTo(level, at.x, at.y, at.z, player.getYRot(), player.getXRot());
         player.resetFallDistance();
     }
 
@@ -142,8 +153,8 @@ public final class Stations {
         attached.remove(player);
     }
 
-    /** Ramène au quai qui est sorti de sa parcelle, et au pont d'observation qui n'a plus le droit d'y être. */
-    void keepInBounds(Consumer<ServerPlayer> moved) {
+    /** Ramène au quai qui est sorti de sa parcelle ; qui n'a plus rien à faire où il est est renvoyé chez lui. */
+    void keepInBounds(Consumer<ServerPlayer> evict) {
         ServerLevel level = server.getLevel(SpaceDimension.KEY);
         if (level == null) {
             return;
@@ -173,10 +184,8 @@ public final class Stations {
                     arrive(player, level, parcel);
                 }
             } else if (parcel != 0 && (station == null || !station.mayVisit(player.getUUID()))) {
-                player.displayClientMessage(Component.translatable("message.eriniumspace.station.no_access"), false);
-                buildDock(level, 0);
-                arrive(player, level, 0);
-                moved.accept(player);
+                attached.remove(player.getUUID());
+                evict.accept(player);
             } else if (!Parcels.contains(parcel, player.getBlockX(), player.getBlockY(), player.getBlockZ())) {
                 buildDock(level, parcel);
                 arrive(player, level, parcel);
@@ -195,7 +204,7 @@ public final class Stations {
         background.execute(() -> {
             try {
                 mirror.save(station.id(), cells);
-                refresh(station);
+                stale.add(station.id());
             } catch (RuntimeException e) {
                 EriniumSpace.LOGGER.error("Cannot mirror station {}", station.id(), e);
             }

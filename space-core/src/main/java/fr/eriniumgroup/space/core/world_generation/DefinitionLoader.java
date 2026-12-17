@@ -77,6 +77,10 @@ public final class DefinitionLoader {
         for (Fields ore : fields.list("ores")) {
             ores.add(new AsteroidField.Ore(ore.id("block"), ore.atLeastZero("chance")));
         }
+        // La carte et le ciel calculent la position de chacun : le nombre doit rester raisonnable.
+        if (fields.whole("count") > 5000) {
+            throw new IllegalArgumentException("field 'count' must be at most 5000");
+        }
         return new AsteroidField(id, fields.text("name"), fields.id("around"), fields.positive("radius"),
                 fields.atLeastZero("width"), fields.atLeastZero("height"), fields.positive("period"),
                 fields.whole("count"), fields.whole("min_size"), fields.whole("max_size"), fields.id("rock"), ores);

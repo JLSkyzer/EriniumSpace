@@ -1,8 +1,9 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.content.AirlockBlock;
+import fr.eriniumgroup.space.content.LaunchPadBlock;
+import fr.eriniumgroup.space.content.NavConsoleBlock;
 import fr.eriniumgroup.space.content.SpaceContent;
-import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.sites.Site;
 import fr.eriniumgroup.space.core.stations.Parcels;
 import fr.eriniumgroup.space.core.stations.Station;
@@ -11,18 +12,23 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.BucketItem;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.piston.PistonStructureResolver;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraftforge.common.util.BlockSnapshot;
+import net.minecraftforge.event.entity.ProjectileImpactEvent;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.event.entity.player.FillBucketEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
@@ -34,14 +40,14 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 /**
  * Qui peut toucher à quoi dans la dimension spatiale : on ne construit que dans la parcelle d'une station dont on
- * est membre, jamais sur son quai. Un opérateur en créatif passe outre.
+ * est membre, jamais sur son quai. Un opérateur en créatif passe outre. Espace coupé ou illisible : tout y est
+ * protégé.
  */
 public final class StationProtection {
 
     private static boolean inSpace(LevelAccessor level) {
         // Côté serveur seulement : en solo ces événements passent aussi sur le fil du client.
-        return level instanceof ServerLevel world && world.dimension() == SpaceDimension.KEY
-                && SpaceServer.get() != null;
+        return level instanceof ServerLevel world && world.dimension() == SpaceDimension.KEY;
     }
 
     private static boolean bypasses(Player player) {
@@ -52,6 +58,9 @@ public final class StationProtection {
     public static boolean mayModify(Player player, LevelAccessor level, BlockPos pos) {
         if (!inSpace(level) || bypasses(player)) {
             return true;
+        }
+        if (SpaceServer.get() == null) {
+            return false;
         }
         int parcel = Parcels.indexAt(pos.getX(), pos.getZ());
         if (site(parcel) != null) {
@@ -67,6 +76,9 @@ public final class StationProtection {
     private static boolean member(Player player, LevelAccessor level, BlockPos pos) {
         if (!inSpace(level) || bypasses(player)) {
             return true;
+        }
+        if (SpaceServer.get() == null) {
+            return false;
         }
         int parcel = Parcels.indexAt(pos.getX(), pos.getZ());
         return site(parcel) != null || SpaceServer.get().simulation().stations().atParcel(parcel)
@@ -84,10 +96,10 @@ public final class StationProtection {
 
     /** Miner ou bâtir sur un astéroïde ou une épave le rend permanent. */
     private static void touched(LevelAccessor level, BlockPos pos) {
-        if (inSpace(level)) {
+        if (inSpace(level) && SpaceServer.get() != null) {
             Site site = site(Parcels.indexAt(pos.getX(), pos.getZ()));
             if (site != null) {
-                SpaceServer.get().simulation().sites().keep(site.key());
+                SpaceServer.guard("keeping a site", () -> SpaceServer.get().simulation().sites().keep(site.key()));
             }
         }
     }
@@ -96,22 +108,9 @@ public final class StationProtection {
         player.displayClientMessage(Component.translatable("message.eriniumspace.protected"), true);
     }
 
-    /** Le pas de tir d'un point d'atterrissage et son socle : personne ne doit rester coincé sur un astre. */
+    /** L'aire d'un point d'atterrissage : personne ne doit rester coincé sur un astre. */
     private static boolean landingSite(Player player, LevelAccessor level, BlockPos pos) {
-        if (!(level instanceof ServerLevel world) || bypasses(player)) {
-            return false;
-        }
-        ResourceLocation dimension = world.dimension().location();
-        Body body = Definitions.universe()
-                .bodyByDimension(new Id(dimension.getNamespace(), dimension.getPath())).orElse(null);
-        if (body == null || world.dimension() == Level.OVERWORLD) {
-            return false;
-        }
-        int x = body.surface().landingX();
-        int z = body.surface().landingZ();
-        return Math.abs(pos.getX() - x) <= 2 && Math.abs(pos.getZ() - z) <= 2
-                && (world.getBlockState(new BlockPos(x, pos.getY(), z)).is(SpaceContent.LAUNCH_PAD.get())
-                        || world.getBlockState(new BlockPos(x, pos.getY() + 1, z)).is(SpaceContent.LAUNCH_PAD.get()));
+        return !bypasses(player) && LandingSite.guards(level, pos);
     }
 
     @SubscribeEvent
@@ -142,7 +141,8 @@ public final class StationProtection {
         } else {
             positions.add(event.getPos());
         }
-        if (!positions.stream().allMatch(pos -> mayModify(player, event.getLevel(), pos))) {
+        if (!positions.stream().allMatch(pos -> !landingSite(player, event.getLevel(), pos)
+                && mayModify(player, event.getLevel(), pos))) {
             refuse(player);
             event.setCanceled(true);
         } else {
@@ -150,17 +150,52 @@ public final class StationProtection {
         }
     }
 
-    /** Un visiteur ne se sert d'aucun objet sur un bloc et n'ouvre rien qui ait un contenu. */
+    /**
+     * Un visiteur ne se sert d'aucun objet sur un bloc et n'actionne que les portes et les commandes de sa navette :
+     * ni TNT, ni levier, ni composteur.
+     */
     @SubscribeEvent
     public void rightClicked(PlayerInteractEvent.RightClickBlock event) {
+        BlockState state = event.getLevel().getBlockState(event.getPos());
+        Block block = state.getBlock();
         if (member(event.getEntity(), event.getLevel(), event.getPos())) {
+            // Se servir d'un coffre ou d'un seau sur un astéroïde suffit à le garder.
+            if (!(block instanceof LaunchPadBlock)) {
+                touched(event.getLevel(), event.getPos());
+            }
             return;
         }
         event.setUseItem(Event.Result.DENY);
-        BlockState state = event.getLevel().getBlockState(event.getPos());
+        if (block instanceof LaunchPadBlock || block instanceof NavConsoleBlock || block instanceof AirlockBlock
+                || block instanceof DoorBlock || block instanceof TrapDoorBlock || block instanceof FenceGateBlock) {
+            return;
+        }
+        event.setUseBlock(Event.Result.DENY);
         if (state.hasBlockEntity() || state.getMenuProvider(event.getLevel(), event.getPos()) != null) {
-            event.setUseBlock(Event.Result.DENY);
             refuse(event.getEntity());
+        }
+    }
+
+    @SubscribeEvent
+    public void trampled(BlockEvent.FarmlandTrampleEvent event) {
+        if (event.getEntity() instanceof Player player && !member(player, event.getLevel(), event.getPos())) {
+            event.setCanceled(true);
+        }
+    }
+
+    /** Les flèches d'un visiteur n'allument rien et épargnent ce qu'il n'a pas le droit de frapper. */
+    @SubscribeEvent
+    public void shot(ProjectileImpactEvent event) {
+        Projectile projectile = event.getProjectile();
+        if (!(projectile.getOwner() instanceof Player player)) {
+            return;
+        }
+        if (event.getRayTraceResult() instanceof BlockHitResult hit) {
+            if (!member(player, projectile.level(), hit.getBlockPos())) {
+                projectile.clearFire();
+            }
+        } else if (event.getRayTraceResult() instanceof EntityHitResult hit && spares(player, hit.getEntity())) {
+            event.setCanceled(true);
         }
     }
 
@@ -176,10 +211,14 @@ public final class StationProtection {
     public void bucket(FillBucketEvent event) {
         if (event.getTarget() instanceof BlockHitResult hit && hit.getType() == BlockHitResult.Type.BLOCK) {
             BlockPos beside = hit.getBlockPos().relative(hit.getDirection());
-            if (!mayModify(event.getEntity(), event.getLevel(), hit.getBlockPos())
+            if (landingSite(event.getEntity(), event.getLevel(), hit.getBlockPos())
+                    || landingSite(event.getEntity(), event.getLevel(), beside)
+                    || !mayModify(event.getEntity(), event.getLevel(), hit.getBlockPos())
                     || !mayModify(event.getEntity(), event.getLevel(), beside)) {
                 refuse(event.getEntity());
                 event.setCanceled(true);
+            } else {
+                touched(event.getLevel(), beside);
             }
         }
     }
@@ -212,7 +251,12 @@ public final class StationProtection {
 
     @SubscribeEvent
     public void exploded(ExplosionEvent.Detonate event) {
+        event.getAffectedBlocks().removeIf(pos -> LandingSite.guards(event.getLevel(), pos));
         if (!inSpace(event.getLevel())) {
+            return;
+        }
+        if (SpaceServer.get() == null) {
+            event.getAffectedBlocks().clear();
             return;
         }
         event.getAffectedBlocks().removeIf(pos -> {
@@ -225,14 +269,13 @@ public final class StationProtection {
         });
     }
 
-    /** Un piston ne sort rien de sa parcelle et ne pousse rien sur le quai. */
+    /** Un piston ne sort rien de sa parcelle et ne pousse rien sur un quai ni sur une aire d'atterrissage. */
     @SubscribeEvent
     public void piston(PistonEvent.Pre event) {
-        if (!inSpace(event.getLevel())) {
+        if (!(event.getLevel() instanceof ServerLevel world)) {
             return;
         }
         BlockPos base = event.getPos();
-        int parcel = Parcels.indexAt(base.getX(), base.getZ());
         List<BlockPos> touched = new ArrayList<>();
         touched.add(base.relative(event.getDirection()));
         PistonStructureResolver resolver = event.getStructureHelper();
@@ -244,6 +287,14 @@ public final class StationProtection {
             }
             touched.addAll(resolver.getToDestroy());
         }
+        if (touched.stream().anyMatch(pos -> LandingSite.guards(world, pos))) {
+            event.setCanceled(true);
+            return;
+        }
+        if (!inSpace(world)) {
+            return;
+        }
+        int parcel = Parcels.indexAt(base.getX(), base.getZ());
         if (!touched.stream().allMatch(pos -> Parcels.contains(parcel, pos.getX(), pos.getY(), pos.getZ())
                 && !Parcels.isDock(parcel, pos.getX(), pos.getY(), pos.getZ()))) {
             event.setCanceled(true);

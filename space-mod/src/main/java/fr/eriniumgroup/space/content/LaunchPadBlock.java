@@ -33,7 +33,7 @@ public final class LaunchPadBlock extends Block {
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand,
             BlockHitResult hit) {
         if (level instanceof ServerLevel world && player instanceof ServerPlayer who && !(who instanceof FakePlayer) && SpaceServer.get() != null) {
-            SpaceServer.get().shuttles().padUsed(who, world, pos);
+            SpaceServer.guard("launch pad", () -> SpaceServer.get().shuttles().padUsed(who, world, pos));
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }
