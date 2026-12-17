@@ -16,7 +16,7 @@ import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 
 /** Un véhicule tel que les mods le voient : un instantané. */
-record VesselView(FleetVessel record) implements Vessel {
+record VesselView(FleetVessel record, boolean bodyMissing) implements Vessel {
 
     @Override
     public UUID id() {

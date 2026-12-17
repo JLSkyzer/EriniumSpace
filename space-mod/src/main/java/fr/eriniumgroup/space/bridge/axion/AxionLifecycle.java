@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.bridge.axion;
 
+import dev.axion.api.AxionApi;
 import dev.axion.api.assembly.Assembly;
 import dev.axion.api.assembly.AssemblyListener;
 import fr.eriniumgroup.space.EriniumSpace;
@@ -20,20 +21,27 @@ final class AxionLifecycle implements AssemblyListener {
     static final AxionLifecycle INSTANCE = new AxionLifecycle();
 
     private final Queue<Consumer<Reader>> seen = new ArrayDeque<>();
+    /** Vrai tant qu'un serveur de l'espace lira la file : sinon rien n'est noté, elle grossirait sans fin. */
+    private boolean followed;
 
     private record Reader(BodyChanges changes, Function<UUID, Pose> poses) {
     }
 
     @Override
     public void added(Assembly assembly, Cause cause) {
-        note(assembly, () -> seen.add(reader -> {
-            // Sa marque est posée après son apparition : elle se lit maintenant.
-            if (assembly.isValid()) {
-                Optional<UUID> vessel = AxionBody.mark(assembly);
-                reader.changes().appeared(
-                        new AxionBody(assembly, () -> vessel.map(reader.poses()).orElse(null)), vessel);
-            }
-        }));
+        note(assembly, () -> {
+            UUID key = assembly.id();
+            WorldPos at = AxionBody.locate(assembly);
+            seen.add(reader -> {
+                reader.changes().moved(key, at);
+                // Sa marque est posée après son apparition : elle se lit maintenant.
+                if (assembly.isValid()) {
+                    Optional<UUID> vessel = AxionBody.mark(assembly);
+                    reader.changes().appeared(
+                            new AxionBody(assembly, () -> vessel.map(reader.poses()).orElse(null)), vessel);
+                }
+            });
+        });
     }
 
     @Override
@@ -42,13 +50,15 @@ final class AxionLifecycle implements AssemblyListener {
             UUID key = assembly.id();
             WorldPos last = AxionBody.locate(assembly);
             boolean destroyed = cause == Cause.DESTROYED;
-            seen.add(reader -> reader.changes().gone(key, last, destroyed));
+            // Passé dans un autre monde, il y est peut-être déjà : c'est cette place-là qui compte.
+            seen.add(reader -> reader.changes().gone(key, destroyed ? last : AxionApi.get().assemblies().byId(key)
+                    .map(AxionBody::locate).orElse(last), destroyed));
         });
     }
 
-    private static void note(Assembly assembly, Runnable action) {
+    private void note(Assembly assembly, Runnable action) {
         try {
-            if (!assembly.entity().level().isClientSide()) {
+            if (followed && !assembly.entity().level().isClientSide()) {
                 action.run();
             }
         } catch (RuntimeException e) {
@@ -67,7 +77,9 @@ final class AxionLifecycle implements AssemblyListener {
         }
     }
 
-    void clear() {
+    /** Commence ou cesse de noter ; ce qui n'a pas été lu est oublié. */
+    void follow(boolean value) {
+        followed = value;
         seen.clear();
     }
 }

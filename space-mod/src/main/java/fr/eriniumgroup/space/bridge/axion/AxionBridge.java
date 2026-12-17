@@ -6,6 +6,7 @@ import dev.axion.api.assembly.Assembly;
 import dev.axion.api.assembly.AssemblyService;
 import dev.axion.api.content.AxionContent;
 import dev.axion.api.content.ContentProvider;
+import dev.axion.api.content.ContentQuery;
 import dev.axion.api.physics.PhysicsService;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.vessels.Vessel;
@@ -46,6 +47,24 @@ public final class AxionBridge {
         }
     }
 
+    /**
+     * Un serveur de l'espace va tourner : ce qui arrive aux engins est noté, à lire par {@link #drain}. À appeler avant
+     * que les mondes ne se chargent.
+     */
+    public static void follow() {
+        if (compatible()) {
+            AxionLifecycle.INSTANCE.follow(true);
+        }
+    }
+
+    /** Plus de serveur de l'espace : rien n'est noté, plus aucune règle de siège ne s'applique. */
+    public static void unfollow() {
+        if (compatible()) {
+            AxionLifecycle.INSTANCE.follow(false);
+            AxionSeats.INSTANCE.rules = null;
+        }
+    }
+
     /** Les règles des sièges du serveur qui commence. */
     public static void seats(SeatRules rules) {
         if (compatible()) {
@@ -72,13 +91,6 @@ public final class AxionBridge {
         }
     }
 
-    /** Oublie ce qui n'a pas été lu : un autre serveur commence. */
-    public static void forgetChanges() {
-        if (compatible()) {
-            AxionLifecycle.INSTANCE.clear();
-        }
-    }
-
     /**
      * Vrai si l'API d'AxionEngine chargée porte ce que le pont appelle. Sa version n'est publiée qu'en instantané et
      * ne change pas de nom d'une construction à l'autre : on regarde les méthodes. Le refus est dit une fois.
@@ -87,7 +99,7 @@ public final class AxionBridge {
         if (compatible == null) {
             try {
                 compatible = has(AssemblyService.class, "byId") && has(Assembly.class, "setLinearVelocity")
-                        && has(PhysicsService.class, "setEnvironment");
+                        && has(PhysicsService.class, "setEnvironment") && has(ContentQuery.class, "describe");
             } catch (LinkageError e) {
                 compatible = false;
             }

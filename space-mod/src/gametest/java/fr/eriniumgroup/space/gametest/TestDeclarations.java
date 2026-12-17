@@ -23,6 +23,12 @@ import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.MotionContext;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.Destination;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -31,12 +37,20 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import com.google.gson.GsonBuilder;
+import com.google.gson.ToNumberPolicy;
+import dev.axion.api.content.AxionContent;
+import dev.axion.api.content.ContentProvider;
+import dev.axion.api.content.DefinitionDocument;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.InterModComms;
+import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.event.lifecycle.InterModEnqueueEvent;
 
 /**
  * Ce qu'un mod déclarerait, pour les essais. Sous l'espace de noms du moteur : cela ne le réveille pas, les essais du
@@ -56,10 +70,15 @@ public final class TestDeclarations {
     static final Id NO_CRAFT = new Id(EriniumSpace.ID, "test_no_craft");
     /** Un véhicule à corps qui dure, fourni par un mod : sans AxionEngine. */
     static final Id LASTING = new Id(EriniumSpace.ID, "test_lasting");
+    /** Un véhicule à deux sièges, conducteur et passager : definition de ces essais. */
+    static final Id TWO_SEATS = new Id(EriniumSpace.ID, "test_two_seats");
     /** Les corps durables que leur fournisseur ne retrouve plus. */
     static final Set<UUID> LOST = new HashSet<>();
     /** Les véhicules pour qui un corps durable a été fait, une entrée par corps. */
     static final List<UUID> MADE = new ArrayList<>();
+    /** Les anciens corps que leur fournisseur a appris remplacés, et les véhicules qu'il a appris retirés. */
+    static final List<UUID> REPLACED = new ArrayList<>();
+    static final List<UUID> REMOVED = new ArrayList<>();
     static final int CREW = 2;
     /** Les objets dont le type a appris la fin. */
     static final Set<UUID> EXPIRED = new HashSet<>();
@@ -80,6 +99,7 @@ public final class TestDeclarations {
         event.destinationType(gate());
         event.vesselType(craft(CRAFT, new Id("axion", "example/buggy")));
         event.vesselType(craft(NO_CRAFT, new Id(EriniumSpace.ID, "nothing")));
+        event.vesselType(craft(TWO_SEATS, new Id(EriniumSpace.ID, "two_seats")));
         event.vesselType(ship(LASTING));
         event.vesselBodyProvider(hulls());
         event.vesselBodyProvider(lasting());
@@ -92,6 +112,27 @@ public final class TestDeclarations {
         event.regionType(RegionGameTests.type(RegionGameTests.BROKEN));
         event.regionType(RegionGameTests.type(RegionGameTests.CLOSED));
         event.regionType(RegionGameTests.type(RegionGameTests.SHARED));
+    }
+
+    /** Le contenu d'AxionEngine propre aux essais : une definition à deux sièges. */
+    @SubscribeEvent
+    public static void content(InterModEnqueueEvent event) {
+        if (ModList.get().isLoaded("axion")) {
+            InterModComms.sendTo(AxionContent.MOD_ID, AxionContent.REGISTER, () -> (ContentProvider) registrar -> {
+                registrar.register("two_seats", DefinitionDocument.of(resource("axiontest/definitions/two_seats.json")));
+                EriniumSpace.LOGGER.info("Test definition {}:two_seats registered", registrar.modId());
+            });
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> resource(String path) {
+        try (InputStream in = TestDeclarations.class.getClassLoader().getResourceAsStream(path)) {
+            return new GsonBuilder().setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE).create().fromJson(new InputStreamReader(Objects.requireNonNull(in, path), StandardCharsets.UTF_8),
+                    Map.class);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /** Un groupe dont les règles lèvent : tout y est refusé. */
@@ -177,6 +218,12 @@ public final class TestDeclarations {
                 }
                 return !vessel.data().contains("Refuse") && VesselType.super.mayBoard(player, vessel, role);
             }
+
+            /** Qui peut monter mais pas commander. */
+            @Override
+            public boolean mayCommand(ServerPlayer player, Vessel vessel) {
+                return !vessel.data().contains("NoCommand") && VesselType.super.mayCommand(player, vessel);
+            }
         };
     }
 
@@ -239,6 +286,16 @@ public final class TestDeclarations {
             @Override
             public Optional<VesselBody> find(Vessel vessel, ServerLevel level) {
                 return LOST.contains(vessel.id()) ? Optional.empty() : Optional.ofNullable(bodies.get(vessel.id()));
+            }
+
+            @Override
+            public void replaced(Vessel vessel, UUID key) {
+                REPLACED.add(key);
+            }
+
+            @Override
+            public void removed(Vessel vessel) {
+                REMOVED.add(vessel.id());
             }
         };
     }

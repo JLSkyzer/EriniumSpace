@@ -306,6 +306,7 @@ public final class SpaceServer {
             guard("objects", objects::tick);
             guard("regions", regions::tick);
         }
+        guard("vessel seats", vessels::tickSeats);
         if (ticks % 5 == 0) {
             guard("region confinement", regions::recall);
         }
@@ -369,6 +370,10 @@ public final class SpaceServer {
                 return;
             }
             backend = openBackend(event.getServer(), event.getServer().getWorldPath(DIRECTORY));
+            if (backend != null) {
+                // Avant les mondes : les engins relus avec eux ne doivent pas passer inaperçus.
+                AxionBridge.follow();
+            }
         }
 
         /**
@@ -427,6 +432,7 @@ public final class SpaceServer {
             } catch (IOException | RuntimeException e) {
                 // Le monde doit se charger quand même : on coupe l'espace, sans rien effacer.
                 current = null;
+                AxionBridge.unfollow();
                 background.shutdown();
                 EriniumSpace.LOGGER.error("Space features are off: cannot open {}", directory, e);
             }
@@ -470,6 +476,7 @@ public final class SpaceServer {
         public void stopped(ServerStoppedEvent event) {
             SpaceServer stopped = current;
             current = null;
+            AxionBridge.unfollow();
             if (stopped != null) {
                 stopped.background.shutdown();
                 try {
@@ -547,7 +554,7 @@ public final class SpaceServer {
                 toSpawn(player);
             }
             if (current != null && event.getEntity() instanceof ServerPlayer player) {
-                current.vessels.returning(player.getUUID());
+                current.vessels.returning(player);
                 // Un client neuf ne sait rien : on repart de zéro.
                 current.visibility.forget(player.getUUID());
                 SpaceNetwork.sendClock(player, current.simulation.clock().time(), current.simulation.clock().rate());

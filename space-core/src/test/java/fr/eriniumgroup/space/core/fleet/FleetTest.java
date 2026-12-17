@@ -298,6 +298,22 @@ class FleetTest {
     }
 
     @Test
+    void aReplacedBodyIsRememberedApartFromAbandonedOnes() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        UUID key = link(false).key();
+        assertFalse(fleet.replaced(key));
+        fleet.replace(key);
+        assertTrue(fleet.replaced(key));
+        assertFalse(fleet.abandoned(key), "a replaced body is never one to remove");
+        store.flush();
+        Fleet again = new Fleet(store(), rules(0));
+        assertTrue(again.replaced(key), "forgotten after a restart");
+        assertFalse(again.abandoned(key));
+        assertEquals(List.of(), again.problems());
+    }
+
+    @Test
     void anAbandonedBatchForgetsNoBody() throws IOException {
         CachedStore store = store();
         Fleet fleet = new Fleet(store, rules(0));

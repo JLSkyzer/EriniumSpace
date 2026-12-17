@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.api.vessels;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import java.util.Optional;
+import java.util.UUID;
 import net.minecraft.server.level.ServerLevel;
 
 /**
@@ -16,8 +17,10 @@ import net.minecraft.server.level.ServerLevel;
  *
  * <p><strong>Corps qui dure.</strong> Un corps d'un fournisseur {@link #persistent() persistant} porte un état qui ne
  * se recrée pas. Le moteur ne le retire ({@code release}) que quand le véhicule est retiré, et tant qu'il est noté il
- * ne demande que {@link #find} : jamais un second corps. S'il est détruit, le véhicule devient une épave
- * ({@link Vessel#wrecked}) jusqu'à {@code VesselService.repair}. Les fournisseurs des mods sont essayés avant celui du
+ * ne demande que {@link #find} : jamais un second corps. Un corps qu'on ne retrouve pas n'est pas tenu pour détruit :
+ * le véhicule est dit sans corps ({@link Vessel#bodyMissing}) et {@link #find} est redemandé. Un véhicule ne devient une
+ * épave ({@link Vessel#wrecked}) que sur une destruction explicite : le fournisseur d'un mod appelle
+ * {@code VesselService.wreck} quand son corps est détruit. Les fournisseurs des mods sont essayés avant celui du
  * moteur.
  */
 public interface VesselBodyProvider {
@@ -62,5 +65,26 @@ public interface VesselBodyProvider {
      */
     default Optional<PilotableBody> embodyInFlight(Vessel vessel, ServerLevel level, WorldPos at) {
         return Optional.empty();
+    }
+
+    /**
+     * Le véhicule d'un corps persistant de ce fournisseur est retiré. Appelé que le corps soit chargé ou non, après son
+     * {@code release} quand il l'est : un fournisseur qui garde quelque chose hors du monde, ou un corps déchargé, s'en
+     * débarrasse ici ou à son retour.
+     *
+     * @param vessel le véhicule tel qu'il était ; {@link Vessel#bodyKey} rend ce que son corps avait dit de lui
+     */
+    default void removed(Vessel vessel) {
+    }
+
+    /**
+     * Ce corps n'est plus celui du véhicule : {@code VesselService.repair} en redemande un neuf, ou
+     * {@code VesselService.wreck} l'a déclaré perdu. S'il reparaît, l'immobiliser, ne pas le détruire : il peut encore
+     * porter quelque chose.
+     *
+     * @param vessel le véhicule
+     * @param key    ce que l'ancien corps avait dit de lui
+     */
+    default void replaced(Vessel vessel, UUID key) {
     }
 }

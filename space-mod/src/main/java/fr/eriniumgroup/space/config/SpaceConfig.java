@@ -26,6 +26,7 @@ public final class SpaceConfig {
 
     /** 0 : sans limite. */
     public static final ForgeConfigSpec.IntValue VESSELS_PER_OWNER;
+    public static final ForgeConfigSpec.IntValue RESEAT_SECONDS;
     /** 0 : sans limite. */
     public static final ForgeConfigSpec.IntValue REGIONS_PER_OWNER;
 
@@ -65,6 +66,11 @@ public final class SpaceConfig {
                 .defineInRange("defaultSpeed", 8000, 1, 1_000_000_000);
         MINIMUM_VOYAGE_SECONDS = builder.comment("Duration of the shortest voyage, in universe seconds.")
                 .defineInRange("minimumSeconds", 30, 1, 86_400);
+        builder.pop();
+
+        builder.push("vessels");
+        RESEAT_SECONDS = builder.comment("Seconds a player who was seated has to be seated again after rejoining,",
+                "before leaving the crew. 0 keeps them aboard for ever.").defineInRange("reseatSeconds", 15, 0, 3600);
         builder.pop();
 
         builder.push("permissions");

@@ -4,6 +4,7 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import java.util.Optional;
 import java.util.UUID;
+import net.minecraft.world.entity.Entity;
 
 /**
  * Le corps d'un véhicule dans un monde : entités, blocs en mouvement, moteur physique. Appelé depuis le fil du serveur.
@@ -38,5 +39,23 @@ public interface VesselBody {
     /** {@return {@code false} quand le corps n'existe plus (chunk déchargé, détruit) : le moteur le lâche} */
     default boolean valid() {
         return true;
+    }
+
+    /**
+     * {@return {@code true} quand le corps répond à tout : sièges et réserves connus} {@code true} par défaut. Le moteur
+     * attend ce moment pour publier {@code VesselBodyAttachedEvent}.
+     */
+    default boolean ready() {
+        return true;
+    }
+
+    /**
+     * {@return {@code true} si cette entité est le corps lui-même ou une de ses pièces} Le moteur ne la traite alors pas
+     * comme une entité isolée (sortie d'atmosphère). Par défaut : celle dont l'UUID est {@link #key}.
+     *
+     * @param entity une entité du monde du corps
+     */
+    default boolean holds(Entity entity) {
+        return key().filter(entity.getUUID()::equals).isPresent();
     }
 }

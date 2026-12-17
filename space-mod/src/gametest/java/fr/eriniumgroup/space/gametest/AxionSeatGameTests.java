@@ -34,7 +34,8 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class AxionSeatGameTests {
     private static final String SEAT = "conducteur";
-    private static final Id ROLE = new Id(EriniumSpace.ID, SEAT);
+    /** Le siège de conduite vaut le poste de pilote. */
+    private static final Id ROLE = CrewMember.PILOT;
 
     @GameTest(template = "empty", batch = "seats", timeoutTicks = 800)
     public static void sittingBoardsAndLeavingLeaves(GameTestHelper helper) {
@@ -105,7 +106,7 @@ public final class AxionSeatGameTests {
         if (AxionBodyGameTests.skipped(helper)) {
             return;
         }
-        Crew crew = new Crew(helper, 12);
+        Crew crew = new Crew(helper, 12, TestDeclarations.TWO_SEATS);
         VesselService vessels = crew.site.vessels;
         Id guest = new Id(EriniumSpace.ID, "test_guest");
         Pig[] pig = new Pig[1];
@@ -115,7 +116,9 @@ public final class AxionSeatGameTests {
                 .thenWaitUntil(crew.site::embodied)
                 .thenExecute(() -> {
                     helper.assertTrue(vessels.board(crew.site.id, crew.player, guest), "not aboard");
-                    helper.assertTrue(crew.site.body().occupant(SEAT).equals(Optional.of(crew.player.getUUID())), "not seated by board");
+                    // Aucun siège ne donne ce poste : il s'assoit où l'on ne conduit pas.
+                    helper.assertTrue(crew.site.body().occupant("passager").equals(Optional.of(crew.player.getUUID())),
+                            "not seated by board");
                     helper.assertTrue(crew.members().equals(List.of(new CrewMember(crew.player.getUUID(), guest))),
                             "the role given to board was lost: " + crew.members());
                     vessels.leave(crew.site.id, crew.player);
@@ -284,13 +287,20 @@ public final class AxionSeatGameTests {
         private final AxionBodyGameTests.Site site;
         private ServerPlayer player;
 
+        private final Id type;
+
         private Crew(GameTestHelper helper, int number) {
+            this(helper, number, TestDeclarations.CRAFT);
+        }
+
+        private Crew(GameTestHelper helper, int number, Id type) {
+            this.type = type;
             this.site = new AxionBodyGameTests.Site(helper, number);
             this.player = TestPlayers.connected(helper);
         }
 
         private void land() {
-            site.land(TestDeclarations.CRAFT);
+            site.land(type);
             site.vessels.transfer(site.id, Owner.player(player.getUUID()));
             WorldPos near = site.at(3);
             player.teleportTo(site.level, near.position().x(), near.position().y(), near.position().z(), 0, 0);

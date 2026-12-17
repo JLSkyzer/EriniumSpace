@@ -9,8 +9,10 @@ import net.minecraft.world.entity.Entity;
 import net.minecraftforge.eventbus.api.Cancelable;
 
 /**
- * Une entité va descendre. Quand la descente est {@link #forced() forcée} (véhicule retiré, entité disparue), l'annuler
- * est sans effet.
+ * Une entité quitte l'équipage. Quand la descente est {@link #forced() forcée} (véhicule retiré ou devenu une épave,
+ * entité disparue, siège déjà quitté), l'annuler est sans effet. Non forcée : {@code VesselService.leave}, ou un joueur
+ * revenu sans retrouver son siège ; l'annuler la garde à bord. Un joueur qui essaie de se lever, c'est
+ * {@link VesselSeatEvent.Leave}.
  */
 @Cancelable
 public class VesselLeaveEvent extends VesselEvent {

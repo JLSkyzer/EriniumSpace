@@ -60,3 +60,15 @@ Format : [date] | ce qui a mal tourné | cause | règle.
 - [17/12] | Un joueur ne pouvait pas descendre d'un engin d'essai (« aucune place libre ») | le monde des GameTests a du
   relief : l'engin posé à la hauteur de la structure, loin d'elle, était dans la roche | un essai qui travaille hors de
   sa structure construit son sol, en hauteur.
+
+- [17/12] | Équipage de créatures vidé à chaque déchargement, engin déclaré détruit puis effacé par la réparation,
+  passager aux commandes | une descente, un corps introuvable et un « premier siège libre » pris pour ce qu'ils
+  semblaient dire ; les essais ne passaient que par le chemin droit | avec un moteur tiers, chaque signal
+  (descente, disparition, apparition) s'essaie aussi au déchargement d'un chunk, au changement de monde et au
+  redémarrage ; ne rien déclarer détruit ni retirer sans un signal explicite : « introuvable » est un état à part,
+  réversible.
+- [17/12] | Des essais en jeu tombaient « pour le bon motif » sans rien prouver : leur definition d'engin n'était jamais
+  enregistrée | le nom du message `InterModComms` d'AxionEngine tapé à la main (`register` au lieu de
+  `register_content`) : un message inconnu est ignoré sans un mot | les noms d'un moteur tiers se prennent à ses
+  constantes (`AxionContent.MOD_ID`, `AxionContent.REGISTER`) ; devant un essai rouge, lire le message avant de le
+  compter comme preuve.

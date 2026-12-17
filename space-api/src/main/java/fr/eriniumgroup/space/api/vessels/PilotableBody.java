@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.api.vessels;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,20 +14,30 @@ import net.minecraft.world.entity.Entity;
  * Un corps qui se pilote : il a des vitesses, des sièges, et peut avoir une réserve d'énergie et des attaches. Appelé
  * depuis le fil du serveur. Un corps du moteur ({@code eriniumspace:axion}) en est un ; on le reconnaît par
  * {@code bodyOf(id).filter(PilotableBody.class::isInstance)}.
+ *
+ * <p><strong>Compatibilité.</strong> Les mods peuvent l'implémenter : toute méthode ajoutée à cette interface ou à
+ * {@link VesselBody} après sa publication arrive avec une implémentation par défaut, qui ne fait rien ou ne sait rien.
+ * Un corps n'a à écrire que ce qui le concerne.
  */
 public interface PilotableBody extends VesselBody {
 
     /** {@return sa vitesse dans son monde, en mètres par seconde réelle ; un bloc vaut un mètre hors échelle} */
     Vec3d velocity();
 
-    /** {@return sa vitesse de rotation dans son monde : axe multiplié par les radians par seconde} */
-    Vec3d angularVelocity();
+    /** {@return sa vitesse de rotation dans son monde : axe multiplié par les radians par seconde ; nulle par défaut} */
+    default Vec3d angularVelocity() {
+        return Vec3d.ZERO;
+    }
 
-    /** {@return les mètres d'espace parcourus par bloc de monde au dernier tick ; 1 sans échelle} */
-    double distanceFactor();
+    /** {@return les mètres d'espace parcourus par bloc de monde au dernier tick ; 1 sans échelle, et par défaut} */
+    default double distanceFactor() {
+        return 1;
+    }
 
-    /** {@return {@code true} s'il touche le sol} */
-    boolean grounded();
+    /** {@return {@code true} s'il touche le sol ; {@code false} par défaut} */
+    default boolean grounded() {
+        return false;
+    }
 
     /**
      * Impose ses vitesses.
@@ -46,13 +57,24 @@ public interface PilotableBody extends VesselBody {
     void moveTo(WorldPos at, boolean keepMotion);
 
     /**
+     * {@return ceux qu'il porte sans qu'ils soient assis : debout sur lui, ils le suivent quand il est déplacé ; aucun
+     * par défaut} Le moteur s'en sert pour qu'une région qui retient les joueurs ne les rappelle pas après un
+     * déplacement.
+     */
+    default Collection<Entity> carried() {
+        return List.of();
+    }
+
+    /**
      * {@return le corps arrivé dans l'autre monde, occupants compris ; vide si c'est refusé, le corps étant alors
-     * inchangé} L'objet rendu remplace celui-ci, qui n'est plus valable.
+     * inchangé} L'objet rendu remplace celui-ci, qui n'est plus valable. Refusé par défaut.
      *
      * @param to le monde d'arrivée
      * @param at la place voulue, dans ce monde
      */
-    Optional<PilotableBody> changeWorld(ServerLevel to, WorldPos at);
+    default Optional<PilotableBody> changeWorld(ServerLevel to, WorldPos at) {
+        return Optional.empty();
+    }
 
     /**
      * L'immobilise pour cette cause, jusqu'à {@link #unhold}. Plusieurs causes se cumulent.
@@ -68,51 +90,96 @@ public interface PilotableBody extends VesselBody {
      */
     void unhold(Id cause);
 
-    /** {@return les noms de ses sièges ; vide tant qu'il n'est pas prêt} */
-    List<String> seats();
+    /** {@return ses sièges ; aucun par défaut, ni tant qu'il n'est pas prêt ({@link #ready})} */
+    default List<BodySeat> seats() {
+        return List.of();
+    }
 
     /**
-     * {@return l'UUID de qui est assis là}
+     * {@return l'UUID de qui est assis là ; vide par défaut}
      *
-     * @param seat un des {@link #seats}
+     * @param seat le nom d'un des {@link #seats}
      */
-    Optional<UUID> occupant(String seat);
+    default Optional<UUID> occupant(String seat) {
+        return Optional.empty();
+    }
 
     /**
-     * {@return {@code true} si l'entité y est assise après l'appel} Les règles des sièges s'appliquent : voir
-     * {@link VesselType#mayBoard}.
+     * {@return {@code true} si l'entité y est assise après l'appel ; {@code false} par défaut} Les règles des sièges
+     * s'appliquent : voir {@link VesselType#mayBoard}.
      *
-     * @param seat   un des {@link #seats}
+     * @param seat   le nom d'un des {@link #seats}
      * @param entity l'entité
      */
-    boolean sit(String seat, Entity entity);
+    default boolean sit(String seat, Entity entity) {
+        return false;
+    }
 
     /**
-     * La fait se lever, quoi qu'en disent les règles. Sans effet si elle n'est assise à aucun de ses sièges.
+     * La fait se lever, quoi qu'en disent les règles. Sans effet si elle n'est assise à aucun de ses sièges, et par
+     * défaut.
      *
      * @param entity l'entité
      */
-    void unseat(Entity entity);
+    default void unseat(Entity entity) {
+    }
 
-    /** {@return ses réserves d'énergie, vide s'il n'en dit rien} */
-    Optional<EnergyReading> energy();
+    /** {@return ses réserves d'énergie, vide s'il n'en dit rien, comme par défaut} */
+    default Optional<EnergyReading> energy() {
+        return Optional.empty();
+    }
 
     /**
-     * {@return le résultat de l'amarrage de cette prise à une prise de l'autre corps, dans le même monde}
+     * Verse dans une réserve, comme une pompe : rien d'un autre type que le sien, jamais plus que sa place, ni plus vite
+     * que ce qu'elle accepte.
+     *
+     * @param store   le nom d'une réserve de {@link #energy}
+     * @param carrier ce qu'on verse ({@code "axion:diesel"} par exemple), vide pour une réserve sans type
+     * @param amount  la quantité, positive ou nulle, dans l'unité du corps
+     * @return ce qui est entré ; 0 si la réserve n'existe pas, et par défaut
+     * @throws IllegalArgumentException si la quantité est négative ou n'est pas finie
+     */
+    default double fillEnergy(String store, String carrier, double amount) {
+        return 0;
+    }
+
+    /**
+     * Pose le contenu d'une réserve, quel qu'en soit le type, ramené à sa capacité : ce qu'un mod rend à un corps neuf.
+     *
+     * @param store  le nom d'une réserve de {@link #energy}
+     * @param amount le contenu, positif ou nul
+     * @return {@code true} si la réserve existe ; {@code false} par défaut
+     * @throws IllegalArgumentException si la quantité est négative ou n'est pas finie
+     */
+    default boolean setEnergy(String store, double amount) {
+        return false;
+    }
+
+    /**
+     * {@return le résultat de l'amarrage de cette prise à une prise de l'autre corps, dans le même monde ;
+     * {@link DockResult#REFUSED} par défaut} L'autre corps peut venir d'un autre fournisseur : une implémentation le
+     * reconnaît par {@link VesselBody#key}, jamais par sa classe.
      *
      * @param socket      une prise de ce corps
      * @param other       l'autre corps
      * @param otherSocket une prise de l'autre
      */
-    DockResult dock(String socket, PilotableBody other, String otherSocket);
+    default DockResult dock(String socket, VesselBody other, String otherSocket) {
+        return DockResult.REFUSED;
+    }
 
     /**
-     * Détache ce qui tient à cette prise. Sans effet si elle est libre.
+     * Détache ce qui tient à cette prise.
      *
      * @param socket une prise de ce corps
+     * @return {@code true} si quelque chose y tenait et ne tient plus ; {@code false} par défaut
      */
-    void undock(String socket);
+    default boolean undock(String socket) {
+        return false;
+    }
 
-    /** {@return ses amarrages actuels} */
-    List<BodyLink> links();
+    /** {@return ce qui tient à ses prises ; rien par défaut} */
+    default List<BodyLink> links() {
+        return List.of();
+    }
 }

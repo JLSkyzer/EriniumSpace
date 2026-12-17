@@ -18,6 +18,7 @@ only matter once it is awake.
 | `events.catchUp` | `20` | After a long stop, occurrences recreated per event type, the current one included |
 | `travel.defaultSpeed` | `8000` | Metres per universe second of a voyage, when nothing else decides |
 | `travel.minimumSeconds` | `30` | Duration of the shortest voyage, in universe seconds |
+| `vessels.reseatSeconds` | `15` | Seconds a player who was seated has to be seated again after rejoining, before leaving the crew (a cancelable `VesselLeaveEvent`); `0` keeps them aboard for ever |
 | `limits.vesselsPerOwner` | `0` | Vehicles one owner may have, `0` for no limit |
 | `limits.regionsPerOwner` | `0` | Regions one owner may have, `0` for no limit. Prototype stations are regions and count too |
 | `permissions.operator_level` | `2` | Minecraft permission level that counts as operator: acting on what others own, administration commands (backup and station restore need at least 3) |

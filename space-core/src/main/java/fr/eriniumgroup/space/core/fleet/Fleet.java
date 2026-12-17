@@ -36,6 +36,7 @@ public final class Fleet {
     private static final String TABLE = "fleet";
     /** Les corps de véhicules retirés : reparus plus tard, ils sont à retirer. Un enregistrement vide par corps. */
     private static final String ABANDONED = "fleet_abandoned";
+    private static final String REPLACED = "fleet_replaced";
     private static final int FORMAT = 1;
 
     /** Ce que l'enregistrement demande aux types déclarés. */
@@ -54,6 +55,7 @@ public final class Fleet {
     private final Map<UUID, FleetVessel> vessels = new LinkedHashMap<>();
     private final Map<UUID, UUID> aboard = new HashMap<>();
     private final Set<UUID> abandoned = new HashSet<>();
+    private final Set<UUID> replaced = new HashSet<>();
     private final List<String> problems = new ArrayList<>();
 
     public Fleet(Records store, SaveRules rules) {
@@ -68,14 +70,43 @@ public final class Fleet {
                 }
             });
         }
-        for (String shard : store.shards(ABANDONED)) {
-            store.readShard(ABANDONED, shard).keySet().forEach(id -> {
+        read(ABANDONED, abandoned);
+        read(REPLACED, replaced);
+    }
+
+    /** Un jeu de clés de corps : une table dont seules les clés comptent. */
+    private void read(String table, Set<UUID> keys) {
+        for (String shard : store.shards(table)) {
+            store.readShard(table, shard).keySet().forEach(id -> {
                 try {
-                    abandoned.add(UUID.fromString(id));
+                    keys.add(UUID.fromString(id));
                 } catch (IllegalArgumentException e) {
-                    problems.add("abandoned body " + id + " is unreadable and ignored");
+                    problems.add("body " + id + " of " + table + " is unreadable and ignored");
                 }
             });
+        }
+    }
+
+    /**
+     * {@return {@code true} si ce corps n'est plus celui d'un véhicule qui, lui, existe toujours : remplacé par une
+     * réparation ou déclaré perdu par un mod}
+     *
+     * @param body ce par quoi le corps se reconnaît
+     */
+    public boolean replaced(UUID body) {
+        return replaced.contains(body);
+    }
+
+    /**
+     * Retient qu'un corps n'est plus celui de son véhicule : s'il reparaît, on ne le reprend pas.
+     *
+     * @param body ce par quoi il se reconnaît
+     */
+    public void replace(UUID body) {
+        if (replaced.add(body)) {
+            store.onRollback(() -> replaced.remove(body));
+            store.commit(new Transaction()
+                    .put(new Key(REPLACED, body.toString().substring(0, 1), body.toString()), new byte[0]));
         }
     }
 

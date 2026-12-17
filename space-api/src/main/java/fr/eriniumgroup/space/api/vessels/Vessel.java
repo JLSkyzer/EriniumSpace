@@ -39,6 +39,15 @@ public interface Vessel {
     }
 
     /**
+     * {@return {@code true} si son corps qui dure n'est pas là où il devrait être, sans qu'il ait été dit détruit} État
+     * passager : le corps reparu, le véhicule le reprend. Constaté à sa place chargée, et connu tant que le serveur
+     * tourne. {@code VesselService.repair} en redemande un neuf.
+     */
+    default boolean bodyMissing() {
+        return false;
+    }
+
+    /**
      * {@return ce que son corps qui dure a dit de lui ({@link VesselBody#key}) ; vide s'il n'en a pas ou qu'il n'en dit
      * rien}
      */

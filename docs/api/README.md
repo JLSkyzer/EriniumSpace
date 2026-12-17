@@ -36,7 +36,7 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 | `api.spatial` | Searching space. Declared, not provided yet (lot 5) | none |
 | `api.storage` | Tables for a mod's data, saved with the engine's guarantees | gametests (`ApiGameTests`), `ShapeCheck` |
 | `api.transit` | Changing world without a visible jump, and where a player looks at space from | `server.Shuttles`, `server.Deck` |
-| `api.vessels` | Vehicles: data that exists and travels without any loaded chunk | `server.Shuttles`, `server.Places` |
+| `api.vessels` | Vehicles: data that exists and travels without any loaded chunk, and their bodies, seats and crews in a world | `server.Shuttles`, `server.Places` |
 | `api.zones` | Volumes of space with an effect. Declared, not provided yet (lot 4) | `ShapeCheck` |
 
 The values these services exchange live in `core.bodies`, `core.coordinates`, `core.motion`, `core.orbits`,

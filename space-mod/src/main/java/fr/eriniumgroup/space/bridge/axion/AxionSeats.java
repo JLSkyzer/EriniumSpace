@@ -18,17 +18,17 @@ final class AxionSeats implements SeatListener {
 
     @Override
     public String allowEnter(Assembly assembly, String seat, Entity passenger) {
-        return server(passenger) ? rules.mayEnter(assembly.id(), seat, passenger) : null;
+        return server(passenger) ? rules.mayEnter(assembly.id(), AxionBody.seat(assembly, seat), passenger) : null;
     }
 
     @Override
     public String allowExit(Assembly assembly, String seat, Entity passenger) {
-        return server(passenger) ? rules.mayExit(assembly.id(), seat, passenger) : null;
+        return server(passenger) ? rules.mayExit(assembly.id(), AxionBody.seat(assembly, seat), passenger) : null;
     }
 
     @Override
     public void entered(Assembly assembly, String seat, Entity passenger) {
-        if (server(passenger) && !rules.entered(assembly.id(), seat, passenger)) {
+        if (server(passenger) && !rules.entered(assembly.id(), AxionBody.seat(assembly, seat), passenger)) {
             // Pas pendant qu'AxionEngine est en train de l'asseoir : au tick suivant.
             ServerLevel level = (ServerLevel) passenger.level();
             level.getServer().tell(new TickTask(level.getServer().getTickCount(), () -> {
@@ -43,8 +43,10 @@ final class AxionSeats implements SeatListener {
 
     @Override
     public void exited(Assembly assembly, String seat, Entity passenger, String cause) {
-        if (server(passenger)) {
-            rules.exited(assembly.id(), seat, passenger);
+        // Un AxionEngine plus récent que l'épingle dit ainsi un changement de siège, suivi d'une montée : personne ne
+        // quitte l'engin.
+        if (server(passenger) && !"switched".equals(cause)) {
+            rules.exited(assembly.id(), AxionBody.seat(assembly, seat), passenger);
         }
     }
 

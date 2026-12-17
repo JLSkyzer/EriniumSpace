@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "asset": "axion:models/example/buggy.glb",
+  "kind": "rigid_object",
+  "physics": { "mass": 340.0 },
+  "seats": [
+    { "name": "conducteur", "node": "siege_conducteur", "role": "driver",
+      "exit_offsets": [[1.5, 0.0, 0.0], [-1.5, 0.0, 0.0]], "controls": ["throttle", "steer"] },
+    { "name": "passager", "node": "volant", "role": "passenger",
+      "exit_offsets": [[1.5, 0.0, 0.5], [-1.5, 0.0, 0.5]] }
+  ]
+}

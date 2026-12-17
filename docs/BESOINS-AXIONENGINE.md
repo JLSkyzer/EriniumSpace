@@ -43,6 +43,16 @@ Les engins d'exemple ne sont chargés que si la propriété `axion.content.examp
 | **D1** | L'échelle de distance doit voir tout voisin à moins de `near`, quelle que soit la grappe de simulation | le jugement de `near`/`far` sur toute la dimension, ou des grappes qui se rejoignent à `far` blocs | chaque grappe est un monde physique ; sa portée est `2 × sim.simulation_radius + 64` (320 blocs par défaut, 1 088 au réglage maximal) : au-delà, deux assemblies éveillées ne se voient pas et gardent l'échelle pleine |
 | **D2** | Une échelle de distance par assembly (ou par ensemble attaché), en plus de celle de la dimension | `Assembly.setDistanceScale(scale, cause)` | par dimension seulement : deux engins éloignés doivent se tenir dans des cases distinctes d'un même monde de vol |
 | **D3** | Un changement de siège dans la même assembly passe par les écouteurs des sièges, comme une montée (jugeable et signalé) | `allowEnter` puis `entered` (ou un `moved(assembly, de, vers, passager)` refusable) | lu dans le code, non essayé en jeu : `AxionEntity.place` change le siège d'un passager déjà à bord sans appeler aucun écouteur ; un mod ne peut ni réserver un siège à un poste ni suivre qui l'occupe |
+| **D4** | Toute sortie d'une assembly d'un monde est signalée, déchargement ordinaire compris | `AssemblyListener.removed(UNLOADED)` au déchargement d'un chunk ; pour `LEFT_DIMENSION`, le monde et la place d'arrivée | lu dans le code, non essayé en jeu : au déchargement ordinaire le suivi cesse avant que la raison de retrait soit posée, et `removed` n'est pas appelé ; `LEFT_DIMENSION` ne dit pas où l'engin arrive |
+
+**D1 et D3 : corrigées dans AxionEngine au commit `dbbff3ae` (17/12, 21 h 20), pas encore publiées** (dernier instantané
+à 20 h 17 : `axion-api` `1.0.0-20261217.191752-237`, mod `-230`). À la publication : déplacer l'épingle ; suivre
+`SeatListener.allowSwitch`/`switched` au lieu de regarder les sièges à chaque tick ; rendre obligatoire la sonde à 500
+blocs et, si elle passe, revenir à 1 000 m pour se rejoindre et 1 500 m pour se séparer. Le pont supporte déjà ce moteur
+plus récent : une descente de cause `switched` ne fait sortir personne.
+
+En attendant D3, Erinium Space regarde à chaque tick qui occupe quel siège et défait un changement refusé ; en
+attendant D4, il relit la place d'un corps avant de le lâcher.
 
 ## Demandes ouvertes, par priorité
 

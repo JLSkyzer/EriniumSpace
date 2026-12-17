@@ -22,6 +22,9 @@ public class SpaceRefusedException extends RuntimeException {
     /** La donnée en place vient d'une version plus récente du mod : elle ne sera pas écrasée. */
     public static final Id NEWER_DATA = new Id("eriniumspace", "newer_data");
 
+    /** Le véhicule est une épave : il faut la réparer d'abord. */
+    public static final Id WRECKED = new Id("eriniumspace", "wrecked");
+
     private static final long serialVersionUID = 1L;
 
     private final transient Id reason;

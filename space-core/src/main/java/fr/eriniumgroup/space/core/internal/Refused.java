@@ -5,7 +5,7 @@ public final class Refused extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
     public enum Reason {
-        CANCELLED, NOT_ALLOWED, LIMIT_REACHED, OVERLAP, UNREACHABLE, BUSY, IN_USE, NEWER_DATA
+        CANCELLED, NOT_ALLOWED, LIMIT_REACHED, OVERLAP, UNREACHABLE, BUSY, IN_USE, NEWER_DATA, WRECKED
     }
 
     private final Reason reason;

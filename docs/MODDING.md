@@ -156,6 +156,25 @@ A passage between worlds is hidden only if asked for: declare a `PassageVeil` in
 client only) and name it in `TransitRequest.effect`. The engine asks for `eriniumspace:atmosphere` when entering or
 leaving an atmosphere.
 
+## Vehicle bodies and crews (Java)
+
+A `VesselType` names the AxionEngine definition of its body (`definition`), or a mod gives the body itself with a
+`VesselBodyProvider`. `PilotableBody` may be implemented by mods: methods added to it later come with defaults.
+
+- **A body is attached** (created, found again, or replaced by `VesselService.repair`): `VesselBodyAttachedEvent` and
+  `VesselType.bodyAttached`, once the body is ready. That is where a mod gives fuel (`setEnergy`, `fillEnergy`), cargo or
+  controllers back.
+- **A lasting body that cannot be found is not destroyed**: `Vessel.bodyMissing`, `VesselBodyMissingEvent`. The vehicle
+  takes it back if it shows up; `repair` asks for a new one, and the old one, if it ever returns, is frozen, never
+  removed. Only an explicit destruction makes a wreck: AxionEngine saying so, or `VesselService.wreck` called by the mod
+  whose provider made the body. A wreck keeps nobody aboard and does not depart.
+- **Seats and roles**: a driver seat gives `CrewMember.PILOT` and, for a player, asks for `mayCommand`; other seats give
+  `CrewMember.PASSENGER`. `VesselType.role` changes that, per seat. A role of your own, given with `board`, is kept when
+  the player moves between seats or rejoins. `VesselSeatEvent.Enter`, `.Entered` and `.Leave` report the seats;
+  `VesselLeaveEvent` is only published when somebody actually leaves the crew.
+- **Coupling**: `dock` and `undock` take the acting player, both are cancelable, and `BodyLink` can describe another
+  vehicle, a loose body (winch load, crate) or a block anchor. The engine body does not couple yet (lot 2, task 8).
+
 ## What the engine leaves to a mod
 
 Vehicles bodies and blocks, what a station is, maps and screens, the sky, what a player hears or reads when something

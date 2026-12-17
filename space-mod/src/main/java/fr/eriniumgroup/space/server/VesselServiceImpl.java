@@ -5,11 +5,14 @@ import fr.eriniumgroup.space.api.DataType;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.event.VesselArriveEvent;
 import fr.eriniumgroup.space.api.event.VesselBoardEvent;
+import fr.eriniumgroup.space.api.event.VesselBodyAttachedEvent;
+import fr.eriniumgroup.space.api.event.VesselBodyMissingEvent;
 import fr.eriniumgroup.space.api.event.VesselCreateEvent;
 import fr.eriniumgroup.space.api.event.VesselDepartEvent;
 import fr.eriniumgroup.space.api.event.VesselLeaveEvent;
 import fr.eriniumgroup.space.api.event.VesselPlaceEvent;
 import fr.eriniumgroup.space.api.event.VesselRemoveEvent;
+import fr.eriniumgroup.space.api.event.VesselSeatEvent;
 import fr.eriniumgroup.space.api.event.VesselTransferEvent;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
@@ -17,11 +20,12 @@ import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselAttachmentType;
 import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
+import fr.eriniumgroup.space.api.vessels.BodyCause;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
+import fr.eriniumgroup.space.api.vessels.BodySeat;
 import net.minecraft.world.level.ChunkPos;
 import fr.eriniumgroup.space.bridge.axion.BodyChanges;
 import java.util.Set;
-import java.util.Locale;
 import java.util.HashSet;
 import fr.eriniumgroup.space.bridge.axion.SeatRules;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
@@ -57,6 +61,7 @@ import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -88,9 +93,21 @@ final class VesselServiceImpl implements VesselService {
     /** Le fournisseur de corps du moteur, essayé après ceux des mods. */
     private final Optional<VesselBodyProvider> engine;
 
-    /** Les montées et descentes jugées et permises, que le siège confirme aussitôt. */
+    /** Les véhicules dont le corps qui dure ne se retrouve pas. */
+    private final Set<UUID> lost = new HashSet<>();
+    /** Les véhicules réparés, dont le prochain corps sera un remplaçant. */
+    private final Set<UUID> repaired = new HashSet<>();
+    /** Les corps pas encore annoncés aux mods : ils attendent d'être prêts. */
+    private final Map<UUID, BodyCause> unannounced = new LinkedHashMap<>();
+    /** Le siège de chaque assis, pour voir les changements qu'AxionEngine ne dit à personne. */
+    private final Map<UUID, Seated> seated = new HashMap<>();
+    /** Jusqu'à quel tick un joueur revenu a pour être rassis. */
+    private final Map<UUID, Integer> reseating = new HashMap<>();
+    /** Sur le joueur : le véhicule à un siège duquel il est, pour le savoir à son retour. */
+    private static final String SEAT_TAG = "eriniumspace:seat";
+
+    /** Les montées jugées et permises, que le siège confirme aussitôt. */
     private final Set<UUID> admitted = new HashSet<>();
-    private final Set<UUID> released = new HashSet<>();
     /** Les joueurs en train de se déconnecter : ils restent de leur équipage. */
     private final Set<UUID> departing = new HashSet<>();
     /** Qui est monté à bord par le service et attend que le corps ait ses sièges. */
@@ -98,9 +115,11 @@ final class VesselServiceImpl implements VesselService {
     /** Vrai pendant que le moteur assoit ou déplace lui-même : ses propres gestes ne sont pas jugés. */
     private boolean acting;
 
+    private record Seated(UUID vessel, BodySeat seat) {
+    }
+
     VesselServiceImpl(SpaceServer space) {
         this.space = space;
-        AxionBridge.forgetChanges();
         AxionBridge.seats(new Seats());
         this.engine = AxionBridge.bodies(this::definition, this::poseWithoutBody);
         this.fleet = new Fleet(space.simulation().store(), new Rules());
@@ -181,8 +200,8 @@ final class VesselServiceImpl implements VesselService {
         return space.simulation().clock().time();
     }
 
-    private static Vessel view(FleetVessel record) {
-        return new VesselView(record);
+    private Vessel view(FleetVessel record) {
+        return new VesselView(record, lost.contains(record.id()));
     }
 
     private FleetVessel require(UUID id) {
@@ -194,25 +213,25 @@ final class VesselServiceImpl implements VesselService {
     @Override
     public Optional<Vessel> get(UUID id) {
         onServerThread();
-        return fleet.get(id).map(VesselServiceImpl::view);
+        return fleet.get(id).map(this::view);
     }
 
     @Override
     public Collection<Vessel> all() {
         onServerThread();
-        return fleet.all().stream().map(VesselServiceImpl::view).toList();
+        return fleet.all().stream().map(this::view).toList();
     }
 
     @Override
     public Collection<Vessel> ownedBy(Owner owner) {
         onServerThread();
-        return fleet.ownedBy(Objects.requireNonNull(owner, "owner")).stream().map(VesselServiceImpl::view).toList();
+        return fleet.ownedBy(Objects.requireNonNull(owner, "owner")).stream().map(this::view).toList();
     }
 
     @Override
     public Optional<Vessel> vesselOf(UUID entity) {
         onServerThread();
-        return fleet.vesselOf(entity).map(VesselServiceImpl::view);
+        return fleet.vesselOf(entity).map(this::view);
     }
 
     @Override
@@ -456,7 +475,7 @@ final class VesselServiceImpl implements VesselService {
 
     @Override
     public OptionalDouble estimate(UUID id, Destination to) {
-        if (keepsBody(require(id).id())) {
+        if (keepsBody(require(id).id()) || view(require(id)).wrecked()) {
             return OptionalDouble.empty();
         }
         FleetVessel vessel = require(id);
@@ -472,6 +491,9 @@ final class VesselServiceImpl implements VesselService {
     @Temporary(until = "Erinium Space lot 2, tâche 7",
             reason = "a lasting body cannot leave its world until flight zones exist")
     private Vessel depart(FleetVessel vessel, Destination to) {
+        if (view(vessel).wrecked()) {
+            throw Convert.refused(Refused.Reason.WRECKED, "vessel " + vessel.id() + " is a wreck: repair it first");
+        }
         if (keepsBody(vessel.id())) {
             throw unreachable("vessel " + vessel.id() + " has a body that cannot leave its world yet");
         }
@@ -550,6 +572,8 @@ final class VesselServiceImpl implements VesselService {
             throw unreachable("the body of vessel " + vessel.id() + " cannot follow it to " + next);
         }
         ModCalls.publish(new VesselPlaceEvent(view(vessel), next));
+        // Une région qui retient les siens ne doit pas rappeler ceux que le véhicule emmène.
+        ModCalls.tell("riders of vessel " + vessel.id(), () -> carriedAway(riders(body)));
         acting(() -> body.moveTo(landed.at(), false));
         FleetVessel current = require(vessel.id()).withState(next);
         return fleet.update(current.bodyLink().map(link -> current.withBody(link.moved(landed.at()))).orElse(current));
@@ -668,19 +692,23 @@ final class VesselServiceImpl implements VesselService {
         return true;
     }
 
+    private static Optional<CrewMember> member(FleetVessel vessel, UUID entity) {
+        return vessel.crew().stream().filter(member -> member.entity().equals(entity)).findFirst();
+    }
+
     @Override
     public void leave(UUID id, UUID entity) {
         FleetVessel vessel = require(id);
-        if (vessel.crew().stream().noneMatch(member -> member.entity().equals(entity))) {
+        if (member(vessel, entity).isEmpty()) {
             return;
         }
         Entity present = Convert.entity(space.server(), entity);
         ModCalls.publish(new VesselLeaveEvent(view(vessel), entity, present, false));
         fleet.leave(id, entity);
-        unseat(id, present);
+        unseat(id, entity, present);
     }
 
-    /** La descente a lieu quoi qu'il arrive : véhicule retiré, entité disparue. */
+    /** La descente a lieu quoi qu'il arrive : véhicule retiré ou détruit, entité disparue, siège déjà quitté. */
     void forceLeave(UUID id, UUID member, @Nullable Entity entity) {
         FleetVessel vessel = fleet.get(id).orElse(null);
         if (vessel == null) {
@@ -690,7 +718,7 @@ final class VesselServiceImpl implements VesselService {
         if (fleet.get(id).isPresent()) {
             fleet.leave(id, member);
         }
-        unseat(id, entity);
+        unseat(id, member, entity);
     }
 
     /** Une entité disparaît pour de bon : elle n'est plus à bord. */
@@ -742,17 +770,51 @@ final class VesselServiceImpl implements VesselService {
     @Override
     public Vessel repair(UUID id) {
         FleetVessel vessel = require(id);
-        if (vessel.bodyLink().filter(Embodiment::wrecked).isEmpty()) {
+        Embodiment link = vessel.embodiment();
+        if (link == null || !link.wrecked() && !lost.contains(id)) {
             return view(vessel);
         }
-        fleet.update(vessel.withBody(null));
+        giveUp(vessel, link);
+        forget(id);
+        fleet.update(require(id).withBody(null));
+        repaired.add(id);
         embody(id);
         return view(require(id));
     }
 
     @Override
+    public Vessel wreck(UUID id) {
+        FleetVessel vessel = require(id);
+        Embodiment link = vessel.embodiment();
+        if (link != null && !link.wrecked()) {
+            giveUp(vessel, link);
+            wrecked(id);
+        }
+        return view(require(id));
+    }
+
+    /** Ce corps n'est plus celui du véhicule : s'il reparaît, on ne le reprend ni ne le retire. */
+    private void giveUp(FleetVessel vessel, Embodiment link) {
+        UUID key = link.key();
+        if (key == null || fleet.replaced(key)) {
+            return;
+        }
+        fleet.replace(key);
+        provider(link.provider()).ifPresent(provider -> ModCalls.tell("body provider " + provider.id(),
+                () -> provider.replaced(view(vessel), key)));
+    }
+
+    /** Oublie le corps d'un véhicule, sans le retirer du monde. */
+    private void forget(UUID id) {
+        bodies.remove(id);
+        missing.remove(id);
+        lost.remove(id);
+        unannounced.remove(id);
+    }
+
+    @Override
     @Temporary(until = "Erinium Space lot 2, tâche 8", reason = "docking by AxionEngine attachments is not written yet")
-    public DockResult dock(UUID vessel, String socket, UUID other, String otherSocket) {
+    public DockResult dock(UUID vessel, String socket, UUID other, String otherSocket, @Nullable ServerPlayer by) {
         require(vessel);
         require(other);
         return bodies.containsKey(vessel) && bodies.containsKey(other) ? DockResult.REFUSED : DockResult.NO_BODY;
@@ -760,8 +822,9 @@ final class VesselServiceImpl implements VesselService {
 
     @Override
     @Temporary(until = "Erinium Space lot 2, tâche 8", reason = "docking by AxionEngine attachments is not written yet")
-    public void undock(UUID vessel, String socket) {
+    public boolean undock(UUID vessel, String socket, @Nullable ServerPlayer by) {
         require(vessel);
+        return false;
     }
 
     @Override
@@ -778,11 +841,18 @@ final class VesselServiceImpl implements VesselService {
             return;
         }
         ModCalls.publish(new VesselRemoveEvent(view(vessel)));
-        List<CrewMember> crew = new ArrayList<>(fleet.get(id).map(FleetVessel::crew).orElse(List.of()));
+        Vessel before = view(require(id));
+        Embodiment link = require(id).embodiment();
+        List<CrewMember> crew = new ArrayList<>(require(id).crew());
         crew.forEach(member -> forceLeave(id, member.entity(), Convert.entity(space.server(), member.entity())));
         // Le seul endroit qui retire un corps qui dure ; pas chargé, il le sera à son retour.
         discard(id);
-        missing.remove(id);
+        if (link != null) {
+            provider(link.provider()).ifPresent(provider -> ModCalls.tell("body provider " + provider.id(),
+                    () -> provider.removed(before)));
+        }
+        forget(id);
+        repaired.remove(id);
         fleet.remove(id);
     }
 
@@ -850,7 +920,7 @@ final class VesselServiceImpl implements VesselService {
         return bodies.get(id) instanceof PilotableBody body && valid(body) ? Optional.of(body) : Optional.empty();
     }
 
-    /** Assoit au premier siège libre qui attend de l'être ; sans corps ou sans sièges encore, plus tard. */
+    /** Assoit qui attend de l'être ; sans corps ou sans sièges encore, plus tard. */
     private void seat(UUID entity) {
         UUID id = toSeat.get(entity);
         PilotableBody body = pilotable(id).orElse(null);
@@ -858,55 +928,256 @@ final class VesselServiceImpl implements VesselService {
             return;
         }
         ModCalls.tell("seats of vessel " + id, () -> {
-            List<String> seats = body.seats();
+            List<BodySeat> seats = body.seats();
             Entity present = Convert.entity(space.server(), entity);
-            if (seats.isEmpty() || present == null) {
+            FleetVessel vessel = fleet.get(id).orElse(null);
+            CrewMember member = vessel == null ? null : member(vessel, entity).orElse(null);
+            if (seats.isEmpty() || present == null || member == null) {
                 return;
             }
             // Un seul essai une fois les sièges connus : on ne rassoit pas sans fin qui s'est relevé.
             toSeat.remove(entity);
-            if (seats.stream().anyMatch(seat -> body.occupant(seat).filter(entity::equals).isPresent())) {
+            BodySeat current = seatOf(body, entity).orElse(null);
+            if (current != null && role(vessel, current).equals(member.role())) {
                 return;
             }
-            seats.stream().filter(seat -> body.occupant(seat).isEmpty()).findFirst()
-                    .ifPresent(seat -> acting(() -> body.sit(seat, present)));
+            List<BodySeat> free = seats.stream().filter(seat -> body.occupant(seat.name()).isEmpty()).toList();
+            // Un siège qui donne ce poste ; à défaut, n'importe lequel qui n'est pas de conduite.
+            BodySeat target = free.stream().filter(seat -> role(vessel, seat).equals(member.role())).findFirst()
+                    .orElse(current != null && !current.driver() ? current
+                            : free.stream().filter(seat -> !seat.driver()).findFirst().orElse(null));
+            if (target != null) {
+                if (!target.equals(current)) {
+                    acting(() -> body.sit(target.name(), present));
+                }
+            } else if (current != null) {
+                // Plus aux commandes, et nulle part ailleurs où s'asseoir.
+                acting(() -> body.unseat(present));
+                unseated(entity, present);
+            }
         });
     }
 
-    private void unseat(UUID id, @Nullable Entity entity) {
-        toSeat.values().removeIf(id::equals);
+    private static Optional<BodySeat> seatOf(PilotableBody body, UUID entity) {
+        return body.seats().stream().filter(seat -> body.occupant(seat.name()).filter(entity::equals).isPresent())
+                .findFirst();
+    }
+
+    private void unseat(UUID id, UUID member, @Nullable Entity entity) {
+        toSeat.remove(member, id);
         if (entity != null) {
             pilotable(id).ifPresent(body -> ModCalls.tell("seats of vessel " + id,
                     () -> acting(() -> body.unseat(entity))));
+        }
+        unseated(member, entity);
+    }
+
+    /** N'est plus à un siège : rien à attendre à son retour. */
+    private void unseated(UUID entity, @Nullable Entity present) {
+        seated.remove(entity);
+        reseating.remove(entity);
+        if (present instanceof ServerPlayer player) {
+            player.getPersistentData().remove(SEAT_TAG);
+        }
+    }
+
+    private Id role(FleetVessel vessel, BodySeat seat) {
+        Id usual = seat.driver() ? CrewMember.PILOT : CrewMember.PASSENGER;
+        VesselType type = types.vesselTypes.get(vessel.type()).orElse(null);
+        return type == null ? usual
+                : ModCalls.ask("seat role of " + vessel.type(), usual, () -> type.role(view(vessel), seat));
+    }
+
+    /**
+     * Le poste d'un assis : celui du siège, sauf s'il en a un qu'aucun siège ne donne, propre à un mod, qui est gardé.
+     */
+    private Id roleAt(FleetVessel vessel, @Nullable CrewMember member, BodySeat seat) {
+        if (member == null || member.role().equals(CrewMember.PILOT) || member.role().equals(CrewMember.PASSENGER)) {
+            return role(vessel, seat);
+        }
+        boolean ofASeat = pilotable(vessel.id()).map(body -> ModCalls.ask("seats of vessel " + vessel.id(), false,
+                () -> body.seats().stream().anyMatch(other -> role(vessel, other).equals(member.role()))))
+                .orElse(false);
+        return ofASeat ? role(vessel, seat) : member.role();
+    }
+
+    /** Vrai si cette entité peut occuper ce siège. */
+    private boolean permitted(FleetVessel vessel, Entity passenger, BodySeat seat) {
+        CrewMember member = member(vessel, passenger.getUUID()).orElse(null);
+        Id wanted = role(vessel, seat);
+        if (member != null && (member.role().equals(wanted)
+                || !seat.driver() && wanted.equals(CrewMember.PASSENGER))) {
+            return true;
+        }
+        if (passenger instanceof ServerPlayer player) {
+            return mayBoard(player, vessel.id(), wanted);
+        }
+        return member == null || !seat.driver();
+    }
+
+    /** Retient où chacun est assis, avec son poste, et le dit aux mods. */
+    private void record(FleetVessel vessel, Entity passenger, BodySeat seat) {
+        UUID entity = passenger.getUUID();
+        CrewMember member = member(vessel, entity).orElse(null);
+        if (member == null) {
+            return;
+        }
+        Seated before = seated.put(entity, new Seated(vessel.id(), seat));
+        if (passenger instanceof ServerPlayer player) {
+            player.getPersistentData().putUUID(SEAT_TAG, vessel.id());
+        }
+        if (before == null || !before.vessel().equals(vessel.id()) || !before.seat().name().equals(seat.name())) {
+            ModCalls.accepted(new VesselSeatEvent.Entered(view(require(vessel.id())), passenger, seat, member.role(),
+                    before != null && before.vessel().equals(vessel.id()) ? before.seat() : null));
+        }
+    }
+
+    /**
+     * À chaque tick : qui n'est plus au siège où on le savait. Un client modifié change de siège sans qu'AxionEngine
+     * appelle personne, et un équipier rassis de mémoire n'a pas été jugé.
+     */
+    @Temporary(until = "AxionEngine D3", reason = "a seat change inside a craft calls no listener")
+    private void watchSeats() {
+        for (FleetVessel vessel : fleet.all()) {
+            if (vessel.crew().isEmpty()) {
+                continue;
+            }
+            PilotableBody body = pilotable(vessel.id()).orElse(null);
+            if (body != null) {
+                ModCalls.tell("seats of vessel " + vessel.id(), () -> watch(vessel.id(), body));
+            }
+        }
+    }
+
+    private void watch(UUID id, PilotableBody body) {
+        for (BodySeat seat : body.seats()) {
+            UUID entity = body.occupant(seat.name()).orElse(null);
+            FleetVessel vessel = fleet.get(id).orElse(null);
+            if (entity == null || vessel == null || member(vessel, entity).isEmpty()) {
+                continue;
+            }
+            Seated known = seated.get(entity);
+            if (known != null && known.vessel().equals(id) && known.seat().name().equals(seat.name())) {
+                continue;
+            }
+            Entity present = Convert.entity(space.server(), entity);
+            if (present != null) {
+                moved(vessel, body, present, known != null && known.vessel().equals(id) ? known.seat() : null, seat);
+            }
+        }
+    }
+
+    /** Une place prise sans avoir été jugée : on la juge, et on la défait si elle est refusée. */
+    private void moved(FleetVessel vessel, PilotableBody body, Entity passenger, @Nullable BodySeat from, BodySeat to) {
+        UUID entity = passenger.getUUID();
+        CrewMember member = member(vessel, entity).orElseThrow();
+        // Rassis de mémoire : son poste reste. Changé de siège : il suit le siège.
+        Id role = from == null ? member.role() : roleAt(vessel, member, to);
+        if (!permitted(vessel, passenger, to)
+                || from != null && !ModCalls.accepted(
+                        new VesselSeatEvent.Enter(view(vessel), passenger, to, role, from))
+                || !role.equals(member.role())
+                        && !ModCalls.accepted(new VesselBoardEvent(view(vessel), passenger, role))) {
+            back(vessel, body, passenger, from);
+            return;
+        }
+        fleet.board(vessel.id(), entity, role, Integer.MAX_VALUE);
+        record(require(vessel.id()), passenger, to);
+    }
+
+    /** Le remet là d'où il vient, sinon à un siège permis, sinon le relève ; il reste de l'équipage. */
+    private void back(FleetVessel vessel, PilotableBody body, Entity passenger, @Nullable BodySeat from) {
+        List<BodySeat> free = body.seats().stream().filter(seat -> body.occupant(seat.name()).isEmpty())
+                .filter(seat -> permitted(vessel, passenger, seat)).toList();
+        BodySeat target = free.stream().filter(seat -> from != null && seat.name().equals(from.name())).findFirst()
+                .orElse(free.stream().findFirst().orElse(null));
+        if (target != null) {
+            seated.put(passenger.getUUID(), new Seated(vessel.id(), target));
+            acting(() -> body.sit(target.name(), passenger));
+        } else {
+            acting(() -> body.unseat(passenger));
+            unseated(passenger.getUUID(), passenger);
         }
     }
 
     /** Le joueur quitte le serveur : sa place reste la sienne. */
     void departing(UUID player) {
         departing.add(player);
+        reseating.remove(player);
     }
 
-    void returning(UUID player) {
-        departing.remove(player);
+    /** Le joueur revient : s'il était assis, on attend qu'il le soit de nouveau. */
+    void returning(ServerPlayer player) {
+        UUID id = player.getUUID();
+        departing.remove(id);
+        seated.remove(id);
+        int wait = SpaceConfig.RESEAT_SECONDS.get() * 20;
+        CompoundTag kept = player.getPersistentData();
+        if (wait > 0 && kept.hasUUID(SEAT_TAG)
+                && fleet.vesselOf(id).filter(vessel -> vessel.id().equals(kept.getUUID(SEAT_TAG))).isPresent()) {
+            reseating.put(id, space.server().getTickCount() + wait);
+        }
+    }
+
+    /** Un joueur revenu qui n'a pas retrouvé son siège n'est pas gardé à bord : aucun autre véhicule ne le prendrait. */
+    private void releaseUnseated() {
+        int now = space.server().getTickCount();
+        for (UUID id : List.copyOf(reseating.keySet())) {
+            if (reseating.get(id) > now) {
+                continue;
+            }
+            reseating.remove(id);
+            ServerPlayer player = space.server().getPlayerList().getPlayer(id);
+            FleetVessel vessel = fleet.vesselOf(id).orElse(null);
+            if (player == null || vessel == null || player.isPassenger()
+                    && pilotable(vessel.id()).map(body -> ModCalls.ask("seats of vessel " + vessel.id(), false,
+                            () -> seatOf(body, id).isPresent())).orElse(false)) {
+                continue;
+            }
+            player.getPersistentData().remove(SEAT_TAG);
+            if (ModCalls.accepted(new VesselLeaveEvent(view(vessel), id, player, false))
+                    && fleet.get(vessel.id()).isPresent()) {
+                fleet.leave(vessel.id(), id);
+                unseat(vessel.id(), id, player);
+            }
+        }
+    }
+
+    /** À chaque tick. */
+    void tickSeats() {
+        announce();
+        watchSeats();
+        releaseUnseated();
+    }
+
+    private Collection<Entity> riders(PilotableBody body) {
+        List<Entity> riders = new ArrayList<>(body.carried());
+        body.seats().forEach(seat -> body.occupant(seat.name())
+                .map(entity -> Convert.entity(space.server(), entity)).ifPresent(riders::add));
+        return riders;
+    }
+
+    private void carriedAway(Collection<? extends Entity> entities) {
+        entities.forEach(entity -> {
+            if (entity instanceof ServerPlayer player) {
+                space.regions().forget(player.getUUID());
+            }
+        });
     }
 
     /** Ce que le moteur dit des sièges des engins qui sont des corps de véhicules. */
     private final class Seats implements SeatRules {
         private Optional<FleetVessel> of(UUID body) {
+            if (fleet.replaced(body)) {
+                return Optional.empty();
+            }
             return fleet.all().stream()
                     .filter(vessel -> vessel.bodyLink().flatMap(Embodiment::keyIfAny).filter(body::equals).isPresent())
                     .findFirst();
         }
 
-        private Id role(FleetVessel vessel, String seat) {
-            Id usual = new Id(EriniumSpace.ID, seat.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_./-]", "_"));
-            VesselType type = types.vesselTypes.get(vessel.type()).orElse(null);
-            return type == null ? usual : ModCalls.ask("seat role of " + vessel.type(), usual,
-                    () -> type.role(view(vessel), seat));
-        }
-
         @Override
-        public String mayEnter(UUID body, String seat, Entity passenger) {
+        public String mayEnter(UUID body, BodySeat seat, Entity passenger) {
             FleetVessel vessel = of(body).orElse(null);
             if (vessel == null || acting) {
                 return null;
@@ -915,42 +1186,57 @@ final class VesselServiceImpl implements VesselService {
             if (fleet.vesselOf(entity).filter(other -> !other.id().equals(vessel.id())).isPresent()) {
                 return "eriniumspace.seat.aboard_elsewhere";
             }
-            boolean member = vessel.crew().stream().anyMatch(m -> m.entity().equals(entity));
-            if (!member && vessel.crew().size() >= capacity(vessel)) {
+            CrewMember member = member(vessel, entity).orElse(null);
+            if (member == null && vessel.crew().size() >= capacity(vessel)) {
                 return "eriniumspace.seat.full";
             }
-            Id role = role(vessel, seat);
-            if (!vessel.crew().contains(new CrewMember(entity, role))) {
-                if (passenger instanceof ServerPlayer player && !mayBoard(player, vessel.id(), role)) {
-                    return "eriniumspace.seat.not_allowed";
-                }
-                if (!ModCalls.accepted(new VesselBoardEvent(view(vessel), passenger, role))) {
-                    return "eriniumspace.seat.cancelled";
-                }
+            Id role = roleAt(vessel, member, seat);
+            if (!permitted(vessel, passenger, seat)) {
+                return "eriniumspace.seat.not_allowed";
+            }
+            Seated known = seated.get(entity);
+            if ((member == null || !member.role().equals(role))
+                    && !ModCalls.accepted(new VesselBoardEvent(view(vessel), passenger, role))
+                    || !ModCalls.accepted(new VesselSeatEvent.Enter(view(vessel), passenger, seat, role,
+                            known != null && known.vessel().equals(vessel.id()) ? known.seat() : null))) {
+                return "eriniumspace.seat.cancelled";
             }
             admitted.add(entity);
             return null;
         }
 
         @Override
-        public boolean entered(UUID body, String seat, Entity passenger) {
+        public boolean entered(UUID body, BodySeat seat, Entity passenger) {
             FleetVessel vessel = of(body).orElse(null);
             UUID entity = passenger.getUUID();
             boolean judged = admitted.remove(entity);
-            if (vessel == null || acting) {
+            if (vessel == null) {
                 return true;
             }
-            boolean member = vessel.crew().stream().anyMatch(m -> m.entity().equals(entity));
+            if (acting) {
+                record(vessel, passenger, seat);
+                return true;
+            }
+            CrewMember member = member(vessel, entity).orElse(null);
             // Sans jugement, AxionEngine le rassoit de mémoire : seulement qui est toujours de l'équipage.
-            if (!judged && !member) {
+            if (!judged && member == null) {
                 return false;
             }
             toSeat.remove(entity);
-            return fleet.board(vessel.id(), entity, role(vessel, seat), Integer.MAX_VALUE);
+            if (!judged) {
+                // Jugé à ce tick par la veille, qui connaît les sièges ; son poste ne change pas.
+                seated.remove(entity);
+                return true;
+            }
+            if (!fleet.board(vessel.id(), entity, roleAt(vessel, member, seat), Integer.MAX_VALUE)) {
+                return false;
+            }
+            record(require(vessel.id()), passenger, seat);
+            return true;
         }
 
         @Override
-        public String mayExit(UUID body, String seat, Entity passenger) {
+        public String mayExit(UUID body, BodySeat seat, Entity passenger) {
             FleetVessel vessel = of(body).orElse(null);
             if (vessel == null || acting || !(passenger instanceof ServerPlayer player)) {
                 return null;
@@ -960,36 +1246,34 @@ final class VesselServiceImpl implements VesselService {
             VesselType type = types.vesselTypes.get(vessel.type()).orElse(null);
             // Une règle qui lève ne doit enfermer personne : celle par défaut vaut alors.
             boolean may = type == null ? !inFlight : ModCalls.ask("seat rule of " + vessel.type(), !inFlight,
-                    () -> type.mayLeaveSeat(player, view(vessel), inFlight));
+                    () -> type.mayLeaveSeat(player, view(vessel), seat, inFlight));
             if (!may) {
                 return "eriniumspace.seat.in_flight";
             }
-            UUID entity = passenger.getUUID();
-            if (vessel.crew().stream().anyMatch(m -> m.entity().equals(entity))
-                    && !ModCalls.accepted(new VesselLeaveEvent(view(vessel), entity, passenger, false))) {
-                return "eriniumspace.seat.cancelled";
-            }
-            released.add(entity);
-            return null;
+            CrewMember member = member(vessel, passenger.getUUID()).orElse(null);
+            // AxionEngine demande avant de chercher une place : la descente peut ne pas avoir lieu.
+            return member == null
+                    || ModCalls.accepted(new VesselSeatEvent.Leave(view(vessel), passenger, seat, member.role()))
+                            ? null : "eriniumspace.seat.cancelled";
         }
 
         @Override
-        public void exited(UUID body, String seat, Entity passenger) {
+        public void exited(UUID body, BodySeat seat, Entity passenger) {
             UUID entity = passenger.getUUID();
-            boolean judged = released.remove(entity);
             FleetVessel vessel = of(body).orElse(null);
-            // Ne descend pas : qui part du serveur, qui est déchargé avec l'engin, qui est déplacé par le moteur.
+            // Ne descend pas : qui part du serveur, qui est déplacé par le moteur, qui est déchargé.
             if (vessel == null || acting || departing.contains(entity)
                     || passenger instanceof ServerPlayer player && player.hasDisconnected()
                     || passenger.getRemovalReason() != null && !passenger.getRemovalReason().shouldDestroy()
-                    || vessel.crew().stream().noneMatch(m -> m.entity().equals(entity))) {
+                    || member(vessel, entity).isEmpty()) {
                 return;
             }
-            if (judged) {
-                fleet.leave(vessel.id(), entity);
-            } else {
-                forceLeave(vessel.id(), entity, passenger);
-            }
+            forceLeave(vessel.id(), entity, passenger);
+        }
+
+        @Override
+        public void carriedAway(Collection<? extends Entity> entities) {
+            VesselServiceImpl.this.carriedAway(entities);
         }
     }
 
@@ -1080,13 +1364,48 @@ final class VesselServiceImpl implements VesselService {
             VesselBody body = ModCalls.ask("body provider " + provider.id(), Optional.<VesselBody>empty(),
                     () -> provider.embody(view(vessel), level, landed.at())).orElse(null);
             if (body != null) {
-                bodies.put(id, body);
+                take(id, body, BodyCause.CREATED);
                 if (lasting) {
                     SpaceServer.guard("body of vessel " + id, () -> link(provider.id(), id, body));
                 }
                 return;
             }
         }
+    }
+
+    /** Ce corps est désormais celui du véhicule ; il sera annoncé aux mods dès qu'il sera prêt. */
+    private void take(UUID id, VesselBody body, BodyCause cause) {
+        bodies.put(id, body);
+        missing.remove(id);
+        lost.remove(id);
+        BodyCause news = repaired.remove(id) ? BodyCause.REPLACED : cause;
+        // Un corps neuf perdu avant d'avoir été annoncé reste à annoncer comme neuf : un mod l'initialise là.
+        if (news == BodyCause.LOADED) {
+            unannounced.putIfAbsent(id, news);
+        } else {
+            unannounced.put(id, news);
+        }
+    }
+
+    private void announce() {
+        for (UUID id : List.copyOf(unannounced.keySet())) {
+            VesselBody body = bodies.get(id);
+            FleetVessel vessel = fleet.get(id).orElse(null);
+            if (body == null || vessel == null || !valid(body) || !ModCalls.allows("vessel body", body::ready)) {
+                continue;
+            }
+            BodyCause cause = unannounced.remove(id);
+            Vessel view = view(vessel);
+            ModCalls.accepted(new VesselBodyAttachedEvent(view, body, cause));
+            types.vesselTypes.get(vessel.type()).ifPresent(type -> ModCalls.tell("body rule of " + type.id(),
+                    () -> type.bodyAttached(space.server(), view, body, cause)));
+        }
+    }
+
+    /** Vrai si cette entité est le corps d'un véhicule ou l'une de ses pièces. */
+    boolean isBody(Entity entity) {
+        return bodies.values().stream()
+                .anyMatch(body -> valid(body) && ModCalls.allows("vessel body", () -> body.holds(entity)));
     }
 
     private void link(Id provider, UUID id, VesselBody body) {
@@ -1102,18 +1421,19 @@ final class VesselServiceImpl implements VesselService {
         }
         ModCalls.ask("body provider " + provider.id(), Optional.<VesselBody>empty(),
                 () -> provider.find(view(vessel), level))
-                .ifPresent(body -> bodies.put(vessel.id(), body));
+                .ifPresent(body -> take(vessel.id(), body, BodyCause.LOADED));
     }
 
     /**
-     * Un corps noté qu'on ne retrouve pas n'est perdu que si sa place est chargée depuis un moment, que son
+     * Un corps noté qu'on ne retrouve pas n'est dit introuvable que si sa place est chargée depuis un moment, que son
      * fournisseur est là, et que tout l'équipage est là aussi : un joueur parti peut avoir emporté son engin avec lui.
+     * Introuvable n'est pas détruit : on continue de le chercher.
      */
     private void look(FleetVessel vessel, Embodiment link) {
         UUID id = vessel.id();
         find(vessel, link);
         ServerLevel level = Convert.level(space.server(), link.at().dimension());
-        if (bodies.containsKey(id) || level == null || provider(link.provider()).isEmpty()
+        if (bodies.containsKey(id) || lost.contains(id) || level == null || provider(link.provider()).isEmpty()
                 || !level.isPositionEntityTicking(block(link.at())) || !entitiesLoaded(level, link.at())
                 || vessel.crew().stream().anyMatch(member ->
                         Convert.entity(space.server(), member.entity()) == null)) {
@@ -1121,37 +1441,52 @@ final class VesselServiceImpl implements VesselService {
             return;
         }
         int now = space.server().getTickCount();
-        if (now - missing.computeIfAbsent(id, unused -> now) >= LOST_AFTER_TICKS) {
-            wreck(id);
+        if (now - missing.computeIfAbsent(id, unused -> now) < LOST_AFTER_TICKS) {
+            return;
         }
+        missing.remove(id);
+        lost.add(id);
+        Vessel view = view(require(id));
+        EriniumSpace.LOGGER.warn("The body of vessel {} cannot be found: it is kept, and looked for", id);
+        ModCalls.accepted(new VesselBodyMissingEvent(view));
+        types.vesselTypes.get(vessel.type()).ifPresent(type -> ModCalls.tell("missing body rule of " + type.id(),
+                () -> type.bodyMissing(space.server(), view)));
     }
 
-    /** Le corps est détruit : la fiche reste, épave, jusqu'à sa réparation. */
-    private void wreck(UUID id) {
+    /** Le corps est détruit : la fiche reste, épave, jusqu'à sa réparation, et personne n'y est retenu. */
+    private void wrecked(UUID id) {
         FleetVessel vessel = fleet.get(id).orElse(null);
         if (vessel == null || vessel.embodiment() == null || vessel.embodiment().wrecked()) {
             return;
         }
-        bodies.remove(id);
-        missing.remove(id);
+        forget(id);
         fleet.update(vessel.withBody(vessel.embodiment().destroyed()));
         Vessel view = view(require(id));
         EriniumSpace.LOGGER.warn("The body of vessel {} is destroyed: it is a wreck now", id);
         ModCalls.accepted(new VesselBodyLostEvent(view));
         types.vesselTypes.get(vessel.type()).ifPresent(type -> ModCalls.tell("body loss rule of " + type.id(),
                 () -> type.bodyLost(space.server(), view)));
+        fleet.get(id).map(FleetVessel::crew).orElse(List.of()).forEach(
+                member -> forceLeave(id, member.entity(), Convert.entity(space.server(), member.entity())));
     }
 
     /** Les corps disparus sont lâchés, les véhicules posés en reçoivent un, la place des corps est retenue. */
     void tickBodies() {
         // Un jugement qu'aucun siège n'a confirmé (un autre mod a refusé après nous) ne vaut plus.
         admitted.clear();
-        released.clear();
         AxionBridge.drain(new Crafts(), this::poseWithoutBody);
         toSeat.entrySet().removeIf(entry -> !fleet.vesselOf(entry.getKey())
                 .filter(vessel -> vessel.id().equals(entry.getValue())).isPresent());
         List.copyOf(toSeat.keySet()).forEach(this::seat);
-        bodies.entrySet().removeIf(entry -> !valid(entry.getValue()));
+        for (UUID id : List.copyOf(bodies.keySet())) {
+            VesselBody body = bodies.get(id);
+            if (!valid(body)) {
+                // Sa dernière place d'abord : c'est là qu'il faudra le chercher.
+                fleet.get(id).ifPresent(vessel -> ModCalls.tell("body of vessel " + id,
+                        () -> follow(vessel, body.location())));
+                bodies.remove(id);
+            }
+        }
         for (FleetVessel vessel : fleet.all()) {
             UUID id = vessel.id();
             Embodiment link = vessel.embodiment();
@@ -1178,9 +1513,19 @@ final class VesselServiceImpl implements VesselService {
             return;
         }
         FleetVessel changed = vessel;
-        if (vessel.state() instanceof VesselState.Landed landed && !at.equals(landed.at())
-                && at.dimension().equals(landed.at().dimension())) {
-            changed = changed.withState(new VesselState.Landed(landed.body(), landed.surface(), at));
+        if (vessel.state() instanceof VesselState.Landed landed && !at.equals(landed.at())) {
+            if (at.dimension().equals(landed.at().dimension())) {
+                changed = changed.withState(new VesselState.Landed(landed.body(), landed.surface(), at));
+            } else {
+                // Passé dans le monde d'une autre surface : le véhicule y est posé.
+                for (Body body : space.universe().universe().bodies()) {
+                    Optional<Surface> surface = body.surfaces().stream().filter(s -> Flight.holds(s, at)).findFirst();
+                    if (surface.isPresent()) {
+                        changed = changed.withState(new VesselState.Landed(body.id(), surface.get().id(), at));
+                        break;
+                    }
+                }
+            }
         }
         Embodiment link = vessel.embodiment();
         if (link != null && !at.equals(link.at())) {
@@ -1191,6 +1536,12 @@ final class VesselServiceImpl implements VesselService {
         }
     }
 
+    private Optional<FleetVessel> linked(UUID key) {
+        return fleet.replaced(key) ? Optional.empty() : fleet.all().stream()
+                .filter(vessel -> vessel.bodyLink().flatMap(Embodiment::keyIfAny).filter(key::equals).isPresent())
+                .findFirst();
+    }
+
     /** Ce qu'AxionEngine dit de ses engins : redémarrage, journal après un arrêt brutal, destruction. */
     private final class Crafts implements BodyChanges {
         @Override
@@ -1199,6 +1550,12 @@ final class VesselServiceImpl implements VesselService {
             if (fleet.abandoned(key)) {
                 EriniumSpace.LOGGER.warn("Removing a craft left by a removed vessel");
                 body.release();
+                return;
+            }
+            if (fleet.replaced(key)) {
+                // Remplacé, puis reparu : il peut encore porter de l'énergie ou un chargement. Jamais retiré.
+                EriniumSpace.LOGGER.warn("A craft that was replaced came back: held, not removed");
+                body.hold(new Id(EriniumSpace.ID, "replaced"));
                 return;
             }
             // Sans marque, ou d'un véhicule qu'on ne connaît pas (fiche illisible) : on n'y touche pas.
@@ -1212,7 +1569,7 @@ final class VesselServiceImpl implements VesselService {
             if (link == null) {
                 // Apparu sans que le lien ait été écrit : c'est le sien, on n'en fait pas un second.
                 if (vessel.state() instanceof VesselState.Landed && !bodies.containsKey(id)) {
-                    bodies.put(id, body);
+                    take(id, body, BodyCause.LOADED);
                     link(ours, id, body);
                 } else {
                     doubt(body, id);
@@ -1223,6 +1580,11 @@ final class VesselServiceImpl implements VesselService {
                 if (link.wrecked()) {
                     fleet.update(vessel.withBody(new Embodiment(ours, key, body.location(), false)));
                 }
+                VesselBody noted = bodies.get(id);
+                if (noted == null || !valid(noted)) {
+                    take(id, body, BodyCause.LOADED);
+                }
+                follow(require(id), body.location());
                 return;
             }
             if (!link.wrecked() && !bodies.containsKey(id)) {
@@ -1243,21 +1605,27 @@ final class VesselServiceImpl implements VesselService {
         }
 
         @Override
+        public void moved(UUID key, WorldPos at) {
+            linked(key).ifPresent(vessel -> follow(vessel, at));
+        }
+
+        @Override
         public void gone(UUID key, WorldPos last, boolean destroyed) {
-            for (FleetVessel vessel : fleet.all()) {
-                Embodiment link = vessel.embodiment();
-                if (link == null || !link.keyIfAny().equals(Optional.of(key))) {
-                    continue;
-                }
-                if (destroyed) {
-                    wreck(vessel.id());
-                } else {
-                    bodies.remove(vessel.id());
-                    missing.remove(vessel.id());
-                    // Déchargé loin de sa dernière place notée : c'est là qu'il faudra le chercher.
-                    follow(vessel, last);
-                }
+            FleetVessel vessel = linked(key).orElse(null);
+            if (vessel == null) {
                 return;
+            }
+            if (destroyed) {
+                wrecked(vessel.id());
+                return;
+            }
+            VesselBody noted = bodies.get(vessel.id());
+            // Un autre objet pour le même engin est déjà là : il a changé de monde, il n'est pas parti.
+            if (noted == null || !valid(noted)) {
+                bodies.remove(vessel.id());
+                missing.remove(vessel.id());
+                // Déchargé loin de sa dernière place notée : c'est là qu'il faudra le chercher.
+                follow(vessel, last);
             }
         }
     }

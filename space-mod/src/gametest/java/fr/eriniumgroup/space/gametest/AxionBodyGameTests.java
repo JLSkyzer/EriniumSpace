@@ -4,6 +4,8 @@ import dev.axion.api.AxionApi;
 import dev.axion.api.assembly.Assembly;
 import dev.axion.api.content.DefinitionRef;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.event.VesselBodyAttachedEvent;
+import fr.eriniumgroup.space.api.vessels.BodyCause;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.event.VesselBodyLostEvent;
@@ -301,23 +303,72 @@ public final class AxionBodyGameTests {
                 .thenSucceed();
     }
 
-    /** La règle des corps qui durent vaut pour le fournisseur d'un mod, avec ou sans AxionEngine. */
-    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 1200)
-    public static void aLastingBodyThatStaysMissingIsAWreck(GameTestHelper helper) {
+    /**
+     * La règle des corps qui durent vaut pour le fournisseur d'un mod, avec ou sans AxionEngine : introuvable n'est pas
+     * détruit, et seul le mod déclare la destruction.
+     */
+    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 2000)
+    public static void aLastingBodyThatStaysMissingIsNotAWreck(GameTestHelper helper) {
         Site site = new Site(helper, 9);
+        UUID[] old = new UUID[1];
+        List<BodyCause> attached = new ArrayList<>();
+        Consumer<VesselBodyAttachedEvent> listener = event -> {
+            if (event.vessel().id().equals(site.id)) {
+                attached.add(event.cause());
+            }
+        };
         helper.startSequence()
                 .thenWaitUntil(site::loaded)
-                .thenExecute(() -> site.land(TestDeclarations.LASTING))
-                .thenWaitUntil(() -> helper.assertTrue(site.vessels.bodyOf(site.id).isPresent(), "no body"))
-                .thenExecute(() -> TestDeclarations.LOST.add(site.id))
-                .thenIdle(60)
-                .thenExecute(() -> helper.assertTrue(!site.vessel().wrecked(), "given up too soon"))
-                .thenWaitUntil(() -> helper.assertTrue(site.vessel().wrecked(), "still waiting for it"))
                 .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselBodyAttachedEvent.class,
+                            listener);
+                    site.land(TestDeclarations.LASTING);
+                    // Perdu avant même d'avoir été annoncé aux mods.
+                    TestDeclarations.LOST.add(site.id);
+                })
+                .thenIdle(60)
+                .thenExecute(() -> helper.assertTrue(!site.vessel().bodyMissing(), "given up too soon"))
+                .thenWaitUntil(() -> helper.assertTrue(site.vessel().bodyMissing(), "still waiting for it"))
+                .thenExecute(() -> {
+                    helper.assertTrue(!site.vessel().wrecked(), "a body not found is not a destroyed one");
                     helper.assertTrue(TestDeclarations.MADE.stream().filter(site.id::equals).count() == 1,
                             "a second body was made");
                     TestDeclarations.LOST.remove(site.id);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(!site.vessel().bodyMissing()
+                        && site.vessels.bodyOf(site.id).isPresent(), "not taken back"))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    helper.assertTrue(attached.equals(List.of(BodyCause.CREATED)), "a new body is news: " + attached);
+                    TestDeclarations.LOST.add(site.id);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(site.vessel().bodyMissing(), "still waiting for it"))
+                .thenExecute(() -> TestDeclarations.LOST.remove(site.id))
+                .thenWaitUntil(() -> helper.assertTrue(!site.vessel().bodyMissing()
+                        && site.vessels.bodyOf(site.id).isPresent(), "not taken back"))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    helper.assertTrue(attached.equals(List.of(BodyCause.CREATED, BodyCause.LOADED)),
+                            "attached " + attached);
+                    TestDeclarations.LOST.add(site.id);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(site.vessel().bodyMissing(), "still waiting for it"))
+                .thenExecute(() -> {
+                    old[0] = site.vessel().bodyKey().orElseThrow();
+                    TestDeclarations.LOST.remove(site.id);
+                    site.vessels.repair(site.id);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(attached.contains(BodyCause.REPLACED), "attached " + attached))
+                .thenExecute(() -> {
+                    helper.assertTrue(TestDeclarations.REPLACED.contains(old[0]), "the provider was not told");
+                    helper.assertTrue(!site.vessel().bodyKey().orElseThrow().equals(old[0]), "the old body is back");
+                    site.vessels.wreck(site.id);
+                    helper.assertTrue(site.vessel().wrecked(), "not a wreck when the mod says so");
+                    helper.assertTrue(site.vessels.bodyOf(site.id).isEmpty(), "a wreck keeps a body");
+                    MinecraftForge.EVENT_BUS.unregister(listener);
                     site.close();
+                    helper.assertTrue(TestDeclarations.REMOVED.contains(site.id),
+                            "the provider was not told of the removal");
                 })
                 .thenSucceed();
     }
@@ -357,7 +408,7 @@ public final class AxionBodyGameTests {
             force();
         }
 
-        private void force() {
+        void force() {
             ChunkPos middle = new ChunkPos(centre);
             for (int x = -1; x <= 1; x++) {
                 for (int z = -1; z <= 1; z++) {
@@ -369,7 +420,7 @@ public final class AxionBodyGameTests {
             }
         }
 
-        private void unforce() {
+        void unforce() {
             forced.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
             forced.clear();
         }
@@ -409,7 +460,7 @@ public final class AxionBodyGameTests {
         }
 
         /** Les engins chargés qui portent la marque de ce véhicule. */
-        private List<Assembly> crafts() {
+        List<Assembly> crafts() {
             return AxionApi.get().assemblies().all(level).stream()
                     .filter(craft -> craft.isValid() && craft.customData().get(EriniumSpace.ID)
                             .map(bytes -> new String(bytes, StandardCharsets.UTF_8).equals(id.toString()))

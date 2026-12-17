@@ -21,7 +21,9 @@ import net.minecraft.world.entity.Entity;
 /**
  * Les véhicules du serveur.
  *
- * <p><strong>Droits.</strong> Seul {@link #travel(ServerPlayer, UUID, Destination)} en vérifie un ; {@link #mayCommand},
+ * <p><strong>Droits.</strong> Seules les formes qui nomment un joueur ({@link #travel(ServerPlayer, UUID, Destination)},
+ * {@link #dock(ServerPlayer, UUID, String, UUID, String)}, {@link #undock(ServerPlayer, UUID, String)}) en vérifient un ;
+ * {@link #mayCommand},
  * {@link #mayTravel} et {@link #mayBoard} répondent à la question. Toutes les autres méthodes, {@link #board} et
  * {@link #leave} comprises, exécutent la demande sans rien vérifier, même quand l'entité est un joueur : c'est à
  * l'appelant de le faire quand la demande vient d'un joueur.
@@ -31,9 +33,12 @@ import net.minecraft.world.entity.Entity;
  *
  * <p><strong>Événements.</strong> Création : {@code VesselCreateEvent} ; {@link #travel}, {@link #redirect} :
  * {@code VesselDepartEvent} ; {@link #abort}, {@link #park}, {@link #release}, {@link #land} : {@code VesselPlaceEvent} ;
- * {@link #transfer}, {@link #board}, {@link #leave}, {@link #remove} : l'événement du même nom ; {@link #dock} :
- * {@code VesselDockEvent} ; {@link #undock} : {@code VesselUndockEvent}. {@link #drive}, {@link #rename},
- * {@link #setData}, {@link #attach}, {@link #detach} et {@link #repair} n'en publient aucun.
+ * {@link #transfer}, {@link #board}, {@link #leave}, {@link #remove} : l'événement du même nom ; {@code dock} :
+ * {@code VesselDockEvent} ; {@code undock} : {@code VesselUndockEvent} ; {@link #wreck} : {@code VesselBodyLostEvent}.
+ * {@link #drive}, {@link #rename}, {@link #setData}, {@link #attach}, {@link #detach} et {@link #repair} n'en publient
+ * aucun ; le corps que {@link #repair} fait faire est annoncé par {@code VesselBodyAttachedEvent}.
+ *
+ * <p>Les méthodes ajoutées après la publication arrivent avec une implémentation par défaut.
  *
  * <p><strong>Corps.</strong> Toute méthode qui sort un véhicule d'un monde retire son corps, sauf un corps qui dure
  * ({@link VesselBodyProvider#persistent}) : lui n'est retiré que par {@link #remove}.
@@ -79,14 +84,15 @@ public interface VesselService {
     Optional<VesselBody> bodyOf(UUID id);
 
     /**
-     * {@return le véhicule, parti vers la destination} Depuis l'arrêt, un monde, la dérive ou le pilotage. Un trajet vers
+     * {@return le véhicule, parti vers la destination} Depuis l'arrêt, un monde, la dérive ou le pilotage, jamais une
+     * épave. Un trajet vers
      * une surface se termine par l'entrée d'atmosphère : le véhicule passe dans son monde, à l'altitude d'arrivée ; si
      * elle est annulée, il reste à l'arrêt à ce lieu.
      *
      * @param id le véhicule
      * @param to la destination
-     * @throws SpaceRefusedException s'il est déjà en route, si le lieu est inatteignable, si son planificateur refuse ou
-     *                               si un mod annule
+     * @throws SpaceRefusedException s'il est déjà en route, si c'est une épave, si le lieu est inatteignable, si son
+     *                               planificateur refuse ou si un mod annule
      */
     Vessel travel(UUID id, Destination to);
 
@@ -166,8 +172,10 @@ public interface VesselService {
     /**
      * {@return {@code true} si l'entité est à bord après l'appel ; {@code false} s'il n'y a plus de place, si elle est à
      * bord d'un autre véhicule ou si un mod annule} Pour une entité déjà à bord, change son rôle. Ne vérifie aucun droit.
-     * Si le corps a des sièges, l'entité est aussi assise au premier libre, dès qu'ils sont connus ; sans siège libre,
-     * elle est à bord sans être assise. {@link #leave} la relève.
+     * Si le corps a des sièges, l'entité est aussi assise dès qu'ils sont connus : à un siège qui donne ce rôle
+     * ({@link VesselType#role}), à défaut à un siège libre qui n'est pas de conduite. On n'assoit au siège de conduite que
+     * le rôle que ce siège donne. Sans siège libre qui convienne, elle est à bord sans être assise. {@link #leave} la
+     * relève.
      *
      * @param id     le véhicule
      * @param entity l'entité
@@ -232,35 +240,107 @@ public interface VesselService {
     Vessel rename(UUID id, Label name);
 
     /**
-     * {@return le véhicule, dont l'épave est remise en état : il recevra un corps neuf à sa place ; inchangé s'il n'est
-     * pas une épave} Ne coûte rien et ne vérifie aucun droit.
+     * {@return le véhicule, dont le corps détruit ou introuvable est remplacé : il recevra un corps neuf à sa place ;
+     * inchangé s'il n'est ni une épave ni sans corps ({@link Vessel#bodyMissing})} Ne coûte rien et ne vérifie aucun
+     * droit. L'ancien corps, s'il reparaît, est immobilisé, jamais retiré.
      *
      * @param id le véhicule
      */
     Vessel repair(UUID id);
 
     /**
-     * {@return le résultat de l'amarrage des deux véhicules par leurs corps}
+     * Déclare détruit le corps qui dure d'un véhicule : il devient une épave, son équipage le quitte. C'est ce que le
+     * fournisseur de corps d'un mod appelle quand le sien est détruit. Un corps encore là reste dans le monde, rendu à
+     * lui-même. Sans effet si le véhicule n'a pas de corps qui dure ou est déjà une épave.
+     *
+     * @param id le véhicule
+     * @return le véhicule
+     */
+    Vessel wreck(UUID id);
+
+    /**
+     * {@return le résultat de l'amarrage des deux véhicules par leurs corps} Ne vérifie aucun droit.
      *
      * @param vessel      un véhicule
      * @param socket      une prise de son corps
      * @param other       l'autre véhicule
      * @param otherSocket une prise de son corps
+     * @param by          le joueur qui le demande, pour ceux qui écoutent ; {@code null} pour aucun
      * @throws IllegalArgumentException si l'un des véhicules n'existe pas
      */
-    DockResult dock(UUID vessel, String socket, UUID other, String otherSocket);
+    DockResult dock(UUID vessel, String socket, UUID other, String otherSocket, @Nullable ServerPlayer by);
 
     /**
-     * Détache ce qui tient à cette prise. Sans effet si elle est libre ou que le véhicule n'a pas de corps.
+     * {@return le résultat de l'amarrage, demandé par un mod de lui-même}
+     *
+     * @param vessel      un véhicule
+     * @param socket      une prise de son corps
+     * @param other       l'autre véhicule
+     * @param otherSocket une prise de son corps
+     */
+    default DockResult dock(UUID vessel, String socket, UUID other, String otherSocket) {
+        return dock(vessel, socket, other, otherSocket, null);
+    }
+
+    /**
+     * {@return le résultat de l'amarrage, après vérification que le joueur commande {@code vessel}} La forme à employer
+     * pour toute demande venue d'un joueur.
+     *
+     * @param commander   le joueur qui demande
+     * @param vessel      un véhicule
+     * @param socket      une prise de son corps
+     * @param other       l'autre véhicule
+     * @param otherSocket une prise de son corps
+     * @throws SpaceRefusedException s'il n'a pas le droit
+     */
+    default DockResult dock(ServerPlayer commander, UUID vessel, String socket, UUID other, String otherSocket) {
+        if (!mayCommand(commander, vessel)) {
+            throw new SpaceRefusedException(SpaceRefusedException.NOT_ALLOWED,
+                    commander.getGameProfile().getName() + " may not dock vessel " + vessel);
+        }
+        return dock(vessel, socket, other, otherSocket, commander);
+    }
+
+    /**
+     * Détache ce qui tient à cette prise. Ne vérifie aucun droit.
      *
      * @param vessel le véhicule
      * @param socket une prise de son corps
+     * @param by     le joueur qui le demande, pour ceux qui écoutent ; {@code null} pour aucun
+     * @return {@code true} si quelque chose y tenait et ne tient plus ; {@code false} si la prise est libre, si le
+     *         véhicule n'a pas de corps ou si un mod annule
      * @throws IllegalArgumentException si le véhicule n'existe pas
      */
-    void undock(UUID vessel, String socket);
+    boolean undock(UUID vessel, String socket, @Nullable ServerPlayer by);
 
     /**
-     * {@return les amarrages actuels d'un véhicule ; vide s'il n'a pas de corps ou n'existe pas}
+     * {@return {@code true} si la prise a été libérée, à la demande d'un mod de lui-même}
+     *
+     * @param vessel le véhicule
+     * @param socket une prise de son corps
+     */
+    default boolean undock(UUID vessel, String socket) {
+        return undock(vessel, socket, (ServerPlayer) null);
+    }
+
+    /**
+     * {@return {@code true} si la prise a été libérée, après vérification que le joueur commande le véhicule}
+     *
+     * @param commander le joueur qui demande
+     * @param vessel    le véhicule
+     * @param socket    une prise de son corps
+     * @throws SpaceRefusedException s'il n'a pas le droit
+     */
+    default boolean undock(ServerPlayer commander, UUID vessel, String socket) {
+        if (!mayCommand(commander, vessel)) {
+            throw new SpaceRefusedException(SpaceRefusedException.NOT_ALLOWED,
+                    commander.getGameProfile().getName() + " may not undock vessel " + vessel);
+        }
+        return undock(vessel, socket, commander);
+    }
+
+    /**
+     * {@return ce qui tient aux prises du corps d'un véhicule ; vide s'il n'a pas de corps ou n'existe pas}
      *
      * @param vessel le véhicule
      */

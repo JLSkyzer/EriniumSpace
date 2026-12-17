@@ -333,3 +333,24 @@ Modèle : reprendre par référence celui de la luge d'AxionEngine (`axion:model
 - Tâche 6, limite verticale : le rayon de recentrage (4 096) est une sphère alors qu'un monde de vol n'a que sa hauteur.
   Un engin qui descend doit être recentré en hauteur bien avant le vide de Minecraft (plancher moins 64) : limite
   verticale séparée, avec un essai « un engin qui plonge longtemps ne prend aucun dégât du vide ».
+
+### Relecture des tâches 1, 2, 4 et 5 (17/12)
+
+Neuf défauts signalés : huit reproduits par un essai tombé avant correction, puis corrigés.
+
+- **Équipage et chunks (signalé, non reproduit) :** au déchargement d'un chunk, Minecraft marque les passagers retirés
+  avant leur véhicule, et le moteur ignorait déjà leur descente. Rien n'est changé ; l'essai reste comme garde.
+- **Détruit n'est pas introuvable :** une épave ne vient plus que d'une destruction dite par AxionEngine ou de
+  `VesselService.wreck`. Un corps qui manque est `Vessel.bodyMissing` ; `repair` en demande un autre, et l'ancien,
+  s'il reparaît, est figé et jamais retiré (table `fleet_replaced`).
+- **Sièges :** le siège de conduite donne `CrewMember.PILOT` et demande `mayCommand` ; `board` assoit au siège du poste
+  demandé, jamais un passager aux commandes ; un poste propre à un mod est gardé. Les sièges sont regardés à chaque
+  tick tant que la demande D3 n'est pas servie (`@Temporary`).
+- **Retour :** un assis qui revient et n'est pas rassis quitte l'équipage après `vessels.reseatSeconds` (15).
+- **Forme de l'API changée** (rien n'est publié) : `BodySeat`, `BodyCause`, `BodyLink` en interface à builder,
+  `DockResult` en classe, `dock`/`undock` avec le joueur, événements de corps, de siège et de couplage, énergie en
+  écriture. La tâche 8 reste à faire : `dock` rend `REFUSED` et `undock` `false`.
+- **D1 et D3 corrigées dans AxionEngine (`dbbff3ae`), pas encore publiées :** l'épingle, la sonde et les distances ne
+  bougent pas. Le pont ignore déjà une descente de cause `switched` et ne juge pas deux fois un changement de siège
+  avec un moteur plus récent.
+- **Nouvelle demande D4** (`docs/BESOINS-AXIONENGINE.md`) : AxionEngine ne dit pas le déchargement ordinaire.

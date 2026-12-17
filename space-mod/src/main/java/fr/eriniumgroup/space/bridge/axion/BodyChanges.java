@@ -16,6 +16,12 @@ public interface BodyChanges {
     void appeared(PilotableBody body, Optional<UUID> vessel);
 
     /**
+     * Un engin est apparu à cette place, qu'il soit encore chargé ou non : un engin parti loin ou dans un autre monde
+     * n'est parfois plus lisible quand on l'apprend.
+     */
+    void moved(UUID key, WorldPos at);
+
+    /**
      * Un engin a quitté un monde.
      *
      * @param destroyed faux s'il n'est que déchargé ou parti dans un autre monde

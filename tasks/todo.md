@@ -85,7 +85,11 @@ Restent :
 | 3 | Repère de vol | fait (rapprochement replanifié : 200 / 280 m en attendant D1) |
 | 4 | Corps AxionEngine d'un véhicule posé | fait |
 | 5 | Sièges et équipage | fait |
+| Relecture de 1, 2, 4, 5 | Neuf défauts signalés et la forme de l'API (voir « Écarts à l'exécution » du plan) | fait |
 | 6 et suivantes | Zone de vol, passages, énergie et amarrage | à faire |
+
+**À la prochaine publication d'AxionEngine** (`dbbff3ae` ou après : D1 et D3) : déplacer l'épingle, suivre
+`allowSwitch`/`switched`, rendre la sonde à 500 blocs obligatoire et revenir à 1 000 / 1 500 m si elle passe.
 
 `RegionService.release(joueur)` ajouté ; le contournement `SENT` de l'exemple est retiré.
 

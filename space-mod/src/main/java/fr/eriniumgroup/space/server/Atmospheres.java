@@ -169,7 +169,8 @@ final class Atmospheres {
             }
         }
         for (Entity entity : lone) {
-            if (vessels().vesselOf(entity.getUUID()).isEmpty()) {
+            // L'engin d'un véhicule le suit, lui : il n'est pas une entité isolée.
+            if (vessels().vesselOf(entity.getUUID()).isEmpty() && !vessels().isBody(entity)) {
                 cross(body, surface, entity.getUUID(),
                         above(surface, entity.getX(), entity.getY(), entity.getZ()), null, entity);
             }

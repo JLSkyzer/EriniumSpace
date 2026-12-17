@@ -114,6 +114,7 @@ final class Convert {
             case BUSY -> SpaceRefusedException.BUSY;
             case IN_USE -> SpaceRefusedException.IN_USE;
             case NEWER_DATA -> SpaceRefusedException.NEWER_DATA;
+            case WRECKED -> SpaceRefusedException.WRECKED;
         };
         return new SpaceRefusedException(id, message);
     }
