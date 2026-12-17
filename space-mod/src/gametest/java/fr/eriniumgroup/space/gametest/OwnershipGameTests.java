@@ -10,9 +10,12 @@ import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselService;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
+import java.util.List;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
@@ -100,6 +103,18 @@ public final class OwnershipGameTests {
                 refusal = e.reason().path();
             }
             helper.assertTrue(refusal.equals("limit_reached"), "the rank limit was ignored: " + refusal);
+            command(helper, "rank perm set spacegt eriniumspace.region.max 0");
+            BlockPos at = helper.absolutePos(new BlockPos(1, 1, 1));
+            refusal = "";
+            try {
+                space.regions().request(RegionGameTests.PLAIN)
+                        .at(new Id("minecraft", "overworld"),
+                                List.of(new Box(at.getX(), at.getY(), at.getZ(), at.getX(), at.getY(), at.getZ())))
+                        .owner(owner).create();
+            } catch (SpaceRefusedException e) {
+                refusal = e.reason().path();
+            }
+            helper.assertTrue(refusal.equals("limit_reached"), "the region limit of the rank was ignored: " + refusal);
             helper.assertTrue(!space.ownership().isOperator(player), "an operator without the permission");
             command(helper, "rank perm set spacegt eriniumspace.admin true");
             helper.assertTrue(space.ownership().isOperator(player), "eriniumspace.admin is ignored");
