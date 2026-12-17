@@ -46,6 +46,12 @@ vivre. **[Killian]**
 **Le vol est confié à AxionEngine** ; le pilotage maison à cabine immobile est abandonné. **[Killian]** La navette
 actuelle reste dans le mod d'exemple comme lieu provisoire.
 
+### Code temporaire **[Killian]**
+
+Ce qui attend une fonction qu'AxionEngine n'a pas encore reçoit une solution provisoire, marquée dans le code par notre
+annotation `@Temporary(until = "jalon", reason = "…")`. Elle reste derrière la signature publique définitive : la
+remplacer ne casse aucun mod. Une tâche Gradle liste ces marques et **interdit de publier** tant qu'il en reste.
+
 ## 5. Systèmes du moteur (données et logique, remplaçables)
 
 Tous demandés par Killian :
