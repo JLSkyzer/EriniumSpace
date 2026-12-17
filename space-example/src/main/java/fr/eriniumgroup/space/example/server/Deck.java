@@ -54,7 +54,10 @@ public final class Deck {
         });
     }
 
-    static void forget(UUID player) {
-        WATCHING.remove(player);
+    /** Parti du jeu ou mort : la vue du pont ne le suit pas. Le moteur la garderait jusqu'à ce qu'on la retire. */
+    static void forget(ServerPlayer player) {
+        if (WATCHING.remove(player.getUUID())) {
+            Game.space(player.server).viewpoints().clear(player);
+        }
     }
 }

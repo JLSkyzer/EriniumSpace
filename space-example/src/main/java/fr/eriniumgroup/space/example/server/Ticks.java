@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -73,18 +74,20 @@ public final class Ticks {
 
     @SubscribeEvent
     public void left(PlayerEvent.PlayerLoggedOutEvent event) {
-        forget(event.getEntity().getUUID());
+        forget(event.getEntity());
     }
 
     /** Mourir détache le joueur : rien ne doit le ramener d'où il vient. */
     @SubscribeEvent
     public void respawned(PlayerEvent.PlayerRespawnEvent event) {
-        forget(event.getEntity().getUUID());
+        forget(event.getEntity());
     }
 
-    private static void forget(java.util.UUID player) {
-        Areas.forget(player);
-        Deck.forget(player);
-        Events.forget(player);
+    private static void forget(Player player) {
+        Areas.forget(player.getUUID());
+        if (player instanceof ServerPlayer online) {
+            Deck.forget(online);
+        }
+        Events.forget(player.getUUID());
     }
 }

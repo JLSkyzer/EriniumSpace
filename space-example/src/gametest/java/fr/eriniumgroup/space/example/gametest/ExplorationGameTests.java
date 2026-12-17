@@ -17,7 +17,10 @@ import fr.eriniumgroup.space.example.server.Places;
 import fr.eriniumgroup.space.example.server.Shuttles;
 import fr.eriniumgroup.space.example.server.Sites;
 import fr.eriniumgroup.space.example.server.Stations;
+import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.stream.IntStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -143,6 +146,31 @@ public final class ExplorationGameTests {
 
             helper.getLevel().getServer().getPlayerList().remove(player);
         }).thenSucceed();
+    }
+
+    /** Parti depuis le pont, on ne garde pas la vue qu'il donnait. */
+    @GameTest(template = "empty", batch = "exploration_deck")
+    public static void leavingTheDeckGivesTheViewBack(GameTestHelper helper) {
+        ServerPlayer player = TestPlayers.connected(helper);
+        helper.assertTrue(Deck.observe(player, Trips.space(helper).universe().body(Ids.id("home")).orElseThrow()),
+                "no observation deck");
+        UUID id = player.getUUID();
+        helper.assertTrue(chosen(helper).containsKey(id), "the deck gives no view");
+        helper.getLevel().getServer().getPlayerList().remove(player);
+        helper.assertTrue(!chosen(helper).containsKey(id), "the view of the deck follows the player who left");
+        helper.succeed();
+    }
+
+    /** Les points de vue fixés par les mods, lus dans le moteur : l'API n'a pas de quoi les demander. */
+    private static Map<?, ?> chosen(GameTestHelper helper) {
+        try {
+            Object viewpoints = Trips.space(helper).viewpoints();
+            Field field = viewpoints.getClass().getDeclaredField("chosen");
+            field.setAccessible(true);
+            return (Map<?, ?>) field.get(viewpoints);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Les commandes qui ajoutent à l'univers pendant la partie : une petite lune, une sonde. */
