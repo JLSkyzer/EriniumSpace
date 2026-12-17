@@ -26,7 +26,7 @@
 
 ## Review Focus
 
-1. Exemple retirée puis remise sur le même monde : navettes, stations et lieux réapparaissent intacts ; entre-temps rien ne plante et un joueur resté dans sa dimension revient à l'Overworld (tâche 4).
+1. Mod d'exemple retiré puis remis sur le même monde : navettes, stations et lieux réapparaissent intacts ; entre-temps rien ne plante et un joueur resté dans sa dimension revient à l'Overworld (tâche 4).
 2. Deux mods enregistrent le même identifiant : refus au chargement avec les deux noms de mods, jamais un écrasement silencieux (tâche 2).
 3. Une fonction d'un mod lève une exception (planificateur, protection, type d'événement, voile de passage) : serveur debout, protection fermée, passage sans voile (tâches 2, 6, 9).
 4. Dimension créée en cours de partie, serveur redémarré avec un joueur dedans : il y réapparaît (tâche 8).
@@ -147,7 +147,7 @@ Le moteur ne connaît plus `Definitions.OVERWORLD` : retour chez soi, pas de tir
 helper.assertTrue(service.vessels().ownedBy(player.getUUID()).size() == 2, "second shuttle refused");
 ```
 - [ ] **Step 2:** `:space-example:runGameTestServer` : échec attendu.
-- [ ] **Step 3:** Déplacer et réécrire sur l'API ; `checkPublicApiOnly` vert. À `PlayerLoggedInEvent`, un joueur dans une dimension dont le mod n'est plus là va au spawn de l'Overworld.
+- [ ] **Step 3:** Déplacer et réécrire sur l'API, en ajoutant les recettes et textures qui manquent aux blocs (spec §2) ; `checkPublicApiOnly` vert. À `PlayerLoggedInEvent`, un joueur dans une dimension dont le mod n'est plus là va au spawn de l'Overworld.
 - [ ] **Step 4:** Deux GameTest verts. Essai manuel du Review Focus 1 sur un monde de serveur dédié : lancer avec l'exemple, retirer, relancer, remettre ; consigner le résultat dans `tasks/todo.md`.
 - [ ] **Step 5: Commit** `refactor: la navette devient du contenu d'exemple`
 
