@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -47,6 +48,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -70,6 +72,10 @@ final class RegionServiceImpl implements RegionService {
      */
     private static final long ERASE_NANOS = 2_000_000;
     private static final int CHUNKS_CLEARED = 2;
+    /** Morceaux tenus chargés à la fois, le temps que Minecraft lise leurs entités. */
+    private static final int CHUNKS_AWAITED = 32;
+    private static final TicketType<ChunkPos> ERASING =
+            TicketType.create("eriniumspace_erase", Comparator.comparingLong(ChunkPos::toLong));
 
     private final SpaceServer space;
     private final Registrations types = EriniumSpace.registrations();
@@ -78,9 +84,33 @@ final class RegionServiceImpl implements RegionService {
     /** La dernière place de chaque joueur dans une région. */
     private final Map<UUID, Inside> inside = new HashMap<>();
     /** Jusqu'où chaque effacement en cours est allé. */
-    private final Map<UUID, Long> erased = new HashMap<>();
+    private final Map<UUID, Erasure> erasures = new HashMap<>();
 
     private record Inside(UUID region, Id dimension, Vec3 at) {
+    }
+
+    /** Le balayage d'une parcelle rendue : le prochain morceau à regarder, et ceux qu'on a demandés. */
+    private static final class Erasure {
+        private long next;
+        private final List<Long> awaited = new ArrayList<>();
+        private ServerLevel level;
+        private int minX;
+        private int minZ;
+        private long width;
+
+        private ChunkPos at(long index) {
+            return new ChunkPos((int) (minX + index % width), (int) (minZ + index / width));
+        }
+
+        /** Lâche les morceaux demandés : ils seront redemandés. */
+        private void pause() {
+            for (long index : awaited) {
+                ChunkPos at = at(index);
+                level.getChunkSource().removeRegionTicket(ERASING, at, 0, at);
+                next = Math.min(next, index);
+            }
+            awaited.clear();
+        }
     }
 
     RegionServiceImpl(SpaceServer space) {
@@ -258,20 +288,21 @@ final class RegionServiceImpl implements RegionService {
                 }
                 CellSpace found = geometry;
                 taken = Convert.refusing(() -> cells.find(spaceId, width, depth,
-                        c -> !registry.overlapping(found.dimension(), List.of(box(found, c, level))).isEmpty()));
+                        c -> held(c)
+                                || !registry.overlapping(found.dimension(), List.of(box(found, c, level))).isEmpty()));
                 where = geometry.dimension();
                 shape = List.of(box(geometry, taken, level));
             }
             RegionImpl record = new RegionImpl(UUID.randomUUID(), type, where, shape, owner, label, place, blob,
                     expires, taken);
-            checkOverlap(record, shape);
+            checkPlace(record, shape);
             Convert.refusing(() -> {
                 registry.checkRoom(owner, limit);
                 return null;
             });
             ModCalls.publish(new RegionCreateEvent(view(record)));
             // Un auditeur a pu prendre la place entre-temps.
-            checkOverlap(record, shape);
+            checkPlace(record, shape);
             if (geometry != null) {
                 cells.freeze(spaceId, geometry);
             }
@@ -287,6 +318,44 @@ final class RegionServiceImpl implements RegionService {
     private static Box box(CellSpace geometry, Cells taken, ServerLevel level) {
         return geometry.box(taken.x(), taken.z(), taken.width(), taken.depth(), level.getMinBuildHeight(),
                 level.getMaxBuildHeight() - 1);
+    }
+
+    /** Vrai si une région garde une de ces parcelles, quelle que soit la forme qu'elle y a. */
+    private boolean held(Cells asked) {
+        return registry.all().stream().anyMatch(region -> region.cells() != null && region.cells().overlaps(asked));
+    }
+
+    /** Des boîtes choisies ne se posent ni sur une autre région ni sur ce qui va être effacé. */
+    private void checkPlace(RegionImpl record, List<Box> shape) {
+        checkOverlap(record, shape);
+        if (record.cells() == null) {
+            shape.forEach(box -> checkKept(record.dimension(), box));
+        }
+    }
+
+    private void checkKept(Id dimension, Box box) {
+        if (awaitingErasure(dimension, box)) {
+            throw Convert.refused(Refused.Reason.OVERLAP, "it would cover cells that are still to be emptied");
+        }
+    }
+
+    /** Une région en parcelles n'en sort pas : ailleurs elles resserviraient, ou seraient vidées sous elle. */
+    private void checkInCells(RegionImpl region, List<Box> boxes) {
+        Cells own = region.cells();
+        CellSpace geometry = cells.frozen(own.space())
+                .orElseThrow(() -> Convert.refused(Refused.Reason.NOT_ALLOWED, "the cells of this region are unknown"));
+        Box allowed = geometry.box(own.x(), own.z(), own.width(), own.depth(), Box.WORLD.minY(), Box.WORLD.maxY());
+        for (Box box : boxes) {
+            if (box.minX() < allowed.minX() || box.maxX() > allowed.maxX() || box.minZ() < allowed.minZ()
+                    || box.maxZ() > allowed.maxZ()) {
+                throw Convert.refused(Refused.Reason.NOT_ALLOWED, "a region made of cells stays inside them");
+            }
+        }
+    }
+
+    private static boolean within(Box inner, Box outer) {
+        return outer.contains(inner.minX(), inner.minY(), inner.minZ())
+                && outer.contains(inner.maxX(), inner.maxY(), inner.maxZ());
     }
 
     /** Un chevauchement demande l'accord des deux types ; un type absent ne l'accorde pas. */
@@ -351,8 +420,16 @@ final class RegionServiceImpl implements RegionService {
 
     @Override
     public Region setBoxes(UUID id, List<Box> boxes) {
-        RegionImpl changed = require(id).withBoxes(boxes);
+        RegionImpl region = require(id);
+        RegionImpl changed = region.withBoxes(boxes);
         checkOverlap(changed, changed.boxes());
+        if (region.cells() != null) {
+            checkInCells(region, changed.boxes());
+        } else {
+            // Ce qu'elle couvrait déjà reste à elle : seul ce qu'elle gagne est refusé.
+            changed.boxes().stream().filter(box -> region.boxes().stream().noneMatch(old -> within(box, old)))
+                    .forEach(box -> checkKept(region.dimension(), box));
+        }
         return view(registry.update(changed));
     }
 
@@ -412,7 +489,8 @@ final class RegionServiceImpl implements RegionService {
             cells.release(region.id(), region.cells());
         }
         registry.remove(region.id());
-        space.mirrors().delete(region.id());
+        // La copie n'est pas dans le lot : elle ne part que s'il aboutit.
+        space.simulation().store().afterCommit(() -> space.mirrors().delete(region.id()));
     }
 
     @Override
@@ -559,32 +637,55 @@ final class RegionServiceImpl implements RegionService {
             Box box = box(geometry, freed, level);
             if (level.players().stream()
                     .noneMatch(p -> box.contains(p.getBlockX(), p.getBlockY(), p.getBlockZ()))) {
+                // Une seule parcelle tient des morceaux à la fois.
+                erasures.forEach((other, erasure) -> {
+                    if (!other.equals(waiting.getKey())) {
+                        erasure.pause();
+                    }
+                });
                 erase(waiting.getKey(), geometry.dimension(), level, box);
                 return;
             }
         }
+        erasures.values().forEach(Erasure::pause);
     }
 
+    /**
+     * Les entités d'un morceau sont lues après lui, par un autre fil : vidé aussitôt, il les garderait. Il est donc
+     * demandé, puis vidé quand elles sont là.
+     */
     private void erase(UUID freed, Id dimension, ServerLevel level, Box box) {
-        int minX = box.minX() >> 4;
-        int minZ = box.minZ() >> 4;
-        long width = (box.maxX() >> 4) - minX + 1;
-        long total = width * ((box.maxZ() >> 4) - minZ + 1);
-        long done = erased.getOrDefault(freed, 0L);
+        Erasure erasure = erasures.computeIfAbsent(freed, id -> new Erasure());
+        erasure.level = level;
+        erasure.minX = box.minX() >> 4;
+        erasure.minZ = box.minZ() >> 4;
+        erasure.width = (box.maxX() >> 4) - erasure.minX + 1;
+        long total = erasure.width * ((box.maxZ() >> 4) - erasure.minZ + 1);
         long start = System.nanoTime();
-        for (int cleared = 0; done < total && cleared < CHUNKS_CLEARED && System.nanoTime() - start < ERASE_NANOS;
-                done++) {
-            ChunkPos at = new ChunkPos((int) (minX + done % width), (int) (minZ + done / width));
-            if (exists(level, at)) {
-                clear(level, level.getChunk(at.x, at.z), box, pos -> !registry
+        int cleared = 0;
+        for (Iterator<Long> awaited = erasure.awaited.iterator(); awaited.hasNext() && cleared < CHUNKS_CLEARED
+                && System.nanoTime() - start < ERASE_NANOS; ) {
+            ChunkPos at = erasure.at(awaited.next());
+            LevelChunk chunk = level.getChunkSource().getChunkNow(at.x, at.z);
+            if (chunk != null && level.areEntitiesLoaded(at.toLong())) {
+                clear(level, chunk, box, pos -> !registry
                         .at(dimension, pos.getX(), pos.getY(), pos.getZ()).isEmpty());
+                level.getChunkSource().removeRegionTicket(ERASING, at, 0, at);
+                awaited.remove();
                 cleared++;
             }
         }
-        if (done < total) {
-            erased.put(freed, done);
-        } else {
-            erased.remove(freed);
+        while (erasure.next < total && erasure.awaited.size() < CHUNKS_AWAITED
+                && System.nanoTime() - start < ERASE_NANOS) {
+            ChunkPos at = erasure.at(erasure.next);
+            if (exists(level, at)) {
+                level.getChunkSource().addRegionTicket(ERASING, at, 0, at);
+                erasure.awaited.add(erasure.next);
+            }
+            erasure.next++;
+        }
+        if (erasure.next >= total && erasure.awaited.isEmpty()) {
+            erasures.remove(freed);
             cells.erased(freed);
         }
     }

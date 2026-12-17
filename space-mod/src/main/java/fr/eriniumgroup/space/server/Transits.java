@@ -181,10 +181,19 @@ final class Transits implements TransitService {
 
     /** À l'endroit demandé, sans tourner l'entité. */
     static void teleport(Entity entity, ServerLevel to, BlockPos at) {
+        unbound(entity);
         entity.stopRiding();
         entity.teleportTo(to, at.getX() + 0.5, at.getY(), at.getZ() + 0.5, Set.of(), entity.getYRot(),
                 entity.getXRot());
         entity.resetFallDistance();
+    }
+
+    /** Un déplacement du moteur n'est pas une sortie : la région quittée ne doit pas ramener le joueur. */
+    static void unbound(Entity entity) {
+        SpaceServer space = SpaceServer.get();
+        if (space != null && entity instanceof ServerPlayer) {
+            space.regions().forget(entity.getUUID());
+        }
     }
 
     private static void announce(Entity entity, byte stage, ServerLevel world, Transit transit) {
@@ -239,6 +248,7 @@ final class Transits implements TransitService {
     private void depart(Transit transit) {
         List<Entity> leaving = List.copyOf(transit.passengers.values());
         transits.remove(transit);
+        leaving.forEach(Transits::unbound);
         leaving.forEach(entity -> announce(entity, SpaceNetwork.TRANSIT_SWAP, transit.to, transit));
         long start = System.nanoTime();
         try {

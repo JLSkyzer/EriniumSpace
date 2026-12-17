@@ -27,6 +27,7 @@ import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -72,6 +73,7 @@ public final class TestDeclarations {
         event.regionType(RegionGameTests.type(RegionGameTests.PLAIN));
         event.regionType(RegionGameTests.type(RegionGameTests.BROKEN));
         event.regionType(RegionGameTests.type(RegionGameTests.CLOSED));
+        event.regionType(RegionGameTests.type(RegionGameTests.SHARED));
     }
 
     /** Un groupe dont les règles lèvent : tout y est refusé. */
@@ -118,6 +120,16 @@ public final class TestDeclarations {
             @Override
             public int crewCapacity(Vessel vessel) {
                 return CREW;
+            }
+
+            /** Une donnée que Minecraft ne sait pas écrire : une clé de plus de 65 535 octets (une valeur, il la vide). */
+            @Override
+            public CompoundTag clientData(ServerPlayer player, Vessel vessel) {
+                CompoundTag data = new CompoundTag();
+                if (vessel.data().contains("Huge")) {
+                    data.putBoolean("x".repeat(70_000), true);
+                }
+                return data;
             }
 
             @Override

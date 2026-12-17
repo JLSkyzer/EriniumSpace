@@ -1,5 +1,14 @@
 package fr.eriniumgroup.space.gametest;
 
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import java.util.Map;
+import java.util.ArrayList;
+import fr.eriniumgroup.space.server.SpaceServer;
+import fr.eriniumgroup.space.core.mirror.MirrorCell;
+import fr.eriniumgroup.space.core.mirror.BlockMirror;
+import fr.eriniumgroup.space.api.storage.Durability;
+import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
@@ -38,6 +47,8 @@ public final class RegionGameTests {
     static final Id PLAIN = new Id(EriniumSpace.ID, "test_region");
     static final Id BROKEN = new Id(EriniumSpace.ID, "test_broken_region");
     static final Id CLOSED = new Id(EriniumSpace.ID, "test_closed_region");
+    /** Accepte d'être recouverte par une autre de sa sorte. */
+    static final Id SHARED = new Id(EriniumSpace.ID, "test_shared_region");
     /** Déclaré par les données d'essai, dans la dimension spatiale. */
     private static final Id CELLS = new Id(EriniumSpace.ID, "test");
 
@@ -59,6 +70,11 @@ public final class RegionGameTests {
             @Override
             public boolean confines(ServerPlayer player, Region region) {
                 return id.equals(CLOSED);
+            }
+
+            @Override
+            public boolean mayOverlap(Region region, Region other) {
+                return id.equals(SHARED);
             }
         };
     }
@@ -108,10 +124,10 @@ public final class RegionGameTests {
     }
 
     /** Les parcelles rendues sont vidées, sauf ce qu'une autre région couvre depuis. */
-    @GameTest(template = "empty", batch = "regions_erase", timeoutTicks = 2000)
+    @GameTest(template = "empty", batch = "regions_erase", timeoutTicks = 6000)
     public static void freedCellsAreEmptied(GameTestHelper helper) {
         RegionService regions = regions(helper);
-        Region gone = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
+        Region gone = regions.request(SHARED).inSpace(CELLS, 1, 1).create();
         ServerLevel space = level(helper, gone.dimension());
         BlockPos left = centre(gone);
         BlockPos covered = left.offset(40, 0, 0);
@@ -119,9 +135,10 @@ public final class RegionGameTests {
         space.getChunkAt(covered);
         space.setBlockAndUpdate(left, Blocks.GOLD_BLOCK.defaultBlockState());
         space.setBlockAndUpdate(covered, Blocks.GOLD_BLOCK.defaultBlockState());
-        regions.remove(gone.id());
-        Region keeper = regions.request(PLAIN).at(gone.dimension(), List.of(new Box(covered.getX(), covered.getY(),
+        // Posée avant : sur une parcelle déjà rendue, plus rien ne se pose.
+        Region keeper = regions.request(SHARED).at(gone.dimension(), List.of(new Box(covered.getX(), covered.getY(),
                 covered.getZ(), covered.getX(), covered.getY(), covered.getZ()))).create();
+        regions.remove(gone.id());
         helper.succeedWhen(() -> {
             helper.assertTrue(space.getBlockState(left).isAir(), "not emptied yet");
             helper.assertTrue(space.getBlockState(covered).is(Blocks.GOLD_BLOCK), "another region lost a block");
@@ -262,5 +279,137 @@ public final class RegionGameTests {
         for (ServerPlayer player : players) {
             helper.getLevel().getServer().getPlayerList().remove(player);
         }
+    }
+
+    /** Un lot abandonné laisse la région, sa copie, et rien à effacer. */
+    @GameTest(template = "empty", batch = "regions", timeoutTicks = 200)
+    public static void anAbandonedBatchKeepsARegionAndItsMirror(GameTestHelper helper) {
+        SpaceService space = SpaceApi.require(helper.getLevel().getServer());
+        Region kept = space.regions().request(PLAIN).inSpace(CELLS, 1, 1).create();
+        short[] blocks = new short[MirrorCell.VOLUME];
+        blocks[0] = 1;
+        SpaceServer.get().simulation().mirror().save(kept.id(), Map.of(new BlockMirror.CellPos(0, 0, 0),
+                new MirrorCell(List.of("minecraft:air", "minecraft:stone"), blocks, Map.of())));
+        try {
+            space.storage().batch(Durability.IMMEDIATE, batch -> {
+                space.regions().remove(kept.id());
+                throw new IllegalStateException("not paid");
+            });
+        } catch (IllegalStateException expected) {
+            // Le lot est abandonné.
+        }
+        helper.assertTrue(space.regions().get(kept.id()).isPresent(), "the region is gone");
+        helper.assertTrue(!awaitingErasure(space.regions(), kept), "its parcel is queued for erasure");
+        helper.runAfterDelay(40, () -> {
+            helper.assertTrue(!SpaceServer.get().simulation().mirror().load(kept.id(), new ArrayList<>()).isEmpty(),
+                    "its mirror was deleted");
+            space.regions().remove(kept.id());
+            helper.succeed();
+        });
+    }
+
+    /** Les entités d'un morceau déchargé, lues après lui, partent aussi avec la parcelle rendue. */
+    @GameTest(template = "empty", batch = "regions_erase", timeoutTicks = 6000)
+    public static void freedCellsLoseTheirEntitiesToo(GameTestHelper helper) {
+        RegionService regions = regions(helper);
+        Region gone = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
+        ServerLevel space = level(helper, gone.dimension());
+        BlockPos at = centre(gone).offset(96, 0, 96);
+        ChunkPos chunk = new ChunkPos(at);
+        space.setChunkForced(chunk.x, chunk.z, true);
+        UUID[] left = new UUID[1];
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(space.areEntitiesLoaded(chunk.toLong()), "not read yet"))
+                .thenExecute(() -> {
+                    ArmorStand stand = new ArmorStand(space, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+                    stand.setNoGravity(true);
+                    space.addFreshEntity(stand);
+                    left[0] = stand.getUUID();
+                    space.setChunkForced(chunk.x, chunk.z, false);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(space.getChunkSource().getChunkNow(chunk.x, chunk.z) == null
+                        && !space.areEntitiesLoaded(chunk.toLong()), "still loaded"))
+                .thenExecute(() -> regions.remove(gone.id()))
+                .thenWaitUntil(() -> helper.assertTrue(!awaitingErasure(regions, gone), "still waiting to be emptied"))
+                .thenExecute(() -> space.setChunkForced(chunk.x, chunk.z, true))
+                .thenWaitUntil(() -> helper.assertTrue(space.areEntitiesLoaded(chunk.toLong()), "not read back"))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    boolean survived = space.getEntity(left[0]) != null;
+                    space.setChunkForced(chunk.x, chunk.z, false);
+                    helper.assertTrue(!survived, "the entity of the freed parcel survived");
+                })
+                .thenSucceed();
+    }
+
+    /** Ni une boîte ni une région redessinée ne se pose sur une parcelle qui attend d'être vidée. */
+    @GameTest(template = "empty", batch = "regions")
+    public static void nothingIsPlacedOnAParcelStillToBeEmptied(GameTestHelper helper) {
+        RegionService regions = regions(helper);
+        Region gone = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
+        BlockPos at = centre(gone);
+        Box inside = new Box(at.getX(), at.getY(), at.getZ(), at.getX() + 4, at.getY() + 4, at.getZ() + 4);
+        Box beside = new Box(at.getX(), at.getY(), at.getZ() + 50_000, at.getX() + 4, at.getY() + 4,
+                at.getZ() + 50_004);
+        regions.remove(gone.id());
+        helper.assertTrue(refusal(() -> regions.request(PLAIN).at(gone.dimension(), List.of(inside)).create())
+                .equals("overlap"), "a box was placed on a parcel still to be emptied");
+        Region box = regions.request(PLAIN).at(gone.dimension(), List.of(beside)).create();
+        helper.assertTrue(refusal(() -> regions.setBoxes(box.id(), List.of(inside))).equals("overlap"),
+                "a region was moved onto a parcel still to be emptied");
+        regions.remove(box.id());
+        helper.succeed();
+    }
+
+    /** Une région en parcelles reste dans les siennes, et les garde toutes même rétrécie. */
+    @GameTest(template = "empty", batch = "regions")
+    public static void aRegionInCellsKeepsThem(GameTestHelper helper) {
+        RegionService regions = regions(helper);
+        Region wide = regions.request(PLAIN).inSpace(CELLS, 2, 1).create();
+        Box own = wide.boxes().get(0);
+        Box away = new Box(own.minX(), own.minY(), own.minZ() + 40_000, own.minX() + 4, own.maxY(),
+                own.minZ() + 40_004);
+        helper.assertTrue(refusal(() -> regions.setBoxes(wide.id(), List.of(away))).equals("not_allowed"),
+                "a region left its cells");
+        regions.setBoxes(wide.id(), List.of(new Box(own.minX(), own.minY(), own.minZ(), own.minX() + 4, own.maxY(),
+                own.minZ() + 4)));
+        Region next = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
+        helper.assertTrue(!overlaps(own, next.boxes().get(0)), "a cell still held was given away");
+        regions.remove(next.id());
+        regions.remove(wide.id());
+        helper.succeed();
+    }
+
+    /** Un déplacement du moteur n'est pas une sortie : rien ne ramène le joueur. */
+    @GameTest(template = "empty", batch = "regions_recall", timeoutTicks = 600)
+    public static void aTransitOutOfAConfiningRegionStays(GameTestHelper helper) {
+        RegionService regions = regions(helper);
+        SpaceService service = SpaceApi.require(helper.getLevel().getServer());
+        Region closed = regions.request(CLOSED).inSpace(CELLS, 1, 1).create();
+        ServerLevel space = level(helper, closed.dimension());
+        ServerPlayer player = TestPlayers.connected(helper);
+        teleport(player, space, centre(closed));
+        BlockPos outside = centre(closed).offset(0, 0, -700);
+        helper.startSequence()
+                .thenIdle(20)
+                .thenExecute(() -> service.transits().request(space, outside).passengers(List.of(player)).start())
+                .thenWaitUntil(() -> helper.assertTrue(!service.transits().pending(player.getUUID()), "in transit"))
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    helper.assertTrue(Math.abs(player.getBlockZ() - outside.getZ()) <= 1,
+                            "the engine's own move was undone: " + player.blockPosition());
+                    regions.remove(closed.id());
+                    leave(helper, player);
+                })
+                .thenSucceed();
+    }
+
+    private static String refusal(Runnable action) {
+        try {
+            action.run();
+        } catch (SpaceRefusedException e) {
+            return e.reason().path();
+        }
+        return "nothing refused";
     }
 }
