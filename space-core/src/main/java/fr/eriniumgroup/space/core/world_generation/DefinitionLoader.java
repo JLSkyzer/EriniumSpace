@@ -72,9 +72,11 @@ public final class DefinitionLoader {
             int[] landing = s.point("landing");
             surface = new Surface(s.id("dimension"), landing[0], landing[1], landing[2]);
         }
+        int color = fields.color("color");
+        int secondaryColor = fields.has("secondary_color") ? fields.color("secondary_color") : color;
         return new Body(id, fields.text("name"), fields.type("type"), parent, orbit, fields.positive("radius"),
                 fields.atLeastZero("surface_gravity"), fields.positive("sphere_of_influence"),
-                fields.positive("rotation_period"), atmosphere, surface, fields.color("color"));
+                fields.positive("rotation_period"), atmosphere, surface, color, secondaryColor);
     }
 
     private static OrbitElements orbit(Fields o) {

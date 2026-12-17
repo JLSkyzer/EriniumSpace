@@ -1,6 +1,6 @@
 { "format": 1, "name": "Terra", "type": "planet", "parent": "eriniumspace:sun",
   "radius": 10000, "surface_gravity": 9.81, "sphere_of_influence": 200000, "rotation_period": 1200,
-  "color": "#3f76c4",
+  "color": "#3f76c4", "secondary_color": "#4f8f45",
   "orbit": { "semi_major_axis": 2000000, "eccentricity": 0.01, "inclination": 0, "ascending_node": 0,
              "argument_of_periapsis": 0, "mean_anomaly_at_epoch": 0, "period": 14400 },
   "surface": { "dimension": "minecraft:overworld", "landing": [0, 100, 0] },

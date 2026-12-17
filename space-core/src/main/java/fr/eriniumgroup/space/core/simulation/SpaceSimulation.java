@@ -1,0 +1,102 @@
+package fr.eriniumgroup.space.core.simulation;
+
+import fr.eriniumgroup.space.core.persistence.UniverseState;
+import fr.eriniumgroup.space.core.sectors.SectorStore;
+import fr.eriniumgroup.space.core.storage.Key;
+import fr.eriniumgroup.space.core.storage.RecordStore;
+import fr.eriniumgroup.space.core.storage.Transaction;
+import fr.eriniumgroup.space.core.time.UniverseClock;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * L'état vivant d'un monde : horloge, secteurs, stockage. {@code directory} reçoit les sous-dossiers {@code data}
+ * et {@code backups}. Hors {@link #backup}, à appeler depuis un seul fil.
+ */
+public final class SpaceSimulation {
+    private static final Key CLOCK = new Key("universe", "state", "clock");
+    private static final Key UNREADABLE_CLOCK = new Key("universe", "state", "clock.unreadable");
+    /** Intervalle, en secondes réelles, entre deux passages du nettoyage. */
+    private static final double SWEEP_EVERY = 60;
+
+    public record Settings(int sectorSize, double emptySectorGraceSeconds, int backupsKept) {
+    }
+
+    private final Path directory;
+    private final Settings settings;
+    private final RecordStore store;
+    private final SectorStore sectors;
+    private final UniverseClock clock;
+    private final List<String> problems = new ArrayList<>();
+    private double sinceSweep;
+
+    private SpaceSimulation(Path directory, Settings settings, long nowMillis) throws IOException {
+        this.directory = directory;
+        this.settings = settings;
+        this.store = RecordStore.open(directory.resolve("data"));
+        this.sectors = new SectorStore(store, settings.sectorSize(), settings.emptySectorGraceSeconds());
+        this.clock = loadClock(nowMillis);
+    }
+
+    public static SpaceSimulation open(Path directory, Settings settings, long nowMillis) throws IOException {
+        return new SpaceSimulation(directory, settings, nowMillis);
+    }
+
+    private UniverseClock loadClock(long nowMillis) {
+        Optional<byte[]> saved = store.get(CLOCK);
+        if (saved.isPresent()) {
+            try {
+                UniverseState state = UniverseState.decode(saved.get());
+                UniverseClock loaded = new UniverseClock(state.time(), state.rate());
+                loaded.catchUp(state.savedAtEpochMillis(), nowMillis);
+                return loaded;
+            } catch (IllegalArgumentException e) {
+                // Gardé sous un autre nom avant que la prochaine sauvegarde ne l'écrase.
+                store.commit(new Transaction().put(UNREADABLE_CLOCK, saved.get()));
+                problems.add("the saved universe clock is unreadable, restarting at zero: " + e.getMessage());
+            }
+        }
+        return new UniverseClock(0, 1);
+    }
+
+    public UniverseClock clock() {
+        return clock;
+    }
+
+    public SectorStore sectors() {
+        return sectors;
+    }
+
+    public void tick(double realSeconds) {
+        clock.advance(realSeconds);
+        sinceSweep += realSeconds;
+        if (sinceSweep >= SWEEP_EVERY) {
+            sinceSweep = 0;
+            sectors.sweep(clock.time());
+        }
+    }
+
+    public void save(long nowMillis) {
+        store.commit(new Transaction().put(CLOCK,
+                new UniverseState(clock.time(), clock.rate(), nowMillis).encode()));
+    }
+
+    /** Copie datée des données ; les écritures attendent sa fin. Peut être appelée d'un autre fil. */
+    public Path backup(long nowMillis) throws IOException {
+        return store.snapshot(directory.resolve("backups"), settings.backupsKept(), nowMillis);
+    }
+
+    /** Relit tous les fichiers. */
+    public List<String> verify() {
+        return store.verify();
+    }
+
+    public List<String> problems() {
+        List<String> all = new ArrayList<>(problems);
+        all.addAll(store.problems());
+        return all;
+    }
+}

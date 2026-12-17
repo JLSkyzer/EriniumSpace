@@ -4,3 +4,6 @@ run*/
 logs/
 videos/
 *.class
+tools/*.log
+tools/*.code
+tools/*.session.cmd

@@ -9,6 +9,22 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 def core = project(':space-core')
 evaluationDependsOn(':space-core')
 
+// gametest : essais en jeu ; film : scénarios filmés. Jamais livrés.
+sourceSets {
+    gametest
+    film
+}
+
+configurations {
+    gametestImplementation.extendsFrom implementation
+    gametestCompileOnly.extendsFrom compileOnly
+    filmImplementation.extendsFrom implementation
+    filmCompileOnly.extendsFrom compileOnly
+}
+
+// -Pfilm=<scenario> : le client joue ce scénario, se filme et se ferme.
+def filmScenario = project.findProperty('film')
+
 minecraft {
     mappings channel: 'official', version: minecraft_version
     copyIdeResources = true
@@ -23,12 +39,27 @@ minecraft {
                 }
             }
         }
-        client { workingDirectory project.file('run/client') }
+        client {
+            workingDirectory project.file(filmScenario ? 'run/film' : 'run/client')
+            if (filmScenario) {
+                property 'eriniumspace.film', filmScenario
+                args '--width', '1280', '--height', '720'
+                jvmArgs '-Xmx3G'
+                mods {
+                    eriniumspace { source sourceSets.film }
+                }
+            }
+        }
         server {
             workingDirectory project.file('run/server')
             args '--nogui'
         }
-        gameTestServer { workingDirectory project.file('run/gametest') }
+        gameTestServer {
+            workingDirectory project.file('run/gametest')
+            mods {
+                eriniumspace { source sourceSets.gametest }
+            }
+        }
     }
 }
 
@@ -39,10 +70,13 @@ dependencies {
     // Compilation seule : à l'exécution les classes du cœur font partie du mod (mods {} et jar), les mettre
     // aussi sur le classpath donnerait deux modules Java avec le même paquet.
     compileOnly core
+    gametestImplementation sourceSets.main.output
+    filmImplementation sourceSets.main.output
 }
 
 // mods {} ne crée aucune dépendance de tâche entre projets (piège noté dans D:\BDC).
 tasks.matching { it.name.startsWith('prepareRun') }.configureEach { dependsOn ':space-core:classes' }
+tasks.matching { it.name == 'prepareRunGameTestServer' }.configureEach { dependsOn 'gametestClasses' }
 
 tasks.named('processResources', ProcessResources).configure {
     def values = [
@@ -52,6 +86,25 @@ tasks.named('processResources', ProcessResources).configure {
     ]
     inputs.properties values
     filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) { expand values }
+}
+
+// Les essais en jeu compilent avec le build, même sans les lancer.
+tasks.named('check') { dependsOn 'gametestClasses', 'filmClasses' }
+
+// Chaque film repart d'un monde et d'images neufs, sans la question du narrateur au premier lancement.
+if (filmScenario) {
+    tasks.matching { it.name == 'prepareRunClient' }.configureEach {
+        dependsOn 'filmClasses'
+        doLast {
+            def dir = project.file('run/film')
+            delete new File(dir, 'saves/film'), new File(dir, 'frames'), new File(dir, 'done.txt')
+            dir.mkdirs()
+            def options = new File(dir, 'options.txt')
+            if (!options.exists()) {
+                options.text = 'onboardAccessibility:false\npauseOnLostFocus:false\nsoundCategory_master:0.0\n'
+            }
+        }
+    }
 }
 
 tasks.named('jar', Jar).configure {

@@ -18,7 +18,7 @@ class UniverseTest {
                 parent == null ? null : Id.parse("t:" + parent),
                 parent == null ? null : new OrbitElements(axis, 0, 0, 0, 0, 0, 100),
                 10, 9.81, soi, 100, null,
-                dimension == null ? null : new Surface(Id.parse(dimension), 0, 100, 0), 0xffffff);
+                dimension == null ? null : new Surface(Id.parse(dimension), 0, 100, 0), 0xffffff, 0xffffff);
     }
 
     private final Body sun = body("sun", null, 0, 0, null);

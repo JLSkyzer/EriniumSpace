@@ -1,6 +1,6 @@
 { "format": 1, "name": "Luna", "type": "moon", "parent": "eriniumspace:home",
   "radius": 2000, "surface_gravity": 1.62, "sphere_of_influence": 40000, "rotation_period": 2400,
-  "color": "#9a9a9a",
+  "color": "#9a9a9a", "secondary_color": "#6f6f75",
   "orbit": { "semi_major_axis": 120000, "eccentricity": 0.02, "inclination": 5, "ascending_node": 0,
              "argument_of_periapsis": 0, "mean_anomaly_at_epoch": 40, "period": 2400 },
   "surface": { "dimension": "eriniumspace:moon", "landing": [0, 100, 0] } }
