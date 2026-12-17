@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "fr.eriniumgroup.space.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "eriniumspace.refmap.json",
+  "mixins": [
+    "FireBlockMixin",
+    "FlowingFluidMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,3 +1,12 @@
+buildscript {
+    // Le greffon Mixin seulement ; les dépendances du projet se déclarent dans les modules.
+    repositories {
+        maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
+        mavenCentral()
+    }
+    dependencies { classpath 'org.spongepowered:mixingradle:0.7-SNAPSHOT' }
+}
+
 plugins {
     // Appliqué par les modules Forge. Déclaré ici une seule fois : ils partagent ainsi le même ForgeGradle.
     id 'net.minecraftforge.gradle' version '[6.0.16,6.2)' apply false

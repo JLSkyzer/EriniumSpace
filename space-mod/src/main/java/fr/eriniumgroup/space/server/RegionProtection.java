@@ -48,8 +48,8 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
  * de toute région, la dimension spatiale n'est ouverte qu'aux opérateurs (réglage {@code protection.enabled}) et les
  * autres mondes sont ce que Minecraft en fait.
  *
- * <p>La propagation du feu et l'écoulement des liquides n'ont pas d'événement chez Forge : seuls les blocs qu'un
- * liquide fait apparaître sont protégés.
+ * <p>La propagation du feu et l'écoulement des liquides n'ont pas d'événement chez Forge : des mixins ciblés
+ * ({@code fr.eriniumgroup.space.mixin}) les interrogent ici.
  */
 public final class RegionProtection {
 
@@ -139,6 +139,21 @@ public final class RegionProtection {
     private static boolean affects(ServerLevel level, Id cause, BlockPos pos, @Nullable BlockPos origin,
             @Nullable Entity actor, @Nullable Entity target) {
         return decide(new Attempt(cause, level, pos.immutable(), origin, level.getBlockState(pos), target, actor));
+    }
+
+    /** Un liquide veut passer de {@code from} à {@code to}. Appelé par le mixin. */
+    public static boolean mayFlow(ServerLevel level, BlockPos from, BlockPos to) {
+        return spreads(level, RegionType.FLUID, from, to);
+    }
+
+    /** Le feu de {@code from} veut brûler {@code to} ou s'y allumer. Appelé par le mixin. */
+    public static boolean mayBurn(ServerLevel level, BlockPos from, BlockPos to) {
+        return spreads(level, RegionType.FIRE, from, to);
+    }
+
+    private static boolean spreads(ServerLevel level, Id cause, BlockPos from, BlockPos to) {
+        // Les régions ne se lisent que du fil du serveur.
+        return !level.getServer().isSameThread() || affects(level, cause, to, from.immutable(), null, null);
     }
 
     private static void touched(LevelAccessor level, BlockPos pos) {

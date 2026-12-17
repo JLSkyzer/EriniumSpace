@@ -34,8 +34,11 @@ A data pack or a mod declares a parcel space in `data/<namespace>/eriniumspace/s
 `minecraft:` one: freed cells are emptied before they are used again. The grid is frozen in the world the first time
 a region is made in that space.
 
-A region's rules come from its `RegionType`. The innermost region decides and operators always pass. Fire spread and
-the flow of liquids have no Forge event and are not covered; blocks a liquid creates are.
+A region's rules come from its `RegionType`. The innermost region decides and operators always pass. Pistons, flowing
+liquids, spreading fire and what a liquid turns into are judged like any other mechanism: by default they act inside the
+region they start from and not into another one. Forge has no event for liquid flow nor fire spread, so two targeted
+mixins cover them. A modded fluid or fire that replaces the vanilla spreading code is not covered, nor are lightning or
+mods that write into the world directly.
 
 ## Prototype content
 

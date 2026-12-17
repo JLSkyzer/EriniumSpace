@@ -320,8 +320,11 @@ Un espace : `data/<ns>/eriniumspace/spaces/<nom>.json` `{"format":1,"dimension":
 - `RegionProtection` remplace `StationProtection` et vaut dans toutes les dimensions. Dans `eriniumspace:space`, hors
   de toute région, seuls les opérateurs agissent ; les blocs de passage du prototype (pas de tir, console, sas, portes)
   restent utilisables. Qui peut utiliser un bloc sans pouvoir y bâtir ne s'y sert pas d'un objet.
-- Sans événement Forge, la propagation du feu et l'écoulement des liquides ne sont pas couverts ; une explosion n'a pas
-  d'origine et est refusée par défaut ; `/fill` et les mods qui écrivent directement dans le monde passent.
+- La propagation du feu et l'écoulement des liquides n'ont pas d'événement chez Forge : deux mixins ciblés
+  (`mixin/FlowingFluidMixin`, `mixin/FireBlockMixin`) les couvrent à la suite de la tâche 9, jugés comme un piston (ce qui
+  part de la région y agit, ce qui vient d'à côté non). Un liquide ou un feu de mod qui réécrit la propagation vanilla,
+  la foudre et ce qui écrit directement dans le monde (`/fill`) passent ; une explosion n'a pas d'origine et est
+  refusée par défaut.
 - `touched` n'est appelé que pour les changements faits par un joueur.
 - Un espace dans une dimension `minecraft:` est refusé : les parcelles rendues sont vidées.
 - L'effacement prend 2 ms par tic, les plus petites régions d'abord, attend qu'il n'y ait personne et laisse ce qu'une
