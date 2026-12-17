@@ -1,5 +1,13 @@
 package fr.eriniumgroup.space.gametest;
 
+import net.minecraft.world.level.block.entity.DispenserBlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.DispenserBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.regions.Region;
@@ -148,5 +156,94 @@ public final class MechanismGameTests {
             clear(world, inside.west(), inside.east(3));
             helper.succeed();
         });
+    }
+
+    /** Un distributeur et un dropper dehors ne versent rien dedans ; dedans, ils servent. */
+    @GameTest(template = "empty", batch = "mechanisms", timeoutTicks = 100)
+    public static void dispensersDoNotPourIntoARegion(GameTestHelper helper) {
+        ServerLevel world = helper.getLevel();
+        BlockPos outside = helper.absolutePos(new BlockPos(1, 50, 0));
+        BlockPos inside = outside.offset(0, 0, 8);
+        BlockPos dropper = outside.above(3);
+        for (BlockPos at : List.of(outside, inside)) {
+            clear(world, at.offset(-1, -1, -1), at.offset(3, 4, 1));
+            world.setBlock(at.east().below(), Blocks.STONE.defaultBlockState(), 2);
+            load(world, at, Blocks.DISPENSER, new ItemStack(Items.WATER_BUCKET));
+        }
+        load(world, dropper, Blocks.DROPPER, new ItemStack(Items.DIRT));
+        world.setBlock(dropper.east(), Blocks.CHEST.defaultBlockState(), 2);
+        Region border = region(helper, outside.east(), outside.offset(2, 4, 0));
+        Region home = region(helper, inside, inside.east(2));
+        for (BlockPos at : List.of(outside, inside, dropper)) {
+            world.getBlockState(at).tick(world, at, world.random);
+        }
+        helper.assertTrue(world.getFluidState(outside.east()).isEmpty(), "a dispenser poured into the region");
+        helper.assertTrue(((ChestBlockEntity) world.getBlockEntity(dropper.east())).isEmpty(),
+                "a dropper filled a chest of the region");
+        helper.assertTrue(!world.getFluidState(inside.east()).isEmpty(),
+                "the region's own dispenser does nothing");
+        regions(helper).remove(border.id());
+        regions(helper).remove(home.id());
+        for (BlockPos at : List.of(outside, inside)) {
+            clear(world, at.offset(-1, -1, -1), at.offset(3, 4, 1));
+        }
+        helper.succeed();
+    }
+
+    private static void load(ServerLevel world, BlockPos at, Block machine, ItemStack stack) {
+        world.setBlock(at, machine.defaultBlockState().setValue(DispenserBlock.FACING, Direction.EAST), 2);
+        ((DispenserBlockEntity) world.getBlockEntity(at)).setItem(0, stack);
+    }
+
+    /** Du sable lâché au-dessus d'une région n'y entre pas ; lâché dedans, il tombe. */
+    @GameTest(template = "empty", batch = "mechanisms", timeoutTicks = 200)
+    public static void sandDoesNotFallIntoARegion(GameTestHelper helper) {
+        ServerLevel world = helper.getLevel();
+        BlockPos outside = helper.absolutePos(new BlockPos(1, 60, 2));
+        BlockPos inside = outside.offset(0, 0, 8);
+        for (BlockPos at : List.of(outside, inside)) {
+            clear(world, at.offset(-1, -1, -1), at.offset(1, 6, 1));
+            world.setBlock(at.below(), Blocks.STONE.defaultBlockState(), 2);
+        }
+        Region border = region(helper, outside, outside);
+        Region home = region(helper, inside, inside.above(6));
+        world.setBlockAndUpdate(outside.above(4), Blocks.SAND.defaultBlockState());
+        world.setBlockAndUpdate(inside.above(4), Blocks.SAND.defaultBlockState());
+        helper.runAfterDelay(60, () -> {
+            helper.assertTrue(!world.getBlockState(outside).is(Blocks.SAND), "sand fell into the region");
+            helper.assertTrue(world.getBlockState(inside).is(Blocks.SAND), "sand of the region does not fall there");
+            regions(helper).remove(border.id());
+            regions(helper).remove(home.id());
+            for (BlockPos at : List.of(outside, inside)) {
+                clear(world, at.offset(-1, -1, -1), at.offset(1, 6, 1));
+            }
+            helper.succeed();
+        });
+    }
+
+    /** Une explosion dehors ne casse pas non plus les entités d'une région. */
+    @GameTest(template = "empty", batch = "mechanisms_blast")
+    public static void anExplosionSparesTheEntitiesOfARegion(GameTestHelper helper) {
+        ServerLevel world = helper.getLevel();
+        BlockPos centre = helper.absolutePos(new BlockPos(1, 70, 1));
+        clear(world, centre.offset(-3, -1, -1), centre.offset(3, 1, 1));
+        Region home = region(helper, centre.offset(1, -1, -1), centre.offset(3, 1, 1));
+        ArmorStand spared = stand(world, centre.east(2));
+        ArmorStand broken = stand(world, centre.west(2));
+        world.explode(null, centre.getX() + 0.5, centre.getY() + 0.5, centre.getZ() + 0.5, 3,
+                Level.ExplosionInteraction.NONE);
+        helper.assertTrue(broken.isRemoved(), "the explosion broke nothing outside");
+        boolean survived = !spared.isRemoved();
+        spared.discard();
+        regions(helper).remove(home.id());
+        helper.assertTrue(survived, "an armor stand of the region was broken from outside");
+        helper.succeed();
+    }
+
+    private static ArmorStand stand(ServerLevel world, BlockPos at) {
+        ArmorStand stand = new ArmorStand(world, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+        stand.setNoGravity(true);
+        world.addFreshEntity(stand);
+        return stand;
     }
 }

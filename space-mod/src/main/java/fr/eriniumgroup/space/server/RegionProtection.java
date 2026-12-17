@@ -48,8 +48,8 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
  * {@code protection.enabled}) et les autres mondes sont ce que Minecraft en fait. Un refus ne dit rien au joueur : un
  * mod qui veut le lui dire écoute l'événement de Forge annulé.
  *
- * <p>La propagation du feu et l'écoulement des liquides n'ont pas d'événement chez Forge : des mixins ciblés
- * ({@code fr.eriniumgroup.space.mixin}) les interrogent ici.
+ * <p>La propagation du feu, l'écoulement des liquides, les distributeurs et les blocs tombants n'ont pas d'événement chez
+ * Forge : des mixins ciblés ({@code fr.eriniumgroup.space.mixin}) les interrogent ici.
  */
 public final class RegionProtection {
 
@@ -152,6 +152,16 @@ public final class RegionProtection {
     /** Le feu de {@code from} veut brûler {@code to} ou s'y allumer. Appelé par le mixin. */
     public static boolean mayBurn(ServerLevel level, BlockPos from, BlockPos to) {
         return spreads(level, RegionType.FIRE, from, to);
+    }
+
+    /** Le distributeur ou le dropper de {@code from} veut agir sur {@code to}. Appelé par le mixin. */
+    public static boolean mayDispense(ServerLevel level, BlockPos from, BlockPos to) {
+        return spreads(level, RegionType.MACHINE, from, to);
+    }
+
+    /** Un bloc parti de {@code from} veut se poser en {@code to}. Appelé par le mixin. */
+    public static boolean mayFall(ServerLevel level, BlockPos from, BlockPos to) {
+        return spreads(level, RegionType.FALL, from, to);
     }
 
     private static boolean spreads(ServerLevel level, Id cause, BlockPos from, BlockPos to) {
@@ -317,6 +327,15 @@ public final class RegionProtection {
         Entity source = event.getExplosion().getDirectSourceEntity();
         Entity actor = source instanceof Player ? null : source;
         event.getAffectedBlocks().removeIf(pos -> !affects(world, RegionType.EXPLOSION, pos, null, actor, null));
+        // Les entités d'une région avec ses blocs : montures, présentoirs, objets à terre. Joueurs et monstres, jamais.
+        event.getAffectedEntities().removeIf(entity -> !(entity instanceof Player) && !(entity instanceof Enemy)
+                && covered(world, entity.blockPosition())
+                && !affects(world, RegionType.EXPLOSION, entity.blockPosition(), null, actor, entity));
+    }
+
+    private static boolean covered(ServerLevel world, BlockPos pos) {
+        return SpaceServer.get() != null
+                && !SpaceServer.get().regions().recordsAt(Convert.dimension(world), pos).isEmpty();
     }
 
     /** Un piston ne pousse rien là où la région ne le laisse pas. */
@@ -369,8 +388,7 @@ public final class RegionProtection {
             return;
         }
         ServerLevel world = server(entity.level()).orElse(null);
-        if (world != null && SpaceServer.get() != null && !SpaceServer.get().regions()
-                .recordsAt(Convert.dimension(world), entity.blockPosition()).isEmpty()
+        if (world != null && covered(world, entity.blockPosition())
                 && !affects(world, RegionType.MOB, entity.blockPosition(), null, entity, null)) {
             event.setResult(Event.Result.DENY);
         }

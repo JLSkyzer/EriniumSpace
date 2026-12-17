@@ -4,8 +4,11 @@
   "package": "fr.eriniumgroup.space.mixin",
   "compatibilityLevel": "JAVA_17",
   "refmap": "eriniumspace.refmap.json",
+  "plugin": "fr.eriniumgroup.space.mixin.SpaceMixinPlugin",
   "mixins": [
     "ChunkMapAccessor",
+    "DispenserMixin",
+    "FallingBlockMixin",
     "FireBlockMixin",
     "FlowingFluidMixin"
   ],

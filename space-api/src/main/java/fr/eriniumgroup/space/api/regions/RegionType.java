@@ -34,8 +34,10 @@ public interface RegionType extends DataType {
     Id MOB = new Id("eriniumspace", "mob");
     /** Cause de {@link #mayAffect} : projectile. */
     Id PROJECTILE = new Id("eriniumspace", "projectile");
-    /** Cause de {@link #mayAffect} : machine d'un mod. */
+    /** Cause de {@link #mayAffect} : distributeur, dropper ou machine d'un mod. */
     Id MACHINE = new Id("eriniumspace", "machine");
+    /** Cause de {@link #mayAffect} : bloc tombant qui se pose. L'origine est là d'où il est parti. */
+    Id FALL = new Id("eriniumspace", "fall");
 
     /**
      * {@return {@code true} si ce joueur peut y poser ou casser ce bloc} Par défaut : le droit {@link Actions#BUILD}
