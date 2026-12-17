@@ -21,7 +21,8 @@ public interface PassageVeil {
     void cover();
 
     /**
-     * Le nouveau monde est en place. Le changement a coupé tous les sons.
+     * Le joueur est à l'arrivée. Un changement de monde a coupé tous les sons ; un passage à l'intérieur d'un même
+     * monde n'en coupe aucun.
      *
      * @param mc le client
      */

@@ -36,3 +36,4 @@ Format : [date] | ce qui a mal tourné | cause | règle.
   d'écriture (serveur occupé) n'est ni l'un ni l'autre | pour savoir si un morceau peut porter des blocs, regarder
   aussi ce que `ChunkMap` tient en attente (`pendingUnloads`) ; un essai de nettoyage attend le déchargement avant de
   nettoyer, et ne relit pas le morceau avant la fin.
+- [17/12] | Voile blanc figé 35 s en rembarquant depuis une station ou une épave ; films « ok » et essais verts | le client ne tenait un passage pour arrivé qu'au changement de monde ; départ et arrivée étaient tous deux dans l'espace | le serveur annonce l'arrivée quand le monde ne change pas ; un film « ok » ne prouve rien avant d'avoir regardé les planches de tous ses plans

@@ -21,7 +21,9 @@ import fr.eriniumgroup.space.core.time.UniverseClock;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
+import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.server.SpaceServer;
+import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -30,6 +32,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -82,6 +85,29 @@ public final class VehicleGameTests {
 
     private static double distance(SpaceService space, Vessel vessel, Pose at) {
         return space.poseOf(vessel.ref()).orElseThrow().position().distanceTo(at.position());
+    }
+
+    /** Sans changement de monde, rien chez le client ne dit que le déplacement a eu lieu : le serveur l'annonce. */
+    @GameTest(template = "empty", batch = "vehicles", timeoutTicks = 200)
+    public static void aPassageWithinOneWorldAnnouncesTheArrival(GameTestHelper helper) {
+        ServerPlayer player = TestPlayers.connected(helper);
+        BlockPos from = helper.absolutePos(new BlockPos(0, 2, 0));
+        player.teleportTo(from.getX() + 0.5, from.getY(), from.getZ() + 0.5);
+        space(helper).transits().request(helper.getLevel(), from.offset(4, 0, 0))
+                .passengers(List.of(player)).effect(new Id(EriniumSpace.ID, "test_veil"), new CompoundTag()).start();
+        List<Byte> stages = new ArrayList<>();
+        helper.succeedWhen(() -> {
+            EmbeddedChannel channel = (EmbeddedChannel) player.connection.connection.channel();
+            channel.runPendingTasks();
+            Object message;
+            while ((message = channel.readOutbound()) != null) {
+                if (message instanceof ClientboundCustomPayloadPacket payload) {
+                    SpaceNetwork.transitStage(payload.getIdentifier(), payload.getData()).ifPresent(stages::add);
+                }
+            }
+            helper.assertTrue(stages.equals(List.of(SpaceNetwork.TRANSIT_START, SpaceNetwork.TRANSIT_SWAP,
+                    SpaceNetwork.TRANSIT_ARRIVED)), "stages " + stages);
+        });
     }
 
     @GameTest(template = "empty", batch = "vehicles")

@@ -26,7 +26,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
  * serveur.
  */
 public final class SpaceNetwork {
-    private static final String PROTOCOL = "3";
+    private static final String PROTOCOL = "4";
     private static final ResourceLocation NAME = ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "main");
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(NAME, () -> PROTOCOL,
             PROTOCOL::equals, PROTOCOL::equals);
@@ -34,6 +34,7 @@ public final class SpaceNetwork {
     private static long sequence;
     private static int viewIndex;
     private static int replyIndex;
+    private static int transitIndex;
 
     public record Clock(long sequence, double time, double rate) {
     }
@@ -42,6 +43,8 @@ public final class SpaceNetwork {
     /** La téléportation suit : le client retient les écrans de chargement pour ce seul changement de monde. */
     public static final byte TRANSIT_SWAP = 1;
     public static final byte TRANSIT_ABORT = 2;
+    /** Le déplacement est fait sans changement de monde : rien d'autre ne le dirait au client. */
+    public static final byte TRANSIT_ARRIVED = 3;
 
     /** {@code effect} : le voile demandé, nul pour les écrans du jeu. */
     public record Transit(byte stage, ResourceLocation dimension, @Nullable ResourceLocation effect,
@@ -74,6 +77,7 @@ public final class SpaceNetwork {
                 .consumerMainThread((message, context) -> handled(context,
                         () -> ClientClock.receive(message.sequence, message.time, message.rate)))
                 .add();
+        transitIndex = id;
         CHANNEL.messageBuilder(Transit.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder((message, buffer) -> {
                     buffer.writeByte(message.stage);
@@ -138,6 +142,13 @@ public final class SpaceNetwork {
 
     public static Optional<byte[]> reply(ResourceLocation channel, FriendlyByteBuf data) {
         return body(channel, data, replyIndex);
+    }
+
+    /** L'étape de passage que porte ce paquet, s'il en est une ; pour les essais. */
+    public static Optional<Byte> transitStage(ResourceLocation channel, FriendlyByteBuf data) {
+        FriendlyByteBuf copy = new FriendlyByteBuf(data.duplicate());
+        return channel.equals(NAME) && copy.readableBytes() > 1 && copy.readUnsignedByte() == transitIndex
+                ? Optional.of(copy.readByte()) : Optional.empty();
     }
 
     private static Optional<byte[]> body(ResourceLocation channel, FriendlyByteBuf data, int index) {

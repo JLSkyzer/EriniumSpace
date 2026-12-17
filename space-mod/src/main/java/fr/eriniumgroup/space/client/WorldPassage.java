@@ -76,9 +76,22 @@ public final class WorldPassage {
             if (mc.screen != null && !(mc.screen instanceof PauseScreen)) {
                 mc.setScreen(null);
             }
+        } else if (stage == SpaceNetwork.TRANSIT_ARRIVED) {
+            // Passage sans changement de monde : le paquet de position est déjà appliqué, il précède celui-ci.
+            if (active && armed && !swapped) {
+                armed = false;
+                respawnNanos = System.nanoTime();
+                arrive(mc);
+            }
         } else if (active && !swapped) {
             giveUp();
         }
+    }
+
+    private static void arrive(Minecraft mc) {
+        swapped = true;
+        arrival = mc.level;
+        veil.arrived(mc);
     }
 
     private static void start(Minecraft mc, ResourceLocation dimension, PassageVeil chosen, CompoundTag data) {
@@ -143,9 +156,7 @@ public final class WorldPassage {
         clock += seconds;
         if (!swapped && mc.level != origin) {
             if (mc.level.dimension().location().equals(target) && respawnNanos != 0) {
-                swapped = true;
-                arrival = mc.level;
-                veil.arrived(mc);
+                arrive(mc);
             } else {
                 // Un changement de monde qui n'est pas le nôtre : on ne le masque pas.
                 end();

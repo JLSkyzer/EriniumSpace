@@ -251,6 +251,9 @@ final class Transits implements TransitService {
             return;
         }
         release(transit);
+        if (transit.from == transit.to) {
+            leaving.forEach(entity -> announce(entity, SpaceNetwork.TRANSIT_ARRIVED, transit.to, transit));
+        }
         EriniumSpace.LOGGER.info("[transit] to {}: departed after {} ticks, move took {} ms",
                 transit.to.dimension().location(), transit.ticks, (System.nanoTime() - start) / 1_000_000);
         // Une entité qui change de monde est recréée là-bas : on rend la nouvelle.

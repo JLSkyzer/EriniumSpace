@@ -112,6 +112,8 @@ public final class AtmosphereVeil implements PassageVeil {
         if (ascent) {
             origin = mc.level;
         }
+        // Dans un même monde le premier grondement joue encore : le nouveau numéro le fait taire.
+        run++;
         mc.getSoundManager().play(new Rumble(this));
     }
 
