@@ -163,6 +163,13 @@ happens: the engine draws and announces none of it. The example mod is one compl
 
 ## When a mod or pack is removed
 
-Its vehicles, objects, regions and events are kept untouched in the world and are not shown to clients. With its rules
-gone, its regions are closed: only operators may change anything in them. Its dimensions disappear with it, and a player who was in one comes back at the Overworld spawn. Putting it back
-brings everything back. Data written by a newer engine is refused rather than read.
+Its vehicles, objects, regions and events stay untouched in the world; putting it back brings them back, as measured on a
+dedicated server. Data written by a newer engine is refused rather than read.
+
+- Nothing of them is shown to clients. While another mod or pack still uses the space, its regions are closed: only
+  operators may change anything in them. When nothing declares anything any more, the engine sleeps and protects
+  nothing.
+- Its blocks become air, as for any Forge mod.
+- **Dimensions are a Minecraft limit**: a world whose dimensions came with a removed mod or pack no longer loads, because
+  `level.dat` still names their dimension type, biomes and noise settings. Keep those files in a data pack to go on
+  without the mod. A player saved in a dimension that no longer exists comes back at the Overworld spawn.

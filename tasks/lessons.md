@@ -30,3 +30,9 @@ Format : [date] | ce qui a mal tourné | cause | règle.
   seul l'allocateur de cases consultait les effacements en attente, pas l'autre chemin qui distribue la même place |
   quand un nettoyage différé libère un espace, tout chemin qui peut y poser quelque chose consulte la file, et le
   nettoyage laisse ce qui est vivant.
+
+- [17/12] | Les blocs d'une station effacée réapparaissaient dans la parcelle donnée ensuite (épave sans coffre
+  accessible) | le vidage ne voyait que les morceaux chargés ou déjà écrits : un morceau déchargé mais en attente
+  d'écriture (serveur occupé) n'est ni l'un ni l'autre | pour savoir si un morceau peut porter des blocs, regarder
+  aussi ce que `ChunkMap` tient en attente (`pendingUnloads`) ; un essai de nettoyage attend le déchargement avant de
+  nettoyer, et ne relit pas le morceau avant la fin.

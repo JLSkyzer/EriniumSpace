@@ -29,7 +29,8 @@ Exécution en autonomie, lot par lot.
 | 9 | Régions : stations et lieux ouverts, parcelles, protection, rappel | fait |
 | 10 | Événements ouverts, plus de zones intégrées | fait |
 | 11 | Synchronisation filtrée par joueur, côté client de l'API ; liquides et feu arrêtés aux régions | fait (essais serveur seulement) |
-| 12 et suivantes | Déménagement du contenu dans l'exemple, suite du plan | à faire |
+| 12 | Tout le contenu et les visuels dans le mod d'exemple ; le jar du moteur n'a ni `assets/` ni `data/` | fait |
+| 13 | Dimension disparue, serveur dédié, matière du wiki, film | fait — fin du lot 1 de l'API |
 
 `gradlew listTemporary` liste le code provisoire ; `gradlew release` échoue tant qu'il en reste.
 
@@ -37,18 +38,26 @@ Exécution en autonomie, lot par lot.
 
 - Le serveur GameTest de 1.20.1 charge les dimensions de datapack (`eriniumspace:space`), constaté le 17/12.
 
+## Serveur dédié, jars construits (17/12)
+
+Moteur + AxionEngine 1.0.0-20261217.063803-224 + exemple, un vrai client connecté :
+
+| Passe | `/space stats` et `/space check` |
+|---|---|
+| Première partie | 5 astres (dont la petite lune ajoutée en jeu), 1 objet, 2 régions, 1 véhicule, 1 événement, aucun problème |
+| Redémarrage | les mêmes nombres, l'heure a avancé |
+| Exemple retiré | le monde ne se charge pas : Minecraft ne relit pas `level.dat` sans les dimensions, biomes et réglages de bruit de l'exemple |
+| Exemple retiré, ses dimensions gardées par un data pack | le monde se charge, le moteur dort (plus rien ne le déclare) et ne touche à rien |
+| Exemple remis | tout est là, mêmes nombres |
+| Moteur seul, monde neuf, deux démarrages | « Erinium Space sleeps », pas de commande `/space`, aucune erreur |
+
 ## Reste à vérifier
 
-- Une dimension de datapack ajoutée à un monde existant est-elle prise en compte ?
-- Redémarrage et mod désactivé, sur un vrai serveur dédié (banc en deux phases).
 - Sur un vrai serveur : démarrage refusé quand `storage.backend` nomme un support absent, support d'un mod réellement
-  ouvert et fermé, moteur endormi sans dossier dans le monde (possible après la tâche 12 seulement).
-- Côté client : rien de la tâche 11 n'a été essayé avec un vrai client (réception de la vue, `UniverseChangedEvent`,
-  poses interpolées, voile d'atmosphère déclaré par `RegisterSpaceClientEvent`, demandes de carte).
-
-- Régions (tâche 9) : protection jamais essayée avec un vrai client ; les créatures n'ont pas d'essai en jeu
-  propre ; effacement d'une grande région (plusieurs cases) jamais mesuré.
-- Mixins (liquides, feu) : essayés en jeu depuis les sources seulement, pas avec le jar construit sur un serveur.
+  ouvert et fermé.
+- Client : `requestDestinations` / `requestTravel` refusés par le serveur, à l'œil.
+- Régions : protection jamais essayée avec un vrai client ; les créatures n'ont pas d'essai en jeu propre ;
+  effacement d'une grande région jamais mesuré. Le vidage d'une parcelle d'une case prend jusqu'à une minute.
 - Synchronisation : coût par tic jamais mesuré (tout est réécrit et comparé par joueur à chaque envoi).
 - Permissions Rank : l'arbre des commandes d'un joueur connecté après un changement de rang (non essayé).
 
