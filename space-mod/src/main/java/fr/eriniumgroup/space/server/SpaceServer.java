@@ -210,6 +210,7 @@ public final class SpaceServer {
     private void tick() {
         long start = System.nanoTime();
         guard("storage", () -> simulation.tick(0.05));
+        shuttles.tickTransits();
         if (ticks % 10 == 0) {
             guard("bounds", () -> stations.keepInBounds(shuttles::evict));
         }
@@ -327,6 +328,7 @@ public final class SpaceServer {
                 current.exploration.forget(event.getEntity().getUUID());
                 current.viewpoints.remove(event.getEntity().getUUID());
                 current.stationsSent.remove(event.getEntity().getUUID());
+                current.shuttles.forgetTransit(event.getEntity().getUUID());
             }
         }
 
@@ -348,6 +350,7 @@ public final class SpaceServer {
         public void respawned(PlayerEvent.PlayerRespawnEvent event) {
             if (current != null) {
                 current.stations.forget(event.getEntity().getUUID());
+                current.shuttles.forgetTransit(event.getEntity().getUUID());
             }
         }
 

@@ -24,6 +24,7 @@ final class Scenarios {
             case "sky" -> sky();
             case "voyage" -> voyage();
             case "exploration" -> exploration();
+            case "transit", "transit-mesure" -> transit();
             default -> throw new IllegalArgumentException("unknown film scenario " + name);
         };
     }
@@ -165,6 +166,27 @@ final class Scenarios {
                         "L'astéroïde devient un lieu : on peut y miner et y construire"),
                 new Shot(null, 0, 4, look(-1, -0.6, -0.5), "Ses minerais sont les siens, toujours les mêmes"),
                 new Shot(null, 0, 4, look(0, -0.7, 1), "Ce qu'on a miné reste pour de bon"));
+    }
+
+    /** Le prototype d'entrée d'atmosphère : l'atterrissage sur Luna et le rembarquement, filmés d'une traite. */
+    private static List<Shot> transit() {
+        Supplier<Vec3> window = look(0.15, 0.05, -1);
+        return List.of(
+                setup("gamerule sendCommandFeedback false"),
+                setup("gamerule doDaylightCycle false"),
+                setup("time set day"),
+                setup("setblock ~ ~ ~3 eriniumspace:launch_pad"),
+                act(Actions.use(SpaceContent.LAUNCH_PAD.get()), 3, 0.5, window, ""),
+                act(Actions.use(SpaceContent.NAV_CONSOLE.get()), 1, 0.5, window, ""),
+                act(Actions.click("Luna"), 0.5, 0.5, window, ""),
+                new Shot("space time rate 100", 4, 0.1, window, ""),
+                new Shot("space time rate 1", 1, 3, window, "En orbite autour de Luna, avant d'ouvrir le sas"),
+                act(Actions.use(SpaceContent.AIRLOCK.get()), 0, 9, null, ""),
+                new Shot(null, 0, 3, look(0, -0.1, -1), "Arrivé sur Luna, sans écran de chargement"),
+                new Shot(null, 0, 3, inSkyOf("moon", "home"), ""),
+                new Shot(null, 0, 1.5, at(SpaceContent.LAUNCH_PAD), "Retour au pas de tir"),
+                act(Actions.use(SpaceContent.LAUNCH_PAD.get()), 0, 8, null, ""),
+                new Shot(null, 0, 3, window, "De retour à bord"));
     }
 
     private static List<Shot> sky() {

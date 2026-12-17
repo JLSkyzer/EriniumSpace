@@ -15,6 +15,7 @@
   "message.eriniumspace.shuttle.no_space": "The space dimension is missing",
   "message.eriniumspace.shuttle.no_surface": "There is nothing to land on at %s",
   "message.eriniumspace.shuttle.no_dimension": "The dimension %s does not exist in this world",
+  "message.eriniumspace.shuttle.entry_aborted": "Transit interrupted",
   "message.eriniumspace.shuttle.not_owner": "Only the owner of this shuttle can set its course",
   "message.eriniumspace.shuttle.course": "Course set for %s, arrival in %s",
   "message.eriniumspace.shuttle.arrived": "Shuttle arrived at %s",

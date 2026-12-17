@@ -15,6 +15,7 @@
   "message.eriniumspace.shuttle.no_space": "La dimension spatiale est absente",
   "message.eriniumspace.shuttle.no_surface": "Rien où se poser sur %s",
   "message.eriniumspace.shuttle.no_dimension": "La dimension %s n'existe pas dans ce monde",
+  "message.eriniumspace.shuttle.entry_aborted": "Trajet interrompu",
   "message.eriniumspace.shuttle.not_owner": "Seul le propriétaire de la navette choisit le cap",
   "message.eriniumspace.shuttle.course": "Cap sur %s, arrivée dans %s",
   "message.eriniumspace.shuttle.arrived": "Navette arrivée : %s",

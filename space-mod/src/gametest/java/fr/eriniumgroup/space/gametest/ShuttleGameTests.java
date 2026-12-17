@@ -59,7 +59,7 @@ public final class ShuttleGameTests {
         ServerPlayer bystander = TestPlayers.connected(helper);
         bystander.teleportTo(helper.getLevel(), home.getX() + 1.5, home.getY(), home.getZ() + 0.5, 0, 0);
 
-        space.shuttles().padUsed(player, helper.getLevel(), home);
+        space.shuttles().padUsed(player, helper.getLevel(), home, false);
         standsIn(helper, player, "eriniumspace:space");
         standsIn(helper, rider, "eriniumspace:space");
         standsIn(helper, bystander, "minecraft:overworld");
@@ -72,35 +72,35 @@ public final class ShuttleGameTests {
         helper.assertTrue(space.shuttles().map(player, vessel).stream()
                 .anyMatch(e -> e.target().equals(moon) && e.seconds() > 0), "the map does not offer the moon");
         space.shuttles().travel(player, moon);
-        space.shuttles().airlockUsed(player);
+        space.shuttles().airlockUsed(player, false);
         standsIn(helper, player, "eriniumspace:space");
         arrive(helper, player, "the moon");
-        space.shuttles().airlockUsed(player);
+        space.shuttles().airlockUsed(player, false);
         standsIn(helper, player, "eriniumspace:moon");
 
         BlockPos moonPad = space.shuttles().landingPad((ServerLevel) player.level(),
                 Definitions.universe().body(Id.parse("eriniumspace:moon")).orElseThrow().surface());
-        space.shuttles().padUsed(player, (ServerLevel) player.level(), moonPad);
+        space.shuttles().padUsed(player, (ServerLevel) player.level(), moonPad, false);
         standsIn(helper, player, "eriniumspace:space");
 
         Station station = space.shuttles().foundStation(player, "journey " + player.getUUID().toString()
                 .substring(0, 8));
         helper.assertTrue(station.anchor().body().toString().equals("eriniumspace:moon"), "wrong body");
         // Le passager, resté à bord, n'a pas accès à cette station privée : le sas le renvoie chez lui.
-        space.shuttles().airlockUsed(rider);
+        space.shuttles().airlockUsed(rider, false);
         standsIn(helper, rider, "minecraft:overworld");
         helper.getLevel().getServer().getPlayerList().remove(rider);
-        space.shuttles().airlockUsed(player);
+        space.shuttles().airlockUsed(player, false);
         BlockPos dock = Stations.dock(station.parcel());
         helper.assertTrue(player.blockPosition().closerThan(dock, 3), "the airlock did not lead to the dock");
-        space.shuttles().padUsed(player, (ServerLevel) player.level(), dock.offset(2, 1, 0));
+        space.shuttles().padUsed(player, (ServerLevel) player.level(), dock.offset(2, 1, 0), false);
         helper.assertTrue(space.shuttles().boarded(player).isPresent(), "could not board again at the station");
 
         space.shuttles().travel(player, new Destination.Orbit(Id.parse("eriniumspace:home")));
         arrive(helper, player, "home");
         // La place habituelle est murée : on arrive à côté, pas dans la pierre.
         helper.getLevel().setBlockAndUpdate(home.east(), Blocks.STONE.defaultBlockState());
-        space.shuttles().airlockUsed(player);
+        space.shuttles().airlockUsed(player, false);
         standsIn(helper, player, "minecraft:overworld");
         helper.assertTrue(player.blockPosition().closerThan(home, 3), "not back at the departure pad");
         helper.assertTrue(helper.getLevel().noCollision(player), "arrived inside a block");
@@ -109,6 +109,37 @@ public final class ShuttleGameTests {
         space.stations().delete(station);
         helper.getLevel().getServer().getPlayerList().remove(player);
         helper.succeed();
+    }
+
+    /** Le passage masqué : parti plus tard, une seule fois, et annulé si le joueur n'est plus à bord. */
+    @GameTest(template = "empty", timeoutTicks = 20000, batch = "transit")
+    public static void atmosphereEntryRevalidatesBeforeMoving(GameTestHelper helper) {
+        SpaceServer space = SpaceServer.get();
+        ServerPlayer lander = TestPlayers.connected(helper);
+        ServerPlayer deserter = TestPlayers.connected(helper);
+        BlockPos home = helper.absolutePos(new BlockPos(1, 1, 1));
+        helper.getLevel().setBlockAndUpdate(home, SpaceContent.LAUNCH_PAD.get().defaultBlockState());
+        Destination moon = new Destination.Orbit(Id.parse("eriniumspace:moon"));
+        for (ServerPlayer player : new ServerPlayer[] {lander, deserter}) {
+            player.teleportTo(helper.getLevel(), home.getX() + 0.5, home.getY() + 0.5, home.getZ() + 0.5, 0, 0);
+            space.shuttles().padUsed(player, helper.getLevel(), home, false);
+            space.shuttles().travel(player, moon);
+            arrive(helper, player, "the moon");
+            space.shuttles().airlockUsed(player, true);
+            standsIn(helper, player, "eriniumspace:space");
+            helper.assertTrue(space.shuttles().inTransit(player.getUUID()), "no entry started");
+        }
+        space.shuttles().airlockUsed(lander, false);
+        standsIn(helper, lander, "eriniumspace:space");
+        deserter.teleportTo(helper.getLevel(), home.getX() + 2.5, home.getY(), home.getZ() + 0.5, 0, 0);
+        helper.succeedWhen(() -> {
+            standsIn(helper, lander, "eriniumspace:moon");
+            standsIn(helper, deserter, "minecraft:overworld");
+            helper.assertTrue(!space.shuttles().inTransit(lander.getUUID())
+                    && !space.shuttles().inTransit(deserter.getUUID()), "an entry never ended");
+            helper.getLevel().getServer().getPlayerList().remove(lander);
+            helper.getLevel().getServer().getPlayerList().remove(deserter);
+        });
     }
 
     /** Les deux astres d'exemple ont leur dimension, on s'y pose sur un sol et non dans le vide. */

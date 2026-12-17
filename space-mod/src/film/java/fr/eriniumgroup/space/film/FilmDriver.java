@@ -147,7 +147,10 @@ public final class FilmDriver {
         if (shot.look() != null) {
             aim(mc, shot.look().get(), Math.min(1, time / PAN_SECONDS));
         }
-        film.capture(shot.caption());
+        // « -mesure » : mêmes gestes sans prise d'images, qui fausserait les durées mesurées.
+        if (!SCENARIO.endsWith("-mesure")) {
+            film.capture(shot.caption());
+        }
         if (time >= shot.seconds()) {
             next(mc);
         }

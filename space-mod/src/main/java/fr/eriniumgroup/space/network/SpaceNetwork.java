@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.network;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.client.ClientUniverse;
 import fr.eriniumgroup.space.client.MapScreen;
+import fr.eriniumgroup.space.client.WorldPassage;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.Vessel;
@@ -80,6 +81,14 @@ public final class SpaceNetwork {
 
     /** Du client vers le serveur : le propriétaire choisit un cap. */
     public record Travel(Destination target) {
+    }
+
+    public static final byte TRANSIT_START = 0;
+    /** La téléportation suit : le client retient les écrans de chargement pour ce seul changement de monde. */
+    public static final byte TRANSIT_SWAP = 1;
+    public static final byte TRANSIT_ABORT = 2;
+
+    public record Transit(byte stage, ResourceLocation dimension) {
     }
 
     public record StationView(UUID id, String name, Anchor anchor, byte[] silhouette) {
@@ -171,6 +180,16 @@ public final class SpaceNetwork {
                         in -> new SkyObject(in.readByte(), in.readVarInt(), readAnchor(in)))))
                 .consumerMainThread((message, context) -> handled(context,
                         () -> ClientUniverse.sky(message.objects)))
+                .add();
+        CHANNEL.messageBuilder(Transit.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((message, buffer) -> {
+                    buffer.writeByte(message.stage);
+                    buffer.writeResourceLocation(message.dimension);
+                })
+                .decoder(buffer -> new Transit(buffer.readByte(), buffer.readResourceLocation()))
+                .consumerMainThread((message, context) -> handled(context,
+                        () -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                                () -> () -> WorldPassage.receive(message.stage, message.dimension))))
                 .add();
         CHANNEL.messageBuilder(Travel.class, id, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((message, buffer) -> write(buffer, message.target))
@@ -292,6 +311,15 @@ public final class SpaceNetwork {
 
     public static void sendSky(ServerPlayer player, List<SkyObject> objects) {
         send(player, new Sky(objects));
+    }
+
+    /** Le client de ce joueur a le canal du mod : il saura masquer un changement de monde. */
+    public static boolean reaches(ServerPlayer player) {
+        return CHANNEL.isRemotePresent(player.connection.connection);
+    }
+
+    public static void transit(ServerPlayer player, byte stage, ResourceLocation dimension) {
+        send(player, new Transit(stage, dimension));
     }
 
     public static void requestTravel(Destination target) {
