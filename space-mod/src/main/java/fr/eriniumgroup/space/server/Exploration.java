@@ -9,10 +9,10 @@ import fr.eriniumgroup.space.core.asteroids.AsteroidShape;
 import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.core.legacy.bodies.Body;
 import fr.eriniumgroup.space.core.legacy.coordinates.SpacePos;
-import fr.eriniumgroup.space.core.events.BuiltinEvents;
-import fr.eriniumgroup.space.core.events.EventManager;
-import fr.eriniumgroup.space.core.events.EventType;
-import fr.eriniumgroup.space.core.events.SpaceEvent;
+import fr.eriniumgroup.space.api.spaceevents.SpaceEvent;
+import fr.eriniumgroup.space.core.events.SpaceEventImpl;
+import fr.eriniumgroup.space.core.legacy.bodies.LegacyBodies;
+import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
 import fr.eriniumgroup.space.core.sites.Site;
 import fr.eriniumgroup.space.core.sites.SiteKeys;
@@ -45,8 +45,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.registries.ForgeRegistries;
 
 /**
- * Ce qu'il y a à découvrir : astéroïdes et épaves qui deviennent des lieux quand on y va, événements qui arrivent
- * avec ou sans joueur, zones qui avertissent.
+ * Ce que le prototype donne à découvrir : astéroïdes et épaves qui deviennent des lieux quand on y va, ce qu'il
+ * montre et annonce de ses événements, zones qui avertissent.
  */
 public final class Exploration {
     /** Astéroïdes proposés par champ sur la carte. */
@@ -60,11 +60,13 @@ public final class Exploration {
     private final MinecraftServer server;
     private final SpaceSimulation simulation;
     private final Sites sites;
+    private final EventServiceImpl events;
     /** Les zones où chaque joueur se trouvait au dernier relevé. */
     private final Map<UUID, Set<Id>> inside = new HashMap<>();
     private int beats;
 
-    Exploration(MinecraftServer server, SpaceSimulation simulation, Sites sites) {
+    Exploration(MinecraftServer server, SpaceSimulation simulation, Sites sites, EventServiceImpl events) {
+        this.events = events;
         this.sites = sites;
         this.server = server;
         this.simulation = simulation;
@@ -79,7 +81,7 @@ public final class Exploration {
     }
 
     public Optional<Anchor> anchor(String key) {
-        return SiteKeys.anchor(key, sites::get, Definitions.fields(), simulation.events(), time());
+        return SiteKeys.anchor(key, sites::get, Definitions.fields(), this::wreck);
     }
 
     public Component name(String key) {
@@ -108,9 +110,21 @@ public final class Exploration {
                 .filter(field -> Definitions.universe().body(field.around()).isPresent()).toList();
     }
 
-    private List<SpaceEvent> wrecks() {
-        return simulation.events().active(time()).stream()
-                .filter(e -> e.type().equals(BuiltinEvents.WRECK) && e.anchor() != null).toList();
+    /** L'orbite d'un événement telle que le prototype la comprend. */
+    private static Optional<Anchor> orbit(SpaceEventImpl event) {
+        return event.anchor() == null ? Optional.empty() : LegacyBodies.anchor(event.anchor())
+                .filter(at -> Definitions.universe().body(at.body()).isPresent());
+    }
+
+    private List<SpaceEventImpl> wrecks() {
+        return events.running().stream()
+                .filter(e -> e.type().equals(PrototypeEvents.WRECK) && orbit(e).isPresent()).toList();
+    }
+
+    /** L'orbite de l'épave de cette clé, tant que son événement dure. */
+    private Optional<Anchor> wreck(String key) {
+        return wrecks().stream().filter(e -> key.equals(SiteKeys.wreck(e.id()))).findFirst()
+                .flatMap(Exploration::orbit);
     }
 
     /** Ce que la carte propose depuis {@code from} : lieux déjà visités, épaves signalées, astéroïdes proches. */
@@ -235,31 +249,18 @@ public final class Exploration {
 
     // Événements
 
-    public static Component describe(SpaceEvent event) {
-        String key = "event." + event.type().namespace() + "." + event.type().path();
-        String body = event.anchor() == null ? ""
-                : Definitions.universe().body(event.anchor().body()).map(Body::name).orElse("");
+    public static Component describe(Id type, @Nullable fr.eriniumgroup.space.core.motion.Anchor anchor) {
+        String key = "event." + type.namespace() + "." + type.path();
+        String body = anchor == null || !anchor.around().kind().equals(Ref.BODY) ? ""
+                : Definitions.universe().body(Id.parse(anchor.around().key())).map(Body::name).orElse("");
         return Component.translatable(key, body);
     }
 
-    /** Déclenche maintenant une occurrence, à la demande d'un administrateur. */
-    public SpaceEvent start(EventType type) {
-        double now = time();
-        UUID id = UUID.randomUUID();
-        SpaceEvent event = new SpaceEvent(id, type.id(), now, now + type.duration(), type
-                .place(Definitions.universe(), new Random(id.getLeastSignificantBits())).orElse(null));
-        simulation.events().schedule(event);
-        advance();
-        return event;
-    }
-
-    private void advance() {
-        for (EventManager.Change change : simulation.events()
-                .advance(Definitions.universe(), SpaceEventTypes.all(), time())) {
-            // Au retour d'une absence, seuls les événements encore en cours intéressent les joueurs.
-            if (change.state() == SpaceEvent.State.ACTIVE) {
-                server.getPlayerList().broadcastSystemMessage(describe(change.event()), false);
-            }
+    /** Un événement commence : le prototype annonce les siens, et eux seuls. */
+    void announce(SpaceEvent event) {
+        if (PrototypeEvents.prototype(event.type())) {
+            server.getPlayerList()
+                    .broadcastSystemMessage(describe(event.type(), event.anchor().orElse(null)), false);
         }
     }
 
@@ -267,7 +268,6 @@ public final class Exploration {
 
     void beat() {
         beats++;
-        advance();
         warnZones();
         if (beats % 2 == 0) {
             sendSky();
@@ -295,7 +295,7 @@ public final class Exploration {
 
     private void sendSky() {
         double time = time();
-        List<SpaceEvent> active = simulation.events().active(time);
+        List<SpaceEventImpl> active = events.running();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (player.level().dimension() != SpaceDimension.KEY) {
                 continue;
@@ -305,10 +305,11 @@ public final class Exploration {
                 continue;
             }
             List<SpaceNetwork.SkyObject> objects = new ArrayList<>();
-            for (SpaceEvent event : active) {
-                if (event.anchor() != null && Definitions.universe().body(event.anchor().body()).isPresent()) {
-                    objects.add(new SpaceNetwork.SkyObject(event.type().equals(BuiltinEvents.COMET)
-                            ? SpaceNetwork.SkyObject.COMET : SpaceNetwork.SkyObject.WRECK, 0, event.anchor()));
+            for (SpaceEventImpl event : active) {
+                if (PrototypeEvents.prototype(event.type())) {
+                    orbit(event).ifPresent(orbit -> objects.add(new SpaceNetwork.SkyObject(
+                            event.type().equals(PrototypeEvents.COMET) ? SpaceNetwork.SkyObject.COMET
+                                    : SpaceNetwork.SkyObject.WRECK, 0, orbit)));
                 }
             }
             for (AsteroidField field : fields()) {

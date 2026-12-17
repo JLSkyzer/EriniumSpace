@@ -340,6 +340,16 @@ Un espace : `data/<ns>/eriniumspace/spaces/<nom>.json` `{"format":1,"dimension":
 - [ ] **Step 2–4:** échec, implémentation, vert.
 - [ ] **Step 5: Commit** `feat(api): événements ouverts`
 
+Écarts à l'exécution (17/12) :
+
+- Pas de `ZoneService` : il est au lot 4 (conception 6, API), et le moteur ne fournit aucun type de zone. La zone de
+  rayonnement du prototype partira avec le contenu (tâche 12).
+- `EventManager` est remplacé par `EventRegistry` ; les types d'événements du prototype (`server/PrototypeEvents`) sont
+  déclarés par la même voie que ceux d'un mod, en attendant la tâche 12. Le moteur n'annonce et ne dessine que les siens.
+- `enabled: false` d'un data pack arrête les occurrences spontanées ; une demande d'un mod ou d'une commande reste servie.
+- Une occurrence entièrement passée serveur éteint va à l'historique sans événement de début ni de fin.
+- Les événements sauvegardés par le prototype (format 1) sont illisibles : signalés et laissés en place, non convertis.
+
 ### Task 11: Synchronisation filtrée et côté client
 
 **Files:** `network/SpaceNetwork.java`, `client/{ClientUniverse,ClientEvents,WorldPassage}.java`, `server/Visibility.java`.

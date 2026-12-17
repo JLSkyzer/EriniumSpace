@@ -5,6 +5,7 @@ import com.google.gson.JsonParser;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.motion.Motion;
+import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,6 +40,18 @@ public final class LegacyBodies {
         Universe.Built built = Universe.of(bodies);
         problems.addAll(built.problems());
         return new Universe.Built(built.universe(), problems);
+    }
+
+    /** Une place du nouveau modèle que le prototype sait suivre : une orbite fermée autour d'un astre. */
+    public static Optional<Anchor> anchor(fr.eriniumgroup.space.core.motion.Anchor anchor) {
+        if (!anchor.around().kind().equals(Ref.BODY) || !anchor.motion().type().equals(Motion.KEPLER)) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(new Anchor(Id.parse(anchor.around().key()), orbit(anchor.motion())));
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
     }
 
     private static Body body(fr.eriniumgroup.space.core.bodies.Body body) {

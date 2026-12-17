@@ -5,6 +5,7 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.asteroids.AsteroidField;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
+import fr.eriniumgroup.space.core.events.EventOverride;
 import fr.eriniumgroup.space.core.legacy.bodies.LegacyBodies;
 import fr.eriniumgroup.space.core.legacy.bodies.Universe;
 import fr.eriniumgroup.space.core.universe.BodyLayers;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
@@ -35,7 +37,7 @@ import net.minecraft.util.profiling.ProfilerFiller;
 public final class Definitions extends SimplePreparableReloadListener<Definitions.Raw> {
     /** Le texte des fichiers, par genre. */
     record Raw(Map<Id, String> systems, Map<Id, String> bodies, Map<Id, String> fields, Map<Id, String> zones,
-            Map<Id, String> spaces, boolean declared) {
+            Map<Id, String> spaces, Map<Id, String> events, boolean declared) {
     }
 
     /** Ce que les data packs disent des systèmes et des astres. */
@@ -51,6 +53,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     private static volatile List<AsteroidField> fields = List.of();
     private static volatile List<Zone> zones = List.of();
     private static volatile Map<Id, CellSpace> spaces = Map.of();
+    private static volatile Map<Id, EventOverride> eventOverrides = Map.of();
     private static volatile List<String> problems = List.of();
     private static volatile List<String> fileProblems = List.of();
     private static volatile Data data = new Data(List.of(), List.of(), Map.of());
@@ -60,7 +63,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     protected Raw prepare(ResourceManager resources, ProfilerFiller profiler) {
         return new Raw(read(resources, "eriniumspace/systems"), read(resources, FOLDER),
                 read(resources, "eriniumspace/fields"), read(resources, "eriniumspace/zones"),
-                read(resources, "eriniumspace/spaces"),
+                read(resources, "eriniumspace/spaces"), read(resources, "eriniumspace/events"),
                 !resources.listResources("eriniumspace", path -> true).isEmpty());
     }
 
@@ -101,8 +104,11 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
             }
         });
         spaces = loadedSpaces;
+        DefinitionLoader.Loaded<EventOverride> loadedEvents = DefinitionLoader.loadEvents(found.events());
+        eventOverrides = loadedEvents.items().stream()
+                .collect(Collectors.toUnmodifiableMap(EventOverride::type, Function.identity()));
         fileProblems = Stream.of(loadedSystems.problems(), loadedBodies.problems(), loadedFields.problems(),
-                loadedZones.problems(), spaceProblems).flatMap(List::stream).toList();
+                loadedZones.problems(), spaceProblems, loadedEvents.problems()).flatMap(List::stream).toList();
         fileProblems.forEach(problem -> EriniumSpace.LOGGER.error("Invalid space definition: {}", problem));
         data = new Data(loadedSystems.items(), loadedBodies.items(), loadedBodies.componentVersions());
         declared = found.declared();
@@ -163,6 +169,11 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     /** Les espaces à parcelles des data packs. */
     static Map<Id, CellSpace> spaces() {
         return spaces;
+    }
+
+    /** Ce que les data packs changent aux types d'événements, par type. */
+    static Map<Id, EventOverride> eventOverrides() {
+        return eventOverrides;
     }
 
     public static List<AsteroidField> fields() {

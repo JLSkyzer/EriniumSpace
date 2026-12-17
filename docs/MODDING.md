@@ -95,25 +95,51 @@ A player in space gets the warning when entering the sphere of that radius aroun
 
 Replace `data/eriniumspace/loot_tables/chests/wreck.json`, a standard Minecraft loot table.
 
-## Event types (Java)
+## Space event types (Java)
 
-Register during mod setup:
+A space event is something that happens in the universe: a comet, a storm, a wreck drifting by. Register the type on
+the mod bus, then ask the service for events or let them happen on their own:
 
 ```java
-fr.eriniumgroup.space.server.SpaceEventTypes.register(new EventType() {
-    public Id id() { return new Id("mymod", "meteor_shower"); }
-    public double interval() { return 7200; }
-    public double duration() { return 600; }
-});
+@SubscribeEvent
+public static void register(RegisterSpaceEvent event) {
+    event.eventType(new SpaceEventType() {
+        public Id id() { return new Id("mymod", "meteor_shower"); }
+        public double interval() { return 7200; } // 0: only when asked for
+        public double duration() { return 600; }
+    });
+}
 ```
 
-- The announcement is the translation key `event.mymod.meteor_shower`; its `%s` is the body name when the event has
-  a place.
-- Override `place(universe, random)` to put it near a body. Use only the `Random` given, so that events caught up
-  after a server was stopped match the ones it would have produced live.
+```java
+EventService events = SpaceApi.require(server).events();
+SpaceEvent shower = events.request(new Id("mymod", "meteor_shower")).duration(120).start();
+events.end(shower.id());
+```
+
+- `place` and `data` say where a new event happens and what it carries. Use only the `Random` of the context, so that
+  events caught up after a server was stopped match the ones it would have produced live. `catchUp()` tells such an
+  event apart.
+- `SpaceEventStartEvent` (cancelable) and `SpaceEventEndEvent` are posted on the Forge bus. An occurrence that began
+  and ended while the server was stopped goes straight to the history, without either.
+- An event whose mod is missing keeps its data and still ends on time.
 - `/space event start mymod:meteor_shower` triggers one.
 
-Registering the same id twice throws.
+The engine shows and announces nothing about a mod's events.
+
+### Changing a type from a data pack
+
+`data/<namespace>/eriniumspace/events/<name>.json` wins over the code:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `format` | yes | `1` |
+| `type` | yes | Id of the event type |
+| `enabled` | no | `false`: it no longer happens on its own. A mod or `/space event start` can still ask for one |
+| `interval` | no | Universe seconds between two occurrences, `0` for none |
+| `duration` | no | Universe seconds an event of this type lasts |
+
+Two files for the same type: the first by id is used and the other reported.
 
 ## What is not extensible yet
 

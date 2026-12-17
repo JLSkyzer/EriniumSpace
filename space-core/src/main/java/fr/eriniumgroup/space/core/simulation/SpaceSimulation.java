@@ -1,6 +1,5 @@
 package fr.eriniumgroup.space.core.simulation;
 
-import fr.eriniumgroup.space.core.events.EventManager;
 import fr.eriniumgroup.space.core.persistence.UniverseState;
 import fr.eriniumgroup.space.core.stations.ParcelAllocator;
 import fr.eriniumgroup.space.core.stations.StationMirror;
@@ -43,10 +42,10 @@ public final class SpaceSimulation {
         CatchUp NONE = (stopped, rate) -> 0;
     }
 
-    public record Settings(int backupsKept, double maxRate, CatchUp catchUp, int eventHistory, int eventCatchUp) {
+    public record Settings(int backupsKept, double maxRate, CatchUp catchUp) {
 
         public Settings(int backupsKept) {
-            this(backupsKept, UniverseClock.MAX_RATE, CatchUp.ELAPSED, EventManager.HISTORY, 20);
+            this(backupsKept, UniverseClock.MAX_RATE, CatchUp.ELAPSED);
         }
     }
 
@@ -56,7 +55,6 @@ public final class SpaceSimulation {
     private final CachedStore store;
     private final VesselRegistry vessels;
     private final ParcelAllocator parcels;
-    private final EventManager events;
     private final StationMirror mirror;
     private final UniverseClock clock;
     private final List<String> problems = new ArrayList<>();
@@ -75,7 +73,6 @@ public final class SpaceSimulation {
         });
         this.parcels = new ParcelAllocator(store);
         this.vessels = new VesselRegistry(store, parcels);
-        this.events = new EventManager(store, worldSeed(), settings.eventHistory(), settings.eventCatchUp());
         // Écrit depuis d'autres fils et volumineux : il va droit au support.
         this.mirror = new StationMirror(Records.direct(backend));
         this.clock = loadClock(nowMillis);
@@ -130,7 +127,7 @@ public final class SpaceSimulation {
     }
 
     /** Propre à ce monde : deux mondes n'ont pas les mêmes événements. */
-    private long worldSeed() {
+    public long worldSeed() {
         Key key = new Key("meta", "world", "seed");
         Optional<byte[]> saved = store.get(key);
         if (saved.isPresent() && saved.get().length == Long.BYTES) {
@@ -180,10 +177,6 @@ public final class SpaceSimulation {
     /** Les places du prototype dans la dimension spatiale. */
     public ParcelAllocator parcels() {
         return parcels;
-    }
-
-    public EventManager events() {
-        return events;
     }
 
     /** Seul objet de la simulation utilisable d'un autre fil. */
@@ -254,7 +247,6 @@ public final class SpaceSimulation {
     public List<String> problems() {
         List<String> all = new ArrayList<>(problems);
         all.addAll(vessels.problems());
-        all.addAll(events.problems());
         if (backend instanceof RecordBackend files) {
             all.addAll(files.problems());
         }

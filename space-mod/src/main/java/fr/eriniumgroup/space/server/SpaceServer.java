@@ -91,6 +91,7 @@ public final class SpaceServer {
     /** D'où chaque joueur regarde le ciel spatial. */
     private final Map<UUID, Anchor> viewpoints = new HashMap<>();
     private final RegionServiceImpl regions;
+    private final EventServiceImpl events;
     private final StationBook stationBook;
     private final Stations stations;
     private final Shuttles shuttles;
@@ -130,7 +131,8 @@ public final class SpaceServer {
         this.stations = new Stations(server, stationBook, simulation.mirror(), background,
                 parcel -> shuttleAt(parcel), this::sitePad, this::prototypeParcel,
                 this::inOtherRegion);
-        this.exploration = new Exploration(server, simulation, new Sites(this));
+        this.events = new EventServiceImpl(this, started -> exploration().announce(started));
+        this.exploration = new Exploration(server, simulation, new Sites(this), events);
         this.shuttles = new Shuttles(server, simulation, stations, exploration, vessels, places, transits,
                 this::sendViewpoint, this::reserveParcel);
     }
@@ -179,6 +181,10 @@ public final class SpaceServer {
 
     private boolean shuttleAt(int parcel) {
         return shuttles != null && shuttles.at(parcel).isPresent();
+    }
+
+    EventServiceImpl events() {
+        return events;
     }
 
     ObjectServiceImpl objects() {
@@ -447,6 +453,7 @@ public final class SpaceServer {
             guard("silhouettes", stations::refreshStale);
         }
         if (ticks % 20 == 0) {
+            guard("space events", events::tick);
             guard("voyages", shuttles::tick);
             guard("exploration", exploration::beat);
         }
@@ -571,8 +578,7 @@ public final class SpaceServer {
                 EriniumSpace.LOGGER.error("No clock policy named {}, universe time runs as if never stopped", chosen);
             }
             return new SpaceSimulation.Settings(SpaceConfig.BACKUPS_KEPT.get(), SpaceConfig.MAX_CLOCK_RATE.get(),
-                    policy == null ? SpaceSimulation.CatchUp.ELAPSED : policy::catchUp,
-                    SpaceConfig.EVENT_HISTORY.get(), SpaceConfig.EVENT_CATCH_UP.get());
+                    policy == null ? SpaceSimulation.CatchUp.ELAPSED : policy::catchUp);
         }
 
         @SubscribeEvent

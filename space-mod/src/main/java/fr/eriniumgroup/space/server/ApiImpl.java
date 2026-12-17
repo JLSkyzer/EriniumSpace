@@ -133,9 +133,9 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
-    @Temporary(until = "tâche 10", reason = "les événements sont encore ceux du prototype")
     public EventService events() {
-        throw notYet("space events");
+        onServerThread();
+        return space.events();
     }
 
     @Override

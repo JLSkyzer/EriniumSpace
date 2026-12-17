@@ -6,8 +6,8 @@ import com.mojang.brigadier.context.CommandContext;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.sites.Site;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
-import fr.eriniumgroup.space.core.events.EventType;
-import fr.eriniumgroup.space.core.events.SpaceEvent;
+import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.core.events.SpaceEventImpl;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.legacy.bodies.Body;
@@ -53,7 +53,8 @@ public final class SpaceCommands {
                         .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::events)))
                         .then(Commands.literal("start").then(Commands.argument("type", ResourceLocationArgument.id())
                                 .suggests((context, builder) -> {
-                                    SpaceEventTypes.all().forEach(type -> builder.suggest(type.id().toString()));
+                                    EriniumSpace.registrations().eventTypes.all()
+                                            .forEach(type -> builder.suggest(type.id().toString()));
                                     return builder.buildFuture();
                                 })
                                 .executes(context -> run(context, SpaceCommands::startEvent)))))
@@ -151,27 +152,32 @@ public final class SpaceCommands {
 
     private static int events(CommandContext<CommandSourceStack> context, SpaceServer space) {
         double now = space.simulation().clock().time();
-        List<SpaceEvent> active = space.simulation().events().active(now);
-        for (SpaceEvent event : active) {
-            context.getSource().sendSuccess(() -> Component.literal(event.type() + ", ends in "
-                    + Math.round(event.end() - now) + " universe seconds: ").append(Exploration.describe(event)),
-                    false);
+        List<SpaceEventImpl> active = space.events().running();
+        for (SpaceEventImpl event : active) {
+            String left = event.end() == Double.POSITIVE_INFINITY ? "lasting"
+                    : "ends in " + Math.round(event.end() - now) + " universe seconds";
+            context.getSource().sendSuccess(() -> Component.literal(event.type() + ", " + left + ": ")
+                    .append(Exploration.describe(event.type(), event.anchor())), false);
         }
-        int past = space.simulation().events().history(now).size();
+        int past = space.events().finished();
         context.getSource().sendSuccess(
                 () -> Component.literal(active.size() + " active, " + past + " in history"), false);
         return active.size();
     }
 
     private static int startEvent(CommandContext<CommandSourceStack> context, SpaceServer space) {
-        String id = ResourceLocationArgument.getId(context, "type").toString();
-        EventType type = SpaceEventTypes.all().stream().filter(t -> t.id().toString().equals(id)).findFirst()
-                .orElse(null);
-        if (type == null) {
+        ResourceLocation id = ResourceLocationArgument.getId(context, "type");
+        Id type = new Id(id.getNamespace(), id.getPath());
+        if (EriniumSpace.registrations().eventTypes.get(type).isEmpty()) {
             context.getSource().sendFailure(Component.literal("Unknown event type " + id));
             return 0;
         }
-        space.exploration().start(type);
+        try {
+            space.events().start(type);
+        } catch (SpaceRefusedException e) {
+            context.getSource().sendFailure(Component.literal("Refused: " + e.getMessage()));
+            return 0;
+        }
         context.getSource().sendSuccess(() -> Component.literal("Started " + id), true);
         return 1;
     }
@@ -184,7 +190,7 @@ public final class SpaceCommands {
                         + " active events %d", space.stations().registry().all().size(), space.vessels().all().size(),
                 space.vessels().all().stream().filter(v -> v.state() instanceof VesselState.Travelling).count(),
                 space.sites().all().size(), space.sites().all().stream().filter(Site::permanent).count(),
-                simulation.events().active(simulation.clock().time()).size()));
+                space.events().running().size()));
         return 1;
     }
 

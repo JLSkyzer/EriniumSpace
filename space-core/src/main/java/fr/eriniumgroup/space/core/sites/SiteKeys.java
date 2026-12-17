@@ -2,9 +2,6 @@ package fr.eriniumgroup.space.core.sites;
 
 import fr.eriniumgroup.space.core.asteroids.AsteroidField;
 import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
-import fr.eriniumgroup.space.core.events.BuiltinEvents;
-import fr.eriniumgroup.space.core.events.EventManager;
-import fr.eriniumgroup.space.core.events.SpaceEvent;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -48,18 +45,17 @@ public final class SiteKeys {
     /**
      * L'orbite d'un lieu : celle gardée à sa première visite, sinon celle que donne sa définition ou son événement
      * encore en cours.
+     *
+     * @param wrecks l'orbite de l'épave de cette clé tant que son événement dure
      */
     public static Optional<Anchor> anchor(String key, Function<String, Optional<Site>> sites,
-            List<AsteroidField> fields,
-            EventManager events, double now) {
+            List<AsteroidField> fields, Function<String, Optional<Anchor>> wrecks) {
         Optional<Anchor> visited = sites.apply(key).map(Site::anchor);
         if (visited.isPresent()) {
             return visited;
         }
         if (key.startsWith(WRECK)) {
-            return events.active(now).stream()
-                    .filter(e -> e.type().equals(BuiltinEvents.WRECK) && key.equals(wreck(e.id())))
-                    .findFirst().map(SpaceEvent::anchor);
+            return wrecks.apply(key);
         }
         return asteroid(key, fields).map(ref -> ref.field().asteroid(ref.index()).anchor());
     }

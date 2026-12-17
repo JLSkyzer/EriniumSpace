@@ -12,17 +12,20 @@ import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.coordinates.GalacticPos;
+import fr.eriniumgroup.space.core.events.EventOverride;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.MotionType;
 import fr.eriniumgroup.space.core.universe.Motions;
 import fr.eriniumgroup.space.core.zones.Zone;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BiFunction;
@@ -138,6 +141,24 @@ public final class DefinitionLoader {
     public static Loaded<Zone> loadZones(Map<Id, String> jsonById) {
         return load(jsonById, (id, fields) -> new Zone(id, fields.text("name"), fields.id("around"),
                 fields.positive("radius"), fields.text("warning")));
+    }
+
+    private static final Set<String> EVENT_FIELDS = Set.of("format", "type", "enabled", "interval", "duration");
+
+    /** Les réglages des types d'événements ; deux fichiers pour un même type : le premier par identifiant sert. */
+    public static Loaded<EventOverride> loadEvents(Map<Id, String> jsonById) {
+        Set<Id> seen = new HashSet<>();
+        return load(jsonById, (id, fields) -> {
+            fields.only(EVENT_FIELDS);
+            Id type = fields.id("type");
+            EventOverride override = new EventOverride(type, !fields.has("enabled") || fields.bool("enabled"),
+                    fields.has("interval") ? OptionalDouble.of(fields.atLeastZero("interval")) : OptionalDouble.empty(),
+                    fields.has("duration") ? OptionalDouble.of(fields.atLeastZero("duration")) : OptionalDouble.empty());
+            if (!seen.add(type)) {
+                throw new IllegalArgumentException("another file already sets the event type " + type);
+            }
+            return override;
+        });
     }
 
     private static <T> Loaded<T> load(Map<Id, String> jsonById, BiFunction<Id, Fields, T> reader) {
@@ -426,6 +447,14 @@ public final class DefinitionLoader {
                 throw error(name, "must be an object");
             }
             return new Fields(element.getAsJsonObject(), prefix + name + ".");
+        }
+
+        boolean bool(String name) {
+            JsonElement element = get(name);
+            if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isBoolean()) {
+                throw error(name, "must be true or false");
+            }
+            return element.getAsBoolean();
         }
 
         int whole(String name) {

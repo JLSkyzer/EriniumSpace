@@ -1,12 +1,12 @@
 package fr.eriniumgroup.space.gametest;
 
 import fr.eriniumgroup.space.EriniumSpace;
-import fr.eriniumgroup.space.server.SpaceEventTypes;
+import fr.eriniumgroup.space.api.SpaceApi;
+import fr.eriniumgroup.space.api.spaceevents.EventService;
+import fr.eriniumgroup.space.api.spaceevents.SpaceEvent;
 import fr.eriniumgroup.space.content.SpaceContent;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.asteroids.AsteroidField;
-import fr.eriniumgroup.space.core.events.BuiltinEvents;
-import fr.eriniumgroup.space.core.events.SpaceEvent;
 import fr.eriniumgroup.space.core.sites.SiteKeys;
 import fr.eriniumgroup.space.core.time.UniverseClock;
 import fr.eriniumgroup.space.core.legacy.vessels.Destination;
@@ -98,8 +98,8 @@ public final class ExplorationGameTests {
         helper.assertTrue(level.getBlockState(pad.below(5)).isAir(), "the asteroid was built a second time");
         space.shuttles().padUsed(player, level, pad);
 
-        SpaceEvent wreck = space.exploration().start(SpaceEventTypes.all().stream()
-                .filter(type -> type.id().equals(BuiltinEvents.WRECK)).findFirst().orElseThrow());
+        EventService events = SpaceApi.require(helper.getLevel().getServer()).events();
+        SpaceEvent wreck = events.start(Id.parse("eriniumspace:wreck"));
         fly(helper, player, new Destination.Site(SiteKeys.wreck(wreck.id())));
         space.shuttles().airlockUsed(player);
         BlockPos chest = player.blockPosition().west().offset(0, 0, -5);
@@ -108,14 +108,11 @@ public final class ExplorationGameTests {
         loot.unpackLootTable(player);
         helper.assertTrue(!loot.isEmpty(), "the wreck chest is empty");
 
-        for (var type : List.of(BuiltinEvents.COMET, BuiltinEvents.SOLAR_STORM)) {
-            space.exploration().start(SpaceEventTypes.all().stream().filter(t -> t.id().equals(type)).findFirst()
-                    .orElseThrow());
-        }
+        List<Id> asked = List.of(Id.parse("eriniumspace:comet"), Id.parse("eriniumspace:solar_storm"));
+        asked.forEach(events::start);
         // Des occurrences naturelles peuvent s'ajouter : on vérifie que les deux demandées courent bien.
-        List<SpaceEvent> active = space.simulation().events().active(space.simulation().clock().time());
-        for (var type : List.of(BuiltinEvents.COMET, BuiltinEvents.SOLAR_STORM)) {
-            helper.assertTrue(active.stream().anyMatch(e -> e.type().equals(type)), type + " did not start");
+        for (Id type : asked) {
+            helper.assertTrue(events.active().stream().anyMatch(e -> e.type().equals(type)), type + " did not start");
         }
         // Sur le pont d'observation : un visiteur n'actionne rien, et le pas de tir ramène chez soi.
         space.observe(player, Definitions.universe().body(Id.parse("eriniumspace:home")).orElseThrow());

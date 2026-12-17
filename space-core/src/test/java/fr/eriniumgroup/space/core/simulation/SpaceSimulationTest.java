@@ -39,7 +39,7 @@ class SpaceSimulationTest {
     @Test
     void theClockPolicyAndTheMaximumRateComeFromTheSettings() throws IOException {
         SpaceSimulation.Settings paused = new SpaceSimulation.Settings(3, 1_000_000,
-                SpaceSimulation.CatchUp.NONE, 5, 2);
+                SpaceSimulation.CatchUp.NONE);
         SpaceSimulation first = SpaceSimulation.open(dir, paused, 1_000);
         first.tick(10);
         first.setTimeRate(500_000, 2_000);
@@ -53,7 +53,7 @@ class SpaceSimulationTest {
         SpaceSimulation third = SpaceSimulation.open(dir, new SpaceSimulation.Settings(3, 100,
                 (stopped, rate) -> {
                     throw new IllegalStateException("boom");
-                }, 5, 2), 9_000_000);
+                }), 9_000_000);
         assertEquals(500_010, third.clock().time());
         assertEquals(100, third.clock().rate());
         assertFalse(third.problems().isEmpty());
