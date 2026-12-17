@@ -13,6 +13,7 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue MAX_STATIONS;
     public static final ForgeConfigSpec.IntValue CRUISE_SPEED;
     public static final ForgeConfigSpec.IntValue MINIMUM_VOYAGE_SECONDS;
+    public static final ForgeConfigSpec.IntValue SITE_LIFETIME_SECONDS;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -31,6 +32,8 @@ public final class SpaceConfig {
                 .defineInRange("cruiseSpeed", 8000, 1, 1_000_000_000);
         MINIMUM_VOYAGE_SECONDS = builder.comment("Duration of the shortest voyage, in universe seconds.")
                 .defineInRange("minimumVoyageSeconds", 30, 1, 86_400);
+        SITE_LIFETIME_SECONDS = builder.comment("Universe seconds a visited asteroid or wreck lasts when nobody "
+                + "mined or built anything on it.").defineInRange("siteLifetimeSeconds", 604_800, 60, 1_000_000_000);
         SPEC = builder.build();
     }
 

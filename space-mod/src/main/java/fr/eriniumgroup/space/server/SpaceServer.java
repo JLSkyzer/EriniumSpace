@@ -5,7 +5,9 @@ import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.bodies.Anchor;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.BodyType;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
+import fr.eriniumgroup.space.core.sites.Site;
 import fr.eriniumgroup.space.core.stations.Parcels;
 import fr.eriniumgroup.space.core.stations.Station;
 import fr.eriniumgroup.space.core.vessels.Vessel;
@@ -15,6 +17,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -56,6 +59,7 @@ public final class SpaceServer {
     private final Map<UUID, Anchor> viewpoints = new HashMap<>();
     private final Stations stations;
     private final Shuttles shuttles;
+    private final Exploration exploration;
     /** La version de la liste des stations que chaque joueur a reçue. */
     private final Map<UUID, Long> stationsSent = new HashMap<>();
     private int ticks;
@@ -67,8 +71,29 @@ public final class SpaceServer {
         this.server = server;
         this.simulation = simulation;
         this.stations = new Stations(server, simulation.stations(), simulation.mirror(), background,
-                parcel -> simulation.vessels().atParcel(parcel).isPresent());
-        this.shuttles = new Shuttles(server, simulation, stations, this::sendViewpoint);
+                parcel -> simulation.vessels().atParcel(parcel).isPresent(), this::sitePad);
+        this.exploration = new Exploration(server, simulation);
+        this.shuttles = new Shuttles(server, simulation, stations, exploration, this::sendViewpoint);
+    }
+
+    private BlockPos sitePad(int parcel) {
+        return exploration.padAt(parcel);
+    }
+
+    public Exploration exploration() {
+        return exploration;
+    }
+
+    /** Où se trouve ce joueur dans l'univers : sa navette en vol, ou le lieu d'où il regarde. */
+    public Optional<SpacePos> positionOf(ServerPlayer player) {
+        double time = simulation.clock().time();
+        Vessel flying = shuttles.boarded(player).filter(Vessel::travelling).orElse(null);
+        if (flying != null) {
+            return Optional.of(flying.voyage().position(time));
+        }
+        Anchor anchor = viewpointOf(player);
+        return anchor == null || Definitions.universe().body(anchor.body()).isEmpty() ? Optional.empty()
+                : Optional.of(anchor.position(Definitions.universe(), time));
     }
 
     public Shuttles shuttles() {
@@ -103,6 +128,11 @@ public final class SpaceServer {
                     .map(Station::anchor).orElse(null);
             if (station != null) {
                 return station;
+            }
+            Anchor site = simulation.sites().atParcel(Parcels.indexAt(player.getBlockX(), player.getBlockZ()))
+                    .map(Site::anchor).orElse(null);
+            if (site != null) {
+                return site;
             }
         }
         Anchor known = viewpoints.get(player.getUUID());
@@ -185,6 +215,7 @@ public final class SpaceServer {
         }
         if (ticks % 20 == 0) {
             shuttles.tick();
+            exploration.beat();
         }
         tickNanos += System.nanoTime() - start;
         ticks++;
@@ -287,6 +318,7 @@ public final class SpaceServer {
         public void left(PlayerEvent.PlayerLoggedOutEvent event) {
             if (current != null) {
                 current.stations.forget(event.getEntity().getUUID());
+                current.exploration.forget(event.getEntity().getUUID());
                 current.viewpoints.remove(event.getEntity().getUUID());
                 current.stationsSent.remove(event.getEntity().getUUID());
             }

@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.content.SpaceContent;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.sites.Site;
 import fr.eriniumgroup.space.core.stations.Parcels;
 import fr.eriniumgroup.space.core.stations.Station;
 import java.util.ArrayList;
@@ -53,6 +54,10 @@ public final class StationProtection {
             return true;
         }
         int parcel = Parcels.indexAt(pos.getX(), pos.getZ());
+        if (site(parcel) != null) {
+            // Ouvert à tous ; seul le pas de tir et son socle sont intouchables.
+            return Parcels.contains(parcel, pos.getX(), pos.getY(), pos.getZ()) && !holdsPad(level, pos);
+        }
         Station station = SpaceServer.get().simulation().stations().atParcel(parcel).orElse(null);
         return station != null && station.mayBuild(player.getUUID())
                 && Parcels.contains(parcel, pos.getX(), pos.getY(), pos.getZ())
@@ -63,8 +68,28 @@ public final class StationProtection {
         if (!inSpace(level) || bypasses(player)) {
             return true;
         }
-        return SpaceServer.get().simulation().stations().atParcel(Parcels.indexAt(pos.getX(), pos.getZ()))
+        int parcel = Parcels.indexAt(pos.getX(), pos.getZ());
+        return site(parcel) != null || SpaceServer.get().simulation().stations().atParcel(parcel)
                 .map(station -> station.mayBuild(player.getUUID())).orElse(false);
+    }
+
+    private static Site site(int parcel) {
+        return SpaceServer.get().simulation().sites().atParcel(parcel).orElse(null);
+    }
+
+    private static boolean holdsPad(LevelAccessor level, BlockPos pos) {
+        return level.getBlockState(pos).is(SpaceContent.LAUNCH_PAD.get())
+                || level.getBlockState(pos.above()).is(SpaceContent.LAUNCH_PAD.get());
+    }
+
+    /** Miner ou bâtir sur un astéroïde ou une épave le rend permanent. */
+    private static void touched(LevelAccessor level, BlockPos pos) {
+        if (inSpace(level)) {
+            Site site = site(Parcels.indexAt(pos.getX(), pos.getZ()));
+            if (site != null) {
+                SpaceServer.get().simulation().sites().keep(site.key());
+            }
+        }
     }
 
     private static void refuse(Player player) {
@@ -99,6 +124,8 @@ public final class StationProtection {
         if (!mayModify(event.getPlayer(), event.getLevel(), event.getPos())) {
             refuse(event.getPlayer());
             event.setCanceled(true);
+        } else {
+            touched(event.getLevel(), event.getPos());
         }
     }
 
@@ -118,6 +145,8 @@ public final class StationProtection {
         if (!positions.stream().allMatch(pos -> mayModify(player, event.getLevel(), pos))) {
             refuse(player);
             event.setCanceled(true);
+        } else {
+            touched(event.getLevel(), event.getPos());
         }
     }
 
@@ -188,6 +217,9 @@ public final class StationProtection {
         }
         event.getAffectedBlocks().removeIf(pos -> {
             int parcel = Parcels.indexAt(pos.getX(), pos.getZ());
+            if (site(parcel) != null) {
+                return holdsPad(event.getLevel(), pos);
+            }
             return Parcels.isDock(parcel, pos.getX(), pos.getY(), pos.getZ())
                     || SpaceServer.get().simulation().stations().atParcel(parcel).isEmpty();
         });

@@ -3,6 +3,9 @@ package fr.eriniumgroup.space.server;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.context.CommandContext;
+import fr.eriniumgroup.space.api.SpaceEventTypes;
+import fr.eriniumgroup.space.core.events.EventType;
+import fr.eriniumgroup.space.core.events.SpaceEvent;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
@@ -42,6 +45,14 @@ public final class SpaceCommands {
                         })
                         .executes(context -> run(context, SpaceCommands::body))))
                 .then(StationCommands.tree())
+                .then(Commands.literal("event").requires(source -> source.hasPermission(2))
+                        .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::events)))
+                        .then(Commands.literal("start").then(Commands.argument("type", ResourceLocationArgument.id())
+                                .suggests((context, builder) -> {
+                                    SpaceEventTypes.all().forEach(type -> builder.suggest(type.id().toString()));
+                                    return builder.buildFuture();
+                                })
+                                .executes(context -> run(context, SpaceCommands::startEvent)))))
                 .then(Commands.literal("goto").requires(source -> source.hasPermission(2))
                         .then(Commands.argument("id", ResourceLocationArgument.id())
                                 .suggests((context, builder) -> {
@@ -128,6 +139,33 @@ public final class SpaceCommands {
     private static int rate(CommandContext<CommandSourceStack> context, SpaceServer space) {
         space.simulation().clock().setRate(DoubleArgumentType.getDouble(context, "rate"));
         return time(context, space);
+    }
+
+    private static int events(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        double now = space.simulation().clock().time();
+        List<SpaceEvent> active = space.simulation().events().active(now);
+        for (SpaceEvent event : active) {
+            context.getSource().sendSuccess(() -> Component.literal(event.type() + ", ends in "
+                    + Math.round(event.end() - now) + " universe seconds: ").append(Exploration.describe(event)),
+                    false);
+        }
+        int past = space.simulation().events().history(now).size();
+        context.getSource().sendSuccess(
+                () -> Component.literal(active.size() + " active, " + past + " in history"), false);
+        return active.size();
+    }
+
+    private static int startEvent(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        String id = ResourceLocationArgument.getId(context, "type").toString();
+        EventType type = SpaceEventTypes.all().stream().filter(t -> t.id().toString().equals(id)).findFirst()
+                .orElse(null);
+        if (type == null) {
+            context.getSource().sendFailure(Component.literal("Unknown event type " + id));
+            return 0;
+        }
+        space.exploration().start(type);
+        context.getSource().sendSuccess(() -> Component.literal("Started " + id), true);
+        return 1;
     }
 
     private static int stats(CommandContext<CommandSourceStack> context, SpaceServer space) {

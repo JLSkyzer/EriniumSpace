@@ -1,0 +1,7 @@
+{ "format": 1, "name": "Ceinture d'Hélios", "around": "eriniumspace:sun",
+  "radius": 2600000, "width": 120000, "height": 40000, "period": 18000, "count": 600,
+  "min_size": 6, "max_size": 13, "rock": "minecraft:tuff",
+  "ores": [ { "block": "minecraft:iron_ore", "chance": 0.04 },
+            { "block": "minecraft:copper_ore", "chance": 0.03 },
+            { "block": "minecraft:gold_ore", "chance": 0.008 },
+            { "block": "minecraft:diamond_ore", "chance": 0.002 } ] }

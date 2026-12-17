@@ -78,9 +78,83 @@ final class SpaceSky {
             while (next < far.size()) {
                 renderStation(pose.last().pose(), far.get(next++), light);
             }
+            renderObjects(pose.last().pose(), universe, observer, time, light);
         }
         RenderSystem.disableBlend();
         RenderSystem.depthMask(true);
+    }
+
+    /** Les petits objets, par-dessus les astres : points, comète avec sa queue, épave. */
+    private static void renderObjects(Matrix4f matrix, Universe universe, SpacePos observer, double time,
+            Vec3d light) {
+        for (SpaceNetwork.SkyObject object : ClientUniverse.sky()) {
+            if (universe.body(object.anchor().body()).isEmpty()) {
+                continue;
+            }
+            SpacePos at = object.anchor().position(universe, time);
+            Vec3d offset = at.relativeTo(observer);
+            double distance = offset.length();
+            // Celui sur lequel on se tient est fait de blocs.
+            if (distance < 64) {
+                continue;
+            }
+            Vec3d direction = offset.scale(1 / distance);
+            if (object.kind() == SpaceNetwork.SkyObject.COMET) {
+                comet(matrix, universe, at, direction, time);
+            } else if (object.kind() == SpaceNetwork.SkyObject.WRECK) {
+                speck(matrix, direction, Math.max(0.0035, 12 / distance), 0.95f, 0.72f, 0.3f);
+            } else {
+                float lit = (float) (0.55 + 0.25 * Math.max(0,
+                        direction.x() * light.x() + direction.y() * light.y() + direction.z() * light.z()));
+                speck(matrix, direction, Math.max(0.0016, object.size() / distance), lit, lit * 0.92f, lit * 0.82f);
+            }
+        }
+    }
+
+    /** Un petit losange de taille apparente {@code angle}. */
+    private static void speck(Matrix4f matrix, Vec3d direction, double angle, float r, float g, float b) {
+        Vec3d u = perpendicular(direction);
+        Vec3d v = cross(direction, u);
+        double half = SHELL * 0.85 * Math.min(angle, 0.2);
+        Vec3d center = direction.scale(SHELL * 0.85);
+        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        for (Vec3d corner : new Vec3d[] {u, v, u.scale(-1), u.scale(-1), v.scale(-1), u}) {
+            vertex(buffer, matrix, center.plus(corner.scale(half)), r, g, b, 1);
+        }
+        RenderSystem.disableCull();
+        BufferUploader.drawWithShader(buffer.end());
+        RenderSystem.enableCull();
+    }
+
+    /** Une tête brillante et une queue qui fuit toujours l'étoile. */
+    private static void comet(Matrix4f matrix, Universe universe, SpacePos at, Vec3d direction, double time) {
+        Vec3d away = new Vec3d(0, 1, 0);
+        for (Body body : universe.bodies()) {
+            if (body.type() == BodyType.STAR) {
+                Vec3d fromStar = at.relativeTo(universe.positionOf(body.id(), time));
+                if (fromStar.length() > 0) {
+                    away = fromStar.scale(1 / fromStar.length());
+                }
+            }
+        }
+        // La queue, ramenée dans le plan du ciel.
+        double along = away.x() * direction.x() + away.y() * direction.y() + away.z() * direction.z();
+        Vec3d flat = away.plus(direction.scale(-along));
+        Vec3d tail = flat.length() < 1e-3 ? perpendicular(direction) : flat.scale(1 / flat.length());
+        Vec3d side = cross(direction, tail);
+        Vec3d head = direction.scale(SHELL * 0.85);
+        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        vertex(buffer, matrix, head.plus(side.scale(0.55)), 0.75f, 0.88f, 1, 0.75f);
+        vertex(buffer, matrix, head.plus(side.scale(-0.55)), 0.75f, 0.88f, 1, 0.75f);
+        vertex(buffer, matrix, head.plus(tail.scale(14)), 0.6f, 0.75f, 1, 0);
+        RenderSystem.disableCull();
+        BufferUploader.drawWithShader(buffer.end());
+        RenderSystem.enableCull();
+        speck(matrix, direction, 0.006, 0.92f, 0.97f, 1);
     }
 
     private record Far(SpaceNetwork.StationView station, Vec3d offset) {

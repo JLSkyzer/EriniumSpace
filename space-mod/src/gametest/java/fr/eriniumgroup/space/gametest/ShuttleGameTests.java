@@ -1,6 +1,5 @@
 package fr.eriniumgroup.space.gametest;
 
-import com.mojang.authlib.GameProfile;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.content.SpaceContent;
 import fr.eriniumgroup.space.core.Id;
@@ -12,15 +11,10 @@ import fr.eriniumgroup.space.core.vessels.Vessel;
 import fr.eriniumgroup.space.server.Definitions;
 import fr.eriniumgroup.space.server.SpaceServer;
 import fr.eriniumgroup.space.server.Stations;
-import io.netty.channel.embedded.EmbeddedChannel;
-import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.network.Connection;
-import net.minecraft.network.protocol.PacketFlow;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -32,17 +26,6 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder(EriniumSpace.ID)
 @PrefixGameTestTemplate(false)
 public final class ShuttleGameTests {
-
-    /** Un joueur avec un vrai canal réseau, ce que le joueur simulé du jeu n'a pas. */
-    private static ServerPlayer connectedPlayer(GameTestHelper helper) {
-        MinecraftServer server = helper.getLevel().getServer();
-        ServerPlayer player = new ServerPlayer(server, helper.getLevel(),
-                new GameProfile(UUID.randomUUID(), "traveller"));
-        Connection connection = new Connection(PacketFlow.SERVERBOUND);
-        new EmbeddedChannel(connection);
-        server.getPlayerList().placeNewPlayer(connection, player);
-        return player;
-    }
 
     private static void arrive(GameTestHelper helper, ServerPlayer player, String where) {
         SpaceServer space = SpaceServer.get();
@@ -62,7 +45,7 @@ public final class ShuttleGameTests {
     @GameTest(template = "empty", timeoutTicks = 600, batch = "shuttle")
     public static void aWholeJourneyByShuttle(GameTestHelper helper) {
         SpaceServer space = SpaceServer.get();
-        ServerPlayer player = connectedPlayer(helper);
+        ServerPlayer player = TestPlayers.connected(helper);
         BlockPos home = helper.absolutePos(new BlockPos(1, 1, 1));
         helper.getLevel().setBlockAndUpdate(home, SpaceContent.LAUNCH_PAD.get().defaultBlockState());
 

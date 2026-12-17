@@ -86,8 +86,8 @@ public final class FilmDriver {
             if (mc.level != null && mc.player != null && mc.getSingleplayerServer() != null
                     && mc.getSingleplayerServer().isReady() && mc.screen == null) {
                 if (elapsed(shotStart) > 6) {
-                    // Le voyage garde l'interface : les messages de la navette font partie de ce qu'on montre.
-                    mc.options.hideGui = !SCENARIO.equals("voyage");
+                    // Hors du film du ciel, on garde l'interface : les messages font partie de ce qu'on montre.
+                    mc.options.hideGui = SCENARIO.equals("sky");
                     phase = Phase.FILMING;
                     next(mc);
                 }

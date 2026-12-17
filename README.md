@@ -4,7 +4,7 @@ A Forge 1.20.1 mod that adds a data-driven space universe to Minecraft: celestia
 block-built stations, voyages that continue while nobody is watching, landable planets and asteroid fields.
 
 **Status:** under construction. Today: the universe and its sky, stations, a shuttle that carries you between
-planets, moons and stations, and two landable example worlds. Asteroids and events are not in the game yet.
+planets, moons and stations, two landable example worlds, an asteroid belt, wrecks, comets and solar storms.
 
 - Java 17, pure Java. `space-core` has no Minecraft dependency; `space-mod` is the Forge mod.
 - Build: `./gradlew build`
@@ -20,6 +20,9 @@ planets, moons and stations, and two landable example worlds. Asteroids and even
 4. Craft a **station core** and use it aboard your idle shuttle to found a station in that orbit (rename the core on
    an anvil to choose the station name).
 
+The map also lists the closest asteroids and any signalled wreck. An asteroid or a wreck turns into a real place
+the first time someone steps out there; it stays for good once a player mines or builds on it.
+
 A shuttle stays where you left it. Using a launch pad elsewhere calls it, with the travel time it needs.
 
 ## Commands
@@ -33,6 +36,7 @@ A shuttle stays where you left it. Using a launch pad elsewhere calls it, with t
 | `/space station create <name>`, `go <name>` | operator | Create a station, teleport to its dock |
 | `/space station invite\|kick <name> <player>`, `public <name> <true\|false>`, `rename`, `delete <name> confirm` | owner | Manage a station |
 | `/space station restore <name> [backup]` | level 3 | Put missing blocks and lost block states back, from the current mirror or a dated backup |
+| `/space event list`, `start <type>` | operator | Watch or trigger events |
 | `/space stats`, `check`, `backup` | operator | Maintenance |
 
 `restore` never removes or replaces another block, and gives back no item stacks (it would duplicate them).
@@ -40,7 +44,8 @@ Fluids or energy stored by other mods inside their block entities are restored a
 
 ## Data
 
-Celestial bodies are JSON files in `data/<namespace>/eriniumspace/bodies/` of any data pack or mod.
+Celestial bodies, asteroid fields and zones are JSON files in `data/<namespace>/eriniumspace/bodies/`, `fields/`
+and `zones/` of any data pack or mod. Other mods can add event types with `SpaceEventTypes.register`.
 World data lives in `<world>/eriniumspace/` (`data/` and dated `backups/`).
 
 Licensed under Apache-2.0.

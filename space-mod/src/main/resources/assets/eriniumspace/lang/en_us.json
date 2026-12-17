@@ -23,5 +23,11 @@
   "message.eriniumspace.core.aboard": "Use this aboard your own shuttle",
   "message.eriniumspace.core.orbit": "Your shuttle must be idle in orbit around a body",
   "destination.eriniumspace.orbit": "orbit of %s",
-  "destination.eriniumspace.lost": "a lost station"
+  "destination.eriniumspace.lost": "a lost station",
+  "destination.eriniumspace.wreck": "Wreck",
+  "destination.eriniumspace.asteroid": "%s #%s",
+  "message.eriniumspace.site.gone": "There is nothing left there",
+  "event.eriniumspace.comet": "A comet is crossing the system",
+  "event.eriniumspace.solar_storm": "Solar storm: stay under cover",
+  "event.eriniumspace.wreck": "Distress beacon: a wreck drifts near %s"
 }

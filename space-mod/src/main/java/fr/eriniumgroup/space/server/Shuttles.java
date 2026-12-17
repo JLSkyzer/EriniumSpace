@@ -9,6 +9,7 @@ import fr.eriniumgroup.space.core.bodies.BodyType;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
+import fr.eriniumgroup.space.core.sites.Site;
 import fr.eriniumgroup.space.core.stations.Parcels;
 import fr.eriniumgroup.space.core.stations.Station;
 import fr.eriniumgroup.space.core.vessels.Destination;
@@ -48,8 +49,11 @@ public final class Shuttles {
     private final Stations stations;
     private final Consumer<ServerPlayer> viewChanged;
 
-    Shuttles(MinecraftServer server, SpaceSimulation simulation, Stations stations,
+    private final Exploration exploration;
+
+    Shuttles(MinecraftServer server, SpaceSimulation simulation, Stations stations, Exploration exploration,
             Consumer<ServerPlayer> viewChanged) {
+        this.exploration = exploration;
         this.server = server;
         this.simulation = simulation;
         this.stations = stations;
@@ -61,8 +65,8 @@ public final class Shuttles {
     }
 
     public Navigation navigation() {
-        return new Navigation(Definitions.universe(), simulation.stations()::get, SpaceConfig.CRUISE_SPEED.get(),
-                SpaceConfig.MINIMUM_VOYAGE_SECONDS.get());
+        return new Navigation(Definitions.universe(), simulation.stations()::get, exploration::anchor,
+                SpaceConfig.CRUISE_SPEED.get(), SpaceConfig.MINIMUM_VOYAGE_SECONDS.get());
     }
 
     private double time() {
@@ -97,6 +101,9 @@ public final class Shuttles {
                     .orElseGet(() -> orbit.body().toString());
             return Component.translatable("destination.eriniumspace.orbit", body);
         }
+        if (destination instanceof Destination.Site site) {
+            return exploration.name(site.key());
+        }
         return simulation.stations().get(((Destination.Dock) destination).station())
                 .<Component>map(station -> Component.literal(station.name()))
                 .orElseGet(() -> Component.translatable("destination.eriniumspace.lost"));
@@ -126,12 +133,17 @@ public final class Shuttles {
     public void padUsed(ServerPlayer player, ServerLevel level, BlockPos pos) {
         Destination here;
         if (level.dimension() == SpaceDimension.KEY) {
-            Station station = simulation.stations().atParcel(Parcels.indexAt(pos.getX(), pos.getZ())).orElse(null);
-            if (station == null || !station.mayVisit(player.getUUID())) {
+            int parcel = Parcels.indexAt(pos.getX(), pos.getZ());
+            Station station = simulation.stations().atParcel(parcel).orElse(null);
+            Site site = simulation.sites().atParcel(parcel).orElse(null);
+            if (site != null) {
+                here = new Destination.Site(site.key());
+            } else if (station != null && station.mayVisit(player.getUUID())) {
+                here = new Destination.Dock(station.id());
+            } else {
                 tell(player, "pad.nowhere");
                 return;
             }
-            here = new Destination.Dock(station.id());
         } else {
             Body body = Definitions.universe().bodyByDimension(id(level.dimension().location())).orElse(null);
             if (body == null) {
@@ -243,6 +255,10 @@ public final class Shuttles {
             viewChanged.accept(player);
             return;
         }
+        if (vessel.at() instanceof Destination.Site site) {
+            disembark(player, site.key());
+            return;
+        }
         Body body = Definitions.universe().body(((Destination.Orbit) vessel.at()).body()).orElseThrow();
         if (body.surface() == null) {
             tell(player, "shuttle.no_surface", body.name());
@@ -251,6 +267,18 @@ public final class Shuttles {
         } else {
             land(player, body.surface());
         }
+    }
+
+    private void disembark(ServerPlayer player, String key) {
+        ServerLevel space = server.getLevel(SpaceDimension.KEY);
+        BlockPos pad = space == null ? null : exploration.open(space, key).orElse(null);
+        if (pad == null) {
+            tell(player, "site.gone");
+            return;
+        }
+        stations.enter(player, Parcels.indexAt(pad.getX(), pad.getZ()));
+        stepOnto(player, space, pad);
+        viewChanged.accept(player);
     }
 
     private ServerLevel level(Id dimension) {
@@ -344,7 +372,8 @@ public final class Shuttles {
             tell(player, "shuttle.not_owner");
             return;
         }
-        SpaceNetwork.openMap(player, map(player, vessel));
+        SpaceNetwork.openMap(player, map(player, vessel), exploration.zones().stream()
+                .map(zone -> new SpaceNetwork.MapZone(zone.name(), zone.around().toString())).toList());
     }
 
     /** Ce que la carte propose à ce joueur depuis sa navette, avec la durée réelle de chaque trajet. */
@@ -355,6 +384,10 @@ public final class Shuttles {
         Definitions.universe().bodies().forEach(body -> targets.add(new Destination.Orbit(body.id())));
         simulation.stations().visibleTo(player.getUUID()).stream().limit(100)
                 .forEach(station -> targets.add(new Destination.Dock(station.id())));
+        targets.addAll(exploration.listed(from));
+        if (!targets.contains(vessel.at())) {
+            targets.add(vessel.at());
+        }
         List<SpaceNetwork.MapEntry> entries = new ArrayList<>();
         double rate = simulation.clock().rate();
         for (Destination target : targets) {

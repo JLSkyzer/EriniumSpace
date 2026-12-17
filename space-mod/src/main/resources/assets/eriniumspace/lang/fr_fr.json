@@ -23,5 +23,11 @@
   "message.eriniumspace.core.aboard": "À utiliser à bord de ta propre navette",
   "message.eriniumspace.core.orbit": "Ta navette doit être à l'arrêt en orbite d'un astre",
   "destination.eriniumspace.orbit": "orbite de %s",
-  "destination.eriniumspace.lost": "une station disparue"
+  "destination.eriniumspace.lost": "une station disparue",
+  "destination.eriniumspace.wreck": "Épave",
+  "destination.eriniumspace.asteroid": "%s nº %s",
+  "message.eriniumspace.site.gone": "Il n'y a plus rien à cet endroit",
+  "event.eriniumspace.comet": "Une comète traverse le système",
+  "event.eriniumspace.solar_storm": "Tempête solaire : restez à l'abri",
+  "event.eriniumspace.wreck": "Balise de détresse : une épave dérive près de %s"
 }

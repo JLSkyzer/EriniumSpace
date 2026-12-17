@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -37,12 +38,15 @@ public final class Stations {
     private final Executor background;
     /** Les parcelles occupées par une cabine de navette. */
     private final IntPredicate cabins;
+    /** Le pas de tir du lieu (astéroïde, épave) d'une parcelle, ou {@code null}. */
+    private final IntFunction<BlockPos> sites;
     /** La parcelle à laquelle chaque joueur présent dans l'espace est rattaché ; 0 : le pont d'observation. */
     private final Map<UUID, Integer> attached = new HashMap<>();
 
     Stations(MinecraftServer server, StationRegistry registry, StationMirror mirror, Executor background,
-            IntPredicate cabins) {
+            IntPredicate cabins, IntFunction<BlockPos> sites) {
         this.cabins = cabins;
+        this.sites = sites;
         this.server = server;
         this.registry = registry;
         this.mirror = mirror;
@@ -129,6 +133,11 @@ public final class Stations {
         player.resetFallDistance();
     }
 
+    /** Rattache le joueur à une parcelle avant de l'y transporter, pour que les limites s'appliquent à la bonne. */
+    void enter(ServerPlayer player, int parcel) {
+        attached.put(player.getUUID(), parcel);
+    }
+
     void forget(UUID player) {
         attached.remove(player);
     }
@@ -149,7 +158,17 @@ public final class Stations {
                 attached.put(player.getUUID(), Parcels.indexAt(player.getBlockX(), player.getBlockZ()));
                 continue;
             }
-            if (cabin) {
+            BlockPos site = station == null && !cabin ? sites.apply(parcel) : null;
+            if (site != null) {
+                // Tombé dans le vide ou sorti de la parcelle : retour au pas de tir.
+                if (player.getBlockY() < Parcels.DOCK_Y - 48 || player.getBlockY() > Parcels.HEIGHT
+                        || Parcels.indexAt(player.getBlockX(), player.getBlockZ()) != parcel) {
+                    attached.put(player.getUUID(), parcel);
+                    player.teleportTo(level, site.getX() + 0.5, site.getY() + 1, site.getZ() + 0.5,
+                            player.getYRot(), player.getXRot());
+                    player.resetFallDistance();
+                }
+            } else if (cabin) {
                 if (!Shuttles.insideCabin(parcel, player.blockPosition())) {
                     arrive(player, level, parcel);
                 }

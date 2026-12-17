@@ -6,10 +6,12 @@ import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.view.SkyView;
+import fr.eriniumgroup.space.network.SpaceNetwork;
 import java.util.List;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 /** Les scénarios, par nom (propriété {@code eriniumspace.film}). */
@@ -21,6 +23,7 @@ final class Scenarios {
         return switch (name) {
             case "sky" -> sky();
             case "voyage" -> voyage();
+            case "exploration" -> exploration();
             default -> throw new IllegalArgumentException("unknown film scenario " + name);
         };
     }
@@ -59,8 +62,9 @@ final class Scenarios {
             Body home = ClientUniverse.universe().body(Id.parse("eriniumspace:" + ground)).orElseThrow();
             double turn = 2 * Math.PI * (ClientUniverse.time() / home.rotationPeriod() % 1);
             Vec3 d = fixed.get();
+            // L'axe vertical du jeu est y : sous l'horizon, on le relève pour regarder l'azimut de l'astre.
             return new Vec3(d.x * Math.cos(turn) - d.y * Math.sin(turn),
-                    d.x * Math.sin(turn) + d.y * Math.cos(turn), Math.max(0.08, d.z)).normalize();
+                    Math.max(0.12, d.x * Math.sin(turn) + d.y * Math.cos(turn)), d.z).normalize();
         };
     }
 
@@ -110,6 +114,57 @@ final class Scenarios {
                 new Shot("space time rate 1", 0.5, 2, north, "En orbite autour de Terra"),
                 act(Actions.use(SpaceContent.AIRLOCK.get()), 4, 5, look(0, -0.4, 1),
                         "Le sas ramène au pas de tir du départ"));
+    }
+
+    /** La direction de la comète que le serveur signale ; le nord tant qu'il n'en a pas signalé. */
+    private static Supplier<Vec3> comet() {
+        return () -> {
+            double time = ClientUniverse.time();
+            return ClientUniverse.sky().stream().filter(o -> o.kind() == SpaceNetwork.SkyObject.COMET).findFirst()
+                    .map(o -> {
+                        Vec3d d = o.anchor().position(ClientUniverse.universe(), time)
+                                .relativeTo(ClientUniverse.observer(time).orElseThrow());
+                        return new Vec3(d.x(), d.y(), d.z()).normalize();
+                    }).orElse(new Vec3(0, 0, -1));
+        };
+    }
+
+    /** Lot 7 : comète et tempête, une épave et son butin, un astéroïde. */
+    private static List<Shot> exploration() {
+        Supplier<Vec3> north = look(0, -0.15, -1);
+        Supplier<Vec3> down = look(0, -0.8, -0.5);
+        Supplier<Vec3> up = look(0, 1, -0.3);
+        return List.of(
+                setup("gamerule sendCommandFeedback false"),
+                setup("gamerule doDaylightCycle false"),
+                setup("time set day"),
+                setup("setblock ~ ~ ~3 eriniumspace:launch_pad"),
+                new Shot("space goto eriniumspace:home", 3, 2, north, "Des événements arrivent, avec ou sans joueur"),
+                new Shot("space event start eriniumspace:comet", 3, 8, comet(), "Une comète, sa queue fuit l'étoile"),
+                new Shot("space event start eriniumspace:solar_storm", 1, 4, comet(), "Une tempête solaire s'annonce"),
+                new Shot("execute in minecraft:overworld run tp @s 0 -60 0", 3, 1, look(0, -0.3, 1), ""),
+                new Shot("setblock ~ ~ ~3 eriniumspace:launch_pad", 1, 1, at(SpaceContent.LAUNCH_PAD), ""),
+                act(Actions.use(SpaceContent.LAUNCH_PAD.get()), 3, 1, north, ""),
+                new Shot("space event start eriniumspace:wreck", 1, 4, north, "Une balise de détresse : une épave"),
+                act(Actions.use(SpaceContent.NAV_CONSOLE.get()), 1, 5, at(SpaceContent.NAV_CONSOLE),
+                        "La carte : l'épave, les astéroïdes proches, les zones à éviter"),
+                act(Actions.click("Épave"), 0.5, 3, up, "Cap sur l'épave"),
+                new Shot("space time rate 100", 0.3, 9, down, "Temps accéléré pour le film"),
+                new Shot("space time rate 1", 0.5, 2, north, "Arrivée"),
+                act(Actions.use(SpaceContent.AIRLOCK.get()), 5, 4, look(0, -0.2, -1), "Le sas donne sur l'épave"),
+                new Shot(null, 0, 4, look(1, -0.3, -0.4), "Des pans de coque encore debout"),
+                act(Actions.use(Blocks.CHEST), 1.5, 4, look(0, -0.2, -1), "Et une soute à fouiller"),
+                act(Actions.close(), 0.5, 1, north, ""),
+                act(Actions.use(SpaceContent.LAUNCH_PAD.get()), 3, 1, north, "Retour à bord"),
+                act(Actions.use(SpaceContent.NAV_CONSOLE.get()), 1, 3, at(SpaceContent.NAV_CONSOLE),
+                        "La ceinture d'astéroïdes, entre Terra et Cinder"),
+                act(Actions.click("Ceinture"), 0.5, 3, up, "Cap sur un astéroïde"),
+                new Shot("space time rate 100", 0.3, 10, down, "Temps accéléré pour le film"),
+                new Shot("space time rate 1", 0.5, 2, north, "Arrivée"),
+                act(Actions.use(SpaceContent.AIRLOCK.get()), 5, 4, look(1, -0.5, 0.3),
+                        "L'astéroïde devient un lieu : on peut y miner et y construire"),
+                new Shot(null, 0, 4, look(-1, -0.6, -0.5), "Ses minerais sont les siens, toujours les mêmes"),
+                new Shot(null, 0, 4, look(0, 0.4, 1), "Ce qu'on a miné reste pour de bon"));
     }
 
     private static List<Shot> sky() {

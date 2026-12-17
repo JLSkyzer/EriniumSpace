@@ -62,7 +62,20 @@ public final class SpaceNetwork {
     public record MapEntry(Destination target, Component label, int seconds, boolean current) {
     }
 
-    public record OpenMap(List<MapEntry> entries) {
+    public record MapZone(String name, String body) {
+    }
+
+    public record OpenMap(List<MapEntry> entries, List<MapZone> zones) {
+    }
+
+    /** Un petit objet du ciel : astéroïde proche, comète ou épave signalée. */
+    public record SkyObject(byte kind, int size, Anchor anchor) {
+        public static final byte ASTEROID = 0;
+        public static final byte COMET = 1;
+        public static final byte WRECK = 2;
+    }
+
+    public record Sky(List<SkyObject> objects) {
     }
 
     /** Du client vers le serveur : le propriétaire choisit un cap. */
@@ -129,17 +142,35 @@ public final class SpaceNetwork {
                         () -> ClientUniverse.flying(message.voyage)))
                 .add();
         CHANNEL.messageBuilder(OpenMap.class, id++, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((message, buffer) -> buffer.writeCollection(message.entries, (out, entry) -> {
-                    write(out, entry.target);
-                    out.writeComponent(entry.label);
-                    out.writeVarInt(entry.seconds);
-                    out.writeBoolean(entry.current);
-                }))
+                .encoder((message, buffer) -> {
+                    buffer.writeCollection(message.entries, (out, entry) -> {
+                        write(out, entry.target);
+                        out.writeComponent(entry.label);
+                        out.writeVarInt(entry.seconds);
+                        out.writeBoolean(entry.current);
+                    });
+                    buffer.writeCollection(message.zones, (out, zone) -> {
+                        out.writeUtf(zone.name);
+                        out.writeUtf(zone.body);
+                    });
+                })
                 .decoder(buffer -> new OpenMap(buffer.readList(
-                        in -> new MapEntry(read(in), in.readComponent(), in.readVarInt(), in.readBoolean()))))
+                        in -> new MapEntry(read(in), in.readComponent(), in.readVarInt(), in.readBoolean())),
+                        buffer.readList(in -> new MapZone(in.readUtf(), in.readUtf()))))
                 .consumerMainThread((message, context) -> handled(context,
                         () -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                                () -> () -> MapScreen.open(message.entries))))
+                                () -> () -> MapScreen.open(message.entries, message.zones))))
+                .add();
+        CHANNEL.messageBuilder(Sky.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((message, buffer) -> buffer.writeCollection(message.objects, (out, object) -> {
+                    out.writeByte(object.kind);
+                    out.writeVarInt(object.size);
+                    write(out, object.anchor);
+                }))
+                .decoder(buffer -> new Sky(buffer.readList(
+                        in -> new SkyObject(in.readByte(), in.readVarInt(), readAnchor(in)))))
+                .consumerMainThread((message, context) -> handled(context,
+                        () -> ClientUniverse.sky(message.objects)))
                 .add();
         CHANNEL.messageBuilder(Travel.class, id, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((message, buffer) -> write(buffer, message.target))
@@ -171,6 +202,15 @@ public final class SpaceNetwork {
                 buffer.readDouble()));
     }
 
+    private static void write(FriendlyByteBuf buffer, Anchor anchor) {
+        encodeViewpoint(new Viewpoint(anchor.body().toString(), anchor.orbit()), buffer);
+    }
+
+    private static Anchor readAnchor(FriendlyByteBuf buffer) {
+        Viewpoint at = decodeViewpoint(buffer);
+        return new Anchor(Id.parse(at.body), at.orbit);
+    }
+
     public static void sendViewpoint(ServerPlayer player, Anchor anchor) {
         send(player, new Viewpoint(anchor.body().toString(), anchor.orbit()));
     }
@@ -198,18 +238,24 @@ public final class SpaceNetwork {
     }
 
     private static void write(FriendlyByteBuf buffer, Destination destination) {
-        boolean dock = destination instanceof Destination.Dock;
-        buffer.writeBoolean(dock);
-        if (dock) {
-            buffer.writeUUID(((Destination.Dock) destination).station());
+        if (destination instanceof Destination.Orbit orbit) {
+            buffer.writeByte(0);
+            buffer.writeUtf(orbit.body().toString());
+        } else if (destination instanceof Destination.Dock dock) {
+            buffer.writeByte(1);
+            buffer.writeUUID(dock.station());
         } else {
-            buffer.writeUtf(((Destination.Orbit) destination).body().toString());
+            buffer.writeByte(2);
+            buffer.writeUtf(((Destination.Site) destination).key());
         }
     }
 
     private static Destination read(FriendlyByteBuf buffer) {
-        return buffer.readBoolean() ? new Destination.Dock(buffer.readUUID())
-                : new Destination.Orbit(Id.parse(buffer.readUtf()));
+        return switch (buffer.readByte()) {
+            case 0 -> new Destination.Orbit(Id.parse(buffer.readUtf()));
+            case 1 -> new Destination.Dock(buffer.readUUID());
+            default -> new Destination.Site(buffer.readUtf());
+        };
     }
 
     private static void write(FriendlyByteBuf buffer, SpacePos pos) {
@@ -240,8 +286,12 @@ public final class SpaceNetwork {
         send(player, new Flying(voyage));
     }
 
-    public static void openMap(ServerPlayer player, List<MapEntry> entries) {
-        send(player, new OpenMap(entries));
+    public static void openMap(ServerPlayer player, List<MapEntry> entries, List<MapZone> zones) {
+        send(player, new OpenMap(entries, zones));
+    }
+
+    public static void sendSky(ServerPlayer player, List<SkyObject> objects) {
+        send(player, new Sky(objects));
     }
 
     public static void requestTravel(Destination target) {

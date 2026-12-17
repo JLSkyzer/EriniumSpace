@@ -40,19 +40,34 @@ final class Actions {
         };
     }
 
-    /** Appuie sur le bouton de l'écran ouvert dont le texte contient {@code text}. */
+    /** Appuie sur le bouton de l'écran ouvert dont le texte contient {@code text}, en tournant les pages. */
     static Runnable click(String text) {
         return () -> {
             Minecraft mc = Minecraft.getInstance();
-            if (mc.screen != null) {
-                for (GuiEventListener child : mc.screen.children()) {
-                    if (child instanceof Button button && button.getMessage().getString().contains(text)) {
-                        button.onPress();
-                        return;
-                    }
+            for (int page = 0; page < 20 && mc.screen != null; page++) {
+                if (press(mc, text, false)) {
+                    return;
+                }
+                if (!press(mc, ">", true)) {
+                    break;
                 }
             }
             throw new IllegalStateException("no button " + text + " on " + mc.screen);
         };
+    }
+
+    private static boolean press(Minecraft mc, String text, boolean exact) {
+        for (GuiEventListener child : mc.screen.children()) {
+            if (child instanceof Button button && (exact ? button.getMessage().getString().equals(text)
+                    : button.getMessage().getString().contains(text))) {
+                button.onPress();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static Runnable close() {
+        return () -> Minecraft.getInstance().player.closeContainer();
     }
 }

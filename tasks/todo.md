@@ -11,7 +11,7 @@ Exécution en autonomie, lot par lot.
 | 4 | Dimension spatiale et ciel | codé, à filmer | oui |
 | 5 | Stations : parcelles, protection, miroir, vue de loin | fait (GameTests), à filmer | oui |
 | 6 | Navette, carte, voyages, pas de tir, astres posables | fait (7 GameTests au total), à filmer | oui |
-| 7 | Astéroïdes, zones, événements, objets temporaires | cœur fait, mod à faire | oui |
+| 7 | Astéroïdes, zones, événements, objets temporaires | fait (8 GameTests au total), à filmer | oui |
 | 8 | Mesures, charge, documentation, besoins AxionEngine, jar | à faire | — |
 
 ## Constaté

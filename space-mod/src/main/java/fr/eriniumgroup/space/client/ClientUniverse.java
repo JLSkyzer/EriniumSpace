@@ -31,6 +31,7 @@ public final class ClientUniverse {
     private static Anchor viewpoint;
     private static Vessel.Voyage voyage;
     private static List<SpaceNetwork.StationView> stations = List.of();
+    private static List<SpaceNetwork.SkyObject> objects = List.of();
 
     private ClientUniverse() {
     }
@@ -68,6 +69,7 @@ public final class ClientUniverse {
         viewpoint = null;
         voyage = null;
         stations = List.of();
+        objects = List.of();
         time = 0;
         rate = 0;
     }
@@ -95,6 +97,15 @@ public final class ClientUniverse {
         }
         return viewpoint == null || universe.body(viewpoint.body()).isEmpty() ? Optional.empty()
                 : Optional.of(viewpoint.position(universe, at));
+    }
+
+    public static void sky(List<SpaceNetwork.SkyObject> seen) {
+        objects = seen;
+    }
+
+    /** Astéroïdes proches, comètes et épaves signalées. */
+    public static List<SpaceNetwork.SkyObject> sky() {
+        return objects;
     }
 
     public static void stations(List<SpaceNetwork.StationView> known) {

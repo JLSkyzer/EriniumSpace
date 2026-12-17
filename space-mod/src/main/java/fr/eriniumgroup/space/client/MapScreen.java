@@ -22,15 +22,17 @@ public final class MapScreen extends Screen {
     private static final int LIST_WIDTH = 190;
 
     private final List<SpaceNetwork.MapEntry> entries;
+    private final List<SpaceNetwork.MapZone> zones;
     private int page;
 
-    private MapScreen(List<SpaceNetwork.MapEntry> entries) {
+    private MapScreen(List<SpaceNetwork.MapEntry> entries, List<SpaceNetwork.MapZone> zones) {
         super(Component.translatable("screen.eriniumspace.map"));
         this.entries = entries;
+        this.zones = zones;
     }
 
-    public static void open(List<SpaceNetwork.MapEntry> entries) {
-        Minecraft.getInstance().setScreen(new MapScreen(entries));
+    public static void open(List<SpaceNetwork.MapEntry> entries, List<SpaceNetwork.MapZone> zones) {
+        Minecraft.getInstance().setScreen(new MapScreen(entries, zones));
     }
 
     private int perPage() {
@@ -95,6 +97,16 @@ public final class MapScreen extends Screen {
             int size = body.type() == BodyType.STAR ? 6 : body.type() == BodyType.MOON ? 2 : 4;
             graphics.fill(at[0] - size, at[1] - size, at[0] + size, at[1] + size, 0xff000000 | body.color());
             graphics.drawString(font, body.name(), at[0] + size + 3, at[1] - 4, 0xc8d0dc, false);
+        }
+        int line = top + 6;
+        for (SpaceNetwork.MapZone zone : zones) {
+            Id around = Id.parse(zone.body());
+            if (ClientUniverse.universe().body(around).isPresent()) {
+                int[] at = bodyPoint(around, time, cx, cy, radius);
+                graphics.renderOutline(at[0] - 11, at[1] - 11, 22, 22, 0xffd9534f);
+                graphics.drawString(font, "□ " + zone.name(), left + 6, line, 0xe0736e, false);
+                line += 11;
+            }
         }
         ClientUniverse.observer(time).ifPresent(here -> {
             SpaceNetwork.MapEntry current = entries.stream().filter(SpaceNetwork.MapEntry::current).findFirst()
