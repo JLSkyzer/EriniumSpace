@@ -2,6 +2,8 @@ package fr.eriniumgroup.space.core.simulation;
 
 import fr.eriniumgroup.space.core.persistence.UniverseState;
 import fr.eriniumgroup.space.core.sectors.SectorStore;
+import fr.eriniumgroup.space.core.stations.StationMirror;
+import fr.eriniumgroup.space.core.stations.StationRegistry;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.RecordStore;
 import fr.eriniumgroup.space.core.storage.Transaction;
@@ -29,6 +31,8 @@ public final class SpaceSimulation {
     private final Settings settings;
     private final RecordStore store;
     private final SectorStore sectors;
+    private final StationRegistry stations;
+    private final StationMirror mirror;
     private final UniverseClock clock;
     private final List<String> problems = new ArrayList<>();
     private double sinceSweep;
@@ -38,6 +42,8 @@ public final class SpaceSimulation {
         this.settings = settings;
         this.store = RecordStore.open(directory.resolve("data"));
         this.sectors = new SectorStore(store, settings.sectorSize(), settings.emptySectorGraceSeconds());
+        this.stations = new StationRegistry(store);
+        this.mirror = new StationMirror(store);
         this.clock = loadClock(nowMillis);
     }
 
@@ -70,6 +76,15 @@ public final class SpaceSimulation {
         return sectors;
     }
 
+    public StationRegistry stations() {
+        return stations;
+    }
+
+    /** Seul objet de la simulation utilisable d'un autre fil. */
+    public StationMirror mirror() {
+        return mirror;
+    }
+
     public void tick(double realSeconds) {
         clock.advance(realSeconds);
         sinceSweep += realSeconds;
@@ -96,6 +111,7 @@ public final class SpaceSimulation {
 
     public List<String> problems() {
         List<String> all = new ArrayList<>(problems);
+        all.addAll(stations.problems());
         all.addAll(store.problems());
         return all;
     }
