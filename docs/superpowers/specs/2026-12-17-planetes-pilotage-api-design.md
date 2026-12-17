@@ -113,5 +113,6 @@ Plus tard : un serveur, un univers, mais le stockage est derrière une interface
 
 ## 12. Vérification
 
-JUnit ; le moteur seul ne change rien (essai) ; le mod d'exemple compile contre `space-api` seul et ses GameTests
+Compatibilité à essayer avec Distant Horizons, pour voir le sol depuis une arrivée en altitude **[Killian]** ; le
+moteur ne doit rien faire qui l'empêche. JUnit ; le moteur seul ne change rien (essai) ; le mod d'exemple compile contre `space-api` seul et ses GameTests
 passent ; films ; mesures.
