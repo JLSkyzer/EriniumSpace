@@ -6,31 +6,64 @@ Everything below goes in a data pack or in the `data/` folder of a mod. The bund
 A file that cannot be read is reported in the server log and skipped; `/space bodies` lists what was rejected. The
 others still load. `/reload` applies changes to a running server.
 
-Distances are blocks of the space dimension, durations are universe seconds, angles are degrees.
+Distances are metres (one block of the space dimension), durations are universe seconds, angles are radians.
 
 ## Celestial bodies
 
-`data/<namespace>/eriniumspace/bodies/<name>.json`, identified as `<namespace>:<name>`.
+`data/<namespace>/eriniumspace/bodies/<name>.json`, identified as `<namespace>:<name>`. An unknown field is refused,
+so a typo is reported instead of ignored.
 
 | Field | Required | Meaning |
 |---|---|---|
 | `format` | yes | `1` |
-| `name` | yes | Shown to players |
-| `type` | yes | `star`, `planet` or `moon` |
-| `parent` | unless it is the star | Id of the body it orbits |
-| `orbit` | with a `parent` | `semi_major_axis`, `eccentricity`, `inclination`, `ascending_node`, `argument_of_periapsis`, `mean_anomaly_at_epoch`, `period` |
-| `radius` | yes | Size in the sky |
-| `surface_gravity` | yes | Relative to the Overworld; informative for now |
-| `sphere_of_influence` | yes | Informative for now |
-| `rotation_period` | yes | |
-| `color` | yes | `#rrggbb` |
-| `secondary_color` | no | Second shade of the disc |
-| `atmosphere` | no | `height`, `color` |
-| `surface` | no | `dimension`, `landing` (`[x, y, z]`): makes the body landable |
+| `radius` | yes | Radius in metres |
+| `name` | no | A string shown as is, or `{ "key": …, "fallback": … }` to translate it. Default: the key `body.<namespace>.<path>` |
+| `type` | no | Any id; `eriniumspace:planet` by default. `eriniumspace:star` and `eriniumspace:moon` are the other suggested ones |
+| `parent` | no | Id of the body it moves around; without one it moves around the origin of its system |
+| `system` | no | Id of its star system; `eriniumspace:default` by default |
+| `motion` | no | `{ "type": id, "params": {…}, "version": n }`; without it the body does not move |
+| `gravity` | no | Surface gravity in m/s², `0` for none |
+| `sphere_of_influence` | no | Radius in metres within which it dominates |
+| `rotation_period` | no | Length of its day in seconds |
+| `luminosity` | no | Light it gives, an ordinary star being `1`; `0` for none |
+| `surfaces` | no | List of landable surfaces, see below |
+| `components` | no | `{ "<namespace>:<key>": any JSON }`, data the mod owning the key understands |
+| `component_versions` | no | `{ "<namespace>:<key>": n }`, version of the shape of a component; `0` when absent |
+
+A surface is a box of a dimension. A body may have several, and several bodies may share a dimension with boxes that
+do not overlap (the overlapping surface of the later id is dropped).
+
+| Field | Required | Meaning |
+|---|---|---|
+| `dimension` | yes | Dimension id |
+| `entry_y` | yes | Height at which one arrives |
+| `exit_y` | yes | Height above which one leaves for space; strictly above `entry_y` |
+| `id` | no | Unique within the body; `eriniumspace:surface` by default |
+| `box` | no | `[minX, minY, minZ, maxX, maxY, maxZ]`; the whole dimension by default |
+| `arrival` | no | `[x, z]`, default point of arrival; the middle of the box by default |
+
+Motion types provided by the engine:
+
+| Type | Parameters |
+|---|---|
+| `eriniumspace:fixed` | `x`, `y`, `z` in metres, in the frame of what it is attached to |
+| `eriniumspace:kepler` | `semi_major_axis`, `period`, and optionally `eccentricity` (below 1), `inclination`, `ascending_node`, `argument_of_periapsis`, `mean_anomaly_at_epoch` |
+| `eriniumspace:hyperbolic` | `semi_major_axis` (positive), `eccentricity` (above 1), `mean_motion` (radians per second), and optionally the four angles |
+
+A motion type that no loaded mod declares is kept, and the body simply has no position.
 
 A `surface` needs a dimension that exists (`data/<namespace>/dimension/…`); see `moon` and `cinder`.
 Minecraft only creates a data pack dimension when the world is loaded with the pack, so restart the server after
 adding one.
+
+The shuttles, stations and sky that still ship in this jar (they move to the example mod later) only understand a
+single tree of Kepler orbits in the default system, one surface per body, and read the appearance from the components
+`eriniumspace:colors` (`color`, `secondary_color`) and `eriniumspace:atmosphere` (`height`, `color`).
+
+## Star systems
+
+`data/<namespace>/eriniumspace/systems/<name>.json`: `format` (`1`), `name`, `position` (`[x, y, z]` in light
+years), `components`. The system `eriniumspace:default` exists without being declared.
 
 ## Asteroid fields
 

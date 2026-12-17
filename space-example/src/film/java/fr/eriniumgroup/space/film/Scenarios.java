@@ -5,7 +5,7 @@ import fr.eriniumgroup.space.content.SpaceContent;
 import fr.eriniumgroup.space.core.legacy.bodies.Body;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
-import fr.eriniumgroup.space.core.view.SkyView;
+import fr.eriniumgroup.space.core.legacy.view.SkyView;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import java.util.List;
 import java.util.function.Supplier;

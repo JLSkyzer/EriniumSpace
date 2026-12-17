@@ -1,7 +1,13 @@
-{ "format": 1, "name": "Cinder", "type": "planet", "parent": "eriniumspace:sun",
-  "radius": 6000, "surface_gravity": 3.7, "sphere_of_influence": 120000, "rotation_period": 1500,
-  "color": "#c4603a", "secondary_color": "#7a2f22",
-  "orbit": { "semi_major_axis": 3500000, "eccentricity": 0.09, "inclination": 2, "ascending_node": 50,
-             "argument_of_periapsis": 20, "mean_anomaly_at_epoch": 200, "period": 25200 },
-  "surface": { "dimension": "eriniumspace:cinder", "landing": [0, 100, 0] },
-  "atmosphere": { "height": 400, "color": "#e09060" } }
+{
+  "format": 1,
+  "name": "Cinder",
+  "type": "eriniumspace:planet",
+  "parent": "eriniumspace:sun",
+  "motion": {"type": "eriniumspace:kepler", "params": {"semi_major_axis": 3500000, "eccentricity": 0.09, "period": 25200, "inclination": 0.03490658503988659, "ascending_node": 0.8726646259971648, "argument_of_periapsis": 0.3490658503988659, "mean_anomaly_at_epoch": 3.490658503988659}},
+  "radius": 6000,
+  "gravity": 3.7,
+  "sphere_of_influence": 120000,
+  "rotation_period": 1500,
+  "surfaces": [{"dimension": "eriniumspace:cinder", "arrival": [0, 0], "entry_y": 100, "exit_y": 500}],
+  "components": {"eriniumspace:colors": {"color": "#c4603a", "secondary_color": "#7a2f22"}, "eriniumspace:atmosphere": {"height": 400, "color": "#e09060"}}
+}

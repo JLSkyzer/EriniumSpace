@@ -1,4 +1,4 @@
-package fr.eriniumgroup.space.core.view;
+package fr.eriniumgroup.space.core.legacy.view;
 
 import fr.eriniumgroup.space.core.legacy.bodies.Body;
 import java.util.ArrayList;

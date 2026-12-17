@@ -4,7 +4,10 @@ import java.util.List;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.LegacyBodies;
 import fr.eriniumgroup.space.core.legacy.bodies.Universe;
+import fr.eriniumgroup.space.core.universe.Motions;
+import fr.eriniumgroup.space.core.universe.Universes;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -23,7 +26,7 @@ public final class ClientUniverse {
     private static final Map<Id, String> incoming = new LinkedHashMap<>();
     private static boolean incomingEnabled;
     private static boolean enabled;
-    private static Universe universe = DefinitionLoader.loadBodies(Map.of()).universe();
+    private static Universe universe = Universe.of(List.of()).universe();
     private static long sequence = -1;
     private static double time;
     private static double rate;
@@ -47,8 +50,14 @@ public final class ClientUniverse {
 
     public static void end() {
         enabled = incomingEnabled;
-        universe = DefinitionLoader.loadBodies(incoming).universe();
+        universe = read(incoming);
         incoming.clear();
+    }
+
+    private static Universe read(Map<Id, String> bodies) {
+        Motions motions = new Motions();
+        return LegacyBodies.from(Universes.of(List.of(), new DefinitionLoader(motions).loadBodies(bodies).items(),
+                motions).universe()).universe();
     }
 
     public static void clock(long newSequence, double newTime, double newRate) {
@@ -64,7 +73,7 @@ public final class ClientUniverse {
     public static void reset() {
         incoming.clear();
         enabled = false;
-        universe = DefinitionLoader.loadBodies(Map.of()).universe();
+        universe = Universe.of(List.of()).universe();
         sequence = -1;
         viewpoint = null;
         voyage = null;

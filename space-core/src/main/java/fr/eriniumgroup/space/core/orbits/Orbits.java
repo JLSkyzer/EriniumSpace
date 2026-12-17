@@ -39,6 +39,29 @@ public final class Orbits {
                 orbit.semiMajorAxis() * Math.sqrt(1 - e * e) * Math.cos(anomaly) * rate);
     }
 
+    /**
+     * {@return un point du plan d'une trajectoire, dans le repère de référence} Le plan a son axe {@code x} vers le
+     * périastre.
+     *
+     * @param x                   vers le périastre
+     * @param y                   un quart de tour plus loin, dans le sens du mouvement
+     * @param inclination         inclinaison sur le plan de référence, en radians
+     * @param ascendingNode       longitude du nœud ascendant, en radians
+     * @param argumentOfPeriapsis argument du périastre, en radians
+     */
+    public static Vec3d fromPlane(double x, double y, double inclination, double ascendingNode,
+            double argumentOfPeriapsis) {
+        double cosW = Math.cos(argumentOfPeriapsis);
+        double sinW = Math.sin(argumentOfPeriapsis);
+        double cosI = Math.cos(inclination);
+        double sinI = Math.sin(inclination);
+        double cosO = Math.cos(ascendingNode);
+        double sinO = Math.sin(ascendingNode);
+        double px = x * cosW - y * sinW;
+        double py = x * sinW + y * cosW;
+        return new Vec3d(px * cosO - py * cosI * sinO, py * sinI, px * sinO + py * cosI * cosO);
+    }
+
     /** Résout l'équation de Kepler M = E - e sin E : Newton, avec repli sur la bissection. */
     private static double eccentricAnomaly(OrbitElements orbit, double time) {
         // Le reste par la période d'abord : multiplier une grande date par n perdrait la précision.
@@ -69,14 +92,6 @@ public final class Orbits {
 
     /** Du plan de l'orbite vers le repère de référence (périastre, inclinaison, nœud). */
     private static Vec3d toReference(OrbitElements orbit, double x, double y) {
-        double cosW = Math.cos(orbit.argumentOfPeriapsis());
-        double sinW = Math.sin(orbit.argumentOfPeriapsis());
-        double cosI = Math.cos(orbit.inclination());
-        double sinI = Math.sin(orbit.inclination());
-        double cosO = Math.cos(orbit.ascendingNode());
-        double sinO = Math.sin(orbit.ascendingNode());
-        double px = x * cosW - y * sinW;
-        double py = x * sinW + y * cosW;
-        return new Vec3d(px * cosO - py * cosI * sinO, py * sinI, px * sinO + py * cosI * cosO);
+        return fromPlane(x, y, orbit.inclination(), orbit.ascendingNode(), orbit.argumentOfPeriapsis());
     }
 }

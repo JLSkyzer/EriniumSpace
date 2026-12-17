@@ -197,6 +197,12 @@ assertEquals(2, body.surfaces().size());                   // surface et sous-so
 - [ ] **Step 4:** Vert.
 - [ ] **Step 5: Commit** `feat(core): systèmes, poses et mouvements ouverts`
 
+Écarts à l'exécution (17/12) :
+- `Universe` est une interface publique (forme revue après relecture) : la construction est `core/universe/Universes.of(systems, bodies, motions)`, interne, comme `Motions` et `BodyLayers` (couches code, data pack, jeu).
+- La reconstruction n'est pas incrémentale : un changement reconstruit tout l'instantané (coût linéaire en astres).
+- `SkyView` et `BodyMesh` du prototype vont dans `core/legacy/view` ; le code du prototype lit le nouvel univers à travers `core/legacy/bodies/LegacyBodies`, jusqu'à la tâche 12.
+- Nouveau format des data packs (toujours `format` 1, rien n'est publié) : angles en radians, `motion.{type,version,params}`, `surfaces`, `components` ; dossier `eriniumspace/systems`.
+
 ### Task 4: Stockage
 
 **Files:** Create `core/storage/{CachedStore,RecordBackend}.java` ; Modify `simulation/SpaceSimulation`, registres ; Test `CachedStoreTest`.

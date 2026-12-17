@@ -3,7 +3,12 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.asteroids.AsteroidField;
+import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.StarSystem;
+import fr.eriniumgroup.space.core.legacy.bodies.LegacyBodies;
 import fr.eriniumgroup.space.core.legacy.bodies.Universe;
+import fr.eriniumgroup.space.core.universe.Motions;
+import fr.eriniumgroup.space.core.universe.Universes;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
 import fr.eriniumgroup.space.core.zones.Zone;
 import java.io.IOException;
@@ -25,14 +30,14 @@ import net.minecraft.util.profiling.ProfilerFiller;
  */
 public final class Definitions extends SimplePreparableReloadListener<Definitions.Raw> {
     /** Le texte des fichiers, par genre. */
-    record Raw(Map<Id, String> bodies, Map<Id, String> fields, Map<Id, String> zones) {
+    record Raw(Map<Id, String> systems, Map<Id, String> bodies, Map<Id, String> fields, Map<Id, String> zones) {
     }
 
     static final Id OVERWORLD = new Id("minecraft", "overworld");
     private static final String FOLDER = "eriniumspace/bodies";
 
     private static volatile Map<Id, String> bodyJson = Map.of();
-    private static volatile Universe.Built built = DefinitionLoader.loadBodies(Map.of());
+    private static volatile Universe universe = Universe.of(List.of()).universe();
     private static volatile int version;
     private static volatile List<AsteroidField> fields = List.of();
     private static volatile List<Zone> zones = List.of();
@@ -40,8 +45,8 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
 
     @Override
     protected Raw prepare(ResourceManager resources, ProfilerFiller profiler) {
-        return new Raw(read(resources, FOLDER), read(resources, "eriniumspace/fields"),
-                read(resources, "eriniumspace/zones"));
+        return new Raw(read(resources, "eriniumspace/systems"), read(resources, FOLDER),
+                read(resources, "eriniumspace/fields"), read(resources, "eriniumspace/zones"));
     }
 
     private static Map<Id, String> read(ResourceManager resources, String folder) {
@@ -64,20 +69,28 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     @Override
     protected void apply(Raw found, ResourceManager resources, ProfilerFiller profiler) {
         bodyJson = found.bodies();
-        built = DefinitionLoader.loadBodies(found.bodies());
+        Motions motions = new Motions();
+        DefinitionLoader loader = new DefinitionLoader(motions);
+        DefinitionLoader.Loaded<StarSystem> loadedSystems = loader.loadSystems(found.systems());
+        DefinitionLoader.Loaded<Body> loadedBodies = loader.loadBodies(found.bodies());
+        Universes.Built built = Universes.of(loadedSystems.items(), loadedBodies.items(), motions);
+        Universe.Built prototype = LegacyBodies.from(built.universe());
+        universe = prototype.universe();
         DefinitionLoader.Loaded<AsteroidField> loadedFields = DefinitionLoader.loadFields(found.fields());
         DefinitionLoader.Loaded<Zone> loadedZones = DefinitionLoader.loadZones(found.zones());
         fields = loadedFields.items();
         zones = loadedZones.items();
         version++;
-        problems = Stream.of(built.problems(), loadedFields.problems(), loadedZones.problems())
-                .flatMap(List::stream).toList();
+        problems = Stream.of(loadedSystems.problems(), loadedBodies.problems(),
+                built.problems().stream().map(Universes.Problem::toString).toList(), prototype.problems(),
+                loadedFields.problems(), loadedZones.problems()).flatMap(List::stream).toList();
         problems.forEach(problem -> EriniumSpace.LOGGER.error("Invalid space definition: {}", problem));
         EriniumSpace.LOGGER.info("Erinium Space: {} bodies loaded", built.universe().bodies().size());
     }
 
+    /** L'univers tel que le prototype le comprend. */
     public static Universe universe() {
-        return built.universe();
+        return universe;
     }
 
     public static List<AsteroidField> fields() {
