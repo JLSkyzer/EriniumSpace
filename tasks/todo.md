@@ -51,7 +51,18 @@ Moteur + AxionEngine 1.0.0-20261217.063803-224 + exemple, un vrai client connect
 | Exemple remis | tout est là, mêmes nombres |
 | Moteur seul, monde neuf, deux démarrages | « Erinium Space sleeps », pas de commande `/space`, aucune erreur |
 
+## Fin du lot 1 : ce qui a été passé sur le dernier code (17/12)
+
+- Build complet réussi ; moteur 35/35, exemple 9/9, moteur seul 1/1 (`-Palone`, « Erinium Space sleeps »).
+  La correction du ciel sans air, faite après, a repassé le build et l'exemple (9/9).
+- Films sur un vrai client (ciel, voyage, transit, exploration, serveur dédié), assemblés en
+  `C:\Users\killi\Videos\Erinium Space\5-moteur-sans-contenu-et-exemple.mp4`. Ils ont montré deux défauts que
+  les essais ne voyaient pas, corrigés puis refilmés : voile blanc figé 35 s en rembarquant depuis une station ou une
+  épave (passage dans un même monde), nuages du jeu dans le ciel de Luna.
+
 ## Reste à vérifier
+
+- Sons du passage (les films sont muets), et aspect des films voyage, exploration et ciel en multijoueur.
 
 - Sur un vrai serveur : démarrage refusé quand `storage.backend` nomme un support absent, support d'un mod réellement
   ouvert et fermé.
