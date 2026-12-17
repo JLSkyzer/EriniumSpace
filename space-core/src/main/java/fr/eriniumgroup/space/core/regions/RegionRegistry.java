@@ -154,6 +154,7 @@ public final class RegionRegistry {
     }
 
     public void remove(UUID id) {
+        remember(id);
         RegionImpl region = regions.remove(id);
         if (region != null) {
             unindex(region);
@@ -173,9 +174,25 @@ public final class RegionRegistry {
         if (previous != null) {
             unindex(previous);
         }
+        remember(region.id());
         index(region);
         store.commit(new Transaction().put(key(region.id()), bytes));
         return region;
+    }
+
+    /** Si le lot en cours est abandonné, cette région revient à ce qu'elle est maintenant, rangement compris. */
+    private void remember(UUID id) {
+        RegionImpl before = regions.get(id);
+        store.onRollback(() -> {
+            RegionImpl now = regions.remove(id);
+            if (now != null) {
+                unindex(now);
+            }
+            if (before != null) {
+                index(before);
+            }
+            revision++;
+        });
     }
 
     private void index(RegionImpl region) {

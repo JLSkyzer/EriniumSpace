@@ -88,7 +88,8 @@ public record Destination(Id type, String key) {
      *
      * @param type le type de destination
      * @param key  la clé du lieu pour ce type
-     * @throws IllegalArgumentException si la clé est vide, ou mal formée pour une surface
+     * @throws IllegalArgumentException si la clé est vide, mal formée pour une surface, ou n'est pas un UUID en
+     *                                  minuscules pour un véhicule, un objet ou une région
      */
     public Destination {
         Objects.requireNonNull(type, "type");
@@ -98,6 +99,10 @@ public record Destination(Id type, String key) {
         // Une seule écriture par lieu : deux destinations égales désignent le même endroit, et inversement.
         if (type.equals(SURFACE) && !SurfacePoint.parse(key).key().equals(key)) {
             throw SurfacePoint.malformed(key);
+        }
+        if ((type.equals(VESSEL) || type.equals(OBJECT) || type.equals(REGION))
+                && !UUID.fromString(key).toString().equals(key)) {
+            throw new IllegalArgumentException("not a lower case UUID: " + key);
         }
     }
 

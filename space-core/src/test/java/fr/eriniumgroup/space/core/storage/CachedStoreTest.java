@@ -240,4 +240,42 @@ class CachedStoreTest {
         assertEquals(Set.of("k", "bad"), old.keys());
         assertTrue(old.get("new").isEmpty());
     }
+
+    @Test
+    void whatCannotBeUndoneWaitsForTheBatch() throws IOException {
+        CachedStore store = new CachedStore(RecordBackend.open(dir), SAME_THREAD);
+        List<String> done = new ArrayList<>();
+        store.afterCommit(() -> done.add("outside"));
+        assertEquals(List.of("outside"), done);
+        done.clear();
+        store.batch(false, () -> {
+            store.afterCommit(() -> done.add("outer"));
+            assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+                store.afterCommit(() -> done.add("abandoned inside"));
+                throw new IllegalStateException("not paid");
+            }));
+            assertTrue(done.isEmpty(), "done before the batch ended");
+        });
+        assertEquals(List.of("outer"), done);
+        done.clear();
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            store.afterCommit(() -> done.add("abandoned"));
+            throw new IllegalStateException("not paid");
+        }));
+        assertTrue(done.isEmpty());
+    }
+
+    @Test
+    void aKeyTheFilesCannotHoldIsRefusedAndBlocksNothing() throws IOException {
+        CachedStore store = new CachedStore(RecordBackend.open(dir), SAME_THREAD);
+        for (Key bad : new Key[] {new Key("t", "0", "x".repeat(70_000)),
+                new Key("t".repeat(300), "0", "a"), new Key("t", "s".repeat(300), "a")}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> store.commit(new Transaction().put(bad, bytes("1"))));
+            assertThrows(IllegalArgumentException.class, () -> store.commit(new Transaction().remove(bad)));
+        }
+        store.commit(new Transaction().put(A, bytes("1")));
+        store.flush();
+        assertEquals("1", read(reopen(), A));
+    }
 }

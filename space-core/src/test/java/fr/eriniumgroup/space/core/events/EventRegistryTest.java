@@ -301,4 +301,26 @@ class EventRegistryTest {
         assertEquals(3, loaded.problems().size(), loaded.problems().toString());
         assertTrue(loaded.problems().stream().anyMatch(p -> p.contains("intervall")));
     }
+
+    @Test
+    void anAbandonedBatchLeavesTheEventsAsTheyWere() throws IOException {
+        fr.eriniumgroup.space.core.storage.CachedStore store = new fr.eriniumgroup.space.core.storage.CachedStore(
+                fr.eriniumgroup.space.core.storage.RecordBackend.open(dir), Runnable::run);
+        EventRegistry registry = new EventRegistry(store, 1, 10, 5, law -> 0);
+        Heard heard = new Heard();
+        SpaceEventImpl running = registry.add(new SpaceEventImpl(UUID.randomUUID(), STORM, 0, 500, SOMEWHERE,
+                Blob.EMPTY, SCHEDULED), 10, heard).orElseThrow();
+        SpaceEventImpl made = new SpaceEventImpl(UUID.randomUUID(), STORM, 900, 950, SOMEWHERE, Blob.EMPTY,
+                SCHEDULED);
+
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            registry.add(made, 10, heard);
+            registry.end(running.id(), 20, heard);
+            throw new IllegalStateException("not paid");
+        }));
+
+        assertTrue(registry.get(made.id()).isEmpty(), "the event created in the batch is still there");
+        assertEquals(List.of(running), registry.active());
+        assertTrue(registry.history().isEmpty());
+    }
 }

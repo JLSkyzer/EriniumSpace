@@ -127,4 +127,50 @@ class RegionRegistryTest {
         again.erased(one.id());
         assertEquals(first, again.find(SPACE, 2, 1, taken -> false));
     }
+
+    private fr.eriniumgroup.space.core.storage.CachedStore cached() throws IOException {
+        return new fr.eriniumgroup.space.core.storage.CachedStore(
+                fr.eriniumgroup.space.core.storage.RecordBackend.open(dir), Runnable::run);
+    }
+
+    @Test
+    void anAbandonedBatchLeavesTheRegionsAsTheyWere() throws IOException {
+        fr.eriniumgroup.space.core.storage.CachedStore store = cached();
+        RegionRegistry registry = new RegionRegistry(store, law -> 0);
+        RegionImpl removed = registry.add(region(WORLD, Box.between(0, 0, 0, 10, 10, 10)), -1);
+        RegionImpl moved = registry.add(region(WORLD, Box.between(100, 0, 0, 110, 10, 10)), -1);
+        RegionImpl made = region(WORLD, Box.between(200, 0, 0, 210, 10, 10));
+
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            registry.add(made, -1);
+            registry.remove(removed.id());
+            registry.update(moved.withBoxes(List.of(Box.between(9000, 0, 0, 9010, 10, 10))));
+            throw new IllegalStateException("not paid");
+        }));
+
+        assertEquals(List.of(removed), registry.at(WORLD, 5, 5, 5));
+        assertEquals(List.of(moved), registry.at(WORLD, 105, 5, 5));
+        assertTrue(registry.at(WORLD, 205, 5, 5).isEmpty(), "the region created in the batch is still there");
+        assertTrue(registry.at(WORLD, 9005, 5, 5).isEmpty());
+        assertEquals(2, registry.all().size());
+    }
+
+    @Test
+    void anAbandonedBatchQueuesNoErasureAndFreezesNoSpace() throws IOException {
+        fr.eriniumgroup.space.core.storage.CachedStore store = cached();
+        CellAllocator cells = new CellAllocator(store);
+        UUID waiting = UUID.randomUUID();
+        cells.release(waiting, new Cells(SPACE, 3, 0, 1, 1));
+        UUID gone = UUID.randomUUID();
+
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            cells.freeze(SPACE, new CellSpace(Id.parse("t:void"), 4096, 512, 96));
+            cells.release(gone, new Cells(SPACE, 0, 0, 1, 1));
+            cells.erased(waiting);
+            throw new IllegalStateException("not paid");
+        }));
+
+        assertEquals(java.util.Set.of(waiting), cells.toErase().keySet(), "the parcel is queued for erasure");
+        assertTrue(cells.frozen(SPACE).isEmpty());
+    }
 }

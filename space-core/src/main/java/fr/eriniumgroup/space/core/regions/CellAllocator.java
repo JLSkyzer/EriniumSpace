@@ -70,6 +70,7 @@ public final class CellAllocator {
         if (known != null) {
             return known;
         }
+        store.onRollback(() -> frozen.remove(space));
         frozen.put(space, declared);
         store.commit(new Transaction().put(new Key(SPACES, "all", space.toString()), Wire.bytes(out -> {
             Wire.id(out, declared.dimension());
@@ -112,6 +113,7 @@ public final class CellAllocator {
 
     /** Une région a disparu : ses parcelles attendent leur effacement. */
     public void release(UUID region, Cells cells) {
+        remember(region);
         freed.put(region, cells);
         store.commit(new Transaction().put(key(region), Wire.bytes(out -> {
             Wire.id(out, cells.space());
@@ -129,9 +131,22 @@ public final class CellAllocator {
 
     /** Effacées : elles resservent. */
     public void erased(UUID region) {
+        remember(region);
         if (freed.remove(region) != null) {
             store.commit(new Transaction().remove(key(region)));
         }
+    }
+
+    /** Si le lot en cours est abandonné, ces parcelles reviennent à leur attente d'avant, ou à aucune. */
+    private void remember(UUID region) {
+        Cells before = freed.get(region);
+        store.onRollback(() -> {
+            if (before == null) {
+                freed.remove(region);
+            } else {
+                freed.put(region, before);
+            }
+        });
     }
 
     private static Key key(UUID region) {

@@ -180,4 +180,27 @@ class ObjectRegistryTest {
         assertEquals(1, reopened.problems().size());
         assertTrue(again.get(broken).isPresent());
     }
+
+    @Test
+    void anAbandonedBatchLeavesTheObjectsAsTheyWere() throws IOException {
+        fr.eriniumgroup.space.core.storage.CachedStore store = new fr.eriniumgroup.space.core.storage.CachedStore(
+                fr.eriniumgroup.space.core.storage.RecordBackend.open(dir), Runnable::run);
+        ObjectRegistry registry = new ObjectRegistry(store, 100, rules);
+        FreeObject removed = registry.add(at(SOL, 10));
+        FreeObject moved = registry.add(object(PROBE,
+                new Anchor(Ref.system(SOL), Motion.fixed(20, 0, 0)), 50));
+        FreeObject made = at(SOL, 30);
+
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            registry.add(made);
+            registry.remove(removed.id());
+            registry.update(moved.withAnchor(new Anchor(Ref.system(FAR), Motion.fixed(0, 0, 0))).expiring(5000));
+            throw new IllegalStateException("not paid");
+        }));
+
+        assertTrue(registry.get(made.id()).isEmpty(), "the object created in the batch is still there");
+        assertEquals(Set.of(removed.id(), moved.id()), ids(near(registry, SpacePos.origin(SOL), 100)));
+        assertEquals(Set.of(), ids(near(registry, SpacePos.origin(FAR), 100)));
+        assertEquals(List.of(moved.id()), registry.due(100).stream().map(FreeObject::id).toList());
+    }
 }

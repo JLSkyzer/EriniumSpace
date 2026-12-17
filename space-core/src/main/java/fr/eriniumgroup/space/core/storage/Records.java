@@ -25,6 +25,14 @@ public interface Records {
         commit(transaction);
     }
 
+    /**
+     * Ce qu'il faudra défaire en mémoire si le lot en cours est abandonné ; sans lot, ne fait rien. Un registre
+     * l'appelle avant chaque changement de ce qu'il garde en mémoire : le magasin ne défait que ses écritures.
+     * {@code undo} ne remet que la mémoire et n'écrit rien.
+     */
+    default void onRollback(Runnable undo) {
+    }
+
     /** Lit et écrit directement le support, sans mémoire devant lui. */
     static Records direct(StorageBackend backend) {
         return new Records() {

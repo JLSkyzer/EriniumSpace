@@ -115,6 +115,7 @@ public final class Fleet {
     }
 
     public void remove(UUID id) {
+        remember(id);
         FleetVessel vessel = vessels.remove(id);
         if (vessel != null) {
             vessel.crew().forEach(member -> aboard.remove(member.entity()));
@@ -172,8 +173,25 @@ public final class Fleet {
 
     private FleetVessel write(FleetVessel vessel) {
         store.commit(new Transaction().put(key(vessel.id()), Wire.bytes(out -> encode(out, vessel))));
+        remember(vessel.id());
         index(vessel);
         return vessel;
+    }
+
+    /** Si le lot en cours est abandonné, ce véhicule et ses équipiers reviennent à ce qu'ils sont maintenant. */
+    private void remember(UUID id) {
+        FleetVessel before = vessels.get(id);
+        store.onRollback(() -> {
+            FleetVessel now = vessels.get(id);
+            if (now != null) {
+                now.crew().forEach(member -> aboard.remove(member.entity(), id));
+            }
+            if (before == null) {
+                vessels.remove(id);
+            } else {
+                index(before);
+            }
+        });
     }
 
     private void index(FleetVessel vessel) {

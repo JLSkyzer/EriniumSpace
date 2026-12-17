@@ -86,7 +86,8 @@ public final class Wire {
 
     public static byte[] blob(DataInputStream in) throws IOException {
         int length = in.readInt();
-        if (length < 0 || length > MAX_BLOB) {
+        // Tout se lit depuis un tableau en mémoire : ce qui reste est connu, et rien n'est alloué au-delà.
+        if (length < 0 || length > MAX_BLOB || length > in.available()) {
             throw new IOException("invalid length " + length);
         }
         byte[] bytes = new byte[length];

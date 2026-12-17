@@ -29,6 +29,7 @@ public final class CachedStore implements Records {
         final Thread owner = Thread.currentThread();
         LinkedHashMap<Key, byte[]> writes = new LinkedHashMap<>();
         final List<Runnable> rollbacks = new ArrayList<>();
+        final List<Runnable> after = new ArrayList<>();
         boolean immediate;
     }
 
@@ -169,6 +170,8 @@ public final class CachedStore implements Records {
                 rollback(current, 0);
             }
         }
+        // Le lot est acquis, que le support le prenne maintenant ou au prochain vidage.
+        current.after.forEach(this::run);
         if (current.immediate) {
             flush();
         }
@@ -178,6 +181,7 @@ public final class CachedStore implements Records {
     private <T> T nested(Batch outer, boolean immediate, Supplier<T> work) {
         LinkedHashMap<Key, byte[]> saved = new LinkedHashMap<>(outer.writes);
         int rollbacks = outer.rollbacks.size();
+        int after = outer.after.size();
         boolean done = false;
         try {
             T result = work.get();
@@ -187,14 +191,13 @@ public final class CachedStore implements Records {
         } finally {
             if (!done) {
                 outer.writes = saved;
+                outer.after.subList(after, outer.after.size()).clear();
                 rollback(outer, rollbacks);
             }
         }
     }
 
-    /**
-     * Ce qu'il faudra défaire en mémoire si le lot en cours est abandonné ; sans lot, ne fait rien.
-     */
+    @Override
     public void onRollback(Runnable undo) {
         Batch current = mine();
         if (current != null) {
@@ -202,14 +205,31 @@ public final class CachedStore implements Records {
         }
     }
 
+    /**
+     * Ce qui ne se défait pas, comme effacer des fichiers à côté du magasin : fait quand le lot en cours est acquis,
+     * jamais s'il est abandonné ; sans lot, tout de suite.
+     */
+    public void afterCommit(Runnable work) {
+        Batch current = mine();
+        if (current != null) {
+            current.after.add(work);
+        } else {
+            run(work);
+        }
+    }
+
     private void rollback(Batch from, int keep) {
         while (from.rollbacks.size() > keep) {
-            Runnable undo = from.rollbacks.remove(from.rollbacks.size() - 1);
-            try {
-                undo.run();
-            } catch (RuntimeException e) {
-                onFailure.accept(e);
-            }
+            run(from.rollbacks.remove(from.rollbacks.size() - 1));
+        }
+    }
+
+    /** Une suite de lot qui échoue ne prive pas les autres. */
+    private void run(Runnable work) {
+        try {
+            work.run();
+        } catch (RuntimeException e) {
+            onFailure.accept(e);
         }
     }
 

@@ -267,12 +267,26 @@ public final class EventRegistry {
 
     private SpaceEventImpl put(SpaceEventImpl event) {
         byte[] bytes = encode(event);
+        remember(event.id());
         events.put(event.id(), event);
         store.commit(new Transaction().put(key(event.id()), bytes));
         return event;
     }
 
+    /** Si le lot en cours est abandonné, cet événement revient à ce qu'il est maintenant. */
+    private void remember(UUID id) {
+        SpaceEventImpl before = events.get(id);
+        store.onRollback(() -> {
+            if (before == null) {
+                events.remove(id);
+            } else {
+                events.put(id, before);
+            }
+        });
+    }
+
     private void remove(UUID id) {
+        remember(id);
         events.remove(id);
         store.commit(new Transaction().remove(key(id)));
     }

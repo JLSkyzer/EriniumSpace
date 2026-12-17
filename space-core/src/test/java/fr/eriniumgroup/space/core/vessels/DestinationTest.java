@@ -34,4 +34,14 @@ class DestinationTest {
             assertThrows(IllegalArgumentException.class, () -> new Destination(Destination.SURFACE, key), key);
         }
     }
+
+    @Test
+    void aUuidKeyHasOneSpelling() {
+        java.util.UUID id = java.util.UUID.fromString("abcdef01-2345-6789-abcd-ef0123456789");
+        for (Id type : new Id[] {Destination.VESSEL, Destination.OBJECT, Destination.REGION}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> new Destination(type, id.toString().toUpperCase(java.util.Locale.ROOT)));
+            assertEquals(id.toString(), new Destination(type, id.toString()).key());
+        }
+    }
 }

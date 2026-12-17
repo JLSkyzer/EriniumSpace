@@ -235,4 +235,34 @@ class FleetTest {
         assertEquals(List.of(travelling.id()), fleet.due(60).stream().map(FleetVessel::id).toList());
         assertTrue(fleet.due(59).isEmpty());
     }
+
+    @Test
+    void anAbandonedBatchLeavesTheFleetAsItWas() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        FleetVessel kept = fleet.add(ship(ALICE, parked()), -1);
+        FleetVessel changed = fleet.add(ship(ALICE, parked()), -1);
+        UUID pilot = new UUID(9, 1);
+        UUID guest = new UUID(9, 2);
+        fleet.board(kept.id(), pilot, CrewMember.PILOT, 4);
+        List<FleetVessel> before = List.copyOf(fleet.all());
+
+        FleetVessel made = ship(ALICE, parked());
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            fleet.add(made, -1);
+            fleet.leave(kept.id(), pilot);
+            fleet.board(changed.id(), pilot, CrewMember.PILOT, 4);
+            fleet.board(changed.id(), guest, CrewMember.PASSENGER, 4);
+            fleet.update(fleet.get(changed.id()).orElseThrow().withName(Label.literal("renamed")));
+            fleet.remove(kept.id());
+            throw new IllegalStateException("not paid");
+        }));
+
+        assertTrue(fleet.get(made.id()).isEmpty(), "the vessel created in the batch is still there");
+        assertEquals(java.util.Set.copyOf(before), java.util.Set.copyOf(fleet.all()));
+        assertEquals(Optional.of(kept.id()), fleet.vesselOf(pilot).map(FleetVessel::id));
+        assertTrue(fleet.vesselOf(guest).isEmpty());
+        store.flush();
+        assertEquals(java.util.Set.copyOf(before), java.util.Set.copyOf(new Fleet(store(), rules(0)).all()));
+    }
 }

@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.core.simulation;
 
+import fr.eriniumgroup.space.core.internal.Throttle;
 import fr.eriniumgroup.space.core.persistence.UniverseState;
 import fr.eriniumgroup.space.core.mirror.BlockMirror;
 import fr.eriniumgroup.space.core.storage.Key;
@@ -20,6 +21,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.function.ObjLongConsumer;
 
 /**
  * L'état vivant d'un monde : horloge, secteurs, stockage. {@code directory} reçoit les sous-dossiers {@code data}
@@ -54,7 +56,13 @@ public final class SpaceSimulation {
     private final BlockMirror mirror;
     private final UniverseClock clock;
     private final List<String> problems = new ArrayList<>();
-    private final List<String> writeFailures = new ArrayList<>();
+    /** Un support en panne échoue à chaque vidage : seuls le compte et le dernier échec sont gardés. */
+    private final Object failures = new Object();
+    private long failed;
+    private String lastFailure;
+    private final Throttle failureLog = new Throttle(60_000);
+    private volatile ObjLongConsumer<RuntimeException> onWriteFailure = (failure, count) -> {
+    };
 
     private SpaceSimulation(Path directory, Settings settings, long nowMillis, StorageBackend backend,
             Executor writer) throws IOException {
@@ -62,11 +70,7 @@ public final class SpaceSimulation {
         this.settings = settings;
         this.backend = backend;
         this.store = new CachedStore(backend, writer);
-        store.onFailure(failure -> {
-            synchronized (writeFailures) {
-                writeFailures.add("a write failed and will be retried: " + failure.getMessage());
-            }
-        });
+        store.onFailure(this::writeFailed);
         // Écrit depuis d'autres fils et volumineux : il va droit au support.
         this.mirror = new BlockMirror(Records.direct(backend));
         this.clock = loadClock(nowMillis);
@@ -86,6 +90,25 @@ public final class SpaceSimulation {
         return new SpaceSimulation(directory, settings, nowMillis, backend, writer);
     }
 
+    private void writeFailed(RuntimeException failure) {
+        long count;
+        synchronized (failures) {
+            count = ++failed;
+            lastFailure = String.valueOf(failure.getMessage());
+        }
+        if (failureLog.pass(System.nanoTime() / 1_000_000)) {
+            onWriteFailure.accept(failure, count);
+        }
+    }
+
+    /**
+     * À qui dire qu'une écriture a échoué, avec le nombre d'échecs depuis l'ouverture : une fois par minute au plus.
+     * Appelé du fil qui écrit.
+     */
+    public void onWriteFailure(ObjLongConsumer<RuntimeException> listener) {
+        onWriteFailure = listener;
+    }
+
     /** Les données, pour les services du moteur et des mods. */
     public CachedStore store() {
         return store;
@@ -103,6 +126,8 @@ public final class SpaceSimulation {
 
     /** La vitesse de l'heure, sauvegardée avec la prochaine écriture groupée. */
     public void setTimeRate(double rate, long nowMillis) {
+        double before = clock.rate();
+        store.onRollback(() -> clock.setRate(before));
         clock.setRate(rate);
         putClock(nowMillis);
     }
@@ -223,10 +248,19 @@ public final class SpaceSimulation {
         return new BlockMirror(Records.direct(RecordBackend.open(directory.resolve("backups").resolve(backup))));
     }
 
-    /** Relit tous les fichiers. */
+    /** Écrit ce qui attend puis relit tous les fichiers ; un support qui refuse est rendu comme un problème. */
     public List<String> verify() {
-        store.flush();
-        return backend instanceof RecordBackend files ? files.verify() : List.of();
+        List<String> found = new ArrayList<>();
+        try {
+            store.flush();
+        } catch (RuntimeException e) {
+            writeFailed(e);
+            found.add("the pending writes cannot reach the disk: " + e.getMessage());
+        }
+        if (backend instanceof RecordBackend files) {
+            found.addAll(files.verify());
+        }
+        return found;
     }
 
     public List<String> problems() {
@@ -234,8 +268,10 @@ public final class SpaceSimulation {
         if (backend instanceof RecordBackend files) {
             all.addAll(files.problems());
         }
-        synchronized (writeFailures) {
-            all.addAll(writeFailures);
+        synchronized (failures) {
+            if (failed > 0) {
+                all.add(failed + " write(s) failed since the start, the data is retried; the last: " + lastFailure);
+            }
         }
         return all;
     }

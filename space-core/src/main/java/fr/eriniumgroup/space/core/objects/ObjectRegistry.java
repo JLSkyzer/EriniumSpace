@@ -134,6 +134,7 @@ public final class ObjectRegistry {
     }
 
     public void remove(UUID id) {
+        remember(id);
         FreeObject object = objects.remove(id);
         if (object != null) {
             unindex(object);
@@ -226,9 +227,25 @@ public final class ObjectRegistry {
         if (previous != null) {
             unindex(previous);
         }
+        // L'état d'avant : l'objet n'est plus rangé, mais il est encore connu.
+        remember(object.id());
         index(object);
         store.commit(new Transaction().put(key(object.id()), bytes));
         return object;
+    }
+
+    /** Si le lot en cours est abandonné, cet objet revient à ce qu'il est maintenant, rangement compris. */
+    private void remember(UUID id) {
+        FreeObject before = objects.get(id);
+        store.onRollback(() -> {
+            FreeObject now = objects.remove(id);
+            if (now != null) {
+                unindex(now);
+            }
+            if (before != null) {
+                index(before);
+            }
+        });
     }
 
     private void index(FreeObject object) {

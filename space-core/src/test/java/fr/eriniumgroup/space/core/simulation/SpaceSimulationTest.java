@@ -116,4 +116,49 @@ class SpaceSimulationTest {
                 .get(new Key("universe", "state", "clock.unreadable")).orElseThrow();
         org.junit.jupiter.api.Assertions.assertArrayEquals(new byte[] {9, 9}, kept);
     }
+
+    @Test
+    void failedWritesAreListedWithoutGrowingForEver() throws IOException {
+        fr.eriniumgroup.space.core.storage.RecordBackend files =
+                fr.eriniumgroup.space.core.storage.RecordBackend.open(dir.resolve("data"));
+        SpaceSimulation simulation = SpaceSimulation.open(dir, new SpaceSimulation.Settings(3), 0,
+                new fr.eriniumgroup.space.core.storage.StorageBackend() {
+                    @Override
+                    public java.util.Map<String, byte[]> read(String table, String shard) {
+                        return files.read(table, shard);
+                    }
+
+                    @Override
+                    public void commit(Transaction transaction) {
+                        throw new java.io.UncheckedIOException(new IOException("disk full"));
+                    }
+
+                    @Override
+                    public java.util.List<String> tables() {
+                        return files.tables();
+                    }
+
+                    @Override
+                    public java.util.List<String> shards(String table) {
+                        return files.shards(table);
+                    }
+                }, Runnable::run);
+        for (int i = 0; i < 500; i++) {
+            simulation.saveLater(i);
+        }
+        assertFalse(simulation.problems().isEmpty());
+        assertTrue(simulation.problems().size() <= 20, simulation.problems().size() + " problems kept");
+        assertFalse(simulation.verify().isEmpty(), "a refusing backend is not reported by the check");
+    }
+
+    @Test
+    void anAbandonedBatchKeepsTheClockRate() throws IOException {
+        SpaceSimulation simulation = open(0);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> simulation.store().batch(false, () -> {
+                    simulation.setTimeRate(50, 0);
+                    throw new IllegalStateException("not paid");
+                }));
+        assertEquals(1, simulation.clock().rate());
+    }
 }
