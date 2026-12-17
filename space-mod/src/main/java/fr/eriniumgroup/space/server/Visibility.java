@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.api.VisibilityFilter;
 import fr.eriniumgroup.space.api.objects.SpaceObject;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
@@ -204,8 +205,12 @@ final class Visibility {
         return new Sight(player);
     }
 
-    void tick() {
-        for (ServerPlayer player : space.server().getPlayerList().getPlayers()) {
+    /** Appelé à chaque tick. Chacun a son tour sur l'intervalle réglé : tous au même tick ferait une pointe. */
+    void tick(int tick) {
+        int interval = SpaceConfig.SYNC_INTERVAL_TICKS.get();
+        List<ServerPlayer> players = space.server().getPlayerList().getPlayers();
+        for (int i = tick % interval; i < players.size(); i += interval) {
+            ServerPlayer player = players.get(i);
             SpaceServer.guard("client view of " + player.getScoreboardName(), () -> sync(player));
         }
     }
@@ -325,7 +330,7 @@ final class Visibility {
     }
 
     private static byte[] clientData(String what, java.util.function.Supplier<CompoundTag> question) {
-        return Convert.bytes(ModCalls.ask("client data of " + what, new CompoundTag(), question));
+        return Convert.shown(what, ModCalls.ask("client data of " + what, new CompoundTag(), question));
     }
 
     private ViewData.VesselData data(Sight sight, Vessel vessel) {
@@ -337,7 +342,7 @@ final class Visibility {
                 CompoundTag shown = ModCalls.ask("client data of " + key, new CompoundTag(),
                         () -> attachment.clientData(sight.player, vessel, data));
                 if (!shown.isEmpty()) {
-                    attachments.put(key, Convert.bytes(shown));
+                    attachments.put(key, Convert.shown(key.toString(), shown));
                 }
             });
         }

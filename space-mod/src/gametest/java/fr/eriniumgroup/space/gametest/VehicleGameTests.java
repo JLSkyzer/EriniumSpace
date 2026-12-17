@@ -1,5 +1,8 @@
 package fr.eriniumgroup.space.gametest;
 
+import fr.eriniumgroup.space.core.coordinates.Box;
+import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
@@ -313,5 +316,39 @@ public final class VehicleGameTests {
             there.discard();
             helper.getLevel().getServer().getPlayerList().remove(pilot);
         });
+    }
+
+    /** Un point hors du pavé d'une surface n'est pas un lieu : ni départ, ni stationnement, ni création. */
+    @GameTest(template = "empty", batch = "vehicles_box")
+    public static void nobodyIsSentOutsideASurface(GameTestHelper helper) {
+        SpaceService space = space(helper);
+        Id rock = new Id(EriniumSpace.ID, "test_small_rock");
+        space.bodies().put(List.of(Body.builder(rock).radius(10).parent(HOME)
+                .surface(Surface.builder(Surface.MAIN, new Id("minecraft", "the_nether"))
+                        .box(new Box(-100, 0, -100, 100, 255, 100)).heights(120, 200).build())
+                .build()));
+        Destination inside = Destination.surface(rock, Surface.MAIN, 40, -40);
+        Destination outside = Destination.surface(rock, Surface.MAIN, 5000, 0);
+        Vessel vessel = ship(space, TestDeclarations.SHIP, null);
+        try {
+            helper.assertTrue(space.vessels().estimate(vessel.id(), outside).isEmpty(), "an estimate out of the box");
+            helper.assertTrue(refusal(helper, () -> space.vessels().travel(vessel.id(), outside))
+                    .equals("unreachable"), "left for a point out of the box");
+            for (Runnable action : List.<Runnable>of(() -> space.vessels().park(vessel.id(), outside),
+                    () -> space.vessels().request(TestDeclarations.SHIP).at(outside).create())) {
+                boolean refused = false;
+                try {
+                    action.run();
+                } catch (IllegalArgumentException e) {
+                    refused = true;
+                }
+                helper.assertTrue(refused, "parked out of the box");
+            }
+            helper.assertTrue(space.vessels().estimate(vessel.id(), inside).isPresent(), "inside is refused too");
+        } finally {
+            space.vessels().remove(vessel.id());
+            space.bodies().remove(rock, RemovalPolicy.REFUSE);
+        }
+        helper.succeed();
     }
 }

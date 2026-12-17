@@ -104,7 +104,9 @@ public final class EventGameTests {
         helper.assertTrue(storm.state() == SpaceEvent.State.ACTIVE && started.contains(storm.id()), "not started");
         helper.assertTrue(storm.data().getInt("Strength") == 3 && storm.anchor().isPresent(),
                 "the type's place and data are missing");
-        helper.assertTrue(storm.end() - storm.start() == 100, "wrong duration: " + (storm.end() - storm.start()));
+        // La fin est « début + 100 » : la différence ne retombe pas toujours au bit près sur 100.
+        helper.assertTrue(Math.abs(storm.end() - storm.start() - 100) < 1e-6,
+                "wrong duration: " + (storm.end() - storm.start()));
 
         CompoundTag refuse = new CompoundTag();
         refuse.putBoolean("Refuse", true);

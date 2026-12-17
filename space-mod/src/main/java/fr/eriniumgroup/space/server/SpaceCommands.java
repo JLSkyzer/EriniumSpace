@@ -10,12 +10,14 @@ import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.core.events.SpaceEventImpl;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.time.UniverseClock;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.ToIntBiFunction;
@@ -24,6 +26,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
@@ -45,7 +48,7 @@ public final class SpaceCommands {
                 .then(Commands.literal("bodies").executes(context -> run(context, SpaceCommands::bodies)))
                 .then(Commands.literal("body").then(Commands.argument("id", ResourceLocationArgument.id())
                         .suggests((context, builder) -> {
-                            suggestBodies(builder);
+                            suggestBodies(context.getSource(), builder);
                             return builder.buildFuture();
                         })
                         .executes(context -> run(context, SpaceCommands::body))))
@@ -84,25 +87,45 @@ public final class SpaceCommands {
         context.getSource().sendSuccess(() -> Component.literal(text), false);
     }
 
-    private static void suggestBodies(SuggestionsBuilder builder) {
+    /** La console, les blocs de commande et les opérateurs voient tout ; un joueur, ce que les mods lui montrent. */
+    private static boolean everything(CommandSourceStack source, SpaceServer space) {
+        return !(source.getEntity() instanceof ServerPlayer player)
+                || source.hasPermission(SpaceConfig.OPERATOR_LEVEL.get()) || space.isOperator(player);
+    }
+
+    private static List<Body> visibleBodies(CommandSourceStack source, SpaceServer space) {
+        Collection<Body> bodies = space.universe().universe().bodies();
+        if (everything(source, space)) {
+            return List.copyOf(bodies);
+        }
+        Visibility.Sight sight = space.visibility().sight((ServerPlayer) source.getEntity());
+        return bodies.stream().filter(body -> sight.sees(Ref.body(body.id()))).toList();
+    }
+
+    private static void suggestBodies(CommandSourceStack source, SuggestionsBuilder builder) {
         SpaceServer space = SpaceServer.get();
         if (space != null) {
-            space.universe().universe().bodies().forEach(body -> builder.suggest(body.id().toString()));
+            visibleBodies(source, space).forEach(body -> builder.suggest(body.id().toString()));
         }
     }
 
     private static int bodies(CommandContext<CommandSourceStack> context, SpaceServer space) {
-        var bodies = space.universe().universe().bodies();
+        List<Body> bodies = visibleBodies(context.getSource(), space);
         bodies.forEach(body -> reply(context, body.id() + " - " + body.name().fallback() + " (" + body.type()
                 + (body.surfaces().isEmpty() ? "" : ", landable") + ")"));
-        Definitions.problems().forEach(problem -> context.getSource().sendFailure(Component.literal(problem)));
+        // Les défauts des data packs nomment des astres : ils ne regardent que les opérateurs.
+        if (everything(context.getSource(), space)) {
+            Definitions.problems().forEach(problem -> context.getSource().sendFailure(Component.literal(problem)));
+        }
         return bodies.size();
     }
 
     private static Body namedBody(CommandContext<CommandSourceStack> context, SpaceServer space) {
         ResourceLocation name = ResourceLocationArgument.getId(context, "id");
         Id id = new Id(name.getNamespace(), name.getPath());
-        Body body = space.universe().universe().body(id).orElse(null);
+        // Un astre caché répond comme un astre qui n'existe pas.
+        Body body = visibleBodies(context.getSource(), space).stream().filter(found -> found.id().equals(id))
+                .findFirst().orElse(null);
         if (body == null) {
             context.getSource().sendFailure(Component.literal("Unknown body " + id));
         }
@@ -183,6 +206,7 @@ public final class SpaceCommands {
 
     private static int check(CommandContext<CommandSourceStack> context, SpaceServer space) {
         List<String> problems = new ArrayList<>(space.simulation().verify());
+        space.simulation().writeFailures().ifPresent(problems::add);
         problems.addAll(space.regions().problems());
         if (problems.isEmpty()) {
             reply(context, "Space data: no problem found");

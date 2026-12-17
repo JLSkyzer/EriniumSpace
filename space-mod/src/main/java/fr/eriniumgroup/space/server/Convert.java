@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.internal.Refused;
@@ -9,7 +10,9 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import net.minecraft.core.registries.Registries;
@@ -70,6 +73,23 @@ final class Convert {
             throw new UncheckedIOException(e);
         }
         return out.toByteArray();
+    }
+
+    private static final Set<String> UNWRITABLE = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Ce qu'un mod montre à un client, écrit. Ce qui ne s'écrit pas (une clé NBT de plus de 65 535 octets) est laissé
+     * de côté et dit une fois : sans cela l'envoi entier du joueur échouerait, à chaque fois.
+     */
+    static byte[] shown(String what, CompoundTag tag) {
+        try {
+            return bytes(tag);
+        } catch (RuntimeException e) {
+            if (UNWRITABLE.add(what)) {
+                EriniumSpace.LOGGER.error("The client data of {} cannot be written and is left out", what, e);
+            }
+            return bytes(new CompoundTag());
+        }
     }
 
     /** Des données absentes se lisent comme vides. */

@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.internal.Throttle;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.MotionType;
 import fr.eriniumgroup.space.core.motion.Ref;
@@ -15,6 +16,7 @@ import fr.eriniumgroup.space.core.view.ViewCodec;
 import fr.eriniumgroup.space.core.view.ViewData;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -36,6 +38,9 @@ final class ClientRequests {
     private final SpaceServer space;
     private final Registrations types = EriniumSpace.registrations();
     private final Map<UUID, Integer> asked = new HashMap<>();
+    private final Map<UUID, Integer> listed = new HashMap<>();
+    /** Un client modifié envoie ce qu'il veut, aussi vite qu'il veut : le journal n'en dit pas tout. */
+    private final Throttle unreadable = new Throttle(10_000);
 
     ClientRequests(SpaceServer space) {
         this.space = space;
@@ -44,25 +49,40 @@ final class ClientRequests {
     /** Appelé chaque seconde. */
     void tick() {
         asked.clear();
+        listed.clear();
     }
 
     void handle(ServerPlayer player, byte[] bytes) {
+        // Compté avant d'être lu : lire coûte déjà.
+        int limit = SpaceConfig.REQUESTS_PER_SECOND.get();
+        int count = asked.merge(player.getUUID(), 1, Integer::sum);
+        if (count > limit) {
+            // Quelques « occupé », pour qu'un client pressé sache pourquoi ; au-delà, rien.
+            if (count - limit <= limit && bytes.length >= Integer.BYTES) {
+                reply(player, refused(ByteBuffer.wrap(bytes).getInt(), SpaceRefusedException.BUSY));
+            }
+            return;
+        }
         ViewData.RequestData request;
         try {
             request = ViewCodec.request(bytes);
         } catch (UncheckedIOException e) {
-            EriniumSpace.LOGGER.warn("Unreadable request from {}", player.getScoreboardName());
+            if (unreadable.pass(System.nanoTime() / 1_000_000)) {
+                EriniumSpace.LOGGER.warn("Unreadable request from {}", player.getScoreboardName());
+            }
             return;
         }
-        ViewData.ReplyData reply;
-        // Au-delà du réglage, c'est un client qui insiste.
-        if (asked.merge(player.getUUID(), 1, Integer::sum) > SpaceConfig.REQUESTS_PER_SECOND.get()) {
-            reply = refused(request, SpaceRefusedException.BUSY);
-        } else if (request.to().isPresent()) {
-            reply = travel(player, request, request.to().get());
+        if (request.to().isPresent()) {
+            reply(player, travel(player, request, request.to().get()));
+        } else if (listed.merge(player.getUUID(), 1, Integer::sum)
+                > SpaceConfig.DESTINATION_LISTS_PER_SECOND.get()) {
+            reply(player, refused(request.number(), SpaceRefusedException.BUSY));
         } else {
-            reply = destinations(player, request);
+            reply(player, destinations(player, request));
         }
+    }
+
+    private void reply(ServerPlayer player, ViewData.ReplyData reply) {
         SpaceNetwork.sendReply(player, encode(reply));
     }
 
@@ -71,8 +91,8 @@ final class ClientRequests {
                 law -> types.motions().type(law).map(MotionType::version).orElse(-1));
     }
 
-    private static ViewData.ReplyData refused(ViewData.RequestData request, Id reason) {
-        return new ViewData.ReplyData(request.number(), Optional.of(reason), List.of());
+    private static ViewData.ReplyData refused(int number, Id reason) {
+        return new ViewData.ReplyData(number, Optional.of(reason), List.of());
     }
 
     /** Le véhicule, s'il est visible de ce joueur et qu'il peut le commander. */
@@ -86,14 +106,14 @@ final class ClientRequests {
         UUID id = request.vessel();
         if (commanded(player, sight, id).isEmpty() || !sight.destination(to)
                 || !space.vessels().mayTravel(player, id, to)) {
-            return refused(request, SpaceRefusedException.NOT_ALLOWED);
+            return refused(request.number(), SpaceRefusedException.NOT_ALLOWED);
         }
         try {
             space.vessels().travel(id, to);
         } catch (SpaceRefusedException e) {
-            return refused(request, e.reason());
+            return refused(request.number(), e.reason());
         } catch (IllegalArgumentException e) {
-            return refused(request, SpaceRefusedException.UNREACHABLE);
+            return refused(request.number(), SpaceRefusedException.UNREACHABLE);
         }
         return new ViewData.ReplyData(request.number(), Optional.empty(), List.of());
     }
@@ -102,7 +122,7 @@ final class ClientRequests {
         Visibility.Sight sight = space.visibility().sight(player);
         Vessel vessel = commanded(player, sight, request.vessel()).orElse(null);
         if (vessel == null) {
-            return refused(request, SpaceRefusedException.NOT_ALLOWED);
+            return refused(request.number(), SpaceRefusedException.NOT_ALLOWED);
         }
         SpaceContext context = space.places().context(space.simulation().clock().time());
         List<ViewData.DestinationData> entries = new ArrayList<>();
@@ -144,7 +164,7 @@ final class ClientRequests {
         return new ViewData.DestinationData(to,
                 ModCalls.ask("name of " + to.type(), fr.eriniumgroup.space.core.Label.literal(to.key()),
                         () -> type.name(to.key())),
-                anchor, duration.getAsDouble(), Convert.bytes(ModCalls.ask("client data of " + to.type(), new CompoundTag(),
-                        () -> type.clientData(player, to.key()))));
+                anchor, duration.getAsDouble(), Convert.shown(to.type().toString(), ModCalls.ask(
+                        "client data of " + to.type(), new CompoundTag(), () -> type.clientData(player, to.key()))));
     }
 }

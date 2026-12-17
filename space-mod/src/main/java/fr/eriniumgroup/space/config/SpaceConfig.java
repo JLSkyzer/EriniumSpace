@@ -37,6 +37,7 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue OBJECT_SECTOR_SIZE;
     public static final ForgeConfigSpec.IntValue SYNC_INTERVAL_TICKS;
     public static final ForgeConfigSpec.IntValue REQUESTS_PER_SECOND;
+    public static final ForgeConfigSpec.IntValue DESTINATION_LISTS_PER_SECOND;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -90,8 +91,10 @@ public final class SpaceConfig {
         builder.push("clients");
         SYNC_INTERVAL_TICKS = builder.comment("Ticks between two updates of what each player sees.")
                 .defineInRange("syncIntervalTicks", 20, 1, 1200);
-        REQUESTS_PER_SECOND = builder.comment("Destination and departure requests answered per player and second.")
+        REQUESTS_PER_SECOND = builder.comment("Request packets read per player and second.")
                 .defineInRange("requestsPerSecond", 20, 1, 1000);
+        DESTINATION_LISTS_PER_SECOND = builder.comment("Destination lists computed per player and second.")
+                .defineInRange("destinationListsPerSecond", 4, 1, 1000);
         builder.pop();
 
         builder.push("clock");

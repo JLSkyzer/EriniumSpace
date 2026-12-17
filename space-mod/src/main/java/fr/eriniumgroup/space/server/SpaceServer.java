@@ -317,9 +317,7 @@ public final class SpaceServer {
             guard("space events", events::tick);
             requests.tick();
         }
-        if (ticks % SpaceConfig.SYNC_INTERVAL_TICKS.get() == 0) {
-            guard("client views", visibility::tick);
-        }
+        guard("client views", () -> visibility.tick(ticks));
         tickNanos += System.nanoTime() - start;
         ticks++;
         if (ticks % 20 == 0) {
@@ -419,6 +417,9 @@ public final class SpaceServer {
                 SpaceSimulation simulation = SpaceSimulation.open(directory, settings(), System.currentTimeMillis(),
                         opened, background);
                 simulation.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
+                simulation.onWriteFailure((failure, count) -> EriniumSpace.LOGGER.error(
+                        "Space data could not be written ({} failure(s) so far), it is kept and retried", count,
+                        failure));
                 current = new SpaceServer(server, simulation, background);
                 if (!AxionBridge.ready()) {
                     EriniumSpace.LOGGER.warn("AxionEngine is not running: the space keeps working, vehicles cannot be embodied");
@@ -530,6 +531,7 @@ public final class SpaceServer {
             BlockPos spawn = overworld.getSharedSpawnPos();
             overworld.getChunkAt(spawn);
             BlockPos top = overworld.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn);
+            Transits.unbound(player);
             player.teleportTo(overworld, top.getX() + 0.5, top.getY(), top.getZ() + 0.5, 0, 0);
             player.resetFallDistance();
         }

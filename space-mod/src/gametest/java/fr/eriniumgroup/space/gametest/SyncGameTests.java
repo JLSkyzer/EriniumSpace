@@ -1,5 +1,10 @@
 package fr.eriniumgroup.space.gametest;
 
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.network.chat.Component;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.CommandSource;
+import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
@@ -326,5 +331,149 @@ public final class SyncGameTests {
             world.setBlockAndUpdate(corner, Blocks.AIR.defaultBlockState());
             leave(helper, player);
         });
+    }
+
+    /** Les clients ne sont pas tous servis au même tick. */
+    @GameTest(template = "empty", batch = "sync_spread", timeoutTicks = 100)
+    public static void playersAreNotAllSentToInTheSameTick(GameTestHelper helper) {
+        SpaceService space = service(helper);
+        ServerPlayer first = TestPlayers.connected(helper);
+        ServerPlayer second = TestPlayers.connected(helper);
+        received(first);
+        received(second);
+        Vessel vessel = space.vessels().request(SECRET).at(Destination.orbit(HOME)).create();
+        long[] at = {-1, -1};
+        helper.onEachTick(() -> {
+            if (at[0] < 0 && received(first).change(ViewSync.Kind.VESSEL, vessel.id()).isPresent()) {
+                at[0] = helper.getTick();
+            }
+            if (at[1] < 0 && received(second).change(ViewSync.Kind.VESSEL, vessel.id()).isPresent()) {
+                at[1] = helper.getTick();
+            }
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(at[0] >= 0 && at[1] >= 0, "not sent yet");
+            helper.assertTrue(at[0] != at[1], "both players were sent to on tick " + at[0]);
+            space.vessels().remove(vessel.id());
+            leave(helper, first);
+            leave(helper, second);
+        });
+    }
+
+    /** Au-delà du débit, un paquet n'est même plus lu, et les réponses cessent. */
+    @GameTest(template = "empty", batch = "sync_flood")
+    public static void floodedRequestsAreNotRead(GameTestHelper helper) {
+        ServerPlayer player = TestPlayers.connected(helper);
+        received(player);
+        int limit = SpaceConfig.REQUESTS_PER_SECOND.get();
+        for (int i = 0; i < limit; i++) {
+            SpaceServer.get().handleRequest(player, new byte[] {1});
+        }
+        ViewData.ReplyData after = ask(player, UUID.randomUUID(), Optional.of(Destination.orbit(HOME)));
+        helper.assertTrue(after.refusal().equals(Optional.of(SpaceRefusedException.BUSY)),
+                "unreadable packets do not count: " + after.refusal());
+        byte[] request = ViewCodec.encode(new ViewData.RequestData(2, UUID.randomUUID(), Optional.empty()));
+        for (int i = 0; i < 1000; i++) {
+            SpaceServer.get().handleRequest(player, request);
+        }
+        int replies = received(player).replies().size();
+        helper.assertTrue(replies <= limit, replies + " replies to a flood");
+
+        // La liste des destinations coûte bien plus qu'un ordre de départ : son débit est plus bas.
+        ServerPlayer other = TestPlayers.connected(helper);
+        received(other);
+        int answered = 0;
+        for (int i = 0; i < limit; i++) {
+            if (!ask(other, UUID.randomUUID(), Optional.empty()).refusal()
+                    .equals(Optional.of(SpaceRefusedException.BUSY))) {
+                answered++;
+            }
+        }
+        helper.assertTrue(answered <= limit / 2, answered + " destination lists in the same second");
+        leave(helper, player);
+        leave(helper, other);
+        helper.succeed();
+    }
+
+    /** Une donnée qu'on ne sait pas écrire ne prive pas un joueur de tout le reste. */
+    @GameTest(template = "empty", batch = "sync_huge")
+    public static void oneUnwritableDatumDoesNotFailTheWholeUpdate(GameTestHelper helper) {
+        SpaceService space = service(helper);
+        ServerPlayer player = TestPlayers.connected(helper);
+        received(player);
+        CompoundTag data = new CompoundTag();
+        data.putBoolean("Huge", true);
+        Vessel huge = space.vessels().request(TestDeclarations.SHIP).owner(Owner.player(player.getUUID())).data(data)
+                .at(Destination.orbit(HOME)).create();
+        Vessel plain = space.vessels().request(SECRET).at(Destination.orbit(HOME)).create();
+        try {
+            sync(player);
+        } catch (RuntimeException e) {
+            helper.fail("the whole update failed: " + e);
+        } finally {
+            space.vessels().remove(huge.id());
+        }
+        Received received = received(player);
+        space.vessels().remove(plain.id());
+        helper.assertTrue(received.change(ViewSync.Kind.VESSEL, plain.id()).isPresent(), "the rest was not sent");
+        helper.assertTrue(received.change(ViewSync.Kind.VESSEL, huge.id()).isPresent(),
+                "the vessel itself was lost with its datum");
+        leave(helper, player);
+        helper.succeed();
+    }
+
+    /** Un astre caché à un joueur ne se lit pas non plus par les commandes. */
+    @GameTest(template = "empty", batch = "sync_commands")
+    public static void commandsDoNotTellWhatIsHidden(GameTestHelper helper) {
+        ServerPlayer player = TestPlayers.connected(helper);
+        Id cinder = Id.parse("eriniumspace:cinder");
+        List<String> said = new ArrayList<>();
+        CommandSource ears = new CommandSource() {
+            @Override
+            public void sendSystemMessage(Component message) {
+                said.add(message.getString());
+            }
+
+            @Override
+            public boolean acceptsSuccess() {
+                return true;
+            }
+
+            @Override
+            public boolean acceptsFailure() {
+                return true;
+            }
+
+            @Override
+            public boolean shouldInformAdmins() {
+                return false;
+            }
+        };
+        MinecraftServer server = helper.getLevel().getServer();
+        CommandSourceStack asPlayer = server.createCommandSourceStack().withSource(ears).withEntity(player)
+                .withPermission(0);
+        HIDDEN_BODIES.add(cinder);
+        try {
+            server.getCommands().performPrefixedCommand(asPlayer, "space bodies");
+            String listed = String.join("\n", said);
+            helper.assertTrue(listed.contains("eriniumspace:home"), "nothing listed: " + listed);
+            helper.assertTrue(!listed.contains("eriniumspace:cinder"), "the hidden body is listed");
+            said.clear();
+            server.getCommands().performPrefixedCommand(asPlayer, "space body eriniumspace:cinder");
+            String told = String.join("\n", said);
+            helper.assertTrue(told.contains("Unknown body") && !told.contains("radius"), "told: " + told);
+            var dispatcher = server.getCommands().getDispatcher();
+            String suggested = dispatcher.getCompletionSuggestions(dispatcher.parse("space body ", asPlayer)).join()
+                    .getList().toString();
+            helper.assertTrue(suggested.contains("eriniumspace:home") && !suggested.contains("cinder"),
+                    "suggested: " + suggested);
+            said.clear();
+            server.getCommands().performPrefixedCommand(asPlayer.withPermission(4), "space bodies");
+            helper.assertTrue(String.join("\n", said).contains("eriniumspace:cinder"), "hidden from an operator");
+        } finally {
+            HIDDEN_BODIES.remove(cinder);
+        }
+        leave(helper, player);
+        helper.succeed();
     }
 }

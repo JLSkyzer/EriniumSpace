@@ -58,7 +58,9 @@ final class Atmospheres {
         Body body = space.universe().universe().body(point.body()).orElse(null);
         Surface surface = body == null ? null : body.surface(point.surface()).orElse(null);
         ServerLevel world = surface == null ? null : Convert.level(space.server(), surface.dimension());
-        if (world == null) {
+        // Un pavé rétréci depuis le départ : personne n'est envoyé dehors.
+        if (world == null || !surface.box().containsColumn(point.x().orElse(surface.arrivalX()),
+                point.z().orElse(surface.arrivalZ()))) {
             vessels().arrived(vessel.id(), waiting, to);
             return;
         }

@@ -13,6 +13,11 @@
  * {@code TrajectoryPlanner.position} et {@code DestinationType.anchor}. Ce code ne dépend que de ses paramètres et du
  * contexte, ne garde pas d'état modifiable partagé et peut être appelé de plusieurs fils à la fois.
  *
+ * <h2>Ce que les clients reçoivent</h2>
+ * Les règles de visibilité et les méthodes {@code clientData} ne font que répondre : sans effet de bord. Le moteur les
+ * appelle quand il veut et autant qu'il veut, sans promettre ni ordre, ni nombre, ni le tick ; les joueurs ne sont pas
+ * tous servis au même.
+ *
  * <h2>Erreurs</h2>
  * <ul>
  * <li>{@link IllegalStateException} : mauvais fil, moteur endormi, identifiant enregistré deux fois ;</li>

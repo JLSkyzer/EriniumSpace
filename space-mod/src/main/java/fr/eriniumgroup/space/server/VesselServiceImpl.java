@@ -320,6 +320,9 @@ final class VesselServiceImpl implements VesselService {
             if (!known || at.type().equals(Destination.VESSEL) && parsed(at.key()).flatMap(fleet::get).isEmpty()) {
                 throw new IllegalArgumentException("unknown place " + at.type() + " " + at.key());
             }
+            if (outside(at)) {
+                throw new IllegalArgumentException("the point " + at.key() + " is outside the box of its surface");
+            }
         } else if (place instanceof VesselState.Landed landed) {
             Body body = space.universe().universe().body(landed.body())
                     .orElseThrow(() -> new IllegalArgumentException("unknown body " + landed.body()));
@@ -329,6 +332,15 @@ final class VesselServiceImpl implements VesselService {
                 throw new IllegalArgumentException(landed.at() + " is outside the surface " + surface.id());
             }
         }
+    }
+
+    /** Un point de surface dont les coordonnées dépassent le pavé : un client en propose ce qu'il veut. */
+    private boolean outside(Destination to) {
+        return to.asSurface().map(point -> space.universe().universe().body(point.body())
+                .flatMap(body -> body.surface(point.surface()))
+                .map(surface -> !surface.box().containsColumn(point.x().orElse(surface.arrivalX()),
+                        point.z().orElse(surface.arrivalZ())))
+                .orElse(false)).orElse(false);
     }
 
     private static Optional<UUID> parsed(String key) {
@@ -379,6 +391,9 @@ final class VesselServiceImpl implements VesselService {
                 throw unreachable("the world of this surface does not exist");
             }
         });
+        if (outside(to)) {
+            throw unreachable("the point " + to.key() + " is outside the box of its surface");
+        }
         return pose(vessel, context).orElseThrow(() -> unreachable("vessel " + vessel.id() + " has no known place"));
     }
 
