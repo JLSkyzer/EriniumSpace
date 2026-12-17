@@ -36,4 +36,11 @@ public interface RegionView {
 
     /** {@return ce que son type a choisi d'envoyer à ce joueur} */
     CompoundTag clientData();
+
+    /**
+     * {@return la forme grossière de ses blocs quand son type est {@code mirrored} ; vide sinon, ou tant que rien n'a
+     * été relevé} Le premier octet donne le côté d'un cube en blocs, puis viennent trois octets signés par cube
+     * occupé : sa position, en cubes, depuis le centre de la première boîte. Relevée aux sauvegardes du jeu.
+     */
+    Optional<byte[]> miniature();
 }

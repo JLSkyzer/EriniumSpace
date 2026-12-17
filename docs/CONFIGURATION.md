@@ -23,6 +23,8 @@ only matter once it is awake.
 | `permissions.operator_level` | `2` | Minecraft permission level that counts as operator: acting on what others own, administration commands (backup and station restore need at least 3) |
 | `permissions.default_owner` | `eriniumspace:player` | Ownership provider of what a player creates; a player it gives nothing keeps it |
 | `objects.sectorSize` | `1024` | Edge in metres of the sectors free objects are sorted in for searches; changes search speed only |
+| `clients.syncIntervalTicks` | `20` | Ticks between two updates of what each player's client knows |
+| `clients.requestsPerSecond` | `20` | Destination and departure requests answered per player and second |
 | `clock.maxRate` | `100000` | Highest number of universe seconds per real second that can be asked for |
 | `clock.policy` | `eriniumspace:elapsed` | What happens to universe time while the server is stopped: `eriniumspace:elapsed` (as if it had kept running), `eriniumspace:paused` (resumes where it was), or a policy a mod registers |
 | `protection.enabled` | `true` | Protect the space dimension against building outside one's own station |

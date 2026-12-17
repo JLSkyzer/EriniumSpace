@@ -35,6 +35,8 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.BooleanValue PROTECTION;
 
     public static final ForgeConfigSpec.IntValue OBJECT_SECTOR_SIZE;
+    public static final ForgeConfigSpec.IntValue SYNC_INTERVAL_TICKS;
+    public static final ForgeConfigSpec.IntValue REQUESTS_PER_SECOND;
     public static final ForgeConfigSpec.IntValue MAX_STATIONS;
     public static final ForgeConfigSpec.IntValue SITE_LIFETIME_SECONDS;
 
@@ -85,6 +87,13 @@ public final class SpaceConfig {
         builder.push("objects");
         OBJECT_SECTOR_SIZE = builder.comment("Edge in metres of the sectors free objects are sorted in for searches. "
                 + "It only changes how fast searches are.").defineInRange("sectorSize", 1024, 16, 1 << 24);
+        builder.pop();
+
+        builder.push("clients");
+        SYNC_INTERVAL_TICKS = builder.comment("Ticks between two updates of what each player sees.")
+                .defineInRange("syncIntervalTicks", 20, 1, 1200);
+        REQUESTS_PER_SECOND = builder.comment("Destination and departure requests answered per player and second.")
+                .defineInRange("requestsPerSecond", 20, 1, 1000);
         builder.pop();
 
         builder.push("clock");

@@ -21,6 +21,7 @@ import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -57,6 +58,8 @@ final class Transits implements TransitService {
         private Consumer<List<Entity>> move;
         private int ticks;
         private int minimumTicks;
+        private ResourceLocation effect;
+        private CompoundTag effectData;
 
         private ChunkPos at() {
             return new ChunkPos(arrival);
@@ -95,6 +98,8 @@ final class Transits implements TransitService {
         private Predicate<Entity> valid = Entity::isAlive;
         private Consumer<List<Entity>> move;
         private int radius = 1;
+        private ResourceLocation effect;
+        private CompoundTag effectData = new CompoundTag();
         private boolean used;
 
         private Request(ServerLevel to, BlockPos at) {
@@ -121,10 +126,11 @@ final class Transits implements TransitService {
         }
 
         @Override
-        public TransitRequest effect(@Nullable Id effect, CompoundTag data) {
-            // Les voiles des mods se déclarent côté client, que le serveur ne connaît pas : le choix n'est pas encore
-            // transmis, le voile par défaut est montré.
-            Objects.requireNonNull(data, "data");
+        public TransitRequest effect(@Nullable Id value, CompoundTag data) {
+            // Les voiles se déclarent côté client : le serveur transmet le nom sans savoir s'il existe là-bas.
+            effectData = Objects.requireNonNull(data, "data").copy();
+            effect = value == null ? null
+                    : ResourceLocation.fromNamespaceAndPath(value.namespace(), value.path());
             return this;
         }
 
@@ -160,13 +166,15 @@ final class Transits implements TransitService {
             transit.to = to;
             transit.arrival = at;
             transit.radius = radius;
+            transit.effect = effect;
+            transit.effectData = effectData;
             transit.valid = valid;
             transit.move = move != null ? move : who -> who.forEach(entity -> teleport(entity, to, at));
             transit.minimumTicks =
                     passengers.stream().anyMatch(ServerPlayer.class::isInstance) ? MINIMUM_TICKS : 1;
             to.getChunkSource().addRegionTicket(TICKET, transit.at(), radius + 2, transit.ticket);
             transits.add(transit);
-            passengers.forEach(entity -> announce(entity, SpaceNetwork.TRANSIT_START, to));
+            passengers.forEach(entity -> announce(entity, SpaceNetwork.TRANSIT_START, to, transit));
             return transit.done.minimalCompletionStage();
         }
     }
@@ -179,9 +187,9 @@ final class Transits implements TransitService {
         entity.resetFallDistance();
     }
 
-    private static void announce(Entity entity, byte stage, ServerLevel world) {
+    private static void announce(Entity entity, byte stage, ServerLevel world, Transit transit) {
         if (entity instanceof ServerPlayer player) {
-            SpaceNetwork.transit(player, stage, world.dimension().location());
+            SpaceNetwork.transit(player, stage, world.dimension().location(), transit.effect, transit.effectData);
         }
     }
 
@@ -206,7 +214,7 @@ final class Transits implements TransitService {
                     return;
                 }
                 transit.passengers.remove(entity.getUUID());
-                abort(entity);
+                abort(entity, transit);
             }
         }
         if (transit.ticks >= transit.minimumTicks && loaded(transit)) {
@@ -231,13 +239,13 @@ final class Transits implements TransitService {
     private void depart(Transit transit) {
         List<Entity> leaving = List.copyOf(transit.passengers.values());
         transits.remove(transit);
-        leaving.forEach(entity -> announce(entity, SpaceNetwork.TRANSIT_SWAP, transit.to));
+        leaving.forEach(entity -> announce(entity, SpaceNetwork.TRANSIT_SWAP, transit.to, transit));
         long start = System.nanoTime();
         try {
             transit.move.accept(leaving);
         } catch (RuntimeException e) {
             EriniumSpace.LOGGER.error("Transit to {} failed", transit.to.dimension().location(), e);
-            leaving.forEach(this::abort);
+            leaving.forEach(entity -> abort(entity, transit));
             release(transit);
             transit.done.complete(List.of());
             return;
@@ -255,7 +263,7 @@ final class Transits implements TransitService {
     private void cancel(Transit transit, String reason) {
         transits.remove(transit);
         release(transit);
-        transit.passengers.values().forEach(this::abort);
+        transit.passengers.values().forEach(entity -> abort(entity, transit));
         EriniumSpace.LOGGER.info("[transit] to {} cancelled: {}", transit.to.dimension().location(), reason);
         transit.done.complete(List.of());
     }
@@ -264,9 +272,9 @@ final class Transits implements TransitService {
         transit.to.getChunkSource().removeRegionTicket(TICKET, transit.at(), transit.radius + 2, transit.ticket);
     }
 
-    private void abort(Entity entity) {
+    private void abort(Entity entity, Transit transit) {
         if (entity instanceof ServerPlayer player && server.getPlayerList().getPlayer(player.getUUID()) != null) {
-            SpaceNetwork.transit(player, SpaceNetwork.TRANSIT_ABORT, player.level().dimension().location());
+            announce(player, SpaceNetwork.TRANSIT_ABORT, player.serverLevel(), transit);
         }
     }
 }

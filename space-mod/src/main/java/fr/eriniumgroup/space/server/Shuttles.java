@@ -381,6 +381,7 @@ public final class Shuttles {
     private void passage(ServerPlayer asker, List<ServerPlayer> party, ServerLevel to, BlockPos at,
             Predicate<ServerPlayer> valid, Consumer<List<ServerPlayer>> move) {
         transits.request(to, at).passengers(party).preload(2)
+                .effect(SpaceNetwork.ATMOSPHERE_VEIL, new CompoundTag())
                 .validIf(entity -> entity instanceof ServerPlayer p && p.isAlive() && valid.test(p))
                 .mover(moved -> move.accept(moved.stream().map(ServerPlayer.class::cast).toList()))
                 .start().thenAccept(moved -> {

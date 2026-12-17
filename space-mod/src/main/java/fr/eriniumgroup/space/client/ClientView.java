@@ -1,0 +1,605 @@
+package fr.eriniumgroup.space.client;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.client.ClientSpace;
+import fr.eriniumgroup.space.api.client.DestinationsReply;
+import fr.eriniumgroup.space.api.client.EventView;
+import fr.eriniumgroup.space.api.client.MapEntry;
+import fr.eriniumgroup.space.api.client.ObjectView;
+import fr.eriniumgroup.space.api.client.RegionView;
+import fr.eriniumgroup.space.api.client.TravelReply;
+import fr.eriniumgroup.space.api.client.UniverseChangedEvent;
+import fr.eriniumgroup.space.api.client.VesselView;
+import fr.eriniumgroup.space.api.vessels.DestinationType;
+import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Label;
+import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.coordinates.Box;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.fleet.FleetVessel;
+import fr.eriniumgroup.space.core.fleet.Flight;
+import fr.eriniumgroup.space.core.internal.Blob;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.MotionContext;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.universe.SpaceContext;
+import fr.eriniumgroup.space.core.universe.Universes;
+import fr.eriniumgroup.space.core.vessels.CrewMember;
+import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.core.vessels.VesselState;
+import fr.eriniumgroup.space.core.view.ViewCodec;
+import fr.eriniumgroup.space.core.view.ViewData;
+import fr.eriniumgroup.space.core.view.ViewSync;
+import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
+import fr.eriniumgroup.space.network.Nbt;
+import fr.eriniumgroup.space.network.SpaceNetwork;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.DoubleSupplier;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraftforge.common.MinecraftForge;
+
+/**
+ * La vue que le serveur donne à ce joueur, tenue à jour par différences. N'emploie aucune classe réservée au client :
+ * les essais du serveur la lisent. Tout se passe sur le fil du client.
+ */
+public final class ClientView implements ClientSpace {
+    /** Au-delà, une pose conduite de l'extérieur ne se prolonge plus. */
+    private static final double MAX_EXTRAPOLATION = 3;
+
+    public static final ClientView INSTANCE = new ClientView(SpaceNetwork::sendRequest, ClientUniverse::time);
+
+    private final Consumer<byte[]> sender;
+    private final DoubleSupplier clock;
+    private final List<ViewSync.Change> incoming = new ArrayList<>();
+    private boolean resetting;
+    private final Map<Id, String> systemText = new LinkedHashMap<>();
+    private final Map<Id, String> bodyText = new LinkedHashMap<>();
+    private Universe universe = empty();
+    private final Map<UUID, Vessel> vessels = new LinkedHashMap<>();
+    private final Map<UUID, ViewData.ObjectData> objects = new LinkedHashMap<>();
+    private final Map<UUID, ViewData.RegionData> regions = new LinkedHashMap<>();
+    private final Map<UUID, ViewData.EventData> events = new LinkedHashMap<>();
+    private ViewData.ViewpointData viewpoint;
+    private double viewpointAt;
+    private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private final Map<Integer, BiConsumer<ViewData.ReplyData, Throwable>> waiting = new LinkedHashMap<>();
+    private int number;
+
+    public ClientView(Consumer<byte[]> sender, DoubleSupplier clock) {
+        this.sender = sender;
+        this.clock = clock;
+    }
+
+    private static Universe empty() {
+        return Universes.of(List.of(), List.of(), EriniumSpace.registrations().motions()).universe();
+    }
+
+    /** Un véhicule et l'instant où il a été reçu, pour prolonger une pose conduite. */
+    private record Vessel(ViewData.VesselData data, double received) {
+    }
+
+    /** Un paquet de différences : rien n'est appliqué avant le dernier d'une mise à jour. */
+    public void receive(byte[] bytes) {
+        ViewCodec.Packet packet;
+        try {
+            packet = ViewCodec.packet(bytes);
+        } catch (UncheckedIOException e) {
+            EriniumSpace.LOGGER.error("Unreadable space view from the server", e);
+            return;
+        }
+        if (packet.reset()) {
+            incoming.clear();
+            resetting = true;
+        }
+        incoming.addAll(packet.changes());
+        if (packet.last()) {
+            apply();
+        }
+    }
+
+    private void apply() {
+        Set<Ref> added = new HashSet<>();
+        Set<Ref> removed = new HashSet<>();
+        Set<Ref> changed = new HashSet<>();
+        boolean any = resetting || !incoming.isEmpty();
+        boolean universeChanged = false;
+        if (resetting) {
+            systemText.keySet().forEach(id -> removed.add(Ref.system(id)));
+            bodyText.keySet().forEach(id -> removed.add(Ref.body(id)));
+            universeChanged = !removed.isEmpty();
+            clearContents();
+            resetting = false;
+        }
+        for (ViewSync.Change change : incoming) {
+            ViewSync.Kind kind = change.entry().kind();
+            try {
+                if (kind == ViewSync.Kind.SYSTEM || kind == ViewSync.Kind.BODY) {
+                    Id id = Id.parse(change.entry().id());
+                    Ref ref = kind == ViewSync.Kind.BODY ? Ref.body(id) : Ref.system(id);
+                    Map<Id, String> texts = kind == ViewSync.Kind.BODY ? bodyText : systemText;
+                    universeChanged = true;
+                    if (change.value() == null) {
+                        texts.remove(id);
+                        removed.add(ref);
+                    } else {
+                        boolean known = texts.put(id, new String(change.value(), StandardCharsets.UTF_8)) != null;
+                        // Retiré par la remise à zéro puis revenu : c'est un changement, pas une disparition.
+                        if (removed.remove(ref) || known) {
+                            changed.add(ref);
+                        } else {
+                            added.add(ref);
+                        }
+                    }
+                } else if (kind == ViewSync.Kind.VIEWPOINT) {
+                    viewpoint = change.value() == null ? null : ViewCodec.viewpoint(change.value());
+                    viewpointAt = clock.getAsDouble();
+                } else {
+                    UUID id = UUID.fromString(change.entry().id());
+                    byte[] value = change.value();
+                    if (kind == ViewSync.Kind.VESSEL) {
+                        put(vessels, id, value == null ? null
+                                : new Vessel(ViewCodec.vessel(value), clock.getAsDouble()));
+                    } else if (kind == ViewSync.Kind.OBJECT) {
+                        put(objects, id, value == null ? null : ViewCodec.object(value));
+                    } else if (kind == ViewSync.Kind.REGION) {
+                        put(regions, id, value == null ? null : ViewCodec.region(value));
+                    } else {
+                        put(events, id, value == null ? null : ViewCodec.event(value));
+                    }
+                }
+            } catch (IllegalArgumentException | UncheckedIOException e) {
+                EriniumSpace.LOGGER.error("Unreadable {} {} from the server", kind, change.entry().id(), e);
+            }
+        }
+        incoming.clear();
+        if (universeChanged) {
+            rebuild();
+            guard("universe listeners", () -> MinecraftForge.EVENT_BUS.post(
+                    new UniverseChangedEvent(universe, added, removed, changed)));
+        }
+        if (any) {
+            listeners.forEach(listener -> guard("view listener", listener));
+        }
+    }
+
+    private static <T> void put(Map<UUID, T> map, UUID id, T value) {
+        if (value == null) {
+            map.remove(id);
+        } else {
+            map.put(id, value);
+        }
+    }
+
+    private static void guard(String what, Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("Space {} failed", what, e);
+        }
+    }
+
+    private void rebuild() {
+        DefinitionLoader loader = EriniumSpace.registrations().loader();
+        DefinitionLoader.Loaded<fr.eriniumgroup.space.core.bodies.StarSystem> systems =
+                loader.loadSystems(systemText);
+        DefinitionLoader.Loaded<Body> bodies = loader.loadBodies(bodyText);
+        universe = Universes.of(systems.items(), bodies.items(), EriniumSpace.registrations().motions()).universe();
+    }
+
+    private void clearContents() {
+        systemText.clear();
+        bodyText.clear();
+        vessels.clear();
+        objects.clear();
+        regions.clear();
+        events.clear();
+        viewpoint = null;
+    }
+
+    /** À la déconnexion : tout est oublié, les demandes en attente échouent. */
+    public void reset() {
+        incoming.clear();
+        resetting = false;
+        clearContents();
+        universe = empty();
+        List<BiConsumer<ViewData.ReplyData, Throwable>> left = List.copyOf(waiting.values());
+        waiting.clear();
+        left.forEach(answer -> answer.accept(null, new IllegalStateException("disconnected")));
+    }
+
+    // Demandes
+
+    private <T> CompletionStage<T> ask(UUID vessel, Optional<Destination> to,
+            java.util.function.Function<ViewData.ReplyData, T> read) {
+        CompletableFuture<T> answer = new CompletableFuture<>();
+        int asked = ++number;
+        waiting.put(asked, (reply, error) -> {
+            if (error != null) {
+                answer.completeExceptionally(error);
+            } else {
+                answer.complete(read.apply(reply));
+            }
+        });
+        sender.accept(ViewCodec.encode(new ViewData.RequestData(asked, vessel, to)));
+        return answer.minimalCompletionStage();
+    }
+
+    public void reply(byte[] bytes) {
+        ViewData.ReplyData reply;
+        try {
+            reply = ViewCodec.reply(bytes);
+        } catch (UncheckedIOException e) {
+            EriniumSpace.LOGGER.error("Unreadable space reply from the server", e);
+            return;
+        }
+        BiConsumer<ViewData.ReplyData, Throwable> answer = waiting.remove(reply.number());
+        if (answer != null) {
+            guard("reply", () -> answer.accept(reply, null));
+        }
+    }
+
+    @Override
+    public CompletionStage<DestinationsReply> requestDestinations(UUID vessel) {
+        return ask(vessel, Optional.empty(), reply -> new DestinationsReply(
+                reply.entries().stream().map(ClientView::entry).toList(), reply.refusal()));
+    }
+
+    @Override
+    public CompletionStage<TravelReply> requestTravel(UUID vessel, Destination to) {
+        return ask(vessel, Optional.of(to), reply -> new TravelReply(reply.refusal()));
+    }
+
+    private static MapEntry entry(ViewData.DestinationData data) {
+        return new MapEntry() {
+            @Override
+            public Destination destination() {
+                return data.destination();
+            }
+
+            @Override
+            public Label name() {
+                return data.name();
+            }
+
+            @Override
+            public Optional<Anchor> anchor() {
+                return data.anchor();
+            }
+
+            @Override
+            public double duration() {
+                return data.duration();
+            }
+
+            @Override
+            public CompoundTag data() {
+                return Nbt.read(data.data());
+            }
+        };
+    }
+
+    // Lectures
+
+    @Override
+    public Universe universe() {
+        return universe;
+    }
+
+    @Override
+    public double time() {
+        return clock.getAsDouble();
+    }
+
+    @Override
+    public Runnable listen(Runnable changed) {
+        listeners.add(changed);
+        return () -> listeners.remove(changed);
+    }
+
+    @Override
+    public Optional<Pose> viewpoint() {
+        ViewData.ViewpointData view = viewpoint;
+        if (view == null) {
+            return Optional.empty();
+        }
+        double now = clock.getAsDouble();
+        return view.follows().map(ref -> poseOf(ref, now))
+                .orElseGet(() -> view.pose().map(pose -> later(pose, now - viewpointAt)));
+    }
+
+    private static Pose later(Pose pose, double seconds) {
+        double ahead = Math.max(0, Math.min(MAX_EXTRAPOLATION, seconds));
+        return new Pose(pose.position().plus(pose.velocity().scale(ahead)), pose.orientation(), pose.velocity(),
+                pose.angularVelocity());
+    }
+
+    @Override
+    public Optional<Pose> poseOf(Ref ref) {
+        return poseOf(ref, clock.getAsDouble());
+    }
+
+    @Override
+    public Optional<Pose> poseOf(Ref ref, double time) {
+        return new SpaceContext(universe, time, places).poseOf(ref);
+    }
+
+    /** Ce que le serveur fait chez lui, avec ce que ce client connaît. */
+    private final SpaceContext.Places places = new SpaceContext.Places() {
+        @Override
+        public Optional<Pose> ref(Ref ref, MotionContext context) {
+            UUID id;
+            try {
+                id = UUID.fromString(ref.key());
+            } catch (IllegalArgumentException e) {
+                return Optional.empty();
+            }
+            if (ref.kind().equals(Ref.VESSEL)) {
+                return pose(vessels.get(id), context);
+            }
+            if (ref.kind().equals(Ref.OBJECT)) {
+                return Optional.ofNullable(objects.get(id)).flatMap(object -> at(object.anchor(), context));
+            }
+            if (ref.kind().equals(Ref.REGION)) {
+                return Optional.ofNullable(regions.get(id)).flatMap(ViewData.RegionData::anchor)
+                        .flatMap(anchor -> at(anchor, context));
+            }
+            return Optional.empty();
+        }
+
+        @Override
+        public Optional<Pose> destination(Destination destination, MotionContext context) {
+            try {
+                // Les deux lieux du moteur qui lisent les astres : ceux que ce client connaît.
+                if (destination.type().equals(Destination.ORBIT)) {
+                    return universe.body(Id.parse(destination.key()))
+                            .flatMap(body -> at(Flight.lowOrbit(body), context));
+                }
+                if (destination.type().equals(Destination.SURFACE)) {
+                    return destination.asSurface().flatMap(point -> universe.body(point.body()))
+                            .flatMap(body -> at(Flight.lowOrbit(body), context));
+                }
+                DestinationType type = EriniumSpace.registrations().destinationType(destination.type()).orElse(null);
+                return type == null ? Optional.empty()
+                        : type.anchor(destination.key(), context).flatMap(anchor -> at(anchor, context));
+            } catch (RuntimeException e) {
+                EriniumSpace.LOGGER.debug("Destination {} has no pose here", destination.type(), e);
+                return Optional.empty();
+            }
+        }
+    };
+
+    private static Optional<Pose> at(Anchor anchor, MotionContext context) {
+        return Optional.ofNullable(EriniumSpace.registrations().motions().at(anchor, context));
+    }
+
+    private Optional<Pose> pose(Vessel vessel, MotionContext context) {
+        if (vessel == null || vessel.data().state().isEmpty()) {
+            return Optional.empty();
+        }
+        VesselState state = vessel.data().state().get();
+        if (state instanceof VesselState.Driven driven) {
+            return Optional.of(later(driven.pose(), context.time() - vessel.received()));
+        }
+        FleetVessel record = new FleetVessel(vessel.data().id(), vessel.data().type(), null,
+                vessel.data().name().orElseGet(() -> Label.literal("")), state, List.of(), new Blob(0, new byte[0]),
+                Map.of(), Map.of());
+        return Flight.pose(record, context, EriniumSpace.registrations().motions(), this::leg);
+    }
+
+    private Optional<Pose> leg(VesselState.Travelling leg, double time, MotionContext context) {
+        TrajectoryPlanner planner = EriniumSpace.registrations().planner(leg.planner()).orElse(null);
+        if (planner == null || planner.version() != leg.version()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.ofNullable(planner.position(leg, time, context));
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.debug("Planner {} has no pose here", leg.planner(), e);
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public Collection<VesselView> vessels() {
+        return vessels.values().stream().map(vessel -> view(vessel.data())).toList();
+    }
+
+    private static VesselView view(ViewData.VesselData data) {
+        return new VesselView() {
+            @Override
+            public UUID id() {
+                return data.id();
+            }
+
+            @Override
+            public Id type() {
+                return data.type();
+            }
+
+            @Override
+            public Optional<Owner> owner() {
+                return data.owner();
+            }
+
+            @Override
+            public Optional<Label> name() {
+                return data.name();
+            }
+
+            @Override
+            public Optional<VesselState> state() {
+                return data.state();
+            }
+
+            @Override
+            public List<CrewMember> crew() {
+                return data.crew();
+            }
+
+            @Override
+            public CompoundTag clientData() {
+                return Nbt.read(data.clientData());
+            }
+
+            @Override
+            public Optional<CompoundTag> attachmentData(Id key) {
+                return Optional.ofNullable(data.attachments().get(key)).map(Nbt::read);
+            }
+        };
+    }
+
+    @Override
+    public Collection<ObjectView> objects() {
+        return objects.values().stream().map(ClientView::view).toList();
+    }
+
+    private static ObjectView view(ViewData.ObjectData data) {
+        return new ObjectView() {
+            @Override
+            public UUID id() {
+                return data.id();
+            }
+
+            @Override
+            public Id type() {
+                return data.type();
+            }
+
+            @Override
+            public Anchor anchor() {
+                return data.anchor();
+            }
+
+            @Override
+            public Optional<Owner> owner() {
+                return data.owner();
+            }
+
+            @Override
+            public double radius() {
+                return data.radius();
+            }
+
+            @Override
+            public double expiresAt() {
+                return data.expiresAt();
+            }
+
+            @Override
+            public CompoundTag clientData() {
+                return Nbt.read(data.clientData());
+            }
+        };
+    }
+
+    @Override
+    public Collection<RegionView> regions() {
+        return regions.values().stream().map(ClientView::view).toList();
+    }
+
+    private static RegionView view(ViewData.RegionData data) {
+        return new RegionView() {
+            @Override
+            public UUID id() {
+                return data.id();
+            }
+
+            @Override
+            public Id type() {
+                return data.type();
+            }
+
+            @Override
+            public Id dimension() {
+                return data.dimension();
+            }
+
+            @Override
+            public List<Box> boxes() {
+                return data.boxes();
+            }
+
+            @Override
+            public Optional<Owner> owner() {
+                return data.owner();
+            }
+
+            @Override
+            public Label name() {
+                return data.name();
+            }
+
+            @Override
+            public Optional<Anchor> anchor() {
+                return data.anchor();
+            }
+
+            @Override
+            public CompoundTag clientData() {
+                return Nbt.read(data.clientData());
+            }
+
+            @Override
+            public Optional<byte[]> miniature() {
+                return data.miniature().map(byte[]::clone);
+            }
+        };
+    }
+
+    @Override
+    public Collection<EventView> events() {
+        return events.values().stream().map(ClientView::view).toList();
+    }
+
+    private static EventView view(ViewData.EventData data) {
+        return new EventView() {
+            @Override
+            public UUID id() {
+                return data.id();
+            }
+
+            @Override
+            public Id type() {
+                return data.type();
+            }
+
+            @Override
+            public double start() {
+                return data.start();
+            }
+
+            @Override
+            public double end() {
+                return data.end();
+            }
+
+            @Override
+            public Optional<Anchor> anchor() {
+                return data.anchor();
+            }
+
+            @Override
+            public CompoundTag clientData() {
+                return Nbt.read(data.clientData());
+            }
+        };
+    }
+}

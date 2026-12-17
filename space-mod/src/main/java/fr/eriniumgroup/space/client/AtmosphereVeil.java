@@ -9,6 +9,9 @@ import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.client.PassageVeil;
+import fr.eriniumgroup.space.api.client.RegisterSpaceClientEvent;
+import fr.eriniumgroup.space.network.SpaceNetwork;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -20,6 +23,7 @@ import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
@@ -31,7 +35,6 @@ import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.client.event.ViewportEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 import org.joml.Matrix4f;
 
 /**
@@ -63,7 +66,7 @@ public final class AtmosphereVeil implements PassageVeil {
     }
 
     @Override
-    public void begin(Minecraft mc) {
+    public void begin(Minecraft mc, CompoundTag data) {
         active = true;
         run++;
         origin = mc.level;
@@ -375,8 +378,8 @@ public final class AtmosphereVeil implements PassageVeil {
     @Mod.EventBusSubscriber(modid = EriniumSpace.ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
     static final class Registration {
         @SubscribeEvent
-        static void setup(FMLClientSetupEvent event) {
-            WorldPassage.use(VEIL);
+        static void veils(RegisterSpaceClientEvent event) {
+            event.passage(SpaceNetwork.ATMOSPHERE_VEIL, VEIL);
         }
     }
 }

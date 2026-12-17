@@ -14,6 +14,7 @@ public final class ClientEvents {
     @SubscribeEvent
     public static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
         ClientUniverse.reset();
+        ClientView.INSTANCE.reset();
         SpaceSky.forget();
     }
 }

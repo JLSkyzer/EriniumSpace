@@ -27,7 +27,9 @@ Exécution en autonomie, lot par lot.
 | 7 | Propriété par groupes, permissions Rank facultatives | fait (essais avec et sans Rank) |
 | 8 | Objets libres | fait |
 | 9 | Régions : stations et lieux ouverts, parcelles, protection, rappel | fait |
-| 10 et suivantes | Événements et zones, synchronisation, déménagement du contenu | à faire |
+| 10 | Événements ouverts, plus de zones intégrées | fait |
+| 11 | Synchronisation filtrée par joueur, côté client de l'API ; liquides et feu arrêtés aux régions | fait (essais serveur seulement) |
+| 12 et suivantes | Déménagement du contenu dans l'exemple, suite du plan | à faire |
 
 `gradlew listTemporary` liste le code provisoire ; `gradlew release` échoue tant qu'il en reste.
 
@@ -41,10 +43,13 @@ Exécution en autonomie, lot par lot.
 - Redémarrage et mod désactivé, sur un vrai serveur dédié (banc en deux phases).
 - Sur un vrai serveur : démarrage refusé quand `storage.backend` nomme un support absent, support d'un mod réellement
   ouvert et fermé, moteur endormi sans dossier dans le monde (possible après la tâche 12 seulement).
-- Côté client : un astre changé en cours de partie vu par un joueur connecté (aucun essai avec client).
+- Côté client : rien de la tâche 11 n'a été essayé avec un vrai client (réception de la vue, `UniverseChangedEvent`,
+  poses interpolées, voile d'atmosphère déclaré par `RegisterSpaceClientEvent`, demandes de carte).
 
-- Régions (tâche 9) : protection jamais essayée avec un vrai client ; pistons, liquides et créatures n'ont pas
-  d'essai en jeu propre ; effacement d'une grande région (plusieurs cases) jamais mesuré.
+- Régions (tâche 9) : protection jamais essayée avec un vrai client ; les créatures n'ont pas d'essai en jeu
+  propre ; effacement d'une grande région (plusieurs cases) jamais mesuré.
+- Mixins (liquides, feu) : essayés en jeu depuis les sources seulement, pas avec le jar construit sur un serveur.
+- Synchronisation : coût par tic jamais mesuré (tout est réécrit et comparé par joueur à chaque envoi).
 - Permissions Rank : l'arbre des commandes d'un joueur connecté après un changement de rang (non essayé).
 
 ## Décidé en cours de route

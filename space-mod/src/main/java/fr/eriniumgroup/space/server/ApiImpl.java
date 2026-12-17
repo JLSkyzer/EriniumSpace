@@ -18,7 +18,6 @@ import fr.eriniumgroup.space.api.transit.TransitService;
 import fr.eriniumgroup.space.api.transit.ViewpointService;
 import fr.eriniumgroup.space.api.vessels.VesselService;
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.Temporary;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Universe;
@@ -145,20 +144,15 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
-    @Temporary(until = "tâche 11", reason = "les points de vue sont encore ceux du prototype")
     public ViewpointService viewpoints() {
-        throw notYet("viewpoints");
+        onServerThread();
+        return space.viewpoints();
     }
 
     @Override
     public OwnershipService ownership() {
         onServerThread();
         return space.ownership();
-    }
-
-    private UnsupportedOperationException notYet(String what) {
-        onServerThread();
-        return new UnsupportedOperationException("Erinium Space: " + what + " are not available yet");
     }
 
     // Astres et systèmes

@@ -113,6 +113,15 @@ public final class Registrations extends RegisterSpaceEvent {
         return ModLoadingContext.get().getActiveNamespace();
     }
 
+    /** Un type de lieu déclaré, pour le client qui place ce qu'il voit. */
+    public Optional<DestinationType> destinationType(Id id) {
+        return destinationTypes.get(id);
+    }
+
+    public Optional<TrajectoryPlanner> planner(Id id) {
+        return planners.get(id);
+    }
+
     /** Les lois de mouvement, celles du moteur et des mods. */
     public Motions motions() {
         return motions;

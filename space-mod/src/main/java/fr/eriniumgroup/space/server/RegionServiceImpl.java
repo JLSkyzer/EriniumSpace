@@ -429,6 +429,7 @@ final class RegionServiceImpl implements RegionService {
             cells.release(region.id(), region.cells());
         }
         registry.remove(region.id());
+        space.mirrors().delete(region.id());
     }
 
     /** Les fichiers écartés au chargement. */

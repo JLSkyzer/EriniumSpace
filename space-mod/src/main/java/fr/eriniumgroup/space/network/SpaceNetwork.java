@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.network;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.client.ClientUniverse;
+import fr.eriniumgroup.space.client.ClientView;
 import fr.eriniumgroup.space.client.MapScreen;
 import fr.eriniumgroup.space.client.WorldPassage;
 import fr.eriniumgroup.space.core.legacy.coordinates.SpacePos;
@@ -14,10 +15,12 @@ import fr.eriniumgroup.space.server.Definitions;
 import fr.eriniumgroup.space.server.SpaceServer;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -35,10 +38,16 @@ import net.minecraftforge.network.simple.SimpleChannel;
  * le client calcule lui-même les orbites et ne fait que demander un cap, revérifié côté serveur.
  */
 public final class SpaceNetwork {
-    private static final String PROTOCOL = "1";
-    private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "main"), () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
+    private static final String PROTOCOL = "2";
+    private static final ResourceLocation NAME = ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "main");
+    private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(NAME, () -> PROTOCOL,
+            PROTOCOL::equals, PROTOCOL::equals);
+    /** Le voile demandé pour les entrées et sorties d'atmosphère ; qui le déclare côté client les dessine. */
+    public static final Id ATMOSPHERE_VEIL = new Id(EriniumSpace.ID, "atmosphere");
+    private static final int MAX_REQUEST = 32 * 1024;
     private static long sequence;
+    private static int viewIndex;
+    private static int replyIndex;
 
     /** Début d'un jeu de définitions ; {@code enabled} faux : le serveur a coupé le mod. */
     public record DefinitionsStart(boolean enabled) {
@@ -88,7 +97,20 @@ public final class SpaceNetwork {
     public static final byte TRANSIT_SWAP = 1;
     public static final byte TRANSIT_ABORT = 2;
 
-    public record Transit(byte stage, ResourceLocation dimension) {
+    /** {@code effect} : le voile demandé, nul pour les écrans du jeu. */
+    public record Transit(byte stage, ResourceLocation dimension, @Nullable ResourceLocation effect,
+            CompoundTag data) {
+    }
+
+    /** Ce qui a changé de ce que ce joueur voit. */
+    public record View(byte[] changes) {
+    }
+
+    /** Du client vers le serveur : des destinations, ou un départ. */
+    public record Request(byte[] request) {
+    }
+
+    public record Reply(byte[] reply) {
     }
 
     public record StationView(UUID id, String name, Anchor anchor, byte[] silhouette) {
@@ -185,11 +207,38 @@ public final class SpaceNetwork {
                 .encoder((message, buffer) -> {
                     buffer.writeByte(message.stage);
                     buffer.writeResourceLocation(message.dimension);
+                    buffer.writeNullable(message.effect, FriendlyByteBuf::writeResourceLocation);
+                    buffer.writeNbt(message.data);
                 })
-                .decoder(buffer -> new Transit(buffer.readByte(), buffer.readResourceLocation()))
+                .decoder(buffer -> new Transit(buffer.readByte(), buffer.readResourceLocation(),
+                        buffer.readNullable(FriendlyByteBuf::readResourceLocation), buffer.readNbt()))
                 .consumerMainThread((message, context) -> handled(context,
-                        () -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                                () -> () -> WorldPassage.receive(message.stage, message.dimension))))
+                        () -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> WorldPassage.receive(
+                                message.stage, message.dimension, message.effect, message.data))))
+                .add();
+        viewIndex = id;
+        CHANNEL.messageBuilder(View.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((message, buffer) -> buffer.writeByteArray(message.changes))
+                .decoder(buffer -> new View(buffer.readByteArray()))
+                .consumerMainThread((message, context) -> handled(context,
+                        () -> ClientView.INSTANCE.receive(message.changes)))
+                .add();
+        replyIndex = id;
+        CHANNEL.messageBuilder(Reply.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((message, buffer) -> buffer.writeByteArray(message.reply))
+                .decoder(buffer -> new Reply(buffer.readByteArray()))
+                .consumerMainThread((message, context) -> handled(context,
+                        () -> ClientView.INSTANCE.reply(message.reply)))
+                .add();
+        CHANNEL.messageBuilder(Request.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((message, buffer) -> buffer.writeByteArray(message.request))
+                .decoder(buffer -> new Request(buffer.readByteArray(MAX_REQUEST)))
+                .consumerMainThread((message, context) -> handled(context, () -> {
+                    ServerPlayer sender = context.get().getSender();
+                    if (sender != null && SpaceServer.get() != null) {
+                        SpaceServer.guard("request", () -> SpaceServer.get().handleRequest(sender, message.request));
+                    }
+                }))
                 .add();
         CHANNEL.messageBuilder(Travel.class, id, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((message, buffer) -> write(buffer, message.target))
@@ -318,8 +367,36 @@ public final class SpaceNetwork {
         return CHANNEL.isRemotePresent(player.connection.connection);
     }
 
-    public static void transit(ServerPlayer player, byte stage, ResourceLocation dimension) {
-        send(player, new Transit(stage, dimension));
+    public static void transit(ServerPlayer player, byte stage, ResourceLocation dimension,
+            @Nullable ResourceLocation effect, CompoundTag data) {
+        send(player, new Transit(stage, dimension, effect, data));
+    }
+
+    public static void sendView(ServerPlayer player, byte[] changes) {
+        send(player, new View(changes));
+    }
+
+    public static void sendReply(ServerPlayer player, byte[] reply) {
+        send(player, new Reply(reply));
+    }
+
+    /** Les différences que porte ce paquet, s'il en est ; pour les essais, qui lisent le canal d'un joueur. */
+    public static Optional<byte[]> view(ResourceLocation channel, FriendlyByteBuf data) {
+        return body(channel, data, viewIndex);
+    }
+
+    public static Optional<byte[]> reply(ResourceLocation channel, FriendlyByteBuf data) {
+        return body(channel, data, replyIndex);
+    }
+
+    private static Optional<byte[]> body(ResourceLocation channel, FriendlyByteBuf data, int index) {
+        FriendlyByteBuf copy = new FriendlyByteBuf(data.duplicate());
+        return channel.equals(NAME) && copy.readableBytes() > 0 && copy.readUnsignedByte() == index
+                ? Optional.of(copy.readByteArray()) : Optional.empty();
+    }
+
+    public static void sendRequest(byte[] request) {
+        CHANNEL.sendToServer(new Request(request));
     }
 
     public static void requestTravel(Destination target) {
@@ -335,7 +412,7 @@ public final class SpaceNetwork {
     public static void sendDefinitions(ServerPlayer player, @Nullable SpaceServer space) {
         send(player, new DefinitionsStart(space != null));
         if (space != null) {
-            for (Map.Entry<Id, String> body : Definitions.bodyJson().entrySet()) {
+            for (Map.Entry<Id, String> body : space.visibleDefinitions(player).entrySet()) {
                 send(player, new DefinitionsBody(body.getKey().toString(),
                         body.getValue().getBytes(StandardCharsets.UTF_8)));
             }

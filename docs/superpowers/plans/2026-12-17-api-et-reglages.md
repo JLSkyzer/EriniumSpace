@@ -321,7 +321,7 @@ Un espace : `data/<ns>/eriniumspace/spaces/<nom>.json` `{"format":1,"dimension":
   de toute région, seuls les opérateurs agissent ; les blocs de passage du prototype (pas de tir, console, sas, portes)
   restent utilisables. Qui peut utiliser un bloc sans pouvoir y bâtir ne s'y sert pas d'un objet.
 - La propagation du feu et l'écoulement des liquides n'ont pas d'événement chez Forge : deux mixins ciblés
-  (`mixin/FlowingFluidMixin`, `mixin/FireBlockMixin`) les couvrent à la suite de la tâche 9, jugés comme un piston (ce qui
+  (`mixin/FlowingFluidMixin`, `mixin/FireBlockMixin`) les couvrent depuis la tâche 11, jugés comme un piston (ce qui
   part de la région y agit, ce qui vient d'à côté non). Un liquide ou un feu de mod qui réécrit la propagation vanilla,
   la foudre et ce qui écrit directement dans le monde (`/fill`) passent ; une explosion n'a pas d'origine et est
   refusée par défaut.
@@ -332,8 +332,7 @@ Un espace : `data/<ns>/eriniumspace/spaces/<nom>.json` `{"format":1,"dimension":
   intervalles : son effacement se compte en minutes, pas en secondes.
 - Le rappel (`confines`) ramène à la dernière place connue dans la région, vérifié tous les 5 tics, opérateurs exemptés.
 - `limits.regionsPerOwner` compte aussi les stations du prototype.
-- `visibleTo`, `clientData` et `mirrored` ne sont pas encore lus (synchronisation, tâche 11) : seules les stations du
-  prototype ont un miroir.
+- `visibleTo`, `clientData` et `mirrored` sont lus depuis la tâche 11.
 
 ### Task 10: Événements et zones sans type intégré
 
@@ -362,6 +361,26 @@ Par joueur, toutes les 20 ticks : ajouts, changements et retraits de ce que `vis
 - [ ] **Step 1: essais.** En jeu, avec le faux joueur de `TestPlayers` (paquets relevés sur son canal) : un véhicule invisible n'apparaît dans aucun paquet ; devenu invisible → un retrait ; `requestTravel` sur lui → ignoré ; 5 000 objets visibles → plusieurs paquets, chacun sous la limite ; un astre ajouté → une différence, pas l'univers entier.
 - [ ] **Step 2–4:** échec, implémentation, vert.
 - [ ] **Step 5: Commit** `feat: synchronisation filtrée par joueur`
+
+Écarts à l'exécution (17/12) :
+- La logique des différences et la forme envoyée sont dans le cœur (`core/view/{ViewSync,ViewData,ViewCodec}`) ;
+  `server/Visibility` pose les questions aux mods, `client/ClientView` est le `ClientSpace`.
+- Paquets de 256 Kio au plus. L'intervalle (`clients.syncIntervalTicks`) et le nombre de demandes par seconde
+  (`clients.requestsPerSecond`) sont des réglages.
+- Une demande sur un véhicule invisible reçoit le refus `not_allowed`, comme pour un véhicule inexistant, plutôt
+  qu'aucune réponse.
+- `ViewpointService` est fait ici (il attendait cette tâche) ; dans les parcelles du prototype sans région ancrée, le
+  point de vue vient encore du prototype (`@Temporary`).
+- `mirrored` : `RegionView.miniature()` ajouté à l'API (le client n'avait aucun moyen de la recevoir). La miniature suit
+  les sauvegardes de chunks du jeu.
+- `DestinationType.anchor` est appelé aussi sur le client (contrat de l'API) ; les lieux `orbit` et `surface` du moteur
+  y sont calculés sur les astres que le client connaît.
+- Le voile n'est montré que si le passage le demande (`effect`) ; l'entrée et la sortie d'atmosphère demandent
+  `eriniumspace:atmosphere`. Canal réseau passé en version 2.
+- Le ciel et la carte du prototype gardent leurs propres paquets jusqu'à la tâche 12 ; les astres cachés sont retirés de
+  ses définitions, mais ne sont renvoyées qu'à la connexion et au rechargement.
+- Aucun essai avec un vrai client : réception, voile et point de vue ne sont vérifiés que sur le serveur, avec le code
+  du client appelé sur les paquets relevés.
 
 ### Task 12: Le contenu et les visuels partent dans l'exemple
 

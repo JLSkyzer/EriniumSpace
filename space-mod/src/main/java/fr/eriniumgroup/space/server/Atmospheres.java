@@ -1,5 +1,7 @@
 package fr.eriniumgroup.space.server;
 
+import net.minecraft.nbt.CompoundTag;
+import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.api.event.AtmosphereEntryEvent;
 import fr.eriniumgroup.space.api.event.AtmosphereExitEvent;
 import fr.eriniumgroup.space.api.vessels.Vessel;
@@ -85,6 +87,7 @@ final class Atmospheres {
         }
         entering.add(vessel.id());
         space.transits().request(level, at).passengers(together).preload(ARRIVAL_RADIUS)
+                .effect(SpaceNetwork.ATMOSPHERE_VEIL, new CompoundTag())
                 .validIf(entity -> entity.isAlive() && vessels().stillOn(vessel.id(), leg) && vessels()
                         .vesselOf(entity.getUUID()).map(aboard -> aboard.id().equals(vessel.id())).orElse(false))
                 .mover(moved -> {
@@ -189,7 +192,8 @@ final class Atmospheres {
             List<Entity> together = moved.stream()
                     .filter(e -> e.level() == from && !space.transits().pending(e.getUUID())).toList();
             if (!together.isEmpty()) {
-                space.transits().request(to, at).passengers(together).preload(ARRIVAL_RADIUS).start();
+                space.transits().request(to, at).passengers(together).preload(ARRIVAL_RADIUS)
+                        .effect(SpaceNetwork.ATMOSPHERE_VEIL, new CompoundTag()).start();
             }
         }
     }

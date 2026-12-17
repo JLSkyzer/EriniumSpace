@@ -58,6 +58,9 @@ public final class TestDeclarations {
     public static void declare(RegisterSpaceEvent event) {
         event.vesselType(ship(SHIP));
         event.vesselType(ship(HULL));
+        event.vesselType(SyncGameTests.secretType());
+        event.visibilityFilter(SyncGameTests.filter());
+        event.regionType(SyncGameTests.mirroredType());
         event.trajectoryPlanner(slow());
         event.destinationType(gate());
         event.vesselBodyProvider(hulls());

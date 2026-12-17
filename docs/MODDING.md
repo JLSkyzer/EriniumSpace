@@ -141,6 +141,29 @@ The engine shows and announces nothing about a mod's events.
 
 Two files for the same type: the first by id is used and the other reported.
 
+## What a player's client knows
+
+The server decides. Each player receives, then only the differences of, the star systems, bodies, vehicles, free
+objects, regions, events and viewpoint it may see. On the client, `SpaceClientApi.get()` gives this `ClientSpace`:
+poses are computed there at the estimated server time, `listen` is told when something changed, and
+`requestDestinations` / `requestTravel` are checked again by the server.
+
+What is sent is decided on the server:
+
+- `visibleTo` of the vehicle, object, region and event types, and of every registered `VisibilityFilter` for systems,
+  bodies, components and vehicle fields. A rule that throws hides. Hiding a body hides what moves around it and what
+  is anchored to it, and the state of a vehicle that is there or going there.
+- `clientData` of the types: the only data of yours a client gets. `data()` stays on the server.
+- `RegionType.mirrored()`: `RegionView.miniature()` gives the rough shape of the blocks, refreshed as the game saves
+  chunks.
+
+Things whose mod is missing are not sent. `DestinationType.anchor` and `TrajectoryPlanner.position` also run on the
+client, to place what it sees: keep them free of server-only state.
+
+A passage between worlds is hidden only if asked for: declare a `PassageVeil` in `RegisterSpaceClientEvent` (mod bus,
+client only) and name it in `TransitRequest.effect`. The engine asks for `eriniumspace:atmosphere` when entering or
+leaving an atmosphere.
+
 ## What is not extensible yet
 
 Station blocks, shuttle design and the map screen have no extension point.

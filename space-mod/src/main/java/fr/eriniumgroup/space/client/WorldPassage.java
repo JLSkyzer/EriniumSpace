@@ -1,13 +1,17 @@
 package fr.eriniumgroup.space.client;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.client.PassageVeil;
+import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.ProgressScreen;
 import net.minecraft.client.gui.screens.ReceivingLevelScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
+import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
@@ -31,7 +35,7 @@ public final class WorldPassage {
     private static final long TERRAIN_GIVE_UP_NANOS = 8_000_000_000L;
     private static final long HARD_LIMIT_NANOS = 60_000_000_000L;
 
-    /** Sans voile, le changement de monde reste celui du jeu. */
+    /** Celui du passage en cours. Sans voile, le changement de monde reste celui du jeu. */
     private static PassageVeil veil;
     private static boolean active;
     private static boolean armed;
@@ -51,20 +55,19 @@ public final class WorldPassage {
     private WorldPassage() {
     }
 
-    public static void use(PassageVeil chosen) {
-        veil = chosen;
-    }
-
-    public static void receive(byte stage, ResourceLocation dimension) {
+    public static void receive(byte stage, ResourceLocation dimension, @Nullable ResourceLocation effect,
+            CompoundTag data) {
         Minecraft mc = Minecraft.getInstance();
-        if (veil == null || mc.level == null || mc.player == null) {
+        PassageVeil chosen = effect == null ? null
+                : PassageVeils.INSTANCE.get(new Id(effect.getNamespace(), effect.getPath())).orElse(null);
+        if (chosen == null || mc.level == null || mc.player == null) {
             return;
         }
         if (stage == SpaceNetwork.TRANSIT_START) {
-            start(mc, dimension);
+            start(mc, dimension, chosen, data);
         } else if (stage == SpaceNetwork.TRANSIT_SWAP) {
             if (!active) {
-                start(mc, dimension);
+                start(mc, dimension, chosen, data);
             }
             armed = true;
             leaving = false;
@@ -78,10 +81,11 @@ public final class WorldPassage {
         }
     }
 
-    private static void start(Minecraft mc, ResourceLocation dimension) {
+    private static void start(Minecraft mc, ResourceLocation dimension, PassageVeil chosen, CompoundTag data) {
         if (active) {
             veil.stop();
         }
+        veil = chosen;
         active = true;
         armed = false;
         swapped = false;
@@ -96,7 +100,7 @@ public final class WorldPassage {
         respawnNanos = 0;
         longestFrame = 0;
         terrainNanos = 0;
-        veil.begin(mc);
+        veil.begin(mc, data);
     }
 
     private static void giveUp() {

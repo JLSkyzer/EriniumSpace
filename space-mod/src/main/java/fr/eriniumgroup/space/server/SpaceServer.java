@@ -34,6 +34,9 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.Temporary;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -89,9 +92,13 @@ public final class SpaceServer {
     private final VesselServiceImpl vessels;
     private final Atmospheres atmospheres;
     /** D'où chaque joueur regarde le ciel spatial. */
-    private final Map<UUID, Anchor> viewpoints = new HashMap<>();
+    private final Map<UUID, Anchor> observed = new HashMap<>();
     private final RegionServiceImpl regions;
     private final EventServiceImpl events;
+    private final RegionMirrors mirrors;
+    private final Viewpoints viewpoints;
+    private final Visibility visibility;
+    private final ClientRequests requests;
     private final StationBook stationBook;
     private final Stations stations;
     private final Shuttles shuttles;
@@ -135,6 +142,46 @@ public final class SpaceServer {
         this.exploration = new Exploration(server, simulation, new Sites(this), events);
         this.shuttles = new Shuttles(server, simulation, stations, exploration, vessels, places, transits,
                 this::sendViewpoint, this::reserveParcel);
+        this.mirrors = new RegionMirrors(this, background);
+        this.viewpoints = new Viewpoints(this);
+        this.visibility = new Visibility(this);
+        this.requests = new ClientRequests(this);
+    }
+
+    RegionMirrors mirrors() {
+        return mirrors;
+    }
+
+    Viewpoints viewpoints() {
+        return viewpoints;
+    }
+
+    Visibility visibility() {
+        return visibility;
+    }
+
+    /** Les astres que le client du prototype de ce joueur peut connaître. */
+    @Temporary(until = "tâche 12", reason = "le ciel du prototype a encore ses propres définitions")
+    public Map<Id, String> visibleDefinitions(ServerPlayer player) {
+        Visibility.Sight sight = visibility.sight(player);
+        Map<Id, String> seen = new LinkedHashMap<>(Definitions.bodyJson());
+        seen.keySet().removeIf(body -> !sight.sees(Ref.body(body)));
+        return seen;
+    }
+
+    /** Envoie à ce joueur ce qui a changé pour lui, sans attendre le prochain envoi. */
+    public void syncView(ServerPlayer player) {
+        visibility.sync(player);
+    }
+
+    /** Oublie ce que ce joueur a reçu : le prochain envoi reprend tout. */
+    public void forgetView(ServerPlayer player) {
+        visibility.forget(player.getUUID());
+    }
+
+    /** Une demande venue du client de ce joueur, telle que reçue. */
+    public void handleRequest(ServerPlayer player, byte[] request) {
+        requests.handle(player, request);
     }
 
     RegionServiceImpl regions() {
@@ -355,7 +402,7 @@ public final class SpaceServer {
                 return site;
             }
         }
-        Anchor known = viewpoints.get(player.getUUID());
+        Anchor known = observed.get(player.getUUID());
         if (known != null) {
             return known;
         }
@@ -372,7 +419,7 @@ public final class SpaceServer {
             return false;
         }
         // À cette phase on arrive plutôt du côté éclairé de l'astre.
-        viewpoints.put(player.getUUID(), Anchor.lowOrbit(body, 2.6));
+        observed.put(player.getUUID(), Anchor.lowOrbit(body, 2.6));
         stations.buildDock(level, 0);
         stations.arrive(player, level, 0);
         sendViewpoint(player);
@@ -451,11 +498,16 @@ public final class SpaceServer {
         }
         if (ticks % 100 == 0) {
             guard("silhouettes", stations::refreshStale);
+            guard("region miniatures", mirrors::refresh);
         }
         if (ticks % 20 == 0) {
             guard("space events", events::tick);
             guard("voyages", shuttles::tick);
             guard("exploration", exploration::beat);
+            requests.tick();
+        }
+        if (ticks % SpaceConfig.SYNC_INTERVAL_TICKS.get() == 0) {
+            guard("client views", visibility::tick);
         }
         tickNanos += System.nanoTime() - start;
         ticks++;
@@ -599,6 +651,8 @@ public final class SpaceServer {
         public void stopping(ServerStoppingEvent event) {
             if (current != null) {
                 guard("vessel bodies", current.vessels::tickBodies);
+                guard("viewpoints", () -> current.server.getPlayerList().getPlayers()
+                        .forEach(current.viewpoints::remember));
                 current.save();
             }
         }
@@ -621,18 +675,25 @@ public final class SpaceServer {
         @SubscribeEvent
         public void chunkSaved(ChunkDataEvent.Save event) {
             if (current != null && event.getLevel() instanceof ServerLevel level
-                    && level.dimension() == SpaceDimension.KEY && event.getChunk() instanceof LevelChunk chunk) {
-                current.stations.capture(level, chunk);
+                    && event.getChunk() instanceof LevelChunk chunk) {
+                if (level.dimension() == SpaceDimension.KEY) {
+                    current.stations.capture(level, chunk);
+                }
+                guard("region mirrors", () -> current.mirrors.capture(level, chunk));
             }
         }
 
         @SubscribeEvent
         public void left(PlayerEvent.PlayerLoggedOutEvent event) {
             if (current != null) {
+                if (event.getEntity() instanceof ServerPlayer player) {
+                    guard("viewpoint", () -> current.viewpoints.remember(player));
+                }
                 current.regions.forget(event.getEntity().getUUID());
                 current.stations.forget(event.getEntity().getUUID());
                 current.exploration.forget(event.getEntity().getUUID());
-                current.viewpoints.remove(event.getEntity().getUUID());
+                current.observed.remove(event.getEntity().getUUID());
+                current.visibility.forget(event.getEntity().getUUID());
                 current.stationsSent.remove(event.getEntity().getUUID());
             }
         }
@@ -647,6 +708,11 @@ public final class SpaceServer {
                 overworld.getChunkAt(spawn);
                 BlockPos top = overworld.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn);
                 player.teleportTo(overworld, top.getX() + 0.5, top.getY(), top.getZ() + 0.5, 0, 0);
+            }
+            if (current != null && event.getEntity() instanceof ServerPlayer player) {
+                // Un client neuf ne sait rien : on repart de zéro.
+                current.visibility.forget(player.getUUID());
+                guard("client view", () -> current.visibility.sync(player));
             }
         }
 
