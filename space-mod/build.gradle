@@ -55,6 +55,8 @@ minecraft {
             workingDirectory project.file(alone ? 'run/alone' : 'run/gametest')
             // Un essai vérifie que chaque réglage y est décrit.
             property 'eriniumspace.docs', rootProject.file('docs/CONFIGURATION.md').absolutePath
+            // Les engins d'exemple d'AxionEngine, sur lesquels le pont est essayé.
+            property 'axion.content.examples', 'true'
             // -PaxionOff : AxionEngine chargé mais désactivé, comme sans sa bibliothèque native.
             if (project.hasProperty('axionOff')) {
                 property 'axion.general.enabled', 'false'

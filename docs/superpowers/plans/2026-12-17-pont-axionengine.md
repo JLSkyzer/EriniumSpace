@@ -284,3 +284,26 @@ Modèle : reprendre par référence celui de la luge d'AxionEngine (`axion:model
 | Engin sans personne qui continue sa route | lot 5 (simulation), AxionEngine CAP-112 |
 | Pesanteur, air, vent, entrée chauffante | lot 4 |
 | Collisions avec les objets et régions de l'espace | lots 7 et 8 |
+
+## Écarts à l'exécution
+
+### Sondes de la tâche 1 (17/12, épingle `164308`)
+
+| Sonde | Résultat |
+|---|---|
+| `probeSpawnAndSpeed` | passe : 19,98 blocs en 40 ticks à 10 m/s |
+| `probeAboveBuildHeight` | passe : y = 400,5 dans un monde bâti jusqu'à 320 |
+| `probeZeroGravity` | passe : 0 bloc en 100 ticks |
+| `probeDistanceScale` | seul : passe (échelle 20,0 ; 19,98 blocs). Deux engins : 1 à 200 blocs, **échec à 500 blocs** (20 et 20) |
+| `probeWorldCopy` | passe : identifiant, données, batterie, carburant et variable conservés ; les passagers descendent |
+| `probeSeatSurvivesRelog` | passe : même siège |
+
+- **Cause de l'échec :** AxionEngine juge `near` dans la grappe de simulation de l'engin (ADR-207 D1), dont la portée est
+  `2 × sim.simulation_radius + 64`, soit 320 blocs par défaut. Demande D1 de `docs/BESOINS-AXIONENGINE.md`.
+- **Conséquence :** la prémisse « deux engins proches passent dans la même case, à l'échelle 1 entre eux, `near` >
+  distance de rapprochement » ne tient que sous 320 blocs, alors que les réglages prévus rapprochent à 1 000 m et
+  séparent à 1 500 m. Comme le plan le demande, la ligne du repère de vol est arrêtée : **tâche 3 non faite**, à
+  replanifier avec les tâches 6 et 7 (rapprochement sous la portée d'une grappe, ou attente de D1).
+- La sonde à 500 blocs reste, facultative (`probeDistanceScaleBeyondACluster`) : elle passera au vert quand D1 sera là.
+- Les engins d'exemple d'AxionEngine ne se chargent que sous `axion.content.examples=true` (posé pour les essais du moteur).
+

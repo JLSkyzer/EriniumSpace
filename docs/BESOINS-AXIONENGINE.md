@@ -4,8 +4,9 @@ AxionEngine est une dépendance obligatoire d'Erinium Space et possède le vol d
 génériques : elles ne nomment ni planète ni navette, et serviraient à tout mod qui change un assembly de milieu, de
 gravité ou de monde. AxionEngine n'est jamais modifié depuis ce dépôt.
 
-**Relevé du 17/12/2026**, dépôt au commit `6f59601c`, `ApiVersion` 1.0.0, mod `1.0.0-SNAPSHOT` (publié en instantané sur
-`maven.eriniumlab.com`, pas en version). Déclarations et quelques sources lues ; **aucun comportement essayé**.
+**Relevé du 17/12/2026**, dépôt au commit `6db09de6`, instantanés `axion-api` `1.0.0-20261217.164308-236` et mod
+`1.0.0-20261217.164308-229` (`maven.eriniumlab.com`, pas en version). Le tableau des demandes ouvertes garde l'état du
+premier relevé (`6f59601c`) pour mémoire ; ce qui a été **essayé en jeu** depuis est dit ci-dessous.
 
 ## Déjà couvert par `axion-api`
 
@@ -19,6 +20,28 @@ gravité ou de monde. AxionEngine n'est jamais modifié depuis ce dépôt.
 | — amarrage | `attachments()` (deux assemblies d'un même monde) |
 | — grandes distances | `PhysicsService.setDistanceScale` par dimension |
 | — énergie | `energy()` |
+
+## Essayé en jeu le 17/12 (`AxionProbeGameTests`)
+
+| Hypothèse | Résultat |
+|---|---|
+| Vitesse imposée (`setLinearVelocity`) | 10 m/s pendant 40 ticks : 19,98 blocs |
+| Au-dessus de la hauteur de construction | montée jusqu'à y = 400 dans un monde bâti jusqu'à 320 |
+| Pesanteur et air nuls (`setEnvironment`) | 0 bloc de dérive en 100 ticks |
+| Échelle de distance, engin seul | échelle 20 : 200 m/s pendant 40 ticks font 19,98 blocs |
+| Échelle de distance, deux engins à 200 blocs | 1 pour les deux, comme attendu avec `near` 2000 |
+| Échelle de distance, deux engins à 500 blocs | **20 pour les deux** : `near` n'est pas honoré (demande D1) |
+| `teleportTo` vers un autre monde | même identifiant par `byId`, données, batterie, carburant et variable conservés ; les passagers descendent |
+| Siège après reconnexion | même siège ; l'engin reste dans le monde pendant l'absence |
+
+Les engins d'exemple ne sont chargés que si la propriété `axion.content.examples` vaut vrai.
+
+## Demandes nées des essais
+
+| n° | Besoin | Forme attendue | État constaté |
+|---|---|---|---|
+| **D1** | L'échelle de distance doit voir tout voisin à moins de `near`, quelle que soit la grappe de simulation | le jugement de `near`/`far` sur toute la dimension, ou des grappes qui se rejoignent à `far` blocs | chaque grappe est un monde physique ; sa portée est `2 × sim.simulation_radius + 64` (320 blocs par défaut, 1 088 au réglage maximal) : au-delà, deux assemblies éveillées ne se voient pas et gardent l'échelle pleine |
+| **D2** | Une échelle de distance par assembly (ou par ensemble attaché), en plus de celle de la dimension | `Assembly.setDistanceScale(scale, cause)` | par dimension seulement : deux engins éloignés doivent se tenir dans des cases distinctes d'un même monde de vol |
 
 ## Demandes ouvertes, par priorité
 

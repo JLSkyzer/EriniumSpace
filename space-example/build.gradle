@@ -73,6 +73,10 @@ minecraft {
         }
         gameTestServer {
             workingDirectory project.file('run/gametest')
+            // -PaxionOff : AxionEngine chargé mais désactivé, comme sans sa bibliothèque native.
+            if (project.hasProperty('axionOff')) {
+                property 'axion.general.enabled', 'false'
+            }
             mods {
                 "${exampleId}" { source sourceSets.gametest }
             }
@@ -93,7 +97,8 @@ dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
     compileOnly core
     compileOnly api
-    // Le moteur exige AxionEngine en jeu.
+    // Le moteur exige AxionEngine en jeu ; le contenu parle aussi à son API (contrôleurs, engins).
+    compileOnly "dev.axion:axion-api:${axion_api_version}"
     runtimeOnly fg.deobf("dev.axion:axion:${axion_version}")
     gametestImplementation sourceSets.main.output
     filmImplementation sourceSets.main.output
