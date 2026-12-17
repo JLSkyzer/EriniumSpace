@@ -1,0 +1,212 @@
+package fr.eriniumgroup.space.server;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.event.ObjectRemoveEvent;
+import fr.eriniumgroup.space.api.event.ObjectSpawnEvent;
+import fr.eriniumgroup.space.api.objects.ObjectService;
+import fr.eriniumgroup.space.api.objects.SpaceObject;
+import fr.eriniumgroup.space.api.objects.SpaceObjectType;
+import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.internal.Blob;
+import fr.eriniumgroup.space.core.internal.Refused;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.MotionContext;
+import fr.eriniumgroup.space.core.motion.MotionType;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.objects.FreeObject;
+import fr.eriniumgroup.space.core.objects.ObjectRegistry;
+import java.util.Collection;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Predicate;
+import javax.annotation.Nullable;
+import net.minecraft.nbt.CompoundTag;
+
+/**
+ * Les objets libres : ce que les mods demandent et les durées qui s'écoulent. Le rangement et la recherche sont ceux de
+ * {@link ObjectRegistry}. Fil du serveur seulement.
+ *
+ * <p>Un objet dont le type est absent est gardé, y compris au-delà de sa durée : il expirera, rappel compris, quand son
+ * mod reviendra.
+ */
+final class ObjectServiceImpl implements ObjectService {
+    private final SpaceServer space;
+    private final Registrations types = EriniumSpace.registrations();
+    private final ObjectRegistry registry;
+
+    ObjectServiceImpl(SpaceServer space) {
+        this.space = space;
+        this.registry = new ObjectRegistry(space.simulation().store(), SpaceConfig.OBJECT_SECTOR_SIZE.get(),
+                new Rules());
+        registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
+        registry.all().forEach(this::upgrade);
+    }
+
+    private final class Rules implements ObjectRegistry.Rules {
+        @Override
+        public int motionVersion(Id law) {
+            return types.motions().type(law).map(MotionType::version).orElse(-1);
+        }
+
+        @Override
+        public double radius(FreeObject object) {
+            return types.objectTypes.get(object.type())
+                    .map(type -> ModCalls.ask("radius of " + type.id(), 0.0, () -> type.radius(view(object))))
+                    .orElse(0.0);
+        }
+    }
+
+    /** Au chargement : les données écrites par une version plus ancienne du mod sont converties. */
+    private void upgrade(FreeObject object) {
+        SpaceObjectType type = types.objectTypes.get(object.type()).orElse(null);
+        if (type == null || object.data().version() >= type.dataVersion()) {
+            return;
+        }
+        try {
+            CompoundTag data = type.upgrade(Convert.tag(object.data().bytes()), object.data().version());
+            registry.update(object.withData(new Blob(type.dataVersion(), Convert.bytes(data))));
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("Data of object {} could not be upgraded and is kept as it is", object.id(), e);
+        }
+    }
+
+    private void onServerThread() {
+        if (!space.server().isSameThread()) {
+            throw new IllegalStateException("Erinium Space services are for the server thread only");
+        }
+    }
+
+    private double now() {
+        return space.simulation().clock().time();
+    }
+
+    private static SpaceObject view(FreeObject object) {
+        return new ObjectView(object);
+    }
+
+    private FreeObject require(UUID id) {
+        onServerThread();
+        return registry.get(Objects.requireNonNull(id, "id"))
+                .orElseThrow(() -> new IllegalArgumentException("no object " + id));
+    }
+
+    private SpaceObjectType type(Id id) {
+        return types.objectTypes.get(id).orElseThrow(() -> new IllegalArgumentException("unknown object type " + id));
+    }
+
+    /** Le même mouvement sous sa forme courante ; des paramètres illisibles sont refusés ici. */
+    private Anchor checked(Anchor at) {
+        Objects.requireNonNull(at, "at");
+        return new Anchor(at.around(), types.motions().current(at.motion()));
+    }
+
+    private double expiry(double lifetime) {
+        if (!(lifetime > 0)) {
+            throw new IllegalArgumentException("a lifetime must be positive, got " + lifetime);
+        }
+        return lifetime == Double.POSITIVE_INFINITY ? lifetime : now() + lifetime;
+    }
+
+    @Override
+    public SpaceObject spawn(Id type, Anchor at, CompoundTag data, double lifetime) {
+        onServerThread();
+        SpaceObjectType kind = type(type);
+        FreeObject object = new FreeObject(UUID.randomUUID(), type, checked(at), null,
+                new Blob(kind.dataVersion(), Convert.bytes(data)), expiry(lifetime));
+        ModCalls.publish(new ObjectSpawnEvent(view(object)));
+        return view(registry.add(object));
+    }
+
+    @Override
+    public Optional<SpaceObject> get(UUID id) {
+        onServerThread();
+        return registry.get(id).map(ObjectServiceImpl::view);
+    }
+
+    @Override
+    public Collection<SpaceObject> all() {
+        onServerThread();
+        return registry.all().stream().map(ObjectServiceImpl::view).toList();
+    }
+
+    @Override
+    public Collection<SpaceObject> within(SpacePos centre, double radius, Predicate<Id> types) {
+        onServerThread();
+        Objects.requireNonNull(centre, "centre");
+        Objects.requireNonNull(types, "types");
+        MotionContext context = space.places().context(now());
+        return registry.within(centre, radius, types, context::poseOf,
+                anchor -> Optional.ofNullable(this.types.motions().at(anchor, context))).stream()
+                .map(ObjectServiceImpl::view).toList();
+    }
+
+    @Override
+    public SpaceObject move(UUID id, Anchor at) {
+        return view(registry.update(require(id).withAnchor(checked(at))));
+    }
+
+    @Override
+    public SpaceObject setData(UUID id, CompoundTag data) {
+        FreeObject object = require(id);
+        SpaceObjectType type = types.objectTypes.get(object.type()).orElse(null);
+        // Sans le type, on ne sait pas sous quelle version écrire : la donnée en place est gardée.
+        if (type == null) {
+            throw Convert.refused(Refused.Reason.NEWER_DATA, "the mod of object type " + object.type() + " is missing");
+        }
+        Blob blob = Convert.refusing(() -> object.data().replacedBy(Convert.bytes(data), type.dataVersion()));
+        return view(registry.update(object.withData(blob)));
+    }
+
+    @Override
+    public SpaceObject transfer(UUID id, @Nullable Owner owner) {
+        return view(registry.update(require(id).withOwner(owner)));
+    }
+
+    @Override
+    public SpaceObject setLifetime(UUID id, double lifetime) {
+        return view(registry.update(require(id).expiring(expiry(lifetime))));
+    }
+
+    @Override
+    public void remove(UUID id) {
+        onServerThread();
+        FreeObject object = registry.get(id).orElse(null);
+        if (object != null) {
+            ModCalls.publish(new ObjectRemoveEvent(view(object), false));
+            registry.remove(id);
+        }
+    }
+
+    /** La pose d'un objet, pour tout ce qui s'y réfère. */
+    Optional<Pose> pose(UUID id, MotionContext context) {
+        return registry.get(id).flatMap(object -> Optional.ofNullable(types.motions().at(object.anchor(), context)));
+    }
+
+    /** Vrai si un objet est placé autour de cet astre. */
+    boolean refersTo(Id body) {
+        Ref ref = Ref.body(body);
+        return registry.all().stream().anyMatch(object -> object.anchor().around().equals(ref));
+    }
+
+    /** Retire ce dont la durée est écoulée, son type prévenu d'abord. */
+    void tick() {
+        List<FreeObject> due = registry.due(now());
+        for (FreeObject object : due) {
+            SpaceObjectType type = types.objectTypes.get(object.type()).orElse(null);
+            // Retiré ou prolongé entre-temps par le rappel d'un autre.
+            if (type == null || !registry.get(object.id()).equals(Optional.of(object))) {
+                continue;
+            }
+            SpaceObject view = view(object);
+            ModCalls.accepted(new ObjectRemoveEvent(view, true));
+            ModCalls.tell("expiry of " + object.type(), () -> type.expired(space.server(), view));
+            registry.remove(object.id());
+        }
+    }
+}

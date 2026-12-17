@@ -30,6 +30,9 @@ final class Places implements SpaceContext.Places {
         if (ref.kind().equals(Ref.VESSEL)) {
             return uuid(ref).flatMap(id -> space.vessels().pose(id, context));
         }
+        if (ref.kind().equals(Ref.OBJECT)) {
+            return uuid(ref).flatMap(id -> space.objects().pose(id, context));
+        }
         return Optional.empty();
     }
 

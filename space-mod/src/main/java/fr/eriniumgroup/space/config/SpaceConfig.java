@@ -34,8 +34,7 @@ public final class SpaceConfig {
 
     public static final ForgeConfigSpec.BooleanValue PROTECTION;
 
-    public static final ForgeConfigSpec.IntValue SECTOR_SIZE;
-    public static final ForgeConfigSpec.IntValue EMPTY_SECTOR_GRACE_SECONDS;
+    public static final ForgeConfigSpec.IntValue OBJECT_SECTOR_SIZE;
     public static final ForgeConfigSpec.IntValue MAX_STATIONS;
     public static final ForgeConfigSpec.IntValue SITE_LIFETIME_SECONDS;
 
@@ -83,6 +82,11 @@ public final class SpaceConfig {
                 .defineInRange("regionsPerOwner", 0, 0, 1_000_000);
         builder.pop();
 
+        builder.push("objects");
+        OBJECT_SECTOR_SIZE = builder.comment("Edge in metres of the sectors free objects are sorted in for searches. "
+                + "It only changes how fast searches are.").defineInRange("sectorSize", 1024, 16, 1 << 24);
+        builder.pop();
+
         builder.push("clock");
         MAX_CLOCK_RATE = builder.comment("Highest number of universe seconds per real second.")
                 .defineInRange("maxRate", 100_000d, 0d, 1e9);
@@ -96,10 +100,6 @@ public final class SpaceConfig {
         builder.pop();
 
         builder.comment("Content still shipped in the engine; it leaves for the example mod.").push("prototype");
-        SECTOR_SIZE = builder.comment("Edge of a storage sector, in blocks. Fixed for a world once created.")
-                .defineInRange("sectorSize", 256, 16, 1 << 20);
-        EMPTY_SECTOR_GRACE_SECONDS = builder.comment("Universe seconds an emptied sector is kept before deletion.")
-                .defineInRange("emptySectorGraceSeconds", 600, 0, 31_536_000);
         MAX_STATIONS = builder.comment("Stations one player can own.")
                 .defineInRange("maxStationsPerPlayer", 3, 0, 1000);
         SITE_LIFETIME_SECONDS = builder.comment("Universe seconds a visited asteroid or wreck lasts when nobody "

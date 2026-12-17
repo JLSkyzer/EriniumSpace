@@ -4,9 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.coordinates.Vec3d;
-import fr.eriniumgroup.space.core.sectors.StaticObject;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.RecordStore;
 import fr.eriniumgroup.space.core.storage.Transaction;
@@ -21,10 +18,8 @@ class SpaceSimulationTest {
     @TempDir
     Path dir;
 
-    private static final Id FRAME = Id.parse("t:moon");
-
     private SpaceSimulation open(long nowMillis) throws IOException {
-        return SpaceSimulation.open(dir, new SpaceSimulation.Settings(256, 100, 3), nowMillis);
+        return SpaceSimulation.open(dir, new SpaceSimulation.Settings(3), nowMillis);
     }
 
     @Test
@@ -43,7 +38,7 @@ class SpaceSimulationTest {
 
     @Test
     void theClockPolicyAndTheMaximumRateComeFromTheSettings() throws IOException {
-        SpaceSimulation.Settings paused = new SpaceSimulation.Settings(256, 100, 3, 1_000_000,
+        SpaceSimulation.Settings paused = new SpaceSimulation.Settings(3, 1_000_000,
                 SpaceSimulation.CatchUp.NONE, 5, 2);
         SpaceSimulation first = SpaceSimulation.open(dir, paused, 1_000);
         first.tick(10);
@@ -55,7 +50,7 @@ class SpaceSimulationTest {
         assertEquals(500_000, again.clock().rate());
 
         // Le maximum a baissé, et la règle d'un mod lève : l'heure reprend, à la vitesse permise.
-        SpaceSimulation third = SpaceSimulation.open(dir, new SpaceSimulation.Settings(256, 100, 3, 100,
+        SpaceSimulation third = SpaceSimulation.open(dir, new SpaceSimulation.Settings(3, 100,
                 (stopped, rate) -> {
                     throw new IllegalStateException("boom");
                 }, 5, 2), 9_000_000);
@@ -81,17 +76,6 @@ class SpaceSimulationTest {
         SpaceSimulation simulation = open(5);
         assertEquals(0, simulation.clock().time());
         assertFalse(simulation.problems().isEmpty());
-    }
-
-    @Test
-    void temporaryObjectsExpireWhileTicking() throws IOException {
-        SpaceSimulation simulation = open(0);
-        simulation.sectors().put(FRAME,
-                new StaticObject(new UUID(0, 1), Id.parse("t:debris"), Vec3d.ZERO, 30, new byte[0]));
-        for (int i = 0; i < 100; i++) {
-            simulation.tick(1);
-        }
-        assertTrue(simulation.sectors().near(FRAME, Vec3d.ZERO, 10).isEmpty());
     }
 
     @Test

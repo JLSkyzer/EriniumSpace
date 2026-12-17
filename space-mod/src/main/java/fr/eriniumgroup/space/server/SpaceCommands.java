@@ -177,9 +177,8 @@ public final class SpaceCommands {
 
     private static int stats(CommandContext<CommandSourceStack> context, SpaceServer space) {
         SpaceSimulation simulation = space.simulation();
-        reply(context, String.format(Locale.ROOT, "tick %.3f ms (average of the last second), sectors %d (%d loaded),"
-                        + " bodies %d", space.averageTickMillis(), simulation.sectors().known().size(),
-                simulation.sectors().loadedCount(), Definitions.universe().bodies().size()));
+        reply(context, String.format(Locale.ROOT, "tick %.3f ms (average of the last second), free objects %d,"
+                        + " bodies %d", space.averageTickMillis(), space.objects().all().size(), Definitions.universe().bodies().size()));
         reply(context, String.format(Locale.ROOT, "stations %d, vehicles %d (%d travelling), visited sites %d (%d kept),"
                         + " active events %d", simulation.stations().all().size(), space.vessels().all().size(),
                 space.vessels().all().stream().filter(v -> v.state() instanceof VesselState.Travelling).count(),

@@ -3,7 +3,6 @@ package fr.eriniumgroup.space.core.simulation;
 import fr.eriniumgroup.space.core.events.EventManager;
 import fr.eriniumgroup.space.core.sites.SiteRegistry;
 import fr.eriniumgroup.space.core.persistence.UniverseState;
-import fr.eriniumgroup.space.core.sectors.SectorStore;
 import fr.eriniumgroup.space.core.stations.ParcelAllocator;
 import fr.eriniumgroup.space.core.stations.StationMirror;
 import fr.eriniumgroup.space.core.stations.StationRegistry;
@@ -34,8 +33,6 @@ import java.util.concurrent.Executor;
 public final class SpaceSimulation {
     private static final Key CLOCK = new Key("universe", "state", "clock");
     private static final Key UNREADABLE_CLOCK = new Key("universe", "state", "clock.unreadable");
-    /** Intervalle, en secondes réelles, entre deux passages du nettoyage. */
-    private static final double SWEEP_EVERY = 60;
 
     /** Les secondes d'univers à ajouter au redémarrage. */
     @FunctionalInterface
@@ -48,12 +45,10 @@ public final class SpaceSimulation {
         CatchUp NONE = (stopped, rate) -> 0;
     }
 
-    public record Settings(int sectorSize, double emptySectorGraceSeconds, int backupsKept, double maxRate,
-            CatchUp catchUp, int eventHistory, int eventCatchUp) {
+    public record Settings(int backupsKept, double maxRate, CatchUp catchUp, int eventHistory, int eventCatchUp) {
 
-        public Settings(int sectorSize, double emptySectorGraceSeconds, int backupsKept) {
-            this(sectorSize, emptySectorGraceSeconds, backupsKept, UniverseClock.MAX_RATE, CatchUp.ELAPSED,
-                    EventManager.HISTORY, 20);
+        public Settings(int backupsKept) {
+            this(backupsKept, UniverseClock.MAX_RATE, CatchUp.ELAPSED, EventManager.HISTORY, 20);
         }
     }
 
@@ -61,7 +56,6 @@ public final class SpaceSimulation {
     private final Settings settings;
     private final StorageBackend backend;
     private final CachedStore store;
-    private final SectorStore sectors;
     private final StationRegistry stations;
     private final VesselRegistry vessels;
     private final SiteRegistry sites;
@@ -71,7 +65,6 @@ public final class SpaceSimulation {
     private final UniverseClock clock;
     private final List<String> problems = new ArrayList<>();
     private final List<String> writeFailures = new ArrayList<>();
-    private double sinceSweep;
 
     private SpaceSimulation(Path directory, Settings settings, long nowMillis, StorageBackend backend,
             Executor writer) throws IOException {
@@ -84,7 +77,6 @@ public final class SpaceSimulation {
                 writeFailures.add("a write failed and will be retried: " + failure.getMessage());
             }
         });
-        this.sectors = new SectorStore(store, settings.sectorSize(), settings.emptySectorGraceSeconds());
         this.parcels = new ParcelAllocator(store);
         this.stations = new StationRegistry(store, parcels);
         this.vessels = new VesselRegistry(store, parcels);
@@ -187,10 +179,6 @@ public final class SpaceSimulation {
         return clock;
     }
 
-    public SectorStore sectors() {
-        return sectors;
-    }
-
     public StationRegistry stations() {
         return stations;
     }
@@ -219,11 +207,6 @@ public final class SpaceSimulation {
 
     public void tick(double realSeconds) {
         clock.advance(realSeconds);
-        sinceSweep += realSeconds;
-        if (sinceSweep >= SWEEP_EVERY) {
-            sinceSweep = 0;
-            sectors.sweep(clock.time());
-        }
     }
 
     public void save(long nowMillis) {

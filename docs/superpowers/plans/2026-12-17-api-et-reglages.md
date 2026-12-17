@@ -294,6 +294,14 @@ Fournisseurs intégrés `eriniumspace:player` et `eriniumspace:team` (équipes v
 - [ ] **Step 2–4:** échec, implémentation (index par secteur, pas de parcours complet), vert.
 - [ ] **Step 5: Commit** `feat(api): objets libres dans l'espace`
 
+Écarts à l'exécution (17/12) :
+- Dans `core/objects` (paquet interne) : `FreeObject` et `ObjectRegistry`. `core/sectors` et ses réglages
+  `prototype.sectorSize` et `prototype.emptySectorGraceSeconds` disparaissent ; `objects.sectorSize` (1024 m) les
+  remplace et ne change que la vitesse des recherches, il n'est pas figé par monde.
+- Recherche : grille par secteur pour les objets posés à un point fixe d'un système, rangement par repère pour les
+  autres. Ce n'est pas un index spatial complet des objets en orbite.
+- Un objet dont le type est absent est gardé même au-delà de sa durée ; il expire, rappel compris, au retour de son mod.
+
 ### Task 9: Régions
 
 **Files:** remplacer `core/stations`, `core/sites` par `core/regions/{RegionImpl,RegionRegistry,CellAllocator}.java` ; `server/{Stations,StationProtection,StationBlocks,Exploration,SpaceDimension}.java`.

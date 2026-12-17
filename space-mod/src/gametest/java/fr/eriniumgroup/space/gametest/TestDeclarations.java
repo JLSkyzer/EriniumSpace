@@ -2,6 +2,8 @@ package fr.eriniumgroup.space.gametest;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.RegisterSpaceEvent;
+import fr.eriniumgroup.space.api.objects.SpaceObject;
+import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
@@ -25,6 +27,7 @@ import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -41,7 +44,10 @@ public final class TestDeclarations {
     static final Id GATE = new Id(EriniumSpace.ID, "test_gate");
     static final Id HULL = new Id(EriniumSpace.ID, "test_hull");
     static final Id BROKEN = new Id(EriniumSpace.ID, "test_broken_owner");
+    static final Id PROBE = new Id(EriniumSpace.ID, "test_probe");
     static final int CREW = 2;
+    /** Les objets dont le type a appris la fin. */
+    static final Set<UUID> EXPIRED = new HashSet<>();
     /** Les véhicules dont le corps est en place. */
     static final Set<UUID> EMBODIED = new HashSet<>();
 
@@ -56,6 +62,7 @@ public final class TestDeclarations {
         event.destinationType(gate());
         event.vesselBodyProvider(hulls());
         event.ownershipProvider(broken());
+        event.objectType(probe());
     }
 
     /** Un groupe dont les règles lèvent : tout y est refusé. */
@@ -74,6 +81,20 @@ public final class TestDeclarations {
             @Override
             public Label name(Owner owner) {
                 return Label.literal(owner.key());
+            }
+        };
+    }
+
+    private static SpaceObjectType probe() {
+        return new SpaceObjectType() {
+            @Override
+            public Id id() {
+                return PROBE;
+            }
+
+            @Override
+            public void expired(MinecraftServer server, SpaceObject object) {
+                EXPIRED.add(object.id());
             }
         };
     }

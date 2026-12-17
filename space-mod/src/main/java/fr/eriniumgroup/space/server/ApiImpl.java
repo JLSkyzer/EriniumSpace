@@ -121,9 +121,9 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
-    @Temporary(until = "tâche 8", reason = "les objets libres ne sont pas encore construits")
     public ObjectService objects() {
-        throw notYet("free objects");
+        onServerThread();
+        return space.objects();
     }
 
     @Override

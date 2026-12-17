@@ -80,6 +80,7 @@ public final class SpaceServer {
     private final LiveUniverse universe;
     private final ApiImpl api;
     private final OwnershipImpl ownership;
+    private final ObjectServiceImpl objects;
     private final Places places;
     private final Transits transits;
     private final VesselServiceImpl vessels;
@@ -115,6 +116,7 @@ public final class SpaceServer {
         this.transits = new Transits(server);
         this.atmospheres = new Atmospheres(this);
         this.vessels = new VesselServiceImpl(this);
+        this.objects = new ObjectServiceImpl(this);
         this.stations = new Stations(server, simulation.stations(), simulation.mirror(), background,
                 parcel -> shuttleAt(parcel), this::sitePad);
         this.exploration = new Exploration(server, simulation);
@@ -124,6 +126,10 @@ public final class SpaceServer {
 
     private boolean shuttleAt(int parcel) {
         return shuttles != null && shuttles.at(parcel).isPresent();
+    }
+
+    ObjectServiceImpl objects() {
+        return objects;
     }
 
     Places places() {
@@ -239,7 +245,7 @@ public final class SpaceServer {
             // Les stations et lieux du prototype ne savent pas changer d'astre, ni les véhicules perdre le leur.
             return simulation.stations().all().stream().anyMatch(s -> s.anchor().body().equals(body))
                     || simulation.sites().all().stream().anyMatch(s -> s.anchor().body().equals(body))
-                    || vessels.refersTo(body);
+                    || vessels.refersTo(body) || objects.refersTo(body);
         }
 
         @Override
@@ -373,6 +379,7 @@ public final class SpaceServer {
         if (ticks % 10 == 0) {
             guard("vessel bodies", vessels::tickBodies);
             guard("atmospheres", atmospheres::tick);
+            guard("objects", objects::tick);
         }
         if (ticks % 10 == 0) {
             guard("bounds", () -> stations.keepInBounds(shuttles::evict));
@@ -507,9 +514,7 @@ public final class SpaceServer {
             if (policy == null) {
                 EriniumSpace.LOGGER.error("No clock policy named {}, universe time runs as if never stopped", chosen);
             }
-            return new SpaceSimulation.Settings(SpaceConfig.SECTOR_SIZE.get(),
-                    SpaceConfig.EMPTY_SECTOR_GRACE_SECONDS.get(), SpaceConfig.BACKUPS_KEPT.get(),
-                    SpaceConfig.MAX_CLOCK_RATE.get(),
+            return new SpaceSimulation.Settings(SpaceConfig.BACKUPS_KEPT.get(), SpaceConfig.MAX_CLOCK_RATE.get(),
                     policy == null ? SpaceSimulation.CatchUp.ELAPSED : policy::catchUp,
                     SpaceConfig.EVENT_HISTORY.get(), SpaceConfig.EVENT_CATCH_UP.get());
         }
