@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.content.AirlockBlock;
 import fr.eriniumgroup.space.content.LaunchPadBlock;
 import fr.eriniumgroup.space.content.NavConsoleBlock;
@@ -50,13 +51,18 @@ public final class StationProtection {
         return level instanceof ServerLevel world && world.dimension() == SpaceDimension.KEY;
     }
 
+    /** La dimension spatiale est protégée, sauf si la configuration dit le contraire. */
+    private static boolean protectedHere(LevelAccessor level) {
+        return inSpace(level) && (SpaceServer.get() == null || SpaceConfig.PROTECTION.get());
+    }
+
     private static boolean bypasses(Player player) {
         return player.isCreative() && player.hasPermissions(2);
     }
 
     /** Vrai si le joueur peut poser ou casser ici. Toujours vrai hors de l'espace. */
     public static boolean mayModify(Player player, LevelAccessor level, BlockPos pos) {
-        if (!inSpace(level) || bypasses(player)) {
+        if (!protectedHere(level) || bypasses(player)) {
             return true;
         }
         if (SpaceServer.get() == null) {
@@ -74,7 +80,7 @@ public final class StationProtection {
     }
 
     private static boolean member(Player player, LevelAccessor level, BlockPos pos) {
-        if (!inSpace(level) || bypasses(player)) {
+        if (!protectedHere(level) || bypasses(player)) {
             return true;
         }
         if (SpaceServer.get() == null) {
@@ -252,7 +258,7 @@ public final class StationProtection {
     @SubscribeEvent
     public void exploded(ExplosionEvent.Detonate event) {
         event.getAffectedBlocks().removeIf(pos -> LandingSite.guards(event.getLevel(), pos));
-        if (!inSpace(event.getLevel())) {
+        if (!protectedHere(event.getLevel())) {
             return;
         }
         if (SpaceServer.get() == null) {
@@ -291,7 +297,7 @@ public final class StationProtection {
             event.setCanceled(true);
             return;
         }
-        if (!inSpace(world)) {
+        if (!protectedHere(world)) {
             return;
         }
         int parcel = Parcels.indexAt(base.getX(), base.getZ());

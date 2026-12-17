@@ -1,0 +1,228 @@
+package fr.eriniumgroup.space.server;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.RegisterSpaceEvent;
+import fr.eriniumgroup.space.api.VisibilityFilter;
+import fr.eriniumgroup.space.api.bodies.ComponentKey;
+import fr.eriniumgroup.space.api.clock.ClockPolicy;
+import fr.eriniumgroup.space.api.dimensions.LevelClock;
+import fr.eriniumgroup.space.api.dimensions.LevelWeather;
+import fr.eriniumgroup.space.api.objects.SpaceObjectType;
+import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
+import fr.eriniumgroup.space.api.regions.RegionType;
+import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
+import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
+import fr.eriniumgroup.space.api.storage.TableMigration;
+import fr.eriniumgroup.space.api.vessels.DestinationType;
+import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
+import fr.eriniumgroup.space.api.vessels.VesselAttachmentType;
+import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
+import fr.eriniumgroup.space.api.vessels.VesselType;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.StarSystem;
+import fr.eriniumgroup.space.core.motion.MotionType;
+import fr.eriniumgroup.space.core.registration.Registry;
+import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
+import fr.eriniumgroup.space.core.universe.BodyLayers;
+import fr.eriniumgroup.space.core.universe.Motions;
+import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Function;
+import net.minecraftforge.fml.ModLoadingContext;
+
+/**
+ * Ce que les mods ont déclaré, et ce que le moteur fournit lui-même. Rempli une fois au chargement, lu ensuite de
+ * partout.
+ */
+public final class Registrations extends RegisterSpaceEvent {
+    private static final Id FILES = new Id(EriniumSpace.ID, "files");
+    private static final Id ELAPSED = new Id(EriniumSpace.ID, "elapsed");
+    private static final Id PAUSED = new Id(EriniumSpace.ID, "paused");
+
+    final Registry<StarSystem> systems = new Registry<>("star system");
+    final Registry<Body> bodies = new Registry<>("body");
+    final Registry<MotionType> motionTypes = new Registry<>("motion type");
+    final Registry<ComponentKey<?>> components = new Registry<>("component");
+    final Registry<VesselType> vesselTypes = new Registry<>("vessel type");
+    final Registry<DestinationType> destinationTypes = new Registry<>("destination type");
+    final Registry<TrajectoryPlanner> planners = new Registry<>("trajectory planner");
+    final Registry<VesselAttachmentType> attachments = new Registry<>("vessel attachment");
+    final Registry<VisibilityFilter> visibilityFilters = new Registry<>("visibility filter");
+    final Registry<LevelClock> levelClocks = new Registry<>("level clock");
+    final Registry<LevelWeather> levelWeathers = new Registry<>("level weather");
+    final Registry<VesselBodyProvider> bodyProviders = new Registry<>("vessel body provider");
+    final Registry<SpaceObjectType> objectTypes = new Registry<>("object type");
+    final Registry<RegionType> regionTypes = new Registry<>("region type");
+    final Registry<SpaceEventType> eventTypes = new Registry<>("event type");
+    final Registry<OwnershipProvider> ownershipProviders = new Registry<>("ownership provider");
+    final Registry<ClockPolicy> clockPolicies = new Registry<>("clock policy");
+    final Registry<StorageBackendFactory> storageBackends = new Registry<>("storage backend");
+    final Registry<TableMigration> migrations = new Registry<>("table migration");
+
+    private final Motions motions = new Motions();
+
+    public Registrations() {
+        clockPolicies.add(ELAPSED, policy(ELAPSED, SpaceSimulation.CatchUp.ELAPSED), EriniumSpace.ID);
+        clockPolicies.add(PAUSED, policy(PAUSED, SpaceSimulation.CatchUp.NONE), EriniumSpace.ID);
+        // Les fichiers sont ouverts par le moteur lui-même : la place est prise pour qu'aucun mod ne la prenne.
+        storageBackends.add(FILES, (server, directory) -> {
+            throw new IllegalStateException("the files backend is opened by the engine");
+        }, EriniumSpace.ID);
+        motions.onFailure((type, error) -> EriniumSpace.LOGGER.error("Motion {} failed", type, error));
+    }
+
+    private static ClockPolicy policy(Id id, SpaceSimulation.CatchUp rule) {
+        return new ClockPolicy() {
+            @Override
+            public Id id() {
+                return id;
+            }
+
+            @Override
+            public double catchUp(double stoppedRealSeconds, double rate) {
+                return rule.seconds(stoppedRealSeconds, rate);
+            }
+        };
+    }
+
+    static boolean isFiles(Id backend) {
+        return FILES.equals(backend);
+    }
+
+    // Forge 1.20.1 n'a pas d'autre moyen de savoir quel mod écoute en ce moment.
+    @SuppressWarnings("removal")
+    private static String mod() {
+        return ModLoadingContext.get().getActiveNamespace();
+    }
+
+    /** Les lois de mouvement, celles du moteur et des mods. */
+    public Motions motions() {
+        return motions;
+    }
+
+    /** Vrai si un mod a déclaré quoi que ce soit. */
+    public boolean any() {
+        return registries().stream().anyMatch(registry -> registry.declaredByOtherThan(EriniumSpace.ID));
+    }
+
+    private List<Registry<?>> registries() {
+        return new ArrayList<>(List.of(systems, bodies, motionTypes, components, vesselTypes, destinationTypes,
+                planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
+                regionTypes, eventTypes, ownershipProviders, clockPolicies, storageBackends, migrations));
+    }
+
+    /** Les couches de départ : ce que le code déclare. */
+    public BodyLayers layers() {
+        BodyLayers layers = new BodyLayers();
+        systems.all().forEach(system -> layers.systems().declare(system.id(), system));
+        bodies.all().forEach(body -> layers.bodies().declare(body.id(), body));
+        return layers;
+    }
+
+    /** Un chargeur qui connaît les composants des mods. */
+    public DefinitionLoader loader() {
+        Function<Id, Optional<DefinitionLoader.ComponentRule>> rules = id -> components.get(id)
+                .map(key -> new DefinitionLoader.ComponentRule(key.version(),
+                        (json, from) -> key.upgrader().upgrade(json, from), key::decode));
+        return new DefinitionLoader(motions, rules);
+    }
+
+    @Override
+    public void system(StarSystem system) {
+        systems.add(system.id(), system, mod());
+    }
+
+    @Override
+    public void body(Body body) {
+        bodies.add(body.id(), body, mod());
+    }
+
+    @Override
+    public void motionType(MotionType type) {
+        motionTypes.add(type.id(), type, mod());
+        motions.register(type);
+    }
+
+    @Override
+    public void component(ComponentKey<?> key) {
+        components.add(key.id(), key, mod());
+    }
+
+    @Override
+    public void vesselType(VesselType type) {
+        vesselTypes.add(type.id(), type, mod());
+    }
+
+    @Override
+    public void destinationType(DestinationType type) {
+        destinationTypes.add(type.id(), type, mod());
+    }
+
+    @Override
+    public void trajectoryPlanner(TrajectoryPlanner planner) {
+        planners.add(planner.id(), planner, mod());
+    }
+
+    @Override
+    public void vesselAttachment(VesselAttachmentType type) {
+        attachments.add(type.id(), type, mod());
+    }
+
+    @Override
+    public void visibilityFilter(VisibilityFilter filter) {
+        visibilityFilters.add(filter.id(), filter, mod());
+    }
+
+    @Override
+    public void levelClock(LevelClock clock) {
+        levelClocks.add(clock.id(), clock, mod());
+    }
+
+    @Override
+    public void levelWeather(LevelWeather weather) {
+        levelWeathers.add(weather.id(), weather, mod());
+    }
+
+    @Override
+    public void vesselBodyProvider(VesselBodyProvider provider) {
+        bodyProviders.add(provider.id(), provider, mod());
+    }
+
+    @Override
+    public void objectType(SpaceObjectType type) {
+        objectTypes.add(type.id(), type, mod());
+    }
+
+    @Override
+    public void regionType(RegionType type) {
+        regionTypes.add(type.id(), type, mod());
+    }
+
+    @Override
+    public void eventType(SpaceEventType type) {
+        eventTypes.add(type.id(), type, mod());
+    }
+
+    @Override
+    public void ownershipProvider(OwnershipProvider provider) {
+        ownershipProviders.add(provider.id(), provider, mod());
+    }
+
+    @Override
+    public void clockPolicy(ClockPolicy policy) {
+        clockPolicies.add(policy.id(), policy, mod());
+    }
+
+    @Override
+    public void storageBackend(Id id, StorageBackendFactory factory) {
+        storageBackends.add(id, factory, mod());
+    }
+
+    @Override
+    public void tableMigration(TableMigration migration) {
+        migrations.add(migration.table(), migration, mod());
+    }
+}

@@ -20,7 +20,10 @@ Exécution en autonomie, lot par lot.
 |---|---|---|
 | 1 | Modules, AxionEngine et Rank en dépendances, code provisoire `@Temporary` | fait |
 | 2 | Forme de l'API 0.2 | fait, relue et corrigée le 17/12 (conception §13) |
-| 3 et suivantes | Implémentation | à faire |
+| 3 | Univers ouvert : systèmes, poses, mouvements enregistrables, nouveau format des astres | fait |
+| 4 | Stockage en mémoire, écriture différée, lots atomiques, tables versionnées | fait |
+| 5 | Enregistrement, services (astres, heure, poses, stockage), réglages serveur, moteur dormant | fait |
+| 6 et suivantes | Véhicules, propriété, objets, régions, événements, synchronisation, déménagement du contenu | à faire |
 
 `gradlew listTemporary` liste le code provisoire ; `gradlew release` échoue tant qu'il en reste.
 
@@ -32,6 +35,9 @@ Exécution en autonomie, lot par lot.
 
 - Une dimension de datapack ajoutée à un monde existant est-elle prise en compte ?
 - Redémarrage et mod désactivé, sur un vrai serveur dédié (banc en deux phases).
+- Sur un vrai serveur : démarrage refusé quand `storage.backend` nomme un support absent, support d'un mod réellement
+  ouvert et fermé, moteur endormi sans dossier dans le monde (possible après la tâche 12 seulement).
+- Côté client : un astre changé en cours de partie vu par un joueur connecté (aucun essai avec client).
 
 ## Décidé en cours de route
 

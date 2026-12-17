@@ -7,16 +7,18 @@ import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.legacy.bodies.LegacyBodies;
 import fr.eriniumgroup.space.core.legacy.bodies.Universe;
-import fr.eriniumgroup.space.core.universe.Motions;
+import fr.eriniumgroup.space.core.universe.BodyLayers;
 import fr.eriniumgroup.space.core.universe.Universes;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
 import fr.eriniumgroup.space.core.zones.Zone;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringWriter;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
@@ -30,7 +32,12 @@ import net.minecraft.util.profiling.ProfilerFiller;
  */
 public final class Definitions extends SimplePreparableReloadListener<Definitions.Raw> {
     /** Le texte des fichiers, par genre. */
-    record Raw(Map<Id, String> systems, Map<Id, String> bodies, Map<Id, String> fields, Map<Id, String> zones) {
+    record Raw(Map<Id, String> systems, Map<Id, String> bodies, Map<Id, String> fields, Map<Id, String> zones,
+            boolean declared) {
+    }
+
+    /** Ce que les data packs disent des systèmes et des astres. */
+    record Data(List<StarSystem> systems, List<Body> bodies, Map<Id, Map<Id, Integer>> componentVersions) {
     }
 
     static final Id OVERWORLD = new Id("minecraft", "overworld");
@@ -42,11 +49,15 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     private static volatile List<AsteroidField> fields = List.of();
     private static volatile List<Zone> zones = List.of();
     private static volatile List<String> problems = List.of();
+    private static volatile List<String> fileProblems = List.of();
+    private static volatile Data data = new Data(List.of(), List.of(), Map.of());
+    private static volatile boolean declared;
 
     @Override
     protected Raw prepare(ResourceManager resources, ProfilerFiller profiler) {
         return new Raw(read(resources, "eriniumspace/systems"), read(resources, FOLDER),
-                read(resources, "eriniumspace/fields"), read(resources, "eriniumspace/zones"));
+                read(resources, "eriniumspace/fields"), read(resources, "eriniumspace/zones"),
+                !resources.listResources("eriniumspace", path -> true).isEmpty());
     }
 
     private static Map<Id, String> read(ResourceManager resources, String folder) {
@@ -68,24 +79,66 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
 
     @Override
     protected void apply(Raw found, ResourceManager resources, ProfilerFiller profiler) {
-        bodyJson = found.bodies();
-        Motions motions = new Motions();
-        DefinitionLoader loader = new DefinitionLoader(motions);
+        Registrations registrations = EriniumSpace.registrations();
+        DefinitionLoader loader = registrations.loader();
         DefinitionLoader.Loaded<StarSystem> loadedSystems = loader.loadSystems(found.systems());
         DefinitionLoader.Loaded<Body> loadedBodies = loader.loadBodies(found.bodies());
-        Universes.Built built = Universes.of(loadedSystems.items(), loadedBodies.items(), motions);
-        Universe.Built prototype = LegacyBodies.from(built.universe());
-        universe = prototype.universe();
         DefinitionLoader.Loaded<AsteroidField> loadedFields = DefinitionLoader.loadFields(found.fields());
         DefinitionLoader.Loaded<Zone> loadedZones = DefinitionLoader.loadZones(found.zones());
         fields = loadedFields.items();
         zones = loadedZones.items();
+        fileProblems = Stream.of(loadedSystems.problems(), loadedBodies.problems(), loadedFields.problems(),
+                loadedZones.problems()).flatMap(List::stream).toList();
+        fileProblems.forEach(problem -> EriniumSpace.LOGGER.error("Invalid space definition: {}", problem));
+        data = new Data(loadedSystems.items(), loadedBodies.items(), loadedBodies.componentVersions());
+        declared = found.declared();
+        SpaceServer space = SpaceServer.get();
+        if (space != null) {
+            space.dataReloaded(data);
+        } else {
+            BodyLayers layers = registrations.layers();
+            layers.data(data.systems(), data.bodies());
+            Universes.Built built = layers.build(registrations.motions());
+            built.problems().forEach(problem -> EriniumSpace.LOGGER.error("Invalid space definition: {}", problem));
+            Map<Id, Map<Id, Integer>> kept = data.componentVersions();
+            publish(built.universe(), built.problems().stream().map(Universes.Problem::toString).toList(),
+                    id -> kept.getOrDefault(id, Map.of()));
+        }
+        EriniumSpace.LOGGER.info("Erinium Space: {} bodies loaded", universe.bodies().size());
+    }
+
+    /**
+     * L'univers qui fait foi a changé : le prototype le relit, et ce qui sera envoyé aux clients est récrit.
+     *
+     * @param refused      ce que cet univers écarte
+     * @param keptVersions les versions des composants à garder telles quelles, par astre
+     */
+    static void publish(fr.eriniumgroup.space.core.bodies.Universe current, Collection<String> refused,
+            Function<Id, Map<Id, Integer>> keptVersions) {
+        Universe.Built prototype = LegacyBodies.from(current);
+        DefinitionLoader loader = EriniumSpace.registrations().loader();
+        Map<Id, String> json = new TreeMap<>();
+        for (Body body : current.bodies()) {
+            // Le client du prototype ne connaît que le système par défaut.
+            if (body.system().equals(StarSystem.DEFAULT)) {
+                json.put(body.id(), loader.write(body, keptVersions.apply(body.id())));
+            }
+        }
+        bodyJson = json;
+        universe = prototype.universe();
+        problems = Stream.of(fileProblems, refused, prototype.problems()).<String>flatMap(Collection::stream)
+                .toList();
+        prototype.problems().forEach(problem -> EriniumSpace.LOGGER.error("Invalid space definition: {}", problem));
         version++;
-        problems = Stream.of(loadedSystems.problems(), loadedBodies.problems(),
-                built.problems().stream().map(Universes.Problem::toString).toList(), prototype.problems(),
-                loadedFields.problems(), loadedZones.problems()).flatMap(List::stream).toList();
-        problems.forEach(problem -> EriniumSpace.LOGGER.error("Invalid space definition: {}", problem));
-        EriniumSpace.LOGGER.info("Erinium Space: {} bodies loaded", built.universe().bodies().size());
+    }
+
+    static Data data() {
+        return data;
+    }
+
+    /** Vrai si un data pack ou un mod a au moins un fichier pour le moteur. */
+    static boolean declaredByData() {
+        return declared;
     }
 
     /** L'univers tel que le prototype le comprend. */

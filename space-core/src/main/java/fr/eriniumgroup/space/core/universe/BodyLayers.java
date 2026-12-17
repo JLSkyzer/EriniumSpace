@@ -104,6 +104,11 @@ public final class BodyLayers {
             removed.remove(id);
         }
 
+        /** Vrai s'il a été posé en jeu : c'est cette version-là qui sert. */
+        public boolean changed(Id id) {
+            return live.containsKey(id);
+        }
+
         /** Vrai si un data pack ou le code le déclare. */
         public boolean declared(Id id) {
             return data.containsKey(id) || code.containsKey(id);

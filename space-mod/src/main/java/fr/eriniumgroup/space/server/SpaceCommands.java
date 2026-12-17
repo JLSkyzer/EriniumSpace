@@ -38,7 +38,8 @@ public final class SpaceCommands {
     }
 
     private static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(Commands.literal("space")
+        // Moteur endormi : la commande n'existe pas.
+        dispatcher.register(Commands.literal("space").requires(source -> !SpaceServer.dormant())
                 .then(Commands.literal("bodies").executes(context -> run(context, SpaceCommands::bodies)))
                 .then(Commands.literal("body").then(Commands.argument("id", ResourceLocationArgument.id())
                         .suggests((context, builder) -> {
@@ -65,8 +66,7 @@ public final class SpaceCommands {
                                 .executes(context -> run(context, SpaceCommands::observe))))
                 .then(Commands.literal("time").executes(context -> run(context, SpaceCommands::time))
                         .then(Commands.literal("rate").requires(source -> source.hasPermission(2))
-                                .then(Commands.argument("rate",
-                                                DoubleArgumentType.doubleArg(0, UniverseClock.MAX_RATE))
+                                .then(Commands.argument("rate", DoubleArgumentType.doubleArg(0))
                                         .executes(context -> run(context, SpaceCommands::rate)))))
                 .then(Commands.literal("stats").requires(source -> source.hasPermission(2))
                         .executes(context -> run(context, SpaceCommands::stats)))
@@ -139,7 +139,12 @@ public final class SpaceCommands {
     }
 
     private static int rate(CommandContext<CommandSourceStack> context, SpaceServer space) {
-        space.simulation().clock().setRate(DoubleArgumentType.getDouble(context, "rate"));
+        try {
+            space.setTimeRate(DoubleArgumentType.getDouble(context, "rate"));
+        } catch (IllegalArgumentException e) {
+            context.getSource().sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
         return time(context, space);
     }
 
@@ -194,6 +199,10 @@ public final class SpaceCommands {
 
     private static int backup(CommandContext<CommandSourceStack> context, SpaceServer space) {
         CommandSourceStack source = context.getSource();
+        if (!space.simulation().canBackup()) {
+            source.sendFailure(Component.literal("The configured storage backend makes its own backups"));
+            return 0;
+        }
         space.backup().whenComplete((path, error) -> source.getServer().execute(() -> {
             if (error != null) {
                 EriniumSpace.LOGGER.error("Space backup failed", error);

@@ -228,6 +228,16 @@ assertEquals(2, body.surfaces().size());                   // surface et sous-so
 - [ ] **Step 2–4:** échec, implémentation, vert. `everySettingIsDocumented` : chaque clé figure dans `docs/CONFIGURATION.md`.
 - [ ] **Step 5: Commit** `feat: services, réglages serveur, moteur dormant`
 
+Écarts à l'exécution (17/12) :
+- La logique des astres changés en jeu vit dans le cœur (`core/simulation/LiveUniverse`, essayée sans Minecraft), le registre nommant les deux mods aussi (`core/registration/Registry`) ; `ApiImpl` les habille.
+- `RegisterSpaceEvent` est publié à `FMLLoadCompleteEvent`, sur le bus de chaque mod, des deux côtés.
+- Réglages ajoutés au plan : `storage.backend` et `clock.policy` (règles fournies `eriniumspace:elapsed` et `eriniumspace:paused`) ; ceux du prototype sont sous `[prototype]`. `events.catchUp` compte l'occurrence du moment et vaut au moins 1.
+- `limits.*` existent mais ne sont pas encore appliqués (tâches 6 et 9). Véhicules, objets, régions, événements, passages, points de vue et propriété lèvent `UnsupportedOperationException`, marqués `@Temporary` avec leur tâche.
+- `SpaceRefusedException.IN_USE` ajouté : retrait refusé tant qu'une station, un lieu ou une navette du prototype tient à l'astre, même en rattachement.
+- Le moteur décide s'il dort au démarrage du serveur ; un `/reload` qui ajoute des fichiers à un moteur endormi ne le réveille pas avant le redémarrage.
+- `DormantGameTests` reste facultatif et échoue : le jar du moteur porte encore ses astres (tâche 12).
+- Le client du prototype ne reçoit que les astres du système par défaut ; la synchronisation filtrée est la tâche 11.
+
 ### Task 6: Véhicules, équipage, trajets
 
 **Files:** `core/vessels/*`, `server/{VesselServiceImpl,Transits,Shuttles,Atmospheres}.java`. `Transits` (prototype) est le point de départ : préchargement des chunks d'arrivée par ticket, revérification jusqu'au départ, abandon ; il passe des joueurs aux entités et prend l'effet et ses données. La position reçue n'est jamais corrigée par le terrain.

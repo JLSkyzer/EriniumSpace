@@ -37,7 +37,24 @@ public final class SpaceSimulation {
     /** Intervalle, en secondes réelles, entre deux passages du nettoyage. */
     private static final double SWEEP_EVERY = 60;
 
-    public record Settings(int sectorSize, double emptySectorGraceSeconds, int backupsKept) {
+    /** Les secondes d'univers à ajouter au redémarrage. */
+    @FunctionalInterface
+    public interface CatchUp {
+        double seconds(double stoppedRealSeconds, double rate);
+
+        /** Le temps a passé comme si le serveur avait tourné. */
+        CatchUp ELAPSED = (stopped, rate) -> stopped * rate;
+        /** Le temps reprend où il en était. */
+        CatchUp NONE = (stopped, rate) -> 0;
+    }
+
+    public record Settings(int sectorSize, double emptySectorGraceSeconds, int backupsKept, double maxRate,
+            CatchUp catchUp, int eventHistory, int eventCatchUp) {
+
+        public Settings(int sectorSize, double emptySectorGraceSeconds, int backupsKept) {
+            this(sectorSize, emptySectorGraceSeconds, backupsKept, UniverseClock.MAX_RATE, CatchUp.ELAPSED,
+                    EventManager.HISTORY, 20);
+        }
     }
 
     private final Path directory;
@@ -71,7 +88,7 @@ public final class SpaceSimulation {
         this.stations = new StationRegistry(store, parcels);
         this.vessels = new VesselRegistry(store, parcels);
         this.sites = new SiteRegistry(store, parcels);
-        this.events = new EventManager(store, worldSeed());
+        this.events = new EventManager(store, worldSeed(), settings.eventHistory(), settings.eventCatchUp());
         // Écrit depuis d'autres fils et volumineux : il va droit au support.
         this.mirror = new StationMirror(Records.direct(backend));
         this.clock = loadClock(nowMillis);
@@ -98,6 +115,18 @@ public final class SpaceSimulation {
 
     public void flushLater() {
         store.flushLater();
+    }
+
+    /** Comme {@link #save}, l'écriture faite par le fil d'écriture. */
+    public void saveLater(long nowMillis) {
+        putClock(nowMillis);
+        store.flushLater();
+    }
+
+    /** La vitesse de l'heure, sauvegardée avec la prochaine écriture groupée. */
+    public void setTimeRate(double rate, long nowMillis) {
+        clock.setRate(rate);
+        putClock(nowMillis);
     }
 
     /** Dernière écriture puis fermeture du support. */
@@ -130,8 +159,9 @@ public final class SpaceSimulation {
         if (saved.isPresent()) {
             try {
                 UniverseState state = UniverseState.decode(saved.get());
-                UniverseClock loaded = new UniverseClock(state.time(), state.rate());
-                loaded.catchUp(state.savedAtEpochMillis(), nowMillis);
+                double max = settings.maxRate();
+                UniverseClock loaded = new UniverseClock(state.time(), Math.min(state.rate(), max), max);
+                loaded.skip(stopped(Math.max(0, nowMillis - state.savedAtEpochMillis()) / 1000.0, loaded.rate()));
                 return loaded;
             } catch (IllegalArgumentException e) {
                 // Gardé sous un autre nom avant que la prochaine sauvegarde ne l'écrase.
@@ -139,7 +169,17 @@ public final class SpaceSimulation {
                 problems.add("the saved universe clock is unreadable, restarting at zero: " + e.getMessage());
             }
         }
-        return new UniverseClock(0, 1);
+        return new UniverseClock(0, Math.min(1, settings.maxRate()), settings.maxRate());
+    }
+
+    /** Ce que la règle d'un mod ajoute ; si elle lève, on reprend où l'on en était. */
+    private double stopped(double realSeconds, double rate) {
+        try {
+            return settings.catchUp().seconds(realSeconds, rate);
+        } catch (RuntimeException e) {
+            problems.add("the clock policy failed, time resumes where it stopped: " + e);
+            return 0;
+        }
     }
 
     public UniverseClock clock() {
@@ -181,9 +221,13 @@ public final class SpaceSimulation {
     }
 
     public void save(long nowMillis) {
+        putClock(nowMillis);
+        store.flush();
+    }
+
+    private void putClock(long nowMillis) {
         store.commit(new Transaction().put(CLOCK,
                 new UniverseState(clock.time(), clock.rate(), nowMillis).encode()));
-        store.flush();
     }
 
     /** Vrai pour le support fourni ; les autres se sauvegardent par leurs propres moyens. */

@@ -7,7 +7,20 @@ import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.core.legacy.bodies.Body;
 import fr.eriniumgroup.space.core.legacy.bodies.BodyType;
 import fr.eriniumgroup.space.core.legacy.coordinates.SpacePos;
+import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
+import fr.eriniumgroup.space.api.clock.ClockPolicy;
+import fr.eriniumgroup.space.api.event.BodyRemoveEvent;
+import fr.eriniumgroup.space.api.event.UniverseChangedEvent;
+import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.legacy.vessels.Destination;
+import fr.eriniumgroup.space.core.simulation.LiveUniverse;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
+import fr.eriniumgroup.space.core.storage.RecordBackend;
+import fr.eriniumgroup.space.core.storage.StorageBackend;
+import fr.eriniumgroup.space.core.universe.BodyLayers;
+import fr.eriniumgroup.space.core.universe.Universes;
 import fr.eriniumgroup.space.core.sites.Site;
 import fr.eriniumgroup.space.core.stations.Parcels;
 import fr.eriniumgroup.space.core.stations.Station;
@@ -15,9 +28,11 @@ import fr.eriniumgroup.space.core.legacy.vessels.Vessel;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -33,30 +48,34 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.OnDatapackSyncEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.level.ChunkDataEvent;
 import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.event.server.ServerAboutToStartEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
-/** Relie l'univers du cœur à la vie du serveur. Une seule instance, présente seulement si le mod est actif. */
+/**
+ * Relie l'univers du cœur à la vie du serveur. Une seule instance, présente seulement si le moteur tourne : il dort
+ * tant qu'aucun mod ne déclare rien et qu'aucun data pack n'a de fichier pour lui.
+ */
 public final class SpaceServer {
     private static final int CLOCK_SYNC_TICKS = 20;
     private static final LevelResource DIRECTORY = new LevelResource(EriniumSpace.ID);
 
     private static volatile SpaceServer current;
+    private static volatile boolean dormant;
 
     private final MinecraftServer server;
     private final SpaceSimulation simulation;
-    private final ExecutorService background = Executors.newSingleThreadExecutor(task -> {
-        Thread thread = new Thread(task, "eriniumspace-io");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final ExecutorService background;
+    private final LiveUniverse universe;
+    private final ApiImpl api;
     /** D'où chaque joueur regarde le ciel spatial. */
     private final Map<UUID, Anchor> viewpoints = new HashMap<>();
     private final Stations stations;
@@ -67,11 +86,22 @@ public final class SpaceServer {
     private int ticks;
     private long tickNanos;
     private double averageTickMillis;
-    private int definitionsSent = Definitions.version();
+    private int definitionsSent;
 
-    private SpaceServer(MinecraftServer server, SpaceSimulation simulation) {
+    private SpaceServer(MinecraftServer server, SpaceSimulation simulation, ExecutorService background) {
         this.server = server;
         this.simulation = simulation;
+        this.background = background;
+        Definitions.Data data = Definitions.data();
+        BodyLayers layers = EriniumSpace.registrations().layers();
+        layers.data(data.systems(), data.bodies());
+        this.universe = new LiveUniverse(EriniumSpace.registrations().motions(),
+                EriniumSpace.registrations().loader(), simulation.store(), layers, new UniverseHooks());
+        // Une seconde fois pour les versions des composants des data packs.
+        universe.data(data.systems(), data.bodies(), data.componentVersions());
+        publish(universe.universe());
+        this.definitionsSent = Definitions.version();
+        this.api = new ApiImpl(this);
         this.stations = new Stations(server, simulation.stations(), simulation.mirror(), background,
                 parcel -> simulation.vessels().atParcel(parcel).isPresent(), this::sitePad);
         this.exploration = new Exploration(server, simulation);
@@ -106,10 +136,91 @@ public final class SpaceServer {
         return stations;
     }
 
-    /** {@code null} quand le mod est coupé ou n'a pas pu ouvrir ses données. */
+    /** {@code null} quand le moteur dort, est coupé ou n'a pas pu ouvrir ses données. */
     @Nullable
     public static SpaceServer get() {
         return current;
+    }
+
+    /** Vrai si le dernier serveur démarré n'avait rien à faire tourner. */
+    public static boolean dormant() {
+        return dormant;
+    }
+
+    /** Les services d'un serveur, pour {@code SpaceApi}. */
+    public static Optional<SpaceService> service(MinecraftServer server) {
+        SpaceServer space = current;
+        return space == null || space.server != server ? Optional.empty() : Optional.of(space.api);
+    }
+
+    MinecraftServer server() {
+        return server;
+    }
+
+    LiveUniverse universe() {
+        return universe;
+    }
+
+    void dataReloaded(Definitions.Data data) {
+        universe.data(data.systems(), data.bodies(), data.componentVersions());
+        // Les fichiers écartés ou les composants gardés ont pu changer même si l'univers est le même.
+        publish(universe.universe());
+    }
+
+    void setTimeRate(double rate) {
+        simulation.setTimeRate(rate, System.currentTimeMillis());
+        SpaceNetwork.broadcastClock(simulation.clock().time(), simulation.clock().rate());
+    }
+
+    private void publish(fr.eriniumgroup.space.core.bodies.Universe snapshot) {
+        Definitions.publish(snapshot, universe.problems(), universe::keptVersions);
+    }
+
+    /** Ce que le cœur demande au moteur quand un astre ou un système change. */
+    private final class UniverseHooks implements LiveUniverse.Hooks {
+        @Override
+        public Optional<Boolean> beforeRemove(fr.eriniumgroup.space.core.bodies.Body body, boolean reattach) {
+            BodyRemoveEvent event = new BodyRemoveEvent(body,
+                    reattach ? RemovalPolicy.REATTACH_TO_PARENT : RemovalPolicy.REFUSE);
+            return MinecraftForge.EVENT_BUS.post(event) ? Optional.empty()
+                    : Optional.of(event.policy() == RemovalPolicy.REATTACH_TO_PARENT);
+        }
+
+        @Override
+        public boolean inUse(Id body) {
+            // Les stations, lieux et navettes du prototype ne savent pas changer d'astre.
+            return simulation.stations().all().stream().anyMatch(s -> s.anchor().body().equals(body))
+                    || simulation.sites().all().stream().anyMatch(s -> s.anchor().body().equals(body))
+                    || simulation.vessels().all().stream().anyMatch(vessel -> isOrbit(vessel.at(), body)
+                            || vessel.travelling() && isOrbit(vessel.voyage().to(), body));
+        }
+
+        private boolean isOrbit(Destination destination, Id body) {
+            return destination instanceof Destination.Orbit orbit && orbit.body().equals(body);
+        }
+
+        @Override
+        public void changed(fr.eriniumgroup.space.core.bodies.Universe snapshot, Universes.Changes changes) {
+            publish(snapshot);
+            // Un auditeur qui lève ne doit ni défaire le changement ni arrêter le serveur.
+            guard("universe listeners", () -> MinecraftForge.EVENT_BUS.post(new UniverseChangedEvent(snapshot,
+                    changes.added(), changes.removed(), changes.changed())));
+        }
+
+        @Override
+        public void restored(fr.eriniumgroup.space.core.bodies.Universe snapshot) {
+            publish(snapshot);
+        }
+
+        @Override
+        public void problem(String text) {
+            EriniumSpace.LOGGER.error("Space universe: {}", text);
+        }
+
+        @Override
+        public double time() {
+            return simulation.clock().time();
+        }
     }
 
     public SpaceSimulation simulation() {
@@ -238,8 +349,11 @@ public final class SpaceServer {
         if (ticks % CLOCK_SYNC_TICKS == 0) {
             SpaceNetwork.broadcastClock(simulation.clock().time(), simulation.clock().rate());
         }
+        if (ticks % (SpaceConfig.FLUSH_SECONDS.get() * 20) == 0) {
+            guard("flush", () -> simulation.saveLater(System.currentTimeMillis()));
+        }
         int interval = SpaceConfig.BACKUP_INTERVAL_MINUTES.get();
-        if (interval > 0 && ticks % (interval * 1200) == 0) {
+        if (interval > 0 && simulation.canBackup() && ticks % (interval * 1200) == 0) {
             backup().whenComplete((path, error) -> {
                 if (error != null) {
                     EriniumSpace.LOGGER.error("Space backup failed", error);
@@ -251,35 +365,102 @@ public final class SpaceServer {
     private void save() {
         try {
             simulation.save(System.currentTimeMillis());
-        } catch (UncheckedIOException e) {
+        } catch (RuntimeException e) {
             EriniumSpace.LOGGER.error("Cannot save the space universe", e);
         }
     }
 
     public static final class Events {
+        /** Le support ouvert avant que le monde ne soit chargé. */
+        private StorageBackend backend;
+
         @SubscribeEvent
-        public void started(ServerStartedEvent event) {
+        public void aboutToStart(ServerAboutToStartEvent event) {
             current = null;
+            backend = null;
+            dormant = false;
             if (!SpaceConfig.ENABLED.get()) {
                 EriniumSpace.LOGGER.info("Erinium Space is disabled by configuration; saved data is left untouched");
                 return;
             }
+            if (!Definitions.declaredByData() && !EriniumSpace.registrations().any()) {
+                dormant = true;
+                EriniumSpace.LOGGER.info("Erinium Space sleeps: no mod or data pack declares anything for it");
+                return;
+            }
+            backend = openBackend(event.getServer(), event.getServer().getWorldPath(DIRECTORY));
+        }
+
+        /**
+         * Un support nommé par la configuration qu'on ne trouve pas, ou qui refuse de s'ouvrir, empêche le serveur de
+         * démarrer : se rabattre sur les fichiers ferait repartir de données vides. Des fichiers illisibles ne coupent
+         * que l'espace.
+         */
+        @Nullable
+        private static StorageBackend openBackend(MinecraftServer server, Path directory) {
+            String chosen = SpaceConfig.STORAGE_BACKEND.get();
+            Id id = Id.parse(chosen);
+            if (Registrations.isFiles(id)) {
+                try {
+                    return RecordBackend.open(directory.resolve("data"));
+                } catch (IOException | RuntimeException e) {
+                    EriniumSpace.LOGGER.error("Space features are off: cannot open {}", directory, e);
+                    return null;
+                }
+            }
+            StorageBackendFactory factory = EriniumSpace.registrations().storageBackends.get(id)
+                    .orElseThrow(() -> new IllegalStateException("Erinium Space: the storage backend " + chosen
+                            + " named by storage.backend is not registered; is its mod missing?"));
+            try {
+                Files.createDirectories(directory);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            return Objects.requireNonNull(factory.open(server, directory), "storage backend " + chosen);
+        }
+
+        @SubscribeEvent
+        public void started(ServerStartedEvent event) {
+            StorageBackend opened = backend;
+            backend = null;
+            if (opened == null) {
+                return;
+            }
             MinecraftServer server = event.getServer();
             Path directory = server.getWorldPath(DIRECTORY);
+            ExecutorService background = Executors.newSingleThreadExecutor(task -> {
+                Thread thread = new Thread(task, "eriniumspace-io");
+                thread.setDaemon(true);
+                return thread;
+            });
             try {
-                SpaceSimulation simulation = SpaceSimulation.open(directory, new SpaceSimulation.Settings(
-                        SpaceConfig.SECTOR_SIZE.get(), SpaceConfig.EMPTY_SECTOR_GRACE_SECONDS.get(),
-                        SpaceConfig.BACKUPS_KEPT.get()), System.currentTimeMillis());
+                SpaceSimulation simulation = SpaceSimulation.open(directory, settings(), System.currentTimeMillis(),
+                        opened, background);
                 simulation.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
-                current = new SpaceServer(server, simulation);
+                current = new SpaceServer(server, simulation, background);
                 current.stations.refreshSilhouettes();
                 if (!AxionBridge.ready()) {
                     EriniumSpace.LOGGER.warn("AxionEngine is not running: the space keeps working, vehicles cannot be embodied");
                 }
             } catch (IOException | RuntimeException e) {
                 // Le monde doit se charger quand même : on coupe l'espace, sans rien effacer.
+                current = null;
+                background.shutdown();
                 EriniumSpace.LOGGER.error("Space features are off: cannot open {}", directory, e);
             }
+        }
+
+        private static SpaceSimulation.Settings settings() {
+            Id chosen = Id.parse(SpaceConfig.CLOCK_POLICY.get());
+            ClockPolicy policy = EriniumSpace.registrations().clockPolicies.get(chosen).orElse(null);
+            if (policy == null) {
+                EriniumSpace.LOGGER.error("No clock policy named {}, universe time runs as if never stopped", chosen);
+            }
+            return new SpaceSimulation.Settings(SpaceConfig.SECTOR_SIZE.get(),
+                    SpaceConfig.EMPTY_SECTOR_GRACE_SECONDS.get(), SpaceConfig.BACKUPS_KEPT.get(),
+                    SpaceConfig.MAX_CLOCK_RATE.get(),
+                    policy == null ? SpaceSimulation.CatchUp.ELAPSED : policy::catchUp,
+                    SpaceConfig.EVENT_HISTORY.get(), SpaceConfig.EVENT_CATCH_UP.get());
         }
 
         @SubscribeEvent
@@ -314,6 +495,7 @@ public final class SpaceServer {
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
+                guard("closing the storage", stopped.simulation::close);
             }
         }
 

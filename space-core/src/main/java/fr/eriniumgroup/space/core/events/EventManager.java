@@ -34,6 +34,9 @@ public final class EventManager {
     /** Au retour d'une longue absence, on ne reconstitue que les dernières occurrences. */
     static final int CATCH_UP = 20;
 
+    private final int historyKept;
+    private final int caughtUp;
+
     private static final String TABLE = "events";
     private static final String CURSORS = "event_cursors";
     private static final int VERSION = 1;
@@ -51,6 +54,17 @@ public final class EventManager {
     }
 
     public EventManager(Records store, long worldSeed) {
+        this(store, worldSeed, HISTORY, CATCH_UP);
+    }
+
+    /**
+     * @param historyKept combien d'événements terminés on garde
+     * @param caughtUp    au retour d'une longue absence, combien d'occurrences on reconstitue par type, celle du
+     *                    moment comprise ; au moins une
+     */
+    public EventManager(Records store, long worldSeed, int historyKept, int caughtUp) {
+        this.historyKept = historyKept;
+        this.caughtUp = Math.max(1, caughtUp);
         this.store = store;
         this.worldSeed = worldSeed;
         for (String shard : store.shards(TABLE)) {
@@ -79,7 +93,7 @@ public final class EventManager {
             long due = (long) Math.floor(now / type.interval());
             Optional<byte[]> saved = store.get(cursor);
             long last = saved.map(bytes -> ByteBuffer.wrap(bytes).getLong()).orElse(due);
-            for (long rank = Math.max(last + 1, due - CATCH_UP + 1); rank <= due; rank++) {
+            for (long rank = Math.max(last + 1, due - caughtUp + 1); rank <= due; rank++) {
                 add(create(universe, type, rank), transaction);
             }
             if (saved.isEmpty() || due > last) {
@@ -152,7 +166,7 @@ public final class EventManager {
     private void trimHistory(Transaction transaction) {
         List<SpaceEvent> ended = events.values().stream().filter(e -> e.seen() == SpaceEvent.State.ENDED)
                 .map(Entry::event).sorted(Comparator.comparingDouble(SpaceEvent::end)).toList();
-        for (int i = 0; i < ended.size() - HISTORY; i++) {
+        for (int i = 0; i < ended.size() - historyKept; i++) {
             events.remove(ended.get(i).id());
             transaction.remove(key(ended.get(i).id()));
         }

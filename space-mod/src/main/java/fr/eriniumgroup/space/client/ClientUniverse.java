@@ -1,14 +1,14 @@
 package fr.eriniumgroup.space.client;
 
 import java.util.List;
+import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.network.SpaceNetwork;
+import fr.eriniumgroup.space.server.Registrations;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.core.legacy.bodies.LegacyBodies;
 import fr.eriniumgroup.space.core.legacy.bodies.Universe;
-import fr.eriniumgroup.space.core.universe.Motions;
 import fr.eriniumgroup.space.core.universe.Universes;
-import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -55,9 +55,9 @@ public final class ClientUniverse {
     }
 
     private static Universe read(Map<Id, String> bodies) {
-        Motions motions = new Motions();
-        return LegacyBodies.from(Universes.of(List.of(), new DefinitionLoader(motions).loadBodies(bodies).items(),
-                motions).universe()).universe();
+        Registrations registrations = EriniumSpace.registrations();
+        return LegacyBodies.from(Universes.of(List.of(), registrations.loader().loadBodies(bodies).items(),
+                registrations.motions()).universe()).universe();
     }
 
     public static void clock(long newSequence, double newTime, double newRate) {

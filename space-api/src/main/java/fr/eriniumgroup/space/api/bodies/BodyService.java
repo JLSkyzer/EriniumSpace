@@ -43,9 +43,9 @@ public interface BodyService {
      *
      * @param id     l'astre
      * @param policy que faire de ce qui en dépend
-     * @throws fr.eriniumgroup.space.api.SpaceRefusedException si un mod annule, ou si la politique est
-     *                                                         {@link RemovalPolicy#REFUSE} et que quelque chose en
-     *                                                         dépend
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException si un mod annule ({@code CANCELLED}), ou si quelque chose
+     *                                                         en dépend et ne peut pas ou ne doit pas être rattaché
+     *                                                         ({@code IN_USE})
      */
     boolean remove(Id id, RemovalPolicy policy);
 

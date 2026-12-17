@@ -87,7 +87,7 @@ public final class Shuttles {
 
     public Navigation navigation() {
         return new Navigation(Definitions.universe(), simulation.stations()::get, exploration::anchor,
-                SpaceConfig.CRUISE_SPEED.get(), SpaceConfig.MINIMUM_VOYAGE_SECONDS.get());
+                SpaceConfig.DEFAULT_SPEED.get(), SpaceConfig.MINIMUM_VOYAGE_SECONDS.get());
     }
 
     private double time() {

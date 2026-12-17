@@ -42,6 +42,31 @@ class SpaceSimulationTest {
     }
 
     @Test
+    void theClockPolicyAndTheMaximumRateComeFromTheSettings() throws IOException {
+        SpaceSimulation.Settings paused = new SpaceSimulation.Settings(256, 100, 3, 1_000_000,
+                SpaceSimulation.CatchUp.NONE, 5, 2);
+        SpaceSimulation first = SpaceSimulation.open(dir, paused, 1_000);
+        first.tick(10);
+        first.setTimeRate(500_000, 2_000);
+        first.tick(1);
+        first.save(3_000);
+        SpaceSimulation again = SpaceSimulation.open(dir, paused, 9_000_000);
+        assertEquals(500_010, again.clock().time(), "time does not move while stopped");
+        assertEquals(500_000, again.clock().rate());
+
+        // Le maximum a baissé, et la règle d'un mod lève : l'heure reprend, à la vitesse permise.
+        SpaceSimulation third = SpaceSimulation.open(dir, new SpaceSimulation.Settings(256, 100, 3, 100,
+                (stopped, rate) -> {
+                    throw new IllegalStateException("boom");
+                }, 5, 2), 9_000_000);
+        assertEquals(500_010, third.clock().time());
+        assertEquals(100, third.clock().rate());
+        assertFalse(third.problems().isEmpty());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> third.setTimeRate(101, 0));
+    }
+
+    @Test
     void aNewWorldStartsAtZeroAtNormalRate() throws IOException {
         SpaceSimulation simulation = open(5);
         assertEquals(0, simulation.clock().time());

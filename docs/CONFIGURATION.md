@@ -1,0 +1,37 @@
+# Server configuration
+
+`<world>/serverconfig/eriniumspace-server.toml`, one per world, written on first start and sent to the clients that
+join. Modpacks ship defaults by putting the file in `defaultconfigs/`.
+
+The engine **sleeps** while no other mod registers anything and no data pack or mod has a file under
+`data/<namespace>/eriniumspace/`: it creates no folder in the world and `/space` is not available. The settings below
+only matter once it is awake.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | `false`: the space features stay idle. Saved data is left untouched |
+| `storage.backend` | `eriniumspace:files` | Where space data is kept. A mod may register another one; if the one named here is not registered, or cannot be opened, the server does not start |
+| `storage.flushSeconds` | `30` | Real seconds between two grouped writes. Everything is also written when the world saves and when the server stops |
+| `storage.backupIntervalMinutes` | `30` | Real minutes between automatic backups, `0` to disable them. Only the built-in `files` backend is backed up by the engine |
+| `storage.backupsKept` | `6` | Backups kept |
+| `events.history` | `200` | Ended space events kept |
+| `events.catchUp` | `20` | After a long stop, occurrences recreated per event type, the current one included |
+| `travel.defaultSpeed` | `8000` | Metres per universe second of a voyage, when nothing else decides |
+| `travel.minimumSeconds` | `30` | Duration of the shortest voyage, in universe seconds |
+| `limits.vesselsPerOwner` | `0` | Vehicles one owner may have, `0` for no limit. Not applied yet: the vehicle service is not there |
+| `limits.regionsPerOwner` | `0` | Regions one owner may have, `0` for no limit. Not applied yet: the region service is not there |
+| `clock.maxRate` | `100000` | Highest number of universe seconds per real second that can be asked for |
+| `clock.policy` | `eriniumspace:elapsed` | What happens to universe time while the server is stopped: `eriniumspace:elapsed` (as if it had kept running), `eriniumspace:paused` (resumes where it was), or a policy a mod registers |
+| `protection.enabled` | `true` | Protect the space dimension against building outside one's own station |
+
+## Prototype content
+
+These settings belong to the shuttles, stations and asteroids still shipped in the engine; they leave with that
+content for the example mod.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `prototype.sectorSize` | `256` | Edge of a storage sector in blocks. Fixed for a world once created |
+| `prototype.emptySectorGraceSeconds` | `600` | Universe seconds an emptied sector is kept |
+| `prototype.maxStationsPerPlayer` | `3` | Stations one player can own |
+| `prototype.siteLifetimeSeconds` | `604800` | Universe seconds a visited asteroid or wreck lasts when nobody mined or built on it |

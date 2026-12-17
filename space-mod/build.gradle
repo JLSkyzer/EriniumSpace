@@ -46,6 +46,8 @@ minecraft {
         }
         gameTestServer {
             workingDirectory project.file('run/gametest')
+            // Un essai vérifie que chaque réglage y est décrit.
+            property 'eriniumspace.docs', rootProject.file('docs/CONFIGURATION.md').absolutePath
             // -PaxionOff : AxionEngine chargé mais désactivé, comme sans sa bibliothèque native.
             if (project.hasProperty('axionOff')) {
                 property 'axion.general.enabled', 'false'
