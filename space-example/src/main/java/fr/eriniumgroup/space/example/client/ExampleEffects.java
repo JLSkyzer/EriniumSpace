@@ -56,6 +56,20 @@ final class ExampleEffects extends DimensionSpecialEffects {
         return true;
     }
 
+    /** Le ciel d'un astre sans air : celui du jeu, sans les nuages ni la lueur du couchant, qui sont de l'air. */
+    private static final class Airless extends DimensionSpecialEffects.OverworldEffects {
+        @Override
+        public float[] getSunriseColor(float timeOfDay, float partialTick) {
+            return null;
+        }
+
+        @Override
+        public boolean renderClouds(ClientLevel level, int ticks, float partialTick, PoseStack pose, double x,
+                double y, double z, Matrix4f projection) {
+            return true;
+        }
+    }
+
     /** À la déconnexion, ce qui vient du serveur quitté est oublié. */
     @Mod.EventBusSubscriber(modid = EriniumSpaceExample.ID, value = Dist.CLIENT)
     static final class Leaving {
@@ -102,6 +116,7 @@ final class ExampleEffects extends DimensionSpecialEffects {
         @SubscribeEvent
         static void register(RegisterDimensionSpecialEffectsEvent event) {
             event.register(Ids.SPACE_LEVEL.location(), new ExampleEffects());
+            event.register(ResourceLocation.fromNamespaceAndPath(EriniumSpaceExample.ID, "airless"), new Airless());
         }
     }
 }
