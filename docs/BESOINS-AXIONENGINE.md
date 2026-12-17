@@ -1,36 +1,48 @@
-# Ce qu'Erinium Space demandera à AxionEngine
+# Ce qu'Erinium Space demande à AxionEngine
 
-Erinium Space 0.1 n'utilise pas AxionEngine. Ce document prépare le jour où des vaisseaux physiques y circuleront.
-Les demandes sont génériques : elles ne nomment ni planète ni navette, et serviraient à tout mod qui change un
-assembly de milieu, de gravité ou de monde.
+AxionEngine est une dépendance obligatoire d'Erinium Space et possède le vol des véhicules. Ces demandes sont
+génériques : elles ne nomment ni planète ni navette, et serviraient à tout mod qui change un assembly de milieu, de
+gravité ou de monde. AxionEngine n'est jamais modifié depuis ce dépôt.
 
-Relevé du 17/12/2026 sur `axion-api` (dépôt au commit `63214be8`, `ApiVersion` 1.0.0, surfaces `@Experimental`) :
-aucune méthode publique d'`axion-api` ne porte sur la gravité, les forces ou impulsions, la vitesse imposée, le
-transfert entre dimensions, ou l'enregistrement et la restauration d'un assembly. Ce constat vient d'une recherche
-sur les noms de méthodes, pas d'une lecture de toute l'API : à reconfirmer avant d'ouvrir une demande.
+**Relevé du 17/12/2026**, dépôt au commit `6f59601c`, `ApiVersion` 1.0.0, mod `1.0.0-SNAPSHOT` (publié en instantané sur
+`maven.eriniumlab.com`, pas en version). Déclarations et quelques sources lues ; **aucun comportement essayé**.
 
-## Indispensables pour un vaisseau qui voyage
+## Déjà couvert par `axion-api`
 
-| n° | Besoin | Forme attendue | Pourquoi |
+| Ancienne demande | Ce qui existe |
+|---|---|
+| S7 forces et couples | `Assembly.applyForce/applyImpulse/applyTorque`, par corps aussi ; `ControllerOutput.force/torque` |
+| S10 sommeil | `freeze(cause)`, `unfreeze(cause)`, `freezeCauses()` |
+| — lire le mouvement | `transform()`, `linearVelocity()`, `angularVelocity()` |
+| — déplacer | `teleport(transform, reset)` (les attaches suivent), `setKinematicTransform` |
+| — occupants | `seats()`, `seat/eject`, `occupant`, `carried()`, écouteurs de sièges et de port |
+| — amarrage | `attachments()` (deux assemblies d'un même monde) |
+| — grandes distances | `PhysicsService.setDistanceScale` par dimension |
+| — énergie | `energy()` |
+
+## Demandes ouvertes, par priorité
+
+| n° | Besoin | Forme attendue | État constaté |
 |---|---|---|---|
-| S1 | Sortir un assembly du monde sans le détruire, puis le recréer | `capture()` qui rend un état opaque et versionné (définition, variables, données personnalisées, énergie, attaches, nodes, vitesses) ; `restore(level, état, position, rotation)` | Un voyage simulé ou un changement de dimension ne doit rien perdre |
-| S2 | Aucune perte ni duplication si le serveur s'arrête au milieu | `capture()` rend un identifiant ; `restore` avec le même identifiant n'agit qu'une fois | Le mod qui voyage tient son journal, le moteur doit permettre de le rejouer sans risque |
-| S3 | Déplacer avec ses occupants | les passagers des sièges et les entités portées suivent, ou sont rendus dans la liste de ce qu'il faut replacer | Éviter qu'un joueur reste dans l'ancienne dimension |
-| S4 | Imposer les vitesses | `setLinearVelocity`, `setAngularVelocity` | Reprendre le mouvement à l'arrivée |
-| S5 | Accélération de la pesanteur par assembly ou par volume | un vecteur, changeable à tout instant, zéro compris | Lune, orbite, apesanteur, transitions entre influences |
-| S6 | Milieu environnant par volume | densité et vitesse du milieu (air, vide, vent) | Portance, traînée, rentrée atmosphérique |
+| **S5/S6** | **Fournisseur d'environnement** : gravité, densité et vitesse du milieu (air, vide, vent, fluide) | un mod enregistre `EnvironmentProvider`, interrogé par assembly (ou par volume) : `Environment at(Level, Vec3, Assembly)` ; à défaut, `setEnvironment(dimension, gravité, milieu)` à tout instant | la commande native `SET_DIMENSION_ENV` (gravité, vent, fluide) existe ; le code du mod ne l'envoie jamais (seuls ses essais) ; seul `physics.gravity`, global au serveur, se règle ; rien dans `axion-api` |
+| **S1** | Sortir un assembly du monde sans le détruire, puis le recréer | `capture()` → état opaque versionné (définition, variables, données, énergie, attaches, nodes, vitesses) ; `restore(level, état, pose)` | absent. L'entité se sauvegarde en NBT et `teleportTo(ServerLevel, …)` passe par le changement de monde de Minecraft (`LEFT_DIMENSION`) : voie à essayer, sans garantie |
+| **S2** | Ni perte ni duplication si le serveur s'arrête au milieu | un identifiant de capture ; `restore` avec lui n'agit qu'une fois | absent |
+| **S3** | Changer de monde avec occupants et assemblies attachées | les occupants suivent, ou sont rendus dans la liste de ce qu'il faut replacer | non dit |
+| **N1** | Retrouver une assembly | `AssemblyService.byId(UUID)` et l'énumération d'un monde | seuls `byEntity` et `inRange` |
+| **S4** | Imposer les vitesses | `setLinearVelocity`, `setAngularVelocity` | absent ; `teleport(…, false)` les garde, impulsions possibles |
+| **N2** | Connaître masse et inertie | sur `BodyView` ou `Assembly` | absent : une impulsion ne peut pas viser une vitesse |
+| **S9** | Impacts venus de l'extérieur (météorite, tir) | `Assembly.applyImpact(ImpactSpec)` | le type `ImpactSpec` existe, aucune méthode ne l'applique |
+| **S8** | Corps statiques d'un mod (station en blocs, astéroïde) | déclarer une géométrie de collision sans assembly | absent |
+| **N3** | Une version stable et datée de `axion-api` | publication en `releases`, surfaces sorties de `@Experimental` | instantanés seulement |
+| **S11** | Coût et étalement d'un transfert | dire le fil, le coût, ce qui peut se répartir sur plusieurs ticks | fils documentés ; transfert inexistant |
 
-## Utiles ensuite
+## Attendu du jalon M14 d'AxionEngine (déjà à sa feuille de route)
 
-| n° | Besoin | Forme attendue |
-|---|---|---|
-| S7 | Forces et couples appliqués depuis un mod | `applyForce(node, force, point)` à chaque pas de simulation, sur le fil autoritatif |
-| S8 | Corps statiques d'un mod dans le monde physique | déclarer une géométrie de collision (stations, astéroïdes) sans assembly |
-| S9 | Impacts venus de l'extérieur | point, direction, énergie, pour qu'un événement (météorite, débris) abîme un vaisseau |
-| S10 | Mettre un assembly en sommeil et le réveiller | plus aucun coût tant que personne n'est là, avec reprise exacte |
-| S11 | Budget et fils d'exécution | dire sur quel fil appeler, et ce que coûte un transfert, pour le répartir sur plusieurs ticks |
+Six degrés de liberté pour les vaisseaux, gravité par zone et apesanteur, marcher dans un grand vaisseau en mouvement,
+étages qui se séparent, amarrage, passage de l'atmosphère à l'espace, très grandes distances et vitesses. M14 vient
+après la 1.0 d'AxionEngine ; Erinium Space ne sera pas publié avant.
 
 ## Fait de notre côté
 
-Les positions astronomiques, leur conversion en coordonnées locales, les orbites, les zones et les événements sont
-dans `space-core` : rien n'est demandé au moteur pour eux.
+Positions astronomiques, repères locaux et recentrage, orbites, zones, événements, calcul de l'environnement d'un
+lieu : dans Erinium Space. Rien n'est demandé au moteur pour eux.
