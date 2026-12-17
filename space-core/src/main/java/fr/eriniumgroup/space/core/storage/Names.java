@@ -8,7 +8,7 @@ final class Names {
     static String encode(String name) {
         StringBuilder out = new StringBuilder();
         for (char c : name.toCharArray()) {
-            if (c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+            if (Transaction.plain(c)) {
                 out.append(c);
             } else {
                 out.append('~').append(String.format("%04x", (int) c));

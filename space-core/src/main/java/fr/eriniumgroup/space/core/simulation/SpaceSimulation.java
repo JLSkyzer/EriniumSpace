@@ -268,11 +268,16 @@ public final class SpaceSimulation {
         if (backend instanceof RecordBackend files) {
             all.addAll(files.problems());
         }
-        synchronized (failures) {
-            if (failed > 0) {
-                all.add(failed + " write(s) failed since the start, the data is retried; the last: " + lastFailure);
-            }
-        }
+        writeFailures().ifPresent(all::add);
         return all;
+    }
+
+    /** Ce que les écritures ratées depuis l'ouverture ont à dire, s'il y en a eu. */
+    public Optional<String> writeFailures() {
+        synchronized (failures) {
+            return failed == 0 ? Optional.empty()
+                    : Optional.of(failed + " write(s) failed since the start, the data is retried; the last: "
+                            + lastFailure);
+        }
     }
 }

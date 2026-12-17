@@ -106,9 +106,7 @@ public final class CellAllocator {
 
     /** Vrai si une de ces parcelles attend encore d'être effacée. */
     public boolean pending(Cells cells) {
-        return freed.values().stream().anyMatch(other -> other.space().equals(cells.space())
-                && cells.x() < other.x() + other.width() && other.x() < cells.x() + cells.width()
-                && cells.z() < other.z() + other.depth() && other.z() < cells.z() + cells.depth());
+        return freed.values().stream().anyMatch(cells::overlaps);
     }
 
     /** Une région a disparu : ses parcelles attendent leur effacement. */

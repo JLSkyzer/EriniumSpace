@@ -11,4 +11,10 @@ public record Cells(Id space, int x, int z, int width, int depth) {
             throw new IllegalArgumentException("a region takes at least one cell each way");
         }
     }
+
+    /** Vrai si les deux ont une parcelle commune. */
+    public boolean overlaps(Cells other) {
+        return space.equals(other.space) && x < other.x + other.width && other.x < x + width
+                && z < other.z + other.depth && other.z < z + depth;
+    }
 }

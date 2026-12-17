@@ -58,6 +58,16 @@ public record Box(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
     }
 
     /**
+     * {@return {@code true} si cette colonne de blocs traverse le pavé}
+     *
+     * @param x x du bloc
+     * @param z z du bloc
+     */
+    public boolean containsColumn(int x, int z) {
+        return x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+    }
+
+    /**
      * {@return {@code true} si les deux pavés ont un bloc commun}
      *
      * @param other l'autre pavé

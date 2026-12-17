@@ -60,7 +60,7 @@ public final class Transaction {
     private static final int MAX_ID = 65_535;
 
     private static void check(Key key) {
-        if (Names.encode(key.table()).length() > MAX_NAME || Names.encode(key.shard()).length() > MAX_NAME) {
+        if (fileNameLength(key.table()) > MAX_NAME || fileNameLength(key.shard()) > MAX_NAME) {
             throw new IllegalArgumentException("table or shard name too long for a file: " + shortened(key.table())
                     + " / " + shortened(key.shard()));
         }
@@ -73,6 +73,19 @@ public final class Transaction {
         if (bytes > MAX_ID) {
             throw new IllegalArgumentException("record key over " + MAX_ID + " bytes: " + shortened(id));
         }
+    }
+
+    /** Vrai si ce caractère s'écrit tel quel dans un nom de fichier ; les autres en prennent cinq. */
+    static boolean plain(char c) {
+        return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-';
+    }
+
+    private static long fileNameLength(String name) {
+        long length = 0;
+        for (int i = 0; i < name.length() && length <= MAX_NAME; i++) {
+            length += plain(name.charAt(i)) ? 1 : 5;
+        }
+        return length;
     }
 
     private static String shortened(String text) {
