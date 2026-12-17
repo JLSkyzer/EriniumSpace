@@ -12,7 +12,6 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -33,29 +32,34 @@ import java.util.function.UnaryOperator;
 public final class StationRegistry {
     public static final int MAX_NAME = 32;
     private static final String TABLE = "stations";
-    private static final Key NEXT_PARCEL = new Key("meta", "world", "next_parcel");
     private static final int VERSION = 1;
 
     private final RecordStore store;
     private final Map<UUID, Station> stations = new LinkedHashMap<>();
     private final Map<Integer, Station> byParcel = new HashMap<>();
     private final List<String> problems = new ArrayList<>();
-    private int nextParcel = 1;
+    private final ParcelAllocator parcels;
+    private long revision;
 
-    public StationRegistry(RecordStore store) {
+    public StationRegistry(RecordStore store, ParcelAllocator parcels) {
         this.store = store;
-        store.get(NEXT_PARCEL).ifPresent(bytes -> nextParcel = ByteBuffer.wrap(bytes).getInt());
+        this.parcels = parcels;
         for (String shard : store.shards(TABLE)) {
             store.readShard(TABLE, shard).forEach((id, bytes) -> {
                 try {
                     Station station = decode(UUID.fromString(id), bytes);
                     index(station);
-                    nextParcel = Math.max(nextParcel, station.parcel() + 1);
+                    parcels.used(station.parcel());
                 } catch (IOException | IllegalArgumentException e) {
                     problems.add("station " + id + " is unreadable and ignored: " + e.getMessage());
                 }
             });
         }
+    }
+
+    /** Augmente à chaque changement : qui l'affiche sait quand se rafraîchir. */
+    public long revision() {
+        return revision;
     }
 
     public List<String> problems() {
@@ -84,11 +88,11 @@ public final class StationRegistry {
             throw new IllegalArgumentException("you already own " + maxPerPlayer + " stations");
         }
         String clean = checkName(owner, name, null);
-        Station station = new Station(UUID.randomUUID(), clean, owner, Set.of(), false, nextParcel, anchor);
-        store.commit(new Transaction()
-                .put(NEXT_PARCEL, ByteBuffer.allocate(4).putInt(nextParcel + 1).array())
-                .put(key(station.id()), encode(station)));
-        nextParcel++;
+        Transaction transaction = new Transaction();
+        int parcel = parcels.reserve(transaction);
+        Station station = new Station(UUID.randomUUID(), clean, owner, Set.of(), false, parcel, anchor);
+        store.commit(transaction.put(key(station.id()), encode(station)));
+        parcels.used(parcel);
         index(station);
         return station;
     }
@@ -125,6 +129,7 @@ public final class StationRegistry {
         store.commit(new Transaction().remove(key(id)));
         stations.remove(id);
         byParcel.remove(station.parcel());
+        revision++;
     }
 
     private Station require(UUID id) {
@@ -145,6 +150,7 @@ public final class StationRegistry {
     private void index(Station station) {
         stations.put(station.id(), station);
         byParcel.put(station.parcel(), station);
+        revision++;
     }
 
     private String checkName(UUID owner, String name, UUID self) {

@@ -80,6 +80,25 @@ class SpaceSimulationTest {
     }
 
     @Test
+    void aBackupKeepsTheStationMirrorAsItWas() throws IOException {
+        SpaceSimulation simulation = open(0);
+        java.util.UUID station = java.util.UUID.randomUUID();
+        var pos = new fr.eriniumgroup.space.core.stations.StationMirror.CellPos(0, 0, 0);
+        short[] blocks = new short[4096];
+        blocks[0] = 1;
+        var cell = new fr.eriniumgroup.space.core.stations.MirrorCell(
+                java.util.List.of("minecraft:air", "minecraft:stone"), blocks, java.util.Map.of());
+        simulation.mirror().save(station, java.util.Map.of(pos, cell));
+        simulation.backup(5_000);
+        simulation.mirror().delete(station);
+        var problems = new java.util.ArrayList<String>();
+        String backup = simulation.backups().get(0);
+        assertTrue(simulation.mirrorOf(backup).load(station, problems).containsKey(pos));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> simulation.mirrorOf("../data"));
+    }
+
+    @Test
     void anUnreadableClockIsKeptAside() throws IOException {
         Key clock = new Key("universe", "state", "clock");
         RecordStore.open(dir.resolve("data")).commit(new Transaction().put(clock, new byte[] {9, 9}));

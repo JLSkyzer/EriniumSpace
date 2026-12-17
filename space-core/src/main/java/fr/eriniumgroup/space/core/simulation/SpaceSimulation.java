@@ -2,15 +2,20 @@ package fr.eriniumgroup.space.core.simulation;
 
 import fr.eriniumgroup.space.core.persistence.UniverseState;
 import fr.eriniumgroup.space.core.sectors.SectorStore;
+import fr.eriniumgroup.space.core.stations.ParcelAllocator;
 import fr.eriniumgroup.space.core.stations.StationMirror;
 import fr.eriniumgroup.space.core.stations.StationRegistry;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.RecordStore;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import fr.eriniumgroup.space.core.time.UniverseClock;
+import fr.eriniumgroup.space.core.vessels.VesselRegistry;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -32,6 +37,7 @@ public final class SpaceSimulation {
     private final RecordStore store;
     private final SectorStore sectors;
     private final StationRegistry stations;
+    private final VesselRegistry vessels;
     private final StationMirror mirror;
     private final UniverseClock clock;
     private final List<String> problems = new ArrayList<>();
@@ -42,7 +48,9 @@ public final class SpaceSimulation {
         this.settings = settings;
         this.store = RecordStore.open(directory.resolve("data"));
         this.sectors = new SectorStore(store, settings.sectorSize(), settings.emptySectorGraceSeconds());
-        this.stations = new StationRegistry(store);
+        ParcelAllocator parcels = new ParcelAllocator(store);
+        this.stations = new StationRegistry(store, parcels);
+        this.vessels = new VesselRegistry(store, parcels);
         this.mirror = new StationMirror(store);
         this.clock = loadClock(nowMillis);
     }
@@ -80,6 +88,10 @@ public final class SpaceSimulation {
         return stations;
     }
 
+    public VesselRegistry vessels() {
+        return vessels;
+    }
+
     /** Seul objet de la simulation utilisable d'un autre fil. */
     public StationMirror mirror() {
         return mirror;
@@ -104,6 +116,28 @@ public final class SpaceSimulation {
         return store.snapshot(directory.resolve("backups"), settings.backupsKept(), nowMillis);
     }
 
+    /** Les sauvegardes disponibles, la plus récente d'abord. */
+    public List<String> backups() {
+        Path folder = directory.resolve("backups");
+        if (!Files.isDirectory(folder)) {
+            return List.of();
+        }
+        try (var entries = Files.list(folder)) {
+            return entries.map(path -> path.getFileName().toString()).filter(name -> name.startsWith("snapshot-"))
+                    .sorted(Comparator.reverseOrder()).toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Le miroir des stations tel qu'il était dans une sauvegarde. */
+    public StationMirror mirrorOf(String backup) throws IOException {
+        if (!backups().contains(backup)) {
+            throw new IllegalArgumentException("No backup named " + backup);
+        }
+        return new StationMirror(RecordStore.open(directory.resolve("backups").resolve(backup)));
+    }
+
     /** Relit tous les fichiers. */
     public List<String> verify() {
         return store.verify();
@@ -112,6 +146,7 @@ public final class SpaceSimulation {
     public List<String> problems() {
         List<String> all = new ArrayList<>(problems);
         all.addAll(stations.problems());
+        all.addAll(vessels.problems());
         all.addAll(store.problems());
         return all;
     }

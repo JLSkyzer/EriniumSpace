@@ -30,7 +30,8 @@ class StationsTest {
     private final UUID bob = UUID.randomUUID();
 
     private StationRegistry open() throws IOException {
-        return new StationRegistry(RecordStore.open(dir));
+        RecordStore store = RecordStore.open(dir);
+        return new StationRegistry(store, new ParcelAllocator(store));
     }
 
     @Test
@@ -73,6 +74,19 @@ class StationsTest {
         Station third = open().create(alice, "Third", anchor, 3);
         assertEquals(second.parcel() + 1, third.parcel());
         assertTrue(open().atParcel(second.parcel()).isEmpty());
+    }
+
+    @Test
+    void silhouetteCoarsensToFit() {
+        short[] blocks = new short[MirrorCell.VOLUME];
+        for (int x = 0; x < 16; x++) {
+            blocks[MirrorCell.index(x, 0, 0)] = 1;
+        }
+        Map<StationMirror.CellPos, MirrorCell> cells = Map.of(new StationMirror.CellPos(0, 6, 0),
+                new MirrorCell(List.of(MirrorCell.AIR, "minecraft:stone"), blocks, Map.of()));
+        assertArrayEquals(new byte[] {4, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0}, Silhouette.of(cells, 0, 96, 0, 100));
+        assertArrayEquals(new byte[] {8, 0, 0, 0, 1, 0, 0}, Silhouette.of(cells, 0, 96, 0, 2));
+        assertArrayEquals(new byte[] {4, 0, 0, 0, 1, 0, 0, -2, 0, 0, -1, 0, 0}, Silhouette.of(cells, 8, 96, 0, 100));
     }
 
     @Test

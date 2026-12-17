@@ -4,6 +4,8 @@ import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.RecordStore;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,12 +31,20 @@ public final class StationMirror {
     /** Écrit les cellules en une fois ; une cellule vide est effacée. */
     public void save(UUID station, Map<CellPos, MirrorCell> cells) {
         Transaction transaction = new Transaction();
+        Map<String, Map<String, byte[]>> present = new HashMap<>();
         cells.forEach((pos, cell) -> {
             Key key = new Key(TABLE, shard(station, pos), pos.x() + "," + pos.y() + "," + pos.z());
+            byte[] old = present.computeIfAbsent(key.shard(), shard -> store.readShard(TABLE, shard)).get(key.id());
+            // Ne rien écrire quand rien ne change : chaque écriture force le disque.
             if (cell.isEmpty()) {
-                transaction.remove(key);
+                if (old != null) {
+                    transaction.remove(key);
+                }
             } else {
-                transaction.put(key, cell.encode());
+                byte[] bytes = cell.encode();
+                if (!Arrays.equals(old, bytes)) {
+                    transaction.put(key, bytes);
+                }
             }
         });
         store.commit(transaction);
