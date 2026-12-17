@@ -78,7 +78,7 @@ public final class Universe {
         return new Built(new Universe(accepted, accepted.isEmpty() ? null : accepted.get(root.id())), problems);
     }
 
-    /** Parmi les astres sans parent, celui qui a le plus de descendants. */
+    /** Parmi les astres sans parent : une étoile de préférence, puis celui qui a le plus de descendants. */
     private static Body chooseRoot(Collection<Body> candidates) {
         Map<Id, Body> byId = new HashMap<>();
         candidates.forEach(body -> byId.put(body.id(), body));
@@ -99,11 +99,16 @@ public final class Universe {
         }
         Body best = null;
         for (Map.Entry<Body, Integer> entry : descendants.entrySet()) {
-            if (best == null || entry.getValue() > descendants.get(best)) {
+            if (best == null || isStar(entry.getKey()) && !isStar(best)
+                    || isStar(entry.getKey()) == isStar(best) && entry.getValue() > descendants.get(best)) {
                 best = entry.getKey();
             }
         }
         return best;
+    }
+
+    private static boolean isStar(Body body) {
+        return body.type() == BodyType.STAR;
     }
 
     private static void accept(Map<Id, Body> accepted, Map<Id, Id> claimedDimensions, Body body,

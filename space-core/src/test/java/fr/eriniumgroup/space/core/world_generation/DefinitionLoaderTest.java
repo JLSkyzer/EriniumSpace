@@ -71,4 +71,38 @@ class DefinitionLoaderTest {
                 + "\"surface_gravity\":1,\"sphere_of_influence\":1,\"rotation_period\":1,\"color\":\"#000000\"}",
                 "orbit");
     }
+
+    private static final String COLOR = "\"color\":\"#112233\"";
+
+    private static String withSurface(String dimension, String landing) {
+        return PLANET_JSON.replace(COLOR, COLOR + ",\"surface\":{\"dimension\":\"" + dimension
+                + "\",\"landing\":" + landing + "}");
+    }
+
+    @Test
+    void badLandingPointsRejectOnlyTheirFile() {
+        for (String landing : new String[] {"[0,null,0]", "[0,{},0]", "[0,[],0]", "[0,\"1\",0]",
+                "[0,3000000000,0]", "[0,100.7,0]", "[0,1e999,0]", "[0,1]"}) {
+            assertRejected(withSurface("t:d", landing), "surface.landing");
+        }
+    }
+
+    @Test
+    void idErrorsNameTheField() {
+        assertRejected(withSurface("moon", "[0,0,0]"), "surface.dimension");
+        assertRejected(PLANET_JSON.replace("\"parent\":\"t:star\"", "\"parent\":\"star\""),
+                "parent");
+    }
+
+    @Test
+    void aForgottenParentDoesNotReplaceTheStar() {
+        assertRejected(PLANET_JSON.replace("\"parent\"", "\"Parent\""), "orbit");
+    }
+
+    @Test
+    void outOfRangeOrbitsAreRefusedAtLoadTime() {
+        assertRejected(PLANET_JSON.replace("semi_major_axis\":1000", "semi_major_axis\":1e19"),
+                "semi_major_axis");
+        assertRejected(PLANET_JSON.replace("period\":100", "period\":1e-320"), "period");
+    }
 }

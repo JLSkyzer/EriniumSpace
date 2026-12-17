@@ -55,7 +55,11 @@ public final class DefinitionLoader {
         if (fields.number("format") != FORMAT) {
             throw new IllegalArgumentException("unsupported 'format', expected " + FORMAT);
         }
-        Id parent = fields.has("parent") ? Id.parse(fields.text("parent")) : null;
+        Id parent = fields.has("parent") ? fields.id("parent") : null;
+        if (parent == null && fields.has("orbit")) {
+            // Sans quoi un « parent » mal orthographié ferait de cet astre un candidat à la racine.
+            throw new IllegalArgumentException("field 'orbit' needs a 'parent'");
+        }
         OrbitElements orbit = parent == null ? null : orbit(fields.object("orbit"));
         Atmosphere atmosphere = null;
         if (fields.has("atmosphere")) {
@@ -66,7 +70,7 @@ public final class DefinitionLoader {
         if (fields.has("surface")) {
             Fields s = fields.object("surface");
             int[] landing = s.point("landing");
-            surface = new Surface(Id.parse(s.text("dimension")), landing[0], landing[1], landing[2]);
+            surface = new Surface(s.id("dimension"), landing[0], landing[1], landing[2]);
         }
         return new Body(id, fields.text("name"), fields.type("type"), parent, orbit, fields.positive("radius"),
                 fields.atLeastZero("surface_gravity"), fields.positive("sphere_of_influence"),
@@ -103,6 +107,14 @@ public final class DefinitionLoader {
                 throw error(name, "must be a string");
             }
             return element.getAsString();
+        }
+
+        Id id(String name) {
+            try {
+                return Id.parse(text(name));
+            } catch (IllegalArgumentException e) {
+                throw error(name, "is not a valid id: " + e.getMessage());
+            }
         }
 
         double number(String name) {
@@ -162,7 +174,15 @@ public final class DefinitionLoader {
             JsonArray array = element.getAsJsonArray();
             int[] point = new int[3];
             for (int i = 0; i < 3; i++) {
-                point[i] = array.get(i).getAsInt();
+                JsonElement value = array.get(i);
+                if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
+                    throw error(name, "must hold three whole numbers");
+                }
+                double number = value.getAsDouble();
+                if (number != Math.rint(number) || Math.abs(number) > 30_000_000) {
+                    throw error(name, "must hold three whole numbers inside the world limit");
+                }
+                point[i] = (int) number;
             }
             return point;
         }
