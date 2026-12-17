@@ -2,6 +2,7 @@ package fr.eriniumgroup.space;
 
 import com.mojang.logging.LogUtils;
 import fr.eriniumgroup.space.api.SpaceApi;
+import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.bridge.rank.RankBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.network.SpaceNetwork;
@@ -14,6 +15,7 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.AddReloadListenerEvent;
 import net.minecraftforge.fml.ModLoader;
 import net.minecraftforge.fml.event.lifecycle.FMLLoadCompleteEvent;
+import net.minecraftforge.fml.event.lifecycle.InterModEnqueueEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
@@ -34,6 +36,7 @@ public final class EriniumSpace {
                     RankBridge.register();
                     ModLoader.get().postEventWrapContainerInModOrder(REGISTRATIONS);
                 }));
+        context.getModEventBus().addListener((InterModEnqueueEvent event) -> AxionBridge.listen());
         SpaceApi.install(SpaceServer::service);
         SpaceNetwork.register();
         MinecraftForge.EVENT_BUS.addListener((AddReloadListenerEvent event) -> event.addListener(new Definitions()));

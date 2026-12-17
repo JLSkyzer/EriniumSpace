@@ -19,10 +19,12 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 
@@ -32,6 +34,8 @@ import java.util.UUID;
  */
 public final class Fleet {
     private static final String TABLE = "fleet";
+    /** Les corps de véhicules retirés : reparus plus tard, ils sont à retirer. Un enregistrement vide par corps. */
+    private static final String ABANDONED = "fleet_abandoned";
     private static final int FORMAT = 1;
 
     /** Ce que l'enregistrement demande aux types déclarés. */
@@ -49,6 +53,7 @@ public final class Fleet {
     private final SaveRules rules;
     private final Map<UUID, FleetVessel> vessels = new LinkedHashMap<>();
     private final Map<UUID, UUID> aboard = new HashMap<>();
+    private final Set<UUID> abandoned = new HashSet<>();
     private final List<String> problems = new ArrayList<>();
 
     public Fleet(Records store, SaveRules rules) {
@@ -63,6 +68,20 @@ public final class Fleet {
                 }
             });
         }
+        for (String shard : store.shards(ABANDONED)) {
+            store.readShard(ABANDONED, shard).keySet().forEach(id -> {
+                try {
+                    abandoned.add(UUID.fromString(id));
+                } catch (IllegalArgumentException e) {
+                    problems.add("abandoned body " + id + " is unreadable and ignored");
+                }
+            });
+        }
+    }
+
+    /** Vrai si ce corps est celui d'un véhicule retiré. */
+    public boolean abandoned(UUID body) {
+        return abandoned.contains(body);
     }
 
     public List<String> problems() {
@@ -120,7 +139,13 @@ public final class Fleet {
         FleetVessel vessel = vessels.remove(id);
         if (vessel != null) {
             vessel.crew().forEach(member -> aboard.remove(member.entity()));
-            store.commit(new Transaction().remove(key(id)));
+            Transaction changes = new Transaction().remove(key(id));
+            UUID body = vessel.bodyLink().map(Embodiment::key).orElse(null);
+            if (body != null && abandoned.add(body)) {
+                store.onRollback(() -> abandoned.remove(body));
+                changes.put(new Key(ABANDONED, body.toString().substring(0, 1), body.toString()), new byte[0]);
+            }
+            store.commit(changes);
         }
     }
 

@@ -23,7 +23,11 @@ import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.MotionContext;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.Destination;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -46,6 +50,16 @@ public final class TestDeclarations {
     static final Id HULL = new Id(EriniumSpace.ID, "test_hull");
     static final Id BROKEN = new Id(EriniumSpace.ID, "test_broken_owner");
     static final Id PROBE = new Id(EriniumSpace.ID, "test_probe");
+    /** Un véhicule dont le corps est l'engin d'exemple d'AxionEngine. */
+    static final Id CRAFT = new Id(EriniumSpace.ID, "test_craft");
+    /** Un véhicule qui nomme une definition que personne n'a enregistrée. */
+    static final Id NO_CRAFT = new Id(EriniumSpace.ID, "test_no_craft");
+    /** Un véhicule à corps qui dure, fourni par un mod : sans AxionEngine. */
+    static final Id LASTING = new Id(EriniumSpace.ID, "test_lasting");
+    /** Les corps durables que leur fournisseur ne retrouve plus. */
+    static final Set<UUID> LOST = new HashSet<>();
+    /** Les véhicules pour qui un corps durable a été fait, une entrée par corps. */
+    static final List<UUID> MADE = new ArrayList<>();
     static final int CREW = 2;
     /** Les objets dont le type a appris la fin. */
     static final Set<UUID> EXPIRED = new HashSet<>();
@@ -64,7 +78,11 @@ public final class TestDeclarations {
         event.regionType(SyncGameTests.mirroredType());
         event.trajectoryPlanner(slow());
         event.destinationType(gate());
+        event.vesselType(craft(CRAFT, new Id("axion", "example/buggy")));
+        event.vesselType(craft(NO_CRAFT, new Id(EriniumSpace.ID, "nothing")));
+        event.vesselType(ship(LASTING));
         event.vesselBodyProvider(hulls());
+        event.vesselBodyProvider(lasting());
         event.ownershipProvider(broken());
         event.objectType(probe());
         event.eventType(EventGameTests.type(EventGameTests.STORM, 0));
@@ -135,6 +153,83 @@ public final class TestDeclarations {
             @Override
             public Id planner(Vessel vessel) {
                 return vessel.data().contains("Mass") ? SLOW : TrajectoryPlanner.DIRECT;
+            }
+        };
+    }
+
+    private static VesselType craft(Id id, Id definition) {
+        return new VesselType() {
+            @Override
+            public Id id() {
+                return id;
+            }
+
+            @Override
+            public Optional<Id> definition(Vessel vessel) {
+                return Optional.of(definition);
+            }
+        };
+    }
+
+    private static VesselBodyProvider lasting() {
+        return new VesselBodyProvider() {
+            private final Map<UUID, VesselBody> bodies = new HashMap<>();
+
+            @Override
+            public Id id() {
+                return LASTING;
+            }
+
+            @Override
+            public boolean persistent() {
+                return true;
+            }
+
+            @Override
+            public Optional<VesselBody> embody(Vessel vessel, ServerLevel level, WorldPos at) {
+                if (!vessel.type().equals(LASTING)) {
+                    return Optional.empty();
+                }
+                UUID id = vessel.id();
+                UUID key = UUID.randomUUID();
+                MADE.add(id);
+                VesselBody body = new VesselBody() {
+                    @Override
+                    public WorldPos location() {
+                        return at;
+                    }
+
+                    @Override
+                    public Pose pose() {
+                        return Pose.at(SpacePos.origin(StarSystem.DEFAULT));
+                    }
+
+                    @Override
+                    public void teleport(Pose pose) {
+                    }
+
+                    @Override
+                    public void release() {
+                        bodies.remove(id);
+                    }
+
+                    @Override
+                    public boolean valid() {
+                        return !LOST.contains(id);
+                    }
+
+                    @Override
+                    public Optional<UUID> key() {
+                        return Optional.of(key);
+                    }
+                };
+                bodies.put(id, body);
+                return Optional.of(body);
+            }
+
+            @Override
+            public Optional<VesselBody> find(Vessel vessel, ServerLevel level) {
+                return LOST.contains(vessel.id()) ? Optional.empty() : Optional.ofNullable(bodies.get(vessel.id()));
             }
         };
     }

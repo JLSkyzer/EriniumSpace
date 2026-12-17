@@ -1,0 +1,88 @@
+package fr.eriniumgroup.space.bridge.axion;
+
+import dev.axion.api.AxionApi;
+import dev.axion.api.assembly.Assembly;
+import dev.axion.api.content.DefinitionRef;
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.api.vessels.VesselBody;
+import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Quat;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import java.util.HashSet;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
+
+/** Le corps que le moteur donne aux véhicules dont le type nomme une definition d'AxionEngine. */
+final class AxionBodyProvider implements VesselBodyProvider {
+    private static final Id ID = new Id(EriniumSpace.ID, "axion");
+
+    private final Function<Vessel, Optional<Id>> definitions;
+    private final Function<UUID, Pose> poses;
+    /** Les véhicules dont le refus est déjà au journal : on réessaie sans le redire. */
+    private final Set<UUID> told = new HashSet<>();
+
+    AxionBodyProvider(Function<Vessel, Optional<Id>> definitions, Function<UUID, Pose> poses) {
+        this.definitions = definitions;
+        this.poses = poses;
+    }
+
+    @Override
+    public Id id() {
+        return ID;
+    }
+
+    @Override
+    public boolean persistent() {
+        return true;
+    }
+
+    @Override
+    public Optional<VesselBody> embody(Vessel vessel, ServerLevel level, WorldPos at) {
+        Id definition = definitions.apply(vessel).orElse(null);
+        if (definition == null || !AxionBridge.ready()) {
+            return Optional.empty();
+        }
+        Quat q = at.orientation();
+        Assembly craft;
+        try {
+            craft = AxionApi.get().assemblies().spawn(level,
+                    new DefinitionRef(ResourceLocation.fromNamespaceAndPath(definition.namespace(), definition.path())),
+                    new Vec3(at.position().x(), at.position().y(), at.position().z()),
+                    new Quaternionf((float) q.x(), (float) q.y(), (float) q.z(), (float) q.w()));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            // Definition inconnue, ou limite d'AxionEngine atteinte : le véhicule reste sans corps.
+            if (told.add(vessel.id())) {
+                EriniumSpace.LOGGER.error("No body for vessel {}: {}", vessel.id(), e.getMessage());
+            }
+            return Optional.empty();
+        }
+        told.remove(vessel.id());
+        if (!AxionBody.mark(craft, vessel.id())) {
+            EriniumSpace.LOGGER.error("The craft of vessel {} has no room left to be marked as its own", vessel.id());
+        }
+        return Optional.of(body(craft, vessel.id()));
+    }
+
+    @Override
+    public Optional<VesselBody> find(Vessel vessel, ServerLevel level) {
+        if (!AxionBridge.ready()) {
+            return Optional.empty();
+        }
+        return vessel.bodyKey().flatMap(key -> AxionApi.get().assemblies().byId(key))
+                .filter(Assembly::isValid)
+                .map(craft -> body(craft, vessel.id()));
+    }
+
+    private VesselBody body(Assembly craft, UUID vessel) {
+        return new AxionBody(craft, () -> poses.apply(vessel));
+    }
+}

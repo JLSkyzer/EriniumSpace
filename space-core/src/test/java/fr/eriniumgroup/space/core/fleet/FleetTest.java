@@ -282,6 +282,34 @@ class FleetTest {
     }
 
     @Test
+    void theBodyOfARemovedVesselIsRememberedAsAbandoned() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        FleetVessel embodied = fleet.add(ship(ALICE, parked()).withBody(link(false)), -1);
+        UUID key = link(false).key();
+        assertFalse(fleet.abandoned(key));
+        fleet.remove(embodied.id());
+        assertTrue(fleet.abandoned(key));
+        store.flush();
+        Fleet again = new Fleet(store(), rules(0));
+        assertTrue(again.abandoned(key), "forgotten after a restart");
+        assertEquals(List.of(), again.problems());
+        assertTrue(again.all().isEmpty());
+    }
+
+    @Test
+    void anAbandonedBatchForgetsNoBody() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        FleetVessel embodied = fleet.add(ship(ALICE, parked()).withBody(link(false)), -1);
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            fleet.remove(embodied.id());
+            throw new IllegalStateException("not paid");
+        }));
+        assertFalse(fleet.abandoned(link(false).key()));
+    }
+
+    @Test
     void anUnknownStateIsKeptAndIgnored() throws IOException {
         CachedStore store = store();
         Key key = new Key("fleet", "0", new UUID(0, 2).toString());

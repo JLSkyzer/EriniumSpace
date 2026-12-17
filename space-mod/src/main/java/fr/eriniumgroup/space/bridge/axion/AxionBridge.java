@@ -4,9 +4,19 @@ import dev.axion.api.AxionApi;
 import dev.axion.api.RuntimeState;
 import dev.axion.api.assembly.Assembly;
 import dev.axion.api.assembly.AssemblyService;
+import dev.axion.api.content.AxionContent;
+import dev.axion.api.content.ContentProvider;
 import dev.axion.api.physics.PhysicsService;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.coordinates.Pose;
 import java.util.Arrays;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Function;
+import net.minecraftforge.fml.InterModComms;
 
 /** Le seul paquet du moteur qui touche à AxionEngine. */
 public final class AxionBridge {
@@ -23,6 +33,40 @@ public final class AxionBridge {
     public static boolean ready() {
         return compatible()
                 && AxionApi.getIfReady().map(api -> api.state() != RuntimeState.DISABLED).orElse(false);
+    }
+
+    /** Demande à AxionEngine de suivre ses engins pour nous. À {@code InterModEnqueueEvent}. */
+    public static void listen() {
+        if (compatible()) {
+            InterModComms.sendTo(AxionContent.MOD_ID, AxionContent.REGISTER,
+                    () -> (ContentProvider) registrar -> registrar.registerAssemblyListener(AxionLifecycle.INSTANCE));
+        }
+    }
+
+    /**
+     * {@return le fournisseur de corps du moteur, vide si l'AxionEngine installé est trop ancien} Désactivé, il est là
+     * mais ne fait ni ne retrouve rien : voir {@link #ready}.
+     *
+     * @param definitions la definition du corps d'un véhicule, d'après son type
+     * @param poses       la pose d'un véhicule dans l'espace
+     */
+    public static Optional<VesselBodyProvider> bodies(Function<Vessel, Optional<Id>> definitions,
+            Function<UUID, Pose> poses) {
+        return compatible() ? Optional.of(new AxionBodyProvider(definitions, poses)) : Optional.empty();
+    }
+
+    /** Dit ce qui est arrivé aux engins depuis le dernier appel. Fil du serveur. */
+    public static void drain(BodyChanges changes, Function<UUID, Pose> poses) {
+        if (compatible()) {
+            AxionLifecycle.INSTANCE.drain(changes, poses);
+        }
+    }
+
+    /** Oublie ce qui n'a pas été lu : un autre serveur commence. */
+    public static void forgetChanges() {
+        if (compatible()) {
+            AxionLifecycle.INSTANCE.clear();
+        }
     }
 
     /**

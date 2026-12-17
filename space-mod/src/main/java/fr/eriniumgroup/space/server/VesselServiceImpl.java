@@ -18,6 +18,11 @@ import fr.eriniumgroup.space.api.vessels.VesselAttachmentType;
 import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
+import net.minecraft.world.level.ChunkPos;
+import fr.eriniumgroup.space.bridge.axion.BodyChanges;
+import fr.eriniumgroup.space.bridge.axion.AxionBridge;
+import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.api.event.VesselBodyLostEvent;
 import fr.eriniumgroup.space.api.vessels.DockResult;
 import fr.eriniumgroup.space.api.vessels.VesselRequest;
 import fr.eriniumgroup.space.api.vessels.VesselService;
@@ -67,13 +72,22 @@ import net.minecraft.world.entity.Entity;
  * dans les mondes. Les règles d'enregistrement sont celles de {@link Fleet}. Fil du serveur seulement.
  */
 final class VesselServiceImpl implements VesselService {
+    /** Le temps qu'un corps introuvable à une place chargée attend avant d'être tenu pour perdu. */
+    private static final int LOST_AFTER_TICKS = 100;
+
     private final SpaceServer space;
     private final Registrations types = EriniumSpace.registrations();
     private final Fleet fleet;
     private final Map<UUID, VesselBody> bodies = new HashMap<>();
+    /** Depuis quel tick un corps qui dure manque alors que sa place est chargée. */
+    private final Map<UUID, Integer> missing = new HashMap<>();
+    /** Le fournisseur de corps du moteur, essayé après ceux des mods. */
+    private final Optional<VesselBodyProvider> engine;
 
     VesselServiceImpl(SpaceServer space) {
         this.space = space;
+        AxionBridge.forgetChanges();
+        this.engine = AxionBridge.bodies(this::definition, this::poseWithoutBody);
         this.fleet = new Fleet(space.simulation().store(), new Rules());
         fleet.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
         fleet.all().forEach(this::upgrade);
@@ -427,6 +441,9 @@ final class VesselServiceImpl implements VesselService {
 
     @Override
     public OptionalDouble estimate(UUID id, Destination to) {
+        if (keepsBody(require(id).id())) {
+            return OptionalDouble.empty();
+        }
         FleetVessel vessel = require(id);
         SpaceContext context = context(now());
         try {
@@ -437,7 +454,12 @@ final class VesselServiceImpl implements VesselService {
         }
     }
 
+    @Temporary(until = "Erinium Space lot 2, tâche 7",
+            reason = "a lasting body cannot leave its world until flight zones exist")
     private Vessel depart(FleetVessel vessel, Destination to) {
+        if (keepsBody(vessel.id())) {
+            throw unreachable("vessel " + vessel.id() + " has a body that cannot leave its world yet");
+        }
         double now = now();
         SpaceContext context = context(now);
         Pose from = departure(vessel, to, context);
@@ -493,11 +515,29 @@ final class VesselServiceImpl implements VesselService {
     }
 
     private Vessel place(FleetVessel vessel, VesselState next) {
+        if (keepsBody(vessel.id())) {
+            return view(move(vessel, next));
+        }
         ModCalls.publish(new VesselPlaceEvent(view(vessel), next));
         release(vessel.id());
         fleet.update(require(vessel.id()).withState(next));
         embody(vessel.id());
         return view(require(vessel.id()));
+    }
+
+    /** Un véhicule à corps qui dure ne se déplace que dans le monde de ce corps, qui suit. */
+    @Temporary(until = "Erinium Space lot 2, tâche 7",
+            reason = "a lasting body cannot leave its world until flight zones exist")
+    private FleetVessel move(FleetVessel vessel, VesselState next) {
+        if (!(next instanceof VesselState.Landed landed
+                && bodies.get(vessel.id()) instanceof PilotableBody body && valid(body)
+                && body.location().dimension().equals(landed.at().dimension()))) {
+            throw unreachable("the body of vessel " + vessel.id() + " cannot follow it to " + next);
+        }
+        ModCalls.publish(new VesselPlaceEvent(view(vessel), next));
+        body.moveTo(landed.at(), false);
+        FleetVessel current = require(vessel.id()).withState(next);
+        return fleet.update(current.bodyLink().map(link -> current.withBody(link.moved(landed.at()))).orElse(current));
     }
 
     @Override
@@ -717,7 +757,9 @@ final class VesselServiceImpl implements VesselService {
         ModCalls.publish(new VesselRemoveEvent(view(vessel)));
         List<CrewMember> crew = new ArrayList<>(fleet.get(id).map(FleetVessel::crew).orElse(List.of()));
         crew.forEach(member -> forceLeave(id, member.entity(), Convert.entity(space.server(), member.entity())));
-        release(id);
+        // Le seul endroit qui retire un corps qui dure ; pas chargé, il le sera à son retour.
+        discard(id);
+        missing.remove(id);
         fleet.remove(id);
     }
 
@@ -774,52 +816,260 @@ final class VesselServiceImpl implements VesselService {
         return ModCalls.allows("vessel body", body::valid);
     }
 
+    /** Vrai si ce véhicule tient à un corps qu'on ne retire pas pour le refaire ailleurs. */
+    boolean keepsBody(UUID id) {
+        return fleet.get(id).flatMap(FleetVessel::bodyLink).map(link -> !link.wrecked()).orElse(false);
+    }
+
+    /** Retire le corps d'un véhicule qui quitte le monde, sauf s'il dure : lui reste. */
     private void release(UUID id) {
+        if (!keepsBody(id)) {
+            discard(id);
+        }
+    }
+
+    private void discard(UUID id) {
         VesselBody body = bodies.remove(id);
         if (body != null) {
             ModCalls.tell("release of the body of vessel " + id, body::release);
         }
     }
 
-    /** Demande un corps pour un véhicule posé qui n'en a pas, si son chunk est actif. */
+    private Optional<Id> definition(Vessel vessel) {
+        return types.vesselTypes.get(vessel.type()).flatMap(type -> ModCalls.ask("definition of " + vessel.type(),
+                Optional.empty(), () -> type.definition(vessel)));
+    }
+
+    private Pose poseWithoutBody(UUID id) {
+        return fleet.get(id)
+                .flatMap(vessel -> Flight.pose(vessel, context(now()), types.motions(), space.places()::leg))
+                .orElse(null);
+    }
+
+    /** Ceux des mods d'abord, puis celui du moteur s'il a de quoi travailler. */
+    private List<VesselBodyProvider> providers() {
+        List<VesselBodyProvider> all = new ArrayList<>(types.bodyProviders.all());
+        engine.filter(provider -> AxionBridge.ready()).ifPresent(all::add);
+        return all;
+    }
+
+    private Optional<VesselBodyProvider> provider(Id id) {
+        return providers().stream().filter(provider -> provider.id().equals(id)).findFirst();
+    }
+
+    private static boolean persistent(VesselBodyProvider provider) {
+        return ModCalls.allows("body provider " + provider.id(), provider::persistent);
+    }
+
+    private static BlockPos block(WorldPos at) {
+        return BlockPos.containing(at.position().x(), at.position().y(), at.position().z());
+    }
+
+    private static boolean entitiesLoaded(ServerLevel level, WorldPos at) {
+        return level.areEntitiesLoaded(ChunkPos.asLong(block(at)));
+    }
+
+    /** Le corps noté d'un véhicule, ou un corps pour un véhicule posé qui n'en a pas et dont le chunk est actif. */
     private void embody(UUID id) {
         FleetVessel vessel = fleet.get(id).orElse(null);
-        if (vessel == null || bodies.containsKey(id) || !(vessel.state() instanceof VesselState.Landed landed)) {
+        if (vessel == null || bodies.containsKey(id)) {
+            return;
+        }
+        if (vessel.embodiment() != null) {
+            if (!vessel.embodiment().wrecked()) {
+                find(vessel, vessel.embodiment());
+            }
+            return;
+        }
+        if (!(vessel.state() instanceof VesselState.Landed landed)) {
             return;
         }
         ServerLevel level = Convert.level(space.server(), landed.at().dimension());
-        if (level == null || !level.isPositionEntityTicking(BlockPos.containing(landed.at().position().x(),
-                landed.at().position().y(), landed.at().position().z()))) {
+        if (level == null || !level.isPositionEntityTicking(block(landed.at()))) {
             return;
         }
-        for (VesselBodyProvider provider : types.bodyProviders.all()) {
-            Optional<VesselBody> body = ModCalls.ask("body provider " + provider.id(), Optional.empty(),
-                    () -> provider.embody(view(vessel), level, landed.at()));
-            if (body.isPresent()) {
-                bodies.put(id, body.get());
+        for (VesselBodyProvider provider : providers()) {
+            boolean lasting = persistent(provider);
+            // Ses entités se chargent après le chunk : un engin non noté, après un arrêt brutal, y est peut-être.
+            if (lasting && !entitiesLoaded(level, landed.at())) {
+                return;
+            }
+            VesselBody body = ModCalls.ask("body provider " + provider.id(), Optional.<VesselBody>empty(),
+                    () -> provider.embody(view(vessel), level, landed.at())).orElse(null);
+            if (body != null) {
+                bodies.put(id, body);
+                if (lasting) {
+                    SpaceServer.guard("body of vessel " + id, () -> link(provider.id(), id, body));
+                }
                 return;
             }
         }
     }
 
+    private void link(Id provider, UUID id, VesselBody body) {
+        fleet.update(require(id).withBody(
+                new Embodiment(provider, body.key().orElse(null), body.location(), false)));
+    }
+
+    private void find(FleetVessel vessel, Embodiment link) {
+        VesselBodyProvider provider = provider(link.provider()).orElse(null);
+        ServerLevel level = Convert.level(space.server(), link.at().dimension());
+        if (provider == null || level == null) {
+            return;
+        }
+        ModCalls.ask("body provider " + provider.id(), Optional.<VesselBody>empty(),
+                () -> provider.find(view(vessel), level))
+                .ifPresent(body -> bodies.put(vessel.id(), body));
+    }
+
+    /**
+     * Un corps noté qu'on ne retrouve pas n'est perdu que si sa place est chargée depuis un moment, que son
+     * fournisseur est là, et que tout l'équipage est là aussi : un joueur parti peut avoir emporté son engin avec lui.
+     */
+    private void look(FleetVessel vessel, Embodiment link) {
+        UUID id = vessel.id();
+        find(vessel, link);
+        ServerLevel level = Convert.level(space.server(), link.at().dimension());
+        if (bodies.containsKey(id) || level == null || provider(link.provider()).isEmpty()
+                || !level.isPositionEntityTicking(block(link.at())) || !entitiesLoaded(level, link.at())
+                || vessel.crew().stream().anyMatch(member ->
+                        Convert.entity(space.server(), member.entity()) == null)) {
+            missing.remove(id);
+            return;
+        }
+        int now = space.server().getTickCount();
+        if (now - missing.computeIfAbsent(id, unused -> now) >= LOST_AFTER_TICKS) {
+            wreck(id);
+        }
+    }
+
+    /** Le corps est détruit : la fiche reste, épave, jusqu'à sa réparation. */
+    private void wreck(UUID id) {
+        FleetVessel vessel = fleet.get(id).orElse(null);
+        if (vessel == null || vessel.embodiment() == null || vessel.embodiment().wrecked()) {
+            return;
+        }
+        bodies.remove(id);
+        missing.remove(id);
+        fleet.update(vessel.withBody(vessel.embodiment().destroyed()));
+        Vessel view = view(require(id));
+        EriniumSpace.LOGGER.warn("The body of vessel {} is destroyed: it is a wreck now", id);
+        ModCalls.accepted(new VesselBodyLostEvent(view));
+        types.vesselTypes.get(vessel.type()).ifPresent(type -> ModCalls.tell("body loss rule of " + type.id(),
+                () -> type.bodyLost(space.server(), view)));
+    }
+
     /** Les corps disparus sont lâchés, les véhicules posés en reçoivent un, la place des corps est retenue. */
     void tickBodies() {
+        AxionBridge.drain(new Crafts(), this::poseWithoutBody);
         bodies.entrySet().removeIf(entry -> !valid(entry.getValue()));
         for (FleetVessel vessel : fleet.all()) {
-            if (!(vessel.state() instanceof VesselState.Landed landed)) {
+            UUID id = vessel.id();
+            Embodiment link = vessel.embodiment();
+            if (link != null && link.wrecked()) {
                 continue;
             }
-            if (!bodies.containsKey(vessel.id())) {
-                embody(vessel.id());
-                continue;
-            }
-            VesselBody body = bodies.get(vessel.id());
-            ModCalls.tell("body of vessel " + vessel.id(), () -> {
-                WorldPos at = body.location();
-                if (at != null && !at.equals(landed.at())) {
-                    fleet.update(vessel.withState(new VesselState.Landed(landed.body(), landed.surface(), at)));
+            VesselBody body = bodies.get(id);
+            if (body == null) {
+                if (link != null) {
+                    SpaceServer.guard("body of vessel " + id, () -> look(vessel, link));
+                } else {
+                    embody(id);
                 }
-            });
+                continue;
+            }
+            missing.remove(id);
+            ModCalls.tell("body of vessel " + id, () -> follow(vessel, body.location()));
+        }
+    }
+
+    /** Retient où est le corps : la place du véhicule posé, et celle de son lien. */
+    private void follow(FleetVessel vessel, @Nullable WorldPos at) {
+        if (at == null) {
+            return;
+        }
+        FleetVessel changed = vessel;
+        if (vessel.state() instanceof VesselState.Landed landed && !at.equals(landed.at())
+                && at.dimension().equals(landed.at().dimension())) {
+            changed = changed.withState(new VesselState.Landed(landed.body(), landed.surface(), at));
+        }
+        Embodiment link = vessel.embodiment();
+        if (link != null && !at.equals(link.at())) {
+            changed = changed.withBody(link.moved(at));
+        }
+        if (changed != vessel) {
+            fleet.update(changed);
+        }
+    }
+
+    /** Ce qu'AxionEngine dit de ses engins : redémarrage, journal après un arrêt brutal, destruction. */
+    private final class Crafts implements BodyChanges {
+        @Override
+        public void appeared(PilotableBody body, Optional<UUID> mark) {
+            UUID key = body.key().orElseThrow();
+            if (fleet.abandoned(key)) {
+                EriniumSpace.LOGGER.warn("Removing a craft left by a removed vessel");
+                body.release();
+                return;
+            }
+            // Sans marque, ou d'un véhicule qu'on ne connaît pas (fiche illisible) : on n'y touche pas.
+            FleetVessel vessel = mark.flatMap(fleet::get).orElse(null);
+            if (vessel == null || engine.isEmpty()) {
+                return;
+            }
+            UUID id = vessel.id();
+            Id ours = engine.get().id();
+            Embodiment link = vessel.embodiment();
+            if (link == null) {
+                // Apparu sans que le lien ait été écrit : c'est le sien, on n'en fait pas un second.
+                if (vessel.state() instanceof VesselState.Landed && !bodies.containsKey(id)) {
+                    bodies.put(id, body);
+                    link(ours, id, body);
+                } else {
+                    doubt(body, id);
+                }
+                return;
+            }
+            if (link.provider().equals(ours) && link.keyIfAny().equals(Optional.of(key))) {
+                if (link.wrecked()) {
+                    fleet.update(vessel.withBody(new Embodiment(ours, key, body.location(), false)));
+                }
+                return;
+            }
+            if (!link.wrecked() && !bodies.containsKey(id)) {
+                find(vessel, link);
+            }
+            VesselBody noted = bodies.get(id);
+            if (noted != null && valid(noted)) {
+                EriniumSpace.LOGGER.warn("Removing a second craft of vessel {}", id);
+                body.release();
+            } else {
+                doubt(body, id);
+            }
+        }
+
+        private void doubt(PilotableBody body, UUID id) {
+            EriniumSpace.LOGGER.warn("A craft claims to be the body of vessel {}: held, not removed", id);
+            body.hold(new Id(EriniumSpace.ID, "duplicate"));
+        }
+
+        @Override
+        public void gone(UUID key, WorldPos last, boolean destroyed) {
+            for (FleetVessel vessel : fleet.all()) {
+                Embodiment link = vessel.embodiment();
+                if (link == null || !link.keyIfAny().equals(Optional.of(key))) {
+                    continue;
+                }
+                if (destroyed) {
+                    wreck(vessel.id());
+                } else {
+                    bodies.remove(vessel.id());
+                    missing.remove(vessel.id());
+                    // Déchargé loin de sa dernière place notée : c'est là qu'il faudra le chercher.
+                    follow(vessel, last);
+                }
+                return;
+            }
         }
     }
 

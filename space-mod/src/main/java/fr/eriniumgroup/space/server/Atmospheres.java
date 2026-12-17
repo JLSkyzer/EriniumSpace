@@ -141,7 +141,8 @@ final class Atmospheres {
 
     private void scan(Body body, Surface surface, ServerLevel level) {
         for (Vessel vessel : vessels().all()) {
-            if (!(vessel.state() instanceof VesselState.Landed)) {
+            // Un corps qui dure ne quitte pas son monde tant qu'il n'y a pas de zone de vol.
+            if (!(vessel.state() instanceof VesselState.Landed) || vessels().keepsBody(vessel.id())) {
                 continue;
             }
             WorldPos at = vessels().location(vessel).orElse(null);

@@ -1,0 +1,421 @@
+package fr.eriniumgroup.space.gametest;
+
+import dev.axion.api.AxionApi;
+import dev.axion.api.assembly.Assembly;
+import dev.axion.api.content.DefinitionRef;
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.SpaceApi;
+import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.event.VesselBodyLostEvent;
+import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.api.vessels.VesselService;
+import fr.eriniumgroup.space.bridge.axion.AxionBridge;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.StarSystem;
+import fr.eriniumgroup.space.core.bodies.Surface;
+import fr.eriniumgroup.space.core.coordinates.Quat;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.Motion;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.core.vessels.VesselState;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import org.joml.Quaternionf;
+
+/** Le corps d'un véhicule posé : une assembly, retrouvée et jamais doublée. Par la seule API des mods. */
+@GameTestHolder(EriniumSpace.ID)
+@PrefixGameTestTemplate(false)
+public final class AxionBodyGameTests {
+    private static final Id HOME = Id.parse("eriniumspace:home");
+    private static final Id OVERWORLD = Id.parse("minecraft:overworld");
+    private static final DefinitionRef BUGGY = new DefinitionRef(
+            ResourceLocation.fromNamespaceAndPath("axion", "example/buggy"));
+
+    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 800)
+    public static void aLandedVesselGetsOneAssembly(GameTestHelper helper) {
+        if (skipped(helper)) {
+            return;
+        }
+        Site site = new Site(helper, 0);
+        helper.startSequence()
+                .thenWaitUntil(site::loaded)
+                .thenExecute(() -> site.land(TestDeclarations.CRAFT))
+                .thenWaitUntil(site::embodied)
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    PilotableBody body = site.body();
+                    helper.assertTrue(body.key().equals(site.vessel().bodyKey()), "the link does not name the body");
+                    helper.assertTrue(site.crafts().size() == 1, "crafts of the vessel: " + site.crafts().size());
+                    site.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Ses chunks déchargés puis rechargés, le véhicule retrouve son engin et n'en fait pas un second. */
+    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 2000)
+    public static void theSavedBodyIsFoundNotRespawned(GameTestHelper helper) {
+        if (skipped(helper)) {
+            return;
+        }
+        Site site = new Site(helper, 1);
+        UUID[] key = new UUID[1];
+        helper.startSequence()
+                .thenWaitUntil(site::loaded)
+                .thenExecute(() -> site.land(TestDeclarations.CRAFT))
+                .thenWaitUntil(site::embodied)
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    key[0] = site.body().key().orElseThrow();
+                    site.unforce();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(AxionApi.get().assemblies().byId(key[0]).isEmpty(),
+                        "the craft is still loaded"))
+                .thenIdle(150)
+                .thenExecute(() -> {
+                    helper.assertTrue(!site.vessel().wrecked(), "an unloaded craft was taken for destroyed");
+                    helper.assertTrue(site.vessels.bodyOf(site.id).isEmpty(), "a body without its craft");
+                    site.force();
+                })
+                .thenWaitUntil(site::embodied)
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    helper.assertTrue(site.body().key().orElseThrow().equals(key[0]), "another craft");
+                    helper.assertTrue(site.crafts().size() == 1, "crafts of the vessel: " + site.crafts().size());
+                    site.close();
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 800)
+    public static void travelNeverDestroysTheBody(GameTestHelper helper) {
+        if (skipped(helper)) {
+            return;
+        }
+        Site site = new Site(helper, 2);
+        helper.startSequence()
+                .thenWaitUntil(site::loaded)
+                .thenExecute(() -> site.land(TestDeclarations.CRAFT))
+                .thenWaitUntil(site::embodied)
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    UUID key = site.body().key().orElseThrow();
+                    Destination moon = Destination.orbit(Id.parse("eriniumspace:moon"));
+                    helper.assertTrue(site.vessels.estimate(site.id, moon).isEmpty(), "an estimate to leave");
+                    refused(helper, "travel", () -> site.vessels.travel(site.id, moon));
+                    refused(helper, "park", () -> site.vessels.park(site.id, moon));
+                    refused(helper, "release", () -> site.vessels.release(site.id,
+                            new Anchor(Ref.system(StarSystem.DEFAULT), Motion.fixed(0, 0, 0))));
+                    helper.assertTrue(site.body().key().orElseThrow().equals(key), "the body changed");
+
+                    WorldPos next = site.at(8);
+                    site.vessels.land(site.id, HOME, Surface.MAIN, next);
+                    PilotableBody moved = site.body();
+                    helper.assertTrue(moved.key().orElseThrow().equals(key), "moved by making another body");
+                    double off = moved.location().position().minus(next.position()).length();
+                    helper.assertTrue(off < 1, "the body is " + off + " blocks from where the vessel was put");
+                    helper.assertTrue(site.crafts().size() == 1, "crafts of the vessel: " + site.crafts().size());
+                    site.close();
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 800)
+    public static void removingTheVesselRemovesTheAssembly(GameTestHelper helper) {
+        if (skipped(helper)) {
+            return;
+        }
+        Site site = new Site(helper, 3);
+        UUID[] key = new UUID[1];
+        helper.startSequence()
+                .thenWaitUntil(site::loaded)
+                .thenExecute(() -> site.land(TestDeclarations.CRAFT))
+                .thenWaitUntil(site::embodied)
+                .thenExecute(() -> {
+                    key[0] = site.body().key().orElseThrow();
+                    site.vessels.remove(site.id);
+                })
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    helper.assertTrue(AxionApi.get().assemblies().byId(key[0]).isEmpty(), "the craft stayed");
+                    site.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Retiré pendant que son engin n'est pas chargé, un véhicule l'emporte quand même : à son retour. */
+    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 2000)
+    public static void theCraftOfARemovedVesselIsRemovedWhenItComesBack(GameTestHelper helper) {
+        if (skipped(helper)) {
+            return;
+        }
+        Site site = new Site(helper, 4);
+        UUID[] key = new UUID[1];
+        helper.startSequence()
+                .thenWaitUntil(site::loaded)
+                .thenExecute(() -> site.land(TestDeclarations.CRAFT))
+                .thenWaitUntil(site::embodied)
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    key[0] = site.body().key().orElseThrow();
+                    site.unforce();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(AxionApi.get().assemblies().byId(key[0]).isEmpty(),
+                        "the craft is still loaded"))
+                .thenExecute(() -> {
+                    site.vessels.remove(site.id);
+                    site.force();
+                })
+                .thenWaitUntil(site::loaded)
+                .thenIdle(60)
+                .thenExecute(() -> {
+                    helper.assertTrue(AxionApi.get().assemblies().byId(key[0]).isEmpty(), "the craft stayed");
+                    site.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Ce qu'un journal d'AxionEngine peut rendre après un arrêt brutal : un second engin au nom d'un véhicule. */
+    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 800)
+    public static void aSecondCraftOfTheSameVesselIsRemoved(GameTestHelper helper) {
+        if (skipped(helper)) {
+            return;
+        }
+        Site site = new Site(helper, 5);
+        UUID[] second = new UUID[1];
+        helper.startSequence()
+                .thenWaitUntil(site::loaded)
+                .thenExecute(() -> site.land(TestDeclarations.CRAFT))
+                .thenWaitUntil(site::embodied)
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    WorldPos at = site.at(8);
+                    Assembly copy = AxionApi.get().assemblies().spawn(helper.getLevel(), BUGGY,
+                            new Vec3(at.position().x(), at.position().y(), at.position().z()), new Quaternionf());
+                    copy.customData().put(EriniumSpace.ID, site.id.toString().getBytes(StandardCharsets.UTF_8));
+                    second[0] = copy.id();
+                })
+                .thenIdle(30)
+                .thenExecute(() -> {
+                    helper.assertTrue(AxionApi.get().assemblies().byId(second[0]).isEmpty(), "the copy stayed");
+                    helper.assertTrue(site.vessel().bodyKey().isPresent() && !site.vessel().wrecked(),
+                            "the vessel lost its own craft");
+                    helper.assertTrue(site.crafts().size() == 1, "crafts of the vessel: " + site.crafts().size());
+                    site.close();
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 800)
+    public static void aDestroyedBodyLeavesAWreck(GameTestHelper helper) {
+        if (skipped(helper)) {
+            return;
+        }
+        Site site = new Site(helper, 6);
+        List<UUID> lost = new ArrayList<>();
+        Consumer<VesselBodyLostEvent> listener = event -> lost.add(event.vessel().id());
+        UUID[] key = new UUID[1];
+        helper.startSequence()
+                .thenWaitUntil(site::loaded)
+                .thenExecute(() -> site.land(TestDeclarations.CRAFT))
+                .thenWaitUntil(site::embodied)
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselBodyLostEvent.class,
+                            listener);
+                    key[0] = site.body().key().orElseThrow();
+                    AxionApi.get().assemblies().byId(key[0]).orElseThrow().remove();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(site.vessel().wrecked(), "not a wreck"))
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(listener);
+                    helper.assertTrue(lost.stream().filter(site.id::equals).count() == 1, "events " + lost);
+                    helper.assertTrue(site.vessels.bodyOf(site.id).isEmpty(), "a wreck got a new body by itself");
+                    helper.assertTrue(site.crafts().isEmpty(), "crafts of the wreck: " + site.crafts().size());
+                    site.vessels.repair(site.id);
+                })
+                .thenWaitUntil(site::embodied)
+                .thenExecute(() -> {
+                    helper.assertTrue(!site.vessel().wrecked(), "still a wreck");
+                    helper.assertTrue(!site.body().key().orElseThrow().equals(key[0]), "the destroyed body");
+                    site.close();
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 800)
+    public static void anUnknownDefinitionKeepsTheVessel(GameTestHelper helper) {
+        if (skipped(helper)) {
+            return;
+        }
+        Site site = new Site(helper, 7);
+        helper.startSequence()
+                .thenWaitUntil(site::loaded)
+                .thenExecute(() -> site.land(TestDeclarations.NO_CRAFT))
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    Vessel vessel = site.vessel();
+                    helper.assertTrue(vessel.state() instanceof VesselState.Landed, "state " + vessel.state());
+                    helper.assertTrue(vessel.bodyKey().isEmpty() && !vessel.wrecked()
+                            && site.vessels.bodyOf(site.id).isEmpty(), "a body from nowhere");
+                    site.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Sans AxionEngine, le véhicule n'a pas de corps et rien n'est tenu pour perdu. */
+    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 800)
+    public static void withoutAxionEngineAVesselStaysWithoutABody(GameTestHelper helper) {
+        if (AxionBridge.ready()) {
+            helper.succeed();
+            return;
+        }
+        Site site = new Site(helper, 8);
+        helper.startSequence()
+                .thenWaitUntil(site::loaded)
+                .thenExecute(() -> site.land(TestDeclarations.CRAFT))
+                .thenIdle(150)
+                .thenExecute(() -> {
+                    helper.assertTrue(site.vessel().bodyKey().isEmpty() && !site.vessel().wrecked()
+                            && site.vessels.bodyOf(site.id).isEmpty(), "a body without AxionEngine");
+                    site.close();
+                })
+                .thenSucceed();
+    }
+
+    /** La règle des corps qui durent vaut pour le fournisseur d'un mod, avec ou sans AxionEngine. */
+    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 1200)
+    public static void aLastingBodyThatStaysMissingIsAWreck(GameTestHelper helper) {
+        Site site = new Site(helper, 9);
+        helper.startSequence()
+                .thenWaitUntil(site::loaded)
+                .thenExecute(() -> site.land(TestDeclarations.LASTING))
+                .thenWaitUntil(() -> helper.assertTrue(site.vessels.bodyOf(site.id).isPresent(), "no body"))
+                .thenExecute(() -> TestDeclarations.LOST.add(site.id))
+                .thenIdle(60)
+                .thenExecute(() -> helper.assertTrue(!site.vessel().wrecked(), "given up too soon"))
+                .thenWaitUntil(() -> helper.assertTrue(site.vessel().wrecked(), "still waiting for it"))
+                .thenExecute(() -> {
+                    helper.assertTrue(TestDeclarations.MADE.stream().filter(site.id::equals).count() == 1,
+                            "a second body was made");
+                    TestDeclarations.LOST.remove(site.id);
+                    site.close();
+                })
+                .thenSucceed();
+    }
+
+    private static boolean skipped(GameTestHelper helper) {
+        if (AxionBridge.ready()) {
+            return false;
+        }
+        helper.succeed();
+        return true;
+    }
+
+    private static void refused(GameTestHelper helper, String what, Runnable action) {
+        try {
+            action.run();
+        } catch (SpaceRefusedException e) {
+            helper.assertTrue(e.reason().path().equals("unreachable"), what + " refused with " + e.reason());
+            return;
+        }
+        helper.fail(what + " was not refused");
+    }
+
+    /** Un coin du monde à soi, loin des autres essais, dont on tient ou lâche les chunks. */
+    private static final class Site {
+        private final GameTestHelper helper;
+        private final ServerLevel level;
+        private final VesselService vessels;
+        private final BlockPos centre;
+        private final List<ChunkPos> forced = new ArrayList<>();
+        private UUID id;
+
+        private Site(GameTestHelper helper, int number) {
+            this.helper = helper;
+            this.level = helper.getLevel();
+            this.vessels = SpaceApi.require(level.getServer()).vessels();
+            this.centre = new BlockPos(6008 + number * 400, helper.absolutePos(BlockPos.ZERO).getY() + 2, -5992);
+            force();
+        }
+
+        private void force() {
+            ChunkPos middle = new ChunkPos(centre);
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    ChunkPos chunk = new ChunkPos(middle.x + x, middle.z + z);
+                    if (level.setChunkForced(chunk.x, chunk.z, true)) {
+                        forced.add(chunk);
+                    }
+                }
+            }
+        }
+
+        private void unforce() {
+            forced.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
+            forced.clear();
+        }
+
+        private void loaded() {
+            helper.assertTrue(level.isPositionEntityTicking(centre)
+                    && level.areEntitiesLoaded(ChunkPos.asLong(centre)), "chunk not loaded yet");
+        }
+
+        private WorldPos at(int east) {
+            return new WorldPos(OVERWORLD, new Vec3d(centre.getX() + east + 0.5, centre.getY(), centre.getZ() + 0.5),
+                    Quat.IDENTITY);
+        }
+
+        private void land(Id type) {
+            id = vessels.request(type).at(Destination.orbit(HOME)).create().id();
+            vessels.land(id, HOME, Surface.MAIN, at(0));
+        }
+
+        private Vessel vessel() {
+            return vessels.get(id).orElseThrow();
+        }
+
+        private void embodied() {
+            PilotableBody body = vessels.bodyOf(id).filter(PilotableBody.class::isInstance)
+                    .map(PilotableBody.class::cast).orElse(null);
+            helper.assertTrue(body != null && !body.seats().isEmpty(), "no craft yet: " + body);
+        }
+
+        private PilotableBody body() {
+            return (PilotableBody) vessels.bodyOf(id).orElseThrow();
+        }
+
+        /** Les engins chargés qui portent la marque de ce véhicule. */
+        private List<Assembly> crafts() {
+            return AxionApi.get().assemblies().all(level).stream()
+                    .filter(craft -> craft.isValid() && craft.customData().get(EriniumSpace.ID)
+                            .map(bytes -> new String(bytes, StandardCharsets.UTF_8).equals(id.toString()))
+                            .orElse(false))
+                    .toList();
+        }
+
+        private void close() {
+            if (id != null && vessels.get(id).isPresent()) {
+                vessels.remove(id);
+            }
+            unforce();
+        }
+    }
+}
