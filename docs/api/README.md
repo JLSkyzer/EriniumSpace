@@ -22,19 +22,19 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 | Package | What it is for | Used by the example in |
 |---|---|---|
 | `api` | Entry points, registration, `SpaceService` | `common.Declarations`, `server.Game` |
-| `api.bodies` | Add, change and remove bodies and systems, typed components on them | `common.AsteroidField`, `common.Looks` |
+| `api.bodies` | Add, change and remove bodies and systems, typed components on them | `common.AsteroidField`, `common.Looks`, `server.Commands` (moonlets) |
 | `api.client` | What this client knows, travel requests, passage veils | `client.ExampleSky`, `client.MapScreen`, `client.AtmosphereVeil` |
 | `api.clock` | The rule for universe time when a server resumes | `ShapeCheck` (compile check only) |
 | `api.dimensions` | Worlds created during play. Declared, not provided yet (lot 3) | `ShapeCheck` |
 | `api.environment` | Gravity, air, temperature at a point. Declared, no service yet (lot 4) | `ShapeCheck` |
 | `api.event` | Forge events of the engine, cancelable before anything changes | `server.Shuttles`, `server.Areas`, `server.Events` |
-| `api.objects` | Free objects in space: debris, probes | gametests (`ApiGameTests`), `ShapeCheck` |
+| `api.objects` | Free objects in space: debris, probes | `server.Commands` (probes) |
 | `api.ownership` | Who owns vehicles, objects and regions, and what each may do | `server.Areas`, `server.Shuttles` |
 | `api.regions` | Protected boxes with rules and, for some, a place in space | `server.Stations`, `server.Sites`, `server.Areas` |
 | `api.scheduling` | Saved tasks at universe time. Declared, not provided yet (lot 6) | `ShapeCheck` |
 | `api.spaceevents` | What happens in the universe: comet, storm, wreck | `server.Events`, `server.Sites` |
 | `api.spatial` | Searching space. Declared, not provided yet (lot 5) | none |
-| `api.storage` | Tables for a mod's data, saved with the engine's guarantees | gametests (`ApiGameTests`), `ShapeCheck` |
+| `api.storage` | Tables for a mod's data, saved with the engine's guarantees | `server.Commands` (probes) |
 | `api.transit` | Changing world without a visible jump, and where a player looks at space from | `server.Shuttles`, `server.Deck` |
 | `api.vessels` | Vehicles: data that exists and travels without any loaded chunk | `server.Shuttles`, `server.Places` |
 | `api.zones` | Volumes of space with an effect. Declared, not provided yet (lot 4) | `ShapeCheck` |
