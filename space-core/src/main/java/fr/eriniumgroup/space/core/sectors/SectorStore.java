@@ -5,7 +5,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.storage.Key;
-import fr.eriniumgroup.space.core.storage.RecordStore;
+import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -33,7 +33,7 @@ public final class SectorStore {
     private static final int REGION = 8;
     private static final int VERSION = 1;
 
-    private final RecordStore store;
+    private final Records store;
     private final int sectorSize;
     private final double emptyGrace;
     private final Set<SectorPos> known = new HashSet<>();
@@ -58,7 +58,7 @@ public final class SectorStore {
         }
     }
 
-    public SectorStore(RecordStore store, int sectorSize, double emptyGraceSeconds) throws IOException {
+    public SectorStore(Records store, int sectorSize, double emptyGraceSeconds) throws IOException {
         if (sectorSize < 16 || sectorSize > 1 << 20) {
             throw new IllegalArgumentException("sector size out of range: " + sectorSize);
         }

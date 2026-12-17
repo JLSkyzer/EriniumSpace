@@ -8,7 +8,10 @@ import fr.eriniumgroup.space.core.stations.ParcelAllocator;
 import fr.eriniumgroup.space.core.stations.StationMirror;
 import fr.eriniumgroup.space.core.stations.StationRegistry;
 import fr.eriniumgroup.space.core.storage.Key;
-import fr.eriniumgroup.space.core.storage.RecordStore;
+import fr.eriniumgroup.space.core.storage.CachedStore;
+import fr.eriniumgroup.space.core.storage.RecordBackend;
+import fr.eriniumgroup.space.core.storage.Records;
+import fr.eriniumgroup.space.core.storage.StorageBackend;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import fr.eriniumgroup.space.core.time.UniverseClock;
 import fr.eriniumgroup.space.core.legacy.vessels.VesselRegistry;
@@ -22,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 
 /**
  * L'état vivant d'un monde : horloge, secteurs, stockage. {@code directory} reçoit les sous-dossiers {@code data}
@@ -38,7 +42,8 @@ public final class SpaceSimulation {
 
     private final Path directory;
     private final Settings settings;
-    private final RecordStore store;
+    private final StorageBackend backend;
+    private final CachedStore store;
     private final SectorStore sectors;
     private final StationRegistry stations;
     private final VesselRegistry vessels;
@@ -47,24 +52,65 @@ public final class SpaceSimulation {
     private final StationMirror mirror;
     private final UniverseClock clock;
     private final List<String> problems = new ArrayList<>();
+    private final List<String> writeFailures = new ArrayList<>();
     private double sinceSweep;
 
-    private SpaceSimulation(Path directory, Settings settings, long nowMillis) throws IOException {
+    private SpaceSimulation(Path directory, Settings settings, long nowMillis, StorageBackend backend,
+            Executor writer) throws IOException {
         this.directory = directory;
         this.settings = settings;
-        this.store = RecordStore.open(directory.resolve("data"));
+        this.backend = backend;
+        this.store = new CachedStore(backend, writer);
+        store.onFailure(failure -> {
+            synchronized (writeFailures) {
+                writeFailures.add("a write failed and will be retried: " + failure.getMessage());
+            }
+        });
         this.sectors = new SectorStore(store, settings.sectorSize(), settings.emptySectorGraceSeconds());
         ParcelAllocator parcels = new ParcelAllocator(store);
         this.stations = new StationRegistry(store, parcels);
         this.vessels = new VesselRegistry(store, parcels);
         this.sites = new SiteRegistry(store, parcels);
         this.events = new EventManager(store, worldSeed());
-        this.mirror = new StationMirror(store);
+        // Écrit depuis d'autres fils et volumineux : il va droit au support.
+        this.mirror = new StationMirror(Records.direct(backend));
         this.clock = loadClock(nowMillis);
     }
 
+    /** Sur des fichiers, les vidages faits par le fil appelant. */
     public static SpaceSimulation open(Path directory, Settings settings, long nowMillis) throws IOException {
-        return new SpaceSimulation(directory, settings, nowMillis);
+        return open(directory, settings, nowMillis, RecordBackend.open(directory.resolve("data")), Runnable::run);
+    }
+
+    /**
+     * @param backend le support des données
+     * @param writer  où se font les vidages demandés par {@link #flushLater}
+     */
+    public static SpaceSimulation open(Path directory, Settings settings, long nowMillis, StorageBackend backend,
+            Executor writer) throws IOException {
+        return new SpaceSimulation(directory, settings, nowMillis, backend, writer);
+    }
+
+    /** Les données, pour les services du moteur et des mods. */
+    public CachedStore store() {
+        return store;
+    }
+
+    public void flushLater() {
+        store.flushLater();
+    }
+
+    /** Dernière écriture puis fermeture du support. */
+    public void close() {
+        try {
+            store.flush();
+        } finally {
+            try {
+                backend.close();
+            } catch (Exception e) {
+                throw new IllegalStateException("cannot close the space storage", e);
+            }
+        }
     }
 
     /** Propre à ce monde : deux mondes n'ont pas les mêmes événements. */
@@ -137,11 +183,25 @@ public final class SpaceSimulation {
     public void save(long nowMillis) {
         store.commit(new Transaction().put(CLOCK,
                 new UniverseState(clock.time(), clock.rate(), nowMillis).encode()));
+        store.flush();
     }
 
-    /** Copie datée des données ; les écritures attendent sa fin. Peut être appelée d'un autre fil. */
+    /** Vrai pour le support fourni ; les autres se sauvegardent par leurs propres moyens. */
+    public boolean canBackup() {
+        return backend instanceof RecordBackend;
+    }
+
+    /**
+     * Copie datée des données ; les écritures attendent sa fin. Peut être appelée d'un autre fil.
+     *
+     * @throws UnsupportedOperationException si le support n'est pas celui des fichiers
+     */
     public Path backup(long nowMillis) throws IOException {
-        return store.snapshot(directory.resolve("backups"), settings.backupsKept(), nowMillis);
+        if (!(backend instanceof RecordBackend files)) {
+            throw new UnsupportedOperationException("backups belong to the configured storage backend");
+        }
+        store.flush();
+        return files.snapshot(directory.resolve("backups"), settings.backupsKept(), nowMillis);
     }
 
     /** Les sauvegardes disponibles, la plus récente d'abord. */
@@ -163,12 +223,13 @@ public final class SpaceSimulation {
         if (!backups().contains(backup)) {
             throw new IllegalArgumentException("No backup named " + backup);
         }
-        return new StationMirror(RecordStore.open(directory.resolve("backups").resolve(backup)));
+        return new StationMirror(Records.direct(RecordBackend.open(directory.resolve("backups").resolve(backup))));
     }
 
     /** Relit tous les fichiers. */
     public List<String> verify() {
-        return store.verify();
+        store.flush();
+        return backend instanceof RecordBackend files ? files.verify() : List.of();
     }
 
     public List<String> problems() {
@@ -177,7 +238,12 @@ public final class SpaceSimulation {
         all.addAll(vessels.problems());
         all.addAll(sites.problems());
         all.addAll(events.problems());
-        all.addAll(store.problems());
+        if (backend instanceof RecordBackend files) {
+            all.addAll(files.problems());
+        }
+        synchronized (writeFailures) {
+            all.addAll(writeFailures);
+        }
         return all;
     }
 }

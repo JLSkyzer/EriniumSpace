@@ -1,7 +1,7 @@
 package fr.eriniumgroup.space.core.stations;
 
 import fr.eriniumgroup.space.core.storage.Key;
-import fr.eriniumgroup.space.core.storage.RecordStore;
+import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import java.nio.ByteBuffer;
 
@@ -14,7 +14,7 @@ public final class ParcelAllocator {
 
     private int next = 1;
 
-    public ParcelAllocator(RecordStore store) {
+    public ParcelAllocator(Records store) {
         store.get(NEXT).ifPresent(bytes -> next = ByteBuffer.wrap(bytes).getInt());
     }
 

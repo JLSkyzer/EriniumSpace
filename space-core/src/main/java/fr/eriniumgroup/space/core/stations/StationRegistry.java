@@ -4,7 +4,7 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.core.storage.Key;
-import fr.eriniumgroup.space.core.storage.RecordStore;
+import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -34,14 +34,14 @@ public final class StationRegistry {
     private static final String TABLE = "stations";
     private static final int VERSION = 1;
 
-    private final RecordStore store;
+    private final Records store;
     private final Map<UUID, Station> stations = new LinkedHashMap<>();
     private final Map<Integer, Station> byParcel = new HashMap<>();
     private final List<String> problems = new ArrayList<>();
     private final ParcelAllocator parcels;
     private long revision;
 
-    public StationRegistry(RecordStore store, ParcelAllocator parcels) {
+    public StationRegistry(Records store, ParcelAllocator parcels) {
         this.store = store;
         this.parcels = parcels;
         for (String shard : store.shards(TABLE)) {
@@ -91,7 +91,7 @@ public final class StationRegistry {
         Transaction transaction = new Transaction();
         int parcel = parcels.reserve(transaction);
         Station station = new Station(UUID.randomUUID(), clean, owner, Set.of(), false, parcel, anchor);
-        store.commit(transaction.put(key(station.id()), encode(station)));
+        store.commitNow(transaction.put(key(station.id()), encode(station)));
         parcels.used(parcel);
         index(station);
         return station;
@@ -126,7 +126,7 @@ public final class StationRegistry {
 
     public void delete(UUID id) {
         Station station = require(id);
-        store.commit(new Transaction().remove(key(id)));
+        store.commitNow(new Transaction().remove(key(id)));
         stations.remove(id);
         byParcel.remove(station.parcel());
         revision++;
@@ -142,7 +142,7 @@ public final class StationRegistry {
 
     private Station change(UUID id, UnaryOperator<Station> edit) {
         Station changed = edit.apply(require(id));
-        store.commit(new Transaction().put(key(id), encode(changed)));
+        store.commitNow(new Transaction().put(key(id), encode(changed)));
         index(changed);
         return changed;
     }

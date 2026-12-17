@@ -213,6 +213,11 @@ assertEquals(2, body.surfaces().size());                   // surface et sous-so
 - [ ] **Step 2:** Échec attendu. **Step 3:** Implémenter ; les registres du moteur passent par le même lot (« débiter puis créer » atomique). **Step 4:** Vert.
 - [ ] **Step 5: Commit** `feat(core): stockage en mémoire, écriture différée, lots atomiques`
 
+Écarts à l'exécution (17/12) :
+- `CachedStore` implémente l'interface interne `Records`, que les registres reçoivent à la place de `RecordStore` ; `VersionedTable` porte les versions des tables de mod.
+- Les registres du prototype (stations, navettes, lieux, parcelles) écrivent tout de suite (`commitNow`), comme avant ; un échec y est signalé et retenté au lieu d'être levé.
+- Le miroir des stations ne passe pas par la mémoire : volumineux et écrit d'autres fils, il va droit au support.
+
 ### Task 5: Moteur — enregistrement, services, cycle de vie
 
 **Files:** `server/{SpaceServer,ApiImpl,Registrations}.java`, `config/SpaceConfig.java`, `SpaceCommands.java`.

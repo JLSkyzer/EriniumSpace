@@ -1,7 +1,7 @@
 package fr.eriniumgroup.space.core.stations;
 
 import fr.eriniumgroup.space.core.storage.Key;
-import fr.eriniumgroup.space.core.storage.RecordStore;
+import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,9 +22,9 @@ public final class StationMirror {
     public record CellPos(int x, int y, int z) {
     }
 
-    private final RecordStore store;
+    private final Records store;
 
-    public StationMirror(RecordStore store) {
+    public StationMirror(Records store) {
         this.store = store;
     }
 

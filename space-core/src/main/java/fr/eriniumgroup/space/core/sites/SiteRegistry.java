@@ -5,7 +5,7 @@ import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.core.stations.ParcelAllocator;
 import fr.eriniumgroup.space.core.storage.Key;
-import fr.eriniumgroup.space.core.storage.RecordStore;
+import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -24,13 +24,13 @@ public final class SiteRegistry {
     private static final String TABLE = "sites";
     private static final int VERSION = 2;
 
-    private final RecordStore store;
+    private final Records store;
     private final ParcelAllocator parcels;
     private final Map<String, Site> byKey = new HashMap<>();
     private final Map<Integer, Site> byParcel = new HashMap<>();
     private final List<String> problems = new ArrayList<>();
 
-    public SiteRegistry(RecordStore store, ParcelAllocator parcels) {
+    public SiteRegistry(Records store, ParcelAllocator parcels) {
         this.store = store;
         this.parcels = parcels;
         for (String shard : store.shards(TABLE)) {
@@ -56,7 +56,7 @@ public final class SiteRegistry {
         int parcel = parcels.reserve(transaction);
         Site site = new Site(key, name, anchor, parcel, now, now + lifetime, null);
         transaction.put(key(key), encode(site));
-        store.commit(transaction);
+        store.commitNow(transaction);
         parcels.used(parcel);
         index(site);
         return site;
@@ -71,7 +71,7 @@ public final class SiteRegistry {
     }
 
     private void save(Site site) {
-        store.commit(new Transaction().put(key(site.key()), encode(site)));
+        store.commitNow(new Transaction().put(key(site.key()), encode(site)));
         index(site);
     }
 
@@ -95,7 +95,7 @@ public final class SiteRegistry {
 
     public void forget(String key) {
         if (byKey.containsKey(key)) {
-            store.commit(new Transaction().remove(key(key)));
+            store.commitNow(new Transaction().remove(key(key)));
             byParcel.remove(byKey.remove(key).parcel());
         }
     }

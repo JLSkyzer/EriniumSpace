@@ -25,7 +25,7 @@ import java.util.zip.CRC32;
  * touche plusieurs est d'abord écrite dans un journal, rejoué à l'ouverture si elle a été interrompue. Une table
  * ou un fichier vide n'existe pas sur le disque.
  */
-public final class RecordStore {
+public final class RecordStore implements Records {
     private static final String SUFFIX = ".esr";
     private static final String JOURNAL = "journal.esj";
     private static final int JOURNAL_MAGIC = 0x45534A4C;

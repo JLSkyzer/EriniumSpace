@@ -4,7 +4,7 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.legacy.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.stations.ParcelAllocator;
 import fr.eriniumgroup.space.core.storage.Key;
-import fr.eriniumgroup.space.core.storage.RecordStore;
+import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -33,14 +33,14 @@ public final class VesselRegistry {
     public record Pad(Id dimension, int x, int y, int z) {
     }
 
-    private final RecordStore store;
+    private final Records store;
     private final ParcelAllocator parcels;
     private final Map<UUID, Vessel> vessels = new LinkedHashMap<>();
     private final Map<UUID, Vessel> byOwner = new HashMap<>();
     private final Map<Integer, Vessel> byParcel = new HashMap<>();
     private final List<String> problems = new ArrayList<>();
 
-    public VesselRegistry(RecordStore store, ParcelAllocator parcels) {
+    public VesselRegistry(Records store, ParcelAllocator parcels) {
         this.store = store;
         this.parcels = parcels;
         for (String shard : store.shards(TABLE)) {
@@ -85,7 +85,7 @@ public final class VesselRegistry {
         Transaction transaction = new Transaction();
         int parcel = parcels.reserve(transaction);
         Vessel vessel = new Vessel(UUID.randomUUID(), owner, name, parcel, at, null);
-        store.commit(transaction.put(key(vessel.id()), encode(vessel)));
+        store.commitNow(transaction.put(key(vessel.id()), encode(vessel)));
         parcels.used(parcel);
         index(vessel);
         return vessel;
@@ -128,7 +128,7 @@ public final class VesselRegistry {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        store.commit(new Transaction().put(padKey(player), bytes.toByteArray()));
+        store.commitNow(new Transaction().put(padKey(player), bytes.toByteArray()));
     }
 
     public Optional<Pad> returnPad(UUID player) {
@@ -155,7 +155,7 @@ public final class VesselRegistry {
     }
 
     private Vessel write(Vessel vessel) {
-        store.commit(new Transaction().put(key(vessel.id()), encode(vessel)));
+        store.commitNow(new Transaction().put(key(vessel.id()), encode(vessel)));
         index(vessel);
         return vessel;
     }

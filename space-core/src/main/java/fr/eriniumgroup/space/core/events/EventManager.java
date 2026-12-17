@@ -5,7 +5,7 @@ import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.core.legacy.bodies.Universe;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.core.storage.Key;
-import fr.eriniumgroup.space.core.storage.RecordStore;
+import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -38,7 +38,7 @@ public final class EventManager {
     private static final String CURSORS = "event_cursors";
     private static final int VERSION = 1;
 
-    private final RecordStore store;
+    private final Records store;
     private final long worldSeed;
     private final Map<UUID, Entry> events = new HashMap<>();
     private final List<String> problems = new ArrayList<>();
@@ -50,7 +50,7 @@ public final class EventManager {
     public record Change(SpaceEvent event, SpaceEvent.State state) {
     }
 
-    public EventManager(RecordStore store, long worldSeed) {
+    public EventManager(Records store, long worldSeed) {
         this.store = store;
         this.worldSeed = worldSeed;
         for (String shard : store.shards(TABLE)) {
