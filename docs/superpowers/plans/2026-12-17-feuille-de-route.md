@@ -44,14 +44,13 @@ remplaçable ; le partage entre serveurs est « plus tard » (décision de Killi
 | paquet de plus de 1 Mio vers le client, 32 767 octets vers le serveur | découpage |
 | travail quand le serveur est éteint | rattrapage (lot 6) |
 
-> **17/12, décision de Killian :** il a demandé à AxionEngine d'intervertir M13 et M14, pour que l'espace sorte
-> **avant** la 1.0. Les numéros M13 et M14 ci-dessous sont ceux d'avant ; ils seront corrigés à sa réponse.
+> **17/12, confirmé par AxionEngine (ADR-221) :** l'espace est son M13 et la 1.0 son M14 ; l'espace sort donc avant la 1.0.
 
 ## Ce qui attend AxionEngine
 
 AxionEngine est obligatoire et possède le vol. Relevé du 17/12 (commit `6f59601c`) : publié en instantané sur
-`maven.eriniumlab.com` (`dev.axion:axion-api`, `dev.axion:axion`), non publié en version ; son espace (M14) vient
-**après** sa 1.0 (M13). **La publication d'Erinium Space attend donc M14 et les demandes ci-dessous.**
+`maven.eriniumlab.com` (`dev.axion:axion-api`, `dev.axion:axion`), non publié en version ; son espace (M13) vient
+**avant** sa 1.0 (M14). **La publication d'Erinium Space attend donc M13 et les demandes ci-dessous.**
 
 Réponse d'AxionEngine du 17/12 (ADR-220, commit `f5f25fa2`) ; rien n'est encore codé.
 
@@ -63,8 +62,8 @@ Réponse d'AxionEngine du 17/12 (ADR-220, commit `f5f25fa2`) ; rien n'est encore
 | impacts venus de l'extérieur | M6 | 5 |
 | capture et restauration, sans perte ni doublon | M10 | 9 |
 | changer de monde avec occupants et attaches | M11 | 9 |
-| gravité centrée sur un astre ; corps statiques ; marcher dans un vaisseau en mouvement, apesanteur, étages, atmosphère ↔ espace, très grandes vitesses | M14 | 9 |
-| `axion-api` en versions numérotées (dès M5b), stable à la 1.0 | M13 | 10 |
+| gravité centrée sur un astre ; corps statiques ; marcher dans un vaisseau en mouvement, apesanteur, étages, atmosphère ↔ espace, très grandes vitesses | M13 | 9 |
+| `axion-api` en versions numérotées (dès M5b), stable à la 1.0 | M14 | 10 |
 
 Faisable maintenant, sans rien attendre : lecture de la pose et des vitesses, forces, impulsions et couples,
 `teleport` avec les attaches, mode cinématique, gel, sièges, entités portées, attaches entre assemblies d'un même

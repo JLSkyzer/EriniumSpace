@@ -39,7 +39,7 @@ vivre. **[Killian]**
 
 | AxionEngine | Erinium Space |
 |---|---|
-| corps physiques des véhicules, vol, collisions, dégâts, déformation, réparation ; amarrage, apesanteur et intérieurs mobiles (M14) | position dans l'univers, trajets, changements de monde, passage entre véhicule chargé et objet simulé au loin |
+| corps physiques des véhicules, vol, collisions, dégâts, déformation, réparation ; amarrage, apesanteur et intérieurs mobiles (M13) | position dans l'univers, trajets, changements de monde, passage entre véhicule chargé et objet simulé au loin |
 | applique la gravité et l'air à ses véhicules | **calcule** l'environnement et le lui fournit |
 | | collisions et dégâts de ce qu'il ne gère pas : astres, stations en blocs, objets non chargés |
 
@@ -116,7 +116,7 @@ Plus tard : un serveur, un univers, mais le stockage est derrière une interface
 1. Découpage, API et socle (ce qui change la forme de l'API d'abord).
 2. Systèmes du §5 qui n'attendent pas AxionEngine.
 3. Planètes finies et carte du globe.
-4. Ce qui attend AxionEngine (M14).
+4. Ce qui attend AxionEngine (M13).
 5. Wiki, mod d'exemple complet, publication.
 
 ## 12. Vérification

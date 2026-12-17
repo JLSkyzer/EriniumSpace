@@ -18,7 +18,7 @@ import java.lang.annotation.Target;
         ElementType.LOCAL_VARIABLE})
 public @interface Temporary {
 
-    /** {@return ce qui permettra de retirer ce code : un jalon ou une demande, comme {@code "AxionEngine M14"}} */
+    /** {@return ce qui permettra de retirer ce code : un jalon ou une demande, comme {@code "AxionEngine M13"}} */
     String until();
 
     /** {@return ce qui est provisoire, et pourquoi} */

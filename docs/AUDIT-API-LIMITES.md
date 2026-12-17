@@ -311,7 +311,7 @@ maintenant, version physique ensuite.
 |---|---|---|---|---|
 | M01 | Gravité | champ de gravité par position, variation avec l'altitude, transitions entre influences, application aux vivants et aux objets | §11 | non pour les entités ; oui pour les assemblies |
 | M02 | Gravité artificielle | volumes à gravité propre (pont de station, anneau tournant : intensité seulement, pas d'orientation) | §11 | non (intensité) ; orientation impossible |
-| M03 | Apesanteur et sortie extravéhiculaire | sortie hors parcelle, mouvement libre, retour à bord ; « hors de ce lot » dans la conception §8 | §3 (M14) | partiel |
+| M03 | Apesanteur et sortie extravéhiculaire | sortie hors parcelle, mouvement libre, retour à bord ; « hors de ce lot » dans la conception §8 | §3 (M13) | partiel |
 | M04 | Atmosphère et respiration | densité, pression, composition, respirabilité ; volumes étanches et pressurisés, fuite, combinaison (accroche) ; son dans le vide (`PlaySoundEvent`) | §8 | non |
 | M05 | Température | valeur par lieu, ensoleillement et ombre, effets remplaçables | §8 | non |
 | M06 | Radiations | intensité par zone et par étoile, blindage, dose cumulée par joueur et véhicule | §12 | non |

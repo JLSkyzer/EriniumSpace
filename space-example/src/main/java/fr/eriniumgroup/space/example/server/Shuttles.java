@@ -57,7 +57,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
  * Les navettes : la cabine, le pas de tir, le sas, la console et les voyages. Une navette reste où elle est tant
  * qu'on ne l'envoie pas ailleurs ; aucun rappel n'est instantané.
  */
-@Temporary(until = "AxionEngine M14", reason = "cabine immobile, téléportée d'un lieu à l'autre, en attendant que les "
+@Temporary(until = "AxionEngine M13", reason = "cabine immobile, téléportée d'un lieu à l'autre, en attendant que les "
         + "véhicules volent avec AxionEngine")
 public final class Shuttles {
     private static final int HALF = 3;

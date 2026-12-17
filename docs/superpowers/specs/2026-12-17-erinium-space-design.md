@@ -31,7 +31,7 @@ modulaire ; le serveur fait autorité ; aucun code propre à un astre ou à un v
 ### Hors de la version 0.1
 
 Vaisseaux pilotables, vol libre, apesanteur, gravité par zone ou par dimension, amarrage, collisions entre objets
-mobiles, transition continue atmosphère → espace (tout cela attend le jalon M14 d'AxionEngine) ; planètes rondes ;
+mobiles, transition continue atmosphère → espace (tout cela attend le jalon M13 d'AxionEngine) ; planètes rondes ;
 stations tournantes ; météorites à trajectoire et cratère visibles ; biomes et cavernes élaborés sur les astres
 (la dimension d'exemple utilise un générateur par bruit simple) ; sauts instantanés.
 
@@ -141,7 +141,7 @@ champs d'astéroïdes et des systèmes lointains visibles. Les fichiers priment 
 - Dimension `eriniumspace:space`, vide, sans apparition de créatures. Chaque station reçoit une **parcelle** espacée
   de 4 096 blocs, limitée à 512×256×512. La limite est **logique** (aucun bloc de barrière) : on ne pose rien au-delà,
   un joueur qui en sort ou tombe sous la station est ramené au quai.
-- Le joueur ressent la gravité normale. **[mon choix : remplace l'apesanteur, qui attend M14]** Les lits
+- Le joueur ressent la gravité normale. **[mon choix : remplace l'apesanteur, qui attend M13]** Les lits
   fonctionnent (pas d'explosion) ; à la mort, la réapparition suit les règles vanilla.
 - Une station est créée **depuis la navette arrêtée** (pas en voyage) : elle prend une orbite autour du corps courant,
   à l'endroit de la navette. Elle naît avec un petit **quai protégé** muni d'un pas de tir. Privée par défaut
@@ -157,7 +157,7 @@ champs d'astéroïdes et des systèmes lointains visibles. Les fichiers priment 
 
 ## 9. Navette, voyages, astres
 
-La navette n'est **pas un véhicule** : c'est un lieu provisoire en attendant les vaisseaux de M14.
+La navette n'est **pas un véhicule** : c'est un lieu provisoire en attendant les vaisseaux de M13.
 
 - Cabine fixe, protégée, générée par le mod dans une parcelle : hublots, console de navigation, sas. Un joueur en a
   une ; ceux qui se tiennent avec lui sur le pas de tir au départ voyagent avec lui (ils y sont passagers).
@@ -168,7 +168,7 @@ La navette n'est **pas un véhicule** : c'est un lieu provisoire en attendant le
 - **Personne ne reste coincé** : le mod génère un pas de tir protégé au point d'atterrissage de chaque astre posable
   et sur le quai de chaque station. Retour sur l'Overworld : au pas de tir du dernier départ s'il existe encore,
   sinon au point de réapparition du joueur.
-- Côté cœur, c'est un **vaisseau** (nom, propriétaire, position, orientation, vitesse, état, équipage) : M14 n'aura
+- Côté cœur, c'est un **vaisseau** (nom, propriétaire, position, orientation, vitesse, état, équipage) : M13 n'aura
   qu'à lui donner un corps.
 - Voyage : le serveur calcule date d'arrivée et point de rencontre avec la cible mobile (vitesse de croisière
   configurable). Trois niveaux : détaillé (joueur à bord), simplifié (objet suivi), analytique (astres). Le voyage
@@ -215,7 +215,7 @@ Textures des astres d'exemple : produites par nous, procéduralement.
 
 La version 0.1 **ne dépend pas d'AxionEngine à l'exécution** : rien de ce qu'elle fait n'en a besoin, et les fonctions
 de vaisseau n'existent pas encore. **[mon choix]** Le cœur expose une interface de vaisseau que l'adaptateur
-branchera sur AxionEngine après M14. Les besoins sont écrits dans `docs/BESOINS-AXIONENGINE.md`, génériques.
+branchera sur AxionEngine après M13. Les besoins sont écrits dans `docs/BESOINS-AXIONENGINE.md`, génériques.
 
 ## 14. Performances
 
