@@ -1,0 +1,38 @@
+package fr.eriniumgroup.space.api;
+
+import fr.eriniumgroup.space.core.Id;
+import java.util.Objects;
+
+/** Une demande valide, mais qu'une règle ou un mod refuse. Rien n'a été modifié. */
+public class SpaceRefusedException extends RuntimeException {
+    /** Un mod a annulé l'événement. */
+    public static final Id CANCELLED = new Id("eriniumspace", "cancelled");
+    /** Le demandeur n'a pas le droit. */
+    public static final Id NOT_ALLOWED = new Id("eriniumspace", "not_allowed");
+    /** Une limite configurée est atteinte. */
+    public static final Id LIMIT_REACHED = new Id("eriniumspace", "limit_reached");
+    /** La place est déjà prise. */
+    public static final Id OVERLAP = new Id("eriniumspace", "overlap");
+    /** La destination n'existe pas, ou ne s'atteint pas dans l'état actuel. */
+    public static final Id UNREACHABLE = new Id("eriniumspace", "unreachable");
+
+    private static final long serialVersionUID = 1L;
+
+    private final transient Id reason;
+
+    /**
+     * Un refus.
+     *
+     * @param reason  la raison, une des constantes de cette classe ou celle d'un mod
+     * @param message l'explication, pour le journal
+     */
+    public SpaceRefusedException(Id reason, String message) {
+        super(message);
+        this.reason = Objects.requireNonNull(reason, "reason");
+    }
+
+    /** {@return la raison, pour choisir quoi dire au joueur} */
+    public Id reason() {
+        return reason;
+    }
+}

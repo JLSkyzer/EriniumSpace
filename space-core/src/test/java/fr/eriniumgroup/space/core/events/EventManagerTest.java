@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.legacy.bodies.Universe;
 import fr.eriniumgroup.space.core.storage.RecordStore;
 import java.io.IOException;
 import java.nio.file.Path;

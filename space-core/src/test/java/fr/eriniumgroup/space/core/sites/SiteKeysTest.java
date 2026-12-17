@@ -5,14 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.asteroids.AsteroidField;
-import fr.eriniumgroup.space.core.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.core.events.BuiltinEvents;
 import fr.eriniumgroup.space.core.events.EventManager;
 import fr.eriniumgroup.space.core.events.SpaceEvent;
 import fr.eriniumgroup.space.core.stations.ParcelAllocator;
 import fr.eriniumgroup.space.core.storage.RecordStore;
-import fr.eriniumgroup.space.core.vessels.Destination;
-import fr.eriniumgroup.space.core.vessels.VesselRegistry;
+import fr.eriniumgroup.space.core.legacy.vessels.Destination;
+import fr.eriniumgroup.space.core.legacy.vessels.VesselRegistry;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
 import java.io.IOException;
 import java.nio.file.Path;

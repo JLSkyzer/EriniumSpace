@@ -3,7 +3,7 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.content.SpaceContent;
-import fr.eriniumgroup.space.core.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.core.stations.Silhouette;
 import fr.eriniumgroup.space.core.stations.MirrorCell;

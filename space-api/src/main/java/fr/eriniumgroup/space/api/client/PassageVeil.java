@@ -1,0 +1,46 @@
+package fr.eriniumgroup.space.api.client;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.nbt.CompoundTag;
+
+/**
+ * Ce qui cache un changement de monde. Le moteur décide quand ; le voile décide à quoi cela ressemble et à quoi cela
+ * sonne.
+ */
+public interface PassageVeil {
+
+    /**
+     * Un passage est annoncé : le joueur est encore dans son monde de départ.
+     *
+     * @param mc   le client
+     * @param data ce que le serveur a joint au passage
+     */
+    void begin(Minecraft mc, CompoundTag data);
+
+    /** Le monde part maintenant : tout cacher sans attendre. */
+    void cover();
+
+    /**
+     * Le nouveau monde est en place. Le changement a coupé tous les sons.
+     *
+     * @param mc le client
+     */
+    void arrived(Minecraft mc);
+
+    /** Le terrain d'arrivée est prêt : se retirer. */
+    void reveal();
+
+    /** Le passage n'aura pas lieu : se retirer d'où on en est. */
+    void abort();
+
+    /**
+     * {@return {@code false} quand il n'y a plus rien à montrer} Avance l'animation et la dessine.
+     *
+     * @param mc      le client
+     * @param seconds le temps écoulé depuis le dernier appel
+     */
+    boolean render(Minecraft mc, double seconds);
+
+    /** Couper net. */
+    void stop();
+}

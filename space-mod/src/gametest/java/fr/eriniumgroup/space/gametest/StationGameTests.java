@@ -2,8 +2,8 @@ package fr.eriniumgroup.space.gametest;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.bodies.Anchor;
-import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.Body;
 import fr.eriniumgroup.space.core.stations.Parcels;
 import fr.eriniumgroup.space.core.stations.Station;
 import fr.eriniumgroup.space.server.Definitions;

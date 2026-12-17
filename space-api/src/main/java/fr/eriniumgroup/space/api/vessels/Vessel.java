@@ -1,0 +1,45 @@
+package fr.eriniumgroup.space.api.vessels;
+
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Label;
+import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.vessels.CrewMember;
+import fr.eriniumgroup.space.core.vessels.VesselState;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import net.minecraft.nbt.CompoundTag;
+
+/** Un véhicule à un moment donné. Instantané : après un changement, redemandez-le au service. */
+public interface Vessel {
+
+    /** {@return son identifiant, stable pour toujours} */
+    UUID id();
+
+    /** {@return son type} */
+    Id type();
+
+    /** {@return son propriétaire, vide pour un véhicule sans propriétaire (PNJ, épave)} */
+    Optional<Owner> owner();
+
+    /** {@return son nom} */
+    Label name();
+
+    /** {@return ce qu'il fait} */
+    VesselState state();
+
+    /** {@return qui est à bord} */
+    List<CrewMember> crew();
+
+    /** {@return une copie des données du mod} */
+    CompoundTag data();
+
+    /** {@return la version sous laquelle ces données sont écrites} */
+    int dataVersion();
+
+    /** {@return la référence de ce véhicule, pour ancrer quelque chose à lui ou demander sa pose} */
+    default Ref ref() {
+        return Ref.vessel(id());
+    }
+}

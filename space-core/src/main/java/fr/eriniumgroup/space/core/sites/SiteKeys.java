@@ -1,7 +1,7 @@
 package fr.eriniumgroup.space.core.sites;
 
 import fr.eriniumgroup.space.core.asteroids.AsteroidField;
-import fr.eriniumgroup.space.core.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.core.events.BuiltinEvents;
 import fr.eriniumgroup.space.core.events.EventManager;
 import fr.eriniumgroup.space.core.events.SpaceEvent;

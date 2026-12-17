@@ -15,3 +15,20 @@ dependencies {
 }
 
 tasks.named('test') { useJUnitPlatform() }
+
+// Ce que les mods voient du cœur est documenté en entier. Le reste du cœur est interne.
+tasks.register('publicJavadoc', Javadoc) {
+    group = 'verification'
+    description = 'Vérifie la javadoc des paquets du cœur visibles des mods.'
+    def core = 'fr/eriniumgroup/space/core'
+    source = sourceSets.main.allJava
+    include "${core}/*.java"
+    ['bodies', 'coordinates', 'motion', 'orbits', 'vessels'].each { include "${core}/${it}/**" }
+    ['package-info', 'Key', 'Transaction', 'StorageBackend'].each { include "${core}/storage/${it}.java" }
+    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
+    destinationDir = layout.buildDirectory.dir('docs/publicJavadoc').get().asFile
+    options.encoding = 'UTF-8'
+    options.addBooleanOption('Xdoclint:all', true)
+    options.addBooleanOption('Werror', true)
+}
+tasks.named('check') { dependsOn 'publicJavadoc' }

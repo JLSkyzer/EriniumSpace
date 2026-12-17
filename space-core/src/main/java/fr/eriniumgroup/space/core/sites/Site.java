@@ -1,6 +1,6 @@
 package fr.eriniumgroup.space.core.sites;
 
-import fr.eriniumgroup.space.core.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 
 /**
  * Un lieu devenu réel parce qu'on y est allé : astéroïde visité, épave. Il a une parcelle de la dimension spatiale

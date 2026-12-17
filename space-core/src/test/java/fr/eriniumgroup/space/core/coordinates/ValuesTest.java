@@ -1,0 +1,49 @@
+package fr.eriniumgroup.space.core.coordinates;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import fr.eriniumgroup.space.core.Id;
+import org.junit.jupiter.api.Test;
+
+class ValuesTest {
+    private static final Id ALPHA = new Id("test", "alpha");
+    private static final Id BETA = new Id("test", "beta");
+
+    @Test
+    void positionsOfDifferentSystemsDoNotCompare() {
+        SpacePos here = SpacePos.origin(ALPHA);
+        assertThrows(IllegalArgumentException.class, () -> here.relativeTo(SpacePos.origin(BETA)));
+        assertThrows(IllegalArgumentException.class, () -> here.distanceTo(SpacePos.origin(BETA)));
+        assertEquals(new SpacePos(ALPHA, 5, 0, 0), here.towards(new SpacePos(ALPHA, 10, 0, 0), 0.5));
+        assertThrows(ArithmeticException.class, () -> new SpacePos(ALPHA, Long.MAX_VALUE, 0, 0).plus(new Vec3d(1, 0, 0)));
+    }
+
+    @Test
+    void quaternionsRotateAndCompose() {
+        Quat quarter = Quat.axisAngle(new Vec3d(0, 1, 0), Math.PI / 2);
+        assertVec(new Vec3d(0, 0, -1), quarter.rotate(new Vec3d(1, 0, 0)));
+        assertVec(new Vec3d(-1, 0, 0), quarter.multiply(quarter).rotate(new Vec3d(1, 0, 0)));
+        assertVec(new Vec3d(1, 0, 0), quarter.conjugate().multiply(quarter).rotate(new Vec3d(1, 0, 0)));
+        assertVec(quarter.rotate(new Vec3d(1, 0, 0)),
+                Quat.IDENTITY.slerp(quarter.multiply(quarter), 0.5).rotate(new Vec3d(1, 0, 0)));
+        assertThrows(IllegalArgumentException.class, () -> new Quat(0, 0, 0, 0));
+        assertEquals(quarter, new Quat(quarter.x(), quarter.y(), quarter.z(), quarter.w()));
+    }
+
+    @Test
+    void boxesIncludeTheirBounds() {
+        Box box = Box.between(10, 5, 10, 0, 0, 0);
+        assertTrue(box.contains(10, 5, 10));
+        assertFalse(box.contains(11, 5, 10));
+        assertTrue(box.intersects(new Box(10, 5, 10, 20, 20, 20)));
+        assertFalse(box.intersects(new Box(11, 0, 0, 20, 20, 20)));
+        assertThrows(IllegalArgumentException.class, () -> new Box(1, 0, 0, 0, 0, 0));
+    }
+
+    private static void assertVec(Vec3d expected, Vec3d actual) {
+        assertEquals(0, expected.minus(actual).length(), 1e-9, () -> "expected " + expected + " but was " + actual);
+    }
+}

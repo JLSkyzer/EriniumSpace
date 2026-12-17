@@ -12,6 +12,12 @@ public final class Orbits {
     private Orbits() {
     }
 
+    /**
+     * {@return la position relative au parent, en mètres}
+     *
+     * @param orbit l'orbite
+     * @param time  l'heure d'univers en secondes
+     */
     public static Vec3d positionAt(OrbitElements orbit, double time) {
         double e = orbit.eccentricity();
         double anomaly = eccentricAnomaly(orbit, time);
@@ -19,6 +25,12 @@ public final class Orbits {
                 orbit.semiMajorAxis() * Math.sqrt(1 - e * e) * Math.sin(anomaly));
     }
 
+    /**
+     * {@return la vitesse relative au parent, en mètres par seconde d'univers}
+     *
+     * @param orbit l'orbite
+     * @param time  l'heure d'univers en secondes
+     */
     public static Vec3d velocityAt(OrbitElements orbit, double time) {
         double e = orbit.eccentricity();
         double anomaly = eccentricAnomaly(orbit, time);

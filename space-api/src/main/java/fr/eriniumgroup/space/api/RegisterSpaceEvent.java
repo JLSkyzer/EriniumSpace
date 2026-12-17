@@ -1,0 +1,138 @@
+package fr.eriniumgroup.space.api;
+
+import fr.eriniumgroup.space.api.bodies.ComponentKey;
+import fr.eriniumgroup.space.api.clock.ClockPolicy;
+import fr.eriniumgroup.space.api.objects.SpaceObjectType;
+import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
+import fr.eriniumgroup.space.api.regions.RegionType;
+import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
+import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
+import fr.eriniumgroup.space.api.storage.TableMigration;
+import fr.eriniumgroup.space.api.vessels.DestinationType;
+import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
+import fr.eriniumgroup.space.api.vessels.VesselType;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.StarSystem;
+import fr.eriniumgroup.space.core.motion.MotionType;
+import net.minecraftforge.eventbus.api.Event;
+import net.minecraftforge.fml.event.IModBusEvent;
+
+/**
+ * Le moment où les mods déclarent leur contenu, une fois au chargement, sur le client comme sur le serveur. Publié sur
+ * le bus du mod :
+ *
+ * <pre>{@code
+ * modBus.addListener((RegisterSpaceEvent event) -> event.vesselType(new MyShip()));
+ * }</pre>
+ *
+ * <p>Deux déclarations du même identifiant dans le même registre lèvent {@link IllegalStateException}, qui nomme les
+ * deux mods. Un identifiant prend l'espace de noms de son mod. Le moteur en publie la seule implémentation.
+ */
+public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
+
+    /** Réservé au moteur. */
+    protected RegisterSpaceEvent() {
+    }
+
+    /**
+     * Déclare un système stellaire. Un data pack de même identifiant l'emporte.
+     *
+     * @param system le système
+     */
+    public abstract void system(StarSystem system);
+
+    /**
+     * Déclare un astre. Un data pack de même identifiant l'emporte.
+     *
+     * @param body l'astre
+     */
+    public abstract void body(Body body);
+
+    /**
+     * Déclare une loi de mouvement.
+     *
+     * @param type la loi
+     */
+    public abstract void motionType(MotionType type);
+
+    /**
+     * Déclare un composant d'astre ou de système : ses valeurs venues des data packs sont alors vérifiées au
+     * chargement.
+     *
+     * @param key la clé du composant
+     */
+    public abstract void component(ComponentKey<?> key);
+
+    /**
+     * Déclare un type de véhicule.
+     *
+     * @param type le type
+     */
+    public abstract void vesselType(VesselType type);
+
+    /**
+     * Déclare un type de destination.
+     *
+     * @param type le type
+     */
+    public abstract void destinationType(DestinationType type);
+
+    /**
+     * Propose de donner un corps physique aux véhicules. Les fournisseurs sont essayés dans l'ordre de leur
+     * déclaration ; le premier qui répond l'emporte.
+     *
+     * @param provider le fournisseur
+     */
+    public abstract void vesselBodyProvider(VesselBodyProvider provider);
+
+    /**
+     * Déclare un type d'objet libre.
+     *
+     * @param type le type
+     */
+    public abstract void objectType(SpaceObjectType type);
+
+    /**
+     * Déclare un type de région.
+     *
+     * @param type le type
+     */
+    public abstract void regionType(RegionType type);
+
+    /**
+     * Déclare un type d'événement spatial.
+     *
+     * @param type le type
+     */
+    public abstract void eventType(SpaceEventType type);
+
+    /**
+     * Déclare une sorte de propriétaire : faction, ville, entreprise.
+     *
+     * @param provider le fournisseur
+     */
+    public abstract void ownershipProvider(OwnershipProvider provider);
+
+    /**
+     * Propose une façon de rattraper le temps passé serveur arrêté. La configuration choisit laquelle sert.
+     *
+     * @param policy la règle
+     */
+    public abstract void clockPolicy(ClockPolicy policy);
+
+    /**
+     * Propose un support de stockage. La configuration choisit lequel sert ; par défaut des fichiers.
+     *
+     * @param id      l'identifiant à écrire dans la configuration
+     * @param factory la fabrique
+     */
+    public abstract void storageBackend(Id id, StorageBackendFactory factory);
+
+    /**
+     * Déclare la conversion d'une table de mod vers sa version actuelle.
+     *
+     * @param migration la conversion
+     */
+    public abstract void tableMigration(TableMigration migration);
+}

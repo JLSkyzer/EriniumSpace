@@ -1,0 +1,80 @@
+package fr.eriniumgroup.space.api;
+
+import fr.eriniumgroup.space.api.bodies.BodyService;
+import fr.eriniumgroup.space.api.objects.ObjectService;
+import fr.eriniumgroup.space.api.ownership.OwnershipService;
+import fr.eriniumgroup.space.api.regions.RegionService;
+import fr.eriniumgroup.space.api.spaceevents.EventService;
+import fr.eriniumgroup.space.api.storage.SpaceStorage;
+import fr.eriniumgroup.space.api.transit.TransitService;
+import fr.eriniumgroup.space.api.transit.ViewpointService;
+import fr.eriniumgroup.space.api.vessels.VesselService;
+import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.motion.Ref;
+import java.util.Optional;
+
+/** Les services d'un serveur. Fil du serveur uniquement, sauf {@link #universe()}. */
+public interface SpaceService {
+
+    /** {@return l'instantané actuel des systèmes et des astres ; lisible depuis n'importe quel fil} */
+    Universe universe();
+
+    /** {@return l'heure de l'univers, en secondes} */
+    double time();
+
+    /** {@return le nombre de secondes d'univers par seconde réelle} */
+    double timeRate();
+
+    /**
+     * Change la vitesse de l'heure de l'univers, et la sauvegarde.
+     *
+     * @param rate secondes d'univers par seconde réelle, zéro pour l'arrêter
+     * @throws IllegalArgumentException si la valeur est négative, indéfinie ou au-delà du maximum configuré
+     */
+    void setTimeRate(double rate);
+
+    /**
+     * {@return la pose actuelle d'une chose : astre, système, véhicule, objet ou région ancrée ; vide si elle n'existe
+     * pas ou n'a pas de place}
+     *
+     * @param ref la chose
+     */
+    Optional<Pose> poseOf(Ref ref);
+
+    /**
+     * {@return la pose d'une chose à un instant donné ; ce qui ne se calcule pas d'avance (véhicule piloté) est rendu à
+     * sa pose actuelle}
+     *
+     * @param ref  la chose
+     * @param time l'instant en secondes d'univers
+     */
+    Optional<Pose> poseOf(Ref ref, double time);
+
+    /** {@return les astres et systèmes posés par le code} */
+    BodyService bodies();
+
+    /** {@return les véhicules} */
+    VesselService vessels();
+
+    /** {@return les objets libres} */
+    ObjectService objects();
+
+    /** {@return les régions} */
+    RegionService regions();
+
+    /** {@return les événements spatiaux} */
+    EventService events();
+
+    /** {@return le stockage offert aux mods} */
+    SpaceStorage storage();
+
+    /** {@return les changements de monde} */
+    TransitService transits();
+
+    /** {@return les points de vue des joueurs dans l'espace} */
+    ViewpointService viewpoints();
+
+    /** {@return les propriétaires et leurs droits} */
+    OwnershipService ownership();
+}

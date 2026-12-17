@@ -3,7 +3,7 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.asteroids.AsteroidField;
-import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.legacy.bodies.Universe;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
 import fr.eriniumgroup.space.core.zones.Zone;
 import java.io.IOException;

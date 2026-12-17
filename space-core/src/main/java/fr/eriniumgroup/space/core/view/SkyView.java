@@ -1,9 +1,9 @@
 package fr.eriniumgroup.space.core.view;
 
-import fr.eriniumgroup.space.core.bodies.Body;
-import fr.eriniumgroup.space.core.bodies.BodyType;
-import fr.eriniumgroup.space.core.bodies.Universe;
-import fr.eriniumgroup.space.core.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.legacy.bodies.Body;
+import fr.eriniumgroup.space.core.legacy.bodies.BodyType;
+import fr.eriniumgroup.space.core.legacy.bodies.Universe;
+import fr.eriniumgroup.space.core.legacy.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import java.util.ArrayList;
 import java.util.Comparator;

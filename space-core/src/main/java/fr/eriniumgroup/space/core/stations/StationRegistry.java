@@ -1,7 +1,7 @@
 package fr.eriniumgroup.space.core.stations;
 
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.RecordStore;

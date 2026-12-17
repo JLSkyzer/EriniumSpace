@@ -1,7 +1,7 @@
 package fr.eriniumgroup.space.core.events;
 
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import java.util.UUID;
 
 /**

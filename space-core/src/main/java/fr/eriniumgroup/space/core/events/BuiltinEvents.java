@@ -1,10 +1,10 @@
 package fr.eriniumgroup.space.core.events;
 
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.bodies.Anchor;
-import fr.eriniumgroup.space.core.bodies.Body;
-import fr.eriniumgroup.space.core.bodies.BodyType;
-import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.Body;
+import fr.eriniumgroup.space.core.legacy.bodies.BodyType;
+import fr.eriniumgroup.space.core.legacy.bodies.Universe;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import java.util.List;
 import java.util.Optional;

@@ -1,0 +1,48 @@
+package fr.eriniumgroup.space.api.objects;
+
+import fr.eriniumgroup.space.api.DataType;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+
+/** Une sorte d'objet libre. Appelé depuis le fil du serveur. */
+public interface SpaceObjectType extends DataType {
+
+    /**
+     * {@return {@code true} si ce joueur doit connaître cet objet}
+     *
+     * @param player le joueur
+     * @param object l'objet
+     */
+    default boolean visibleTo(ServerPlayer player, SpaceObject object) {
+        return true;
+    }
+
+    /**
+     * {@return ce que le client de ce joueur reçoit avec l'objet}
+     *
+     * @param player le joueur
+     * @param object l'objet
+     */
+    default CompoundTag clientData(ServerPlayer player, SpaceObject object) {
+        return new CompoundTag();
+    }
+
+    /**
+     * {@return le rayon en mètres, zéro pour un point} Sert aux recherches et à l'affichage.
+     *
+     * @param object l'objet
+     */
+    default double radius(SpaceObject object) {
+        return 0;
+    }
+
+    /**
+     * Appelé quand un objet arrive au bout de sa durée de vie, avant son retrait.
+     *
+     * @param server le serveur
+     * @param object l'objet
+     */
+    default void expired(MinecraftServer server, SpaceObject object) {
+    }
+}

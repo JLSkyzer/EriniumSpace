@@ -1,8 +1,8 @@
 package fr.eriniumgroup.space.core.events;
 
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.bodies.Anchor;
-import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.Universe;
 import java.util.Optional;
 import java.util.Random;
 

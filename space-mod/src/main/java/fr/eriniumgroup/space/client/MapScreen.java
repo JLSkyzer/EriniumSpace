@@ -1,10 +1,10 @@
 package fr.eriniumgroup.space.client;
 
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.bodies.Body;
-import fr.eriniumgroup.space.core.bodies.BodyType;
-import fr.eriniumgroup.space.core.coordinates.SpacePos;
-import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.core.legacy.bodies.Body;
+import fr.eriniumgroup.space.core.legacy.bodies.BodyType;
+import fr.eriniumgroup.space.core.legacy.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.legacy.vessels.Destination;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import java.util.List;
 import net.minecraft.client.Minecraft;

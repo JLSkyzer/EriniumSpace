@@ -1,6 +1,6 @@
 package fr.eriniumgroup.space.core.stations;
 
-import fr.eriniumgroup.space.core.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import java.util.Set;
 import java.util.UUID;
 

@@ -2,7 +2,7 @@ package fr.eriniumgroup.space.film;
 
 import fr.eriniumgroup.space.client.ClientUniverse;
 import fr.eriniumgroup.space.content.SpaceContent;
-import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.legacy.bodies.Body;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.view.SkyView;

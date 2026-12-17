@@ -1,169 +1,86 @@
 package fr.eriniumgroup.space.core.bodies;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
-import fr.eriniumgroup.space.core.coordinates.Vec3d;
-import fr.eriniumgroup.space.core.orbits.Orbits;
-import java.util.ArrayList;
+import fr.eriniumgroup.space.core.motion.Ref;
 import java.util.Collection;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
-/** L'arbre des astres. Immuable ; la racine est à l'origine de l'univers. */
-public final class Universe {
-    private final Map<Id, Body> bodies;
-    private final Map<Id, Body> byDimension = new HashMap<>();
-    private final Body root;
+/**
+ * Les systèmes et les astres à un moment donné. Instantané immuable : il se lit depuis n'importe quel fil et ne change
+ * pas sous les yeux de qui le lit. Après un changement d'astres, en redemander un.
+ */
+public interface Universe {
 
-    /** L'univers construit et, pour chaque astre écarté ou amputé, une phrase qui dit pourquoi. */
-    public record Built(Universe universe, List<String> problems) {
-    }
+    /** {@return tous les systèmes} */
+    Collection<StarSystem> systems();
 
-    private Universe(Map<Id, Body> bodies, Body root) {
-        this.bodies = Collections.unmodifiableMap(bodies);
-        this.root = root;
-        for (Body body : bodies.values()) {
-            if (body.surface() != null) {
-                byDimension.put(body.surface().dimension(), body);
-            }
-        }
-    }
+    /**
+     * {@return un système}
+     *
+     * @param id son identifiant
+     */
+    Optional<StarSystem> system(Id id);
 
-    public static Built of(Collection<Body> input) {
-        List<String> problems = new ArrayList<>();
-        List<Body> sorted = new ArrayList<>(input);
-        sorted.sort((a, b) -> a.id().compareTo(b.id()));
+    /** {@return tous les astres, de tous les systèmes} */
+    Collection<Body> bodies();
 
-        Map<Id, Body> pending = new LinkedHashMap<>();
-        for (Body body : sorted) {
-            if ((body.parent() == null) != (body.orbit() == null)) {
-                problems.add(body.id() + ": parent and orbit go together");
-            } else if (pending.putIfAbsent(body.id(), body) != null) {
-                problems.add(body.id() + ": declared twice");
-            }
-        }
+    /**
+     * {@return un astre}
+     *
+     * @param id son identifiant
+     */
+    Optional<Body> body(Id id);
 
-        Body root = chooseRoot(pending.values());
-        for (Body body : new ArrayList<>(pending.values())) {
-            if (body.parent() == null && body != root) {
-                problems.add(body.id() + ": only one body may have no parent, keeping " + root.id());
-                pending.remove(body.id());
-            }
-        }
+    /**
+     * {@return l'astre qui a une surface dans cette dimension ; le premier par identifiant s'ils sont plusieurs}
+     *
+     * @param dimension la dimension
+     */
+    Optional<Body> bodyByDimension(Id dimension);
 
-        Map<Id, Body> accepted = new LinkedHashMap<>();
-        Map<Id, Id> claimedDimensions = new HashMap<>();
-        if (root != null) {
-            pending.remove(root.id());
-            accept(accepted, claimedDimensions, root, problems);
-            boolean grew = true;
-            while (grew) {
-                grew = false;
-                for (Body body : new ArrayList<>(pending.values())) {
-                    if (accepted.containsKey(body.parent())) {
-                        pending.remove(body.id());
-                        accept(accepted, claimedDimensions, body, problems);
-                        grew = true;
-                    }
-                }
-            }
-        }
-        for (Body body : pending.values()) {
-            problems.add(body.id() + ": parent " + body.parent() + " is missing, rejected or part of a cycle");
-        }
-        return new Built(new Universe(accepted, accepted.isEmpty() ? null : accepted.get(root.id())), problems);
-    }
+    /**
+     * {@return l'astre dont une surface contient ce bloc}
+     *
+     * @param dimension la dimension
+     * @param x         x du bloc
+     * @param y         y du bloc
+     * @param z         z du bloc
+     */
+    Optional<Body> bodyAt(Id dimension, int x, int y, int z);
 
-    /** Parmi les astres sans parent : une étoile de préférence, puis celui qui a le plus de descendants. */
-    private static Body chooseRoot(Collection<Body> candidates) {
-        Map<Id, Body> byId = new HashMap<>();
-        candidates.forEach(body -> byId.put(body.id(), body));
-        Map<Body, Integer> descendants = new LinkedHashMap<>();
-        for (Body body : candidates) {
-            if (body.parent() == null) {
-                descendants.putIfAbsent(body, 0);
-            }
-        }
-        for (Body body : candidates) {
-            Body current = body;
-            for (int depth = 0; current != null && current.parent() != null && depth < byId.size(); depth++) {
-                current = byId.get(current.parent());
-            }
-            if (current != null && current != body && current.parent() == null) {
-                descendants.merge(current, 1, Integer::sum);
-            }
-        }
-        Body best = null;
-        for (Map.Entry<Body, Integer> entry : descendants.entrySet()) {
-            if (best == null || isStar(entry.getKey()) && !isStar(best)
-                    || isStar(entry.getKey()) == isStar(best) && entry.getValue() > descendants.get(best)) {
-                best = entry.getKey();
-            }
-        }
-        return best;
-    }
+    /**
+     * {@return tous les astres qui ont une surface dans cette dimension, par identifiant}
+     *
+     * @param dimension la dimension
+     */
+    Collection<Body> bodiesIn(Id dimension);
 
-    private static boolean isStar(Body body) {
-        return body.type() == BodyType.STAR;
-    }
+    /**
+     * {@return la pose d'un astre ou de l'origine d'un système à un instant ; vide pour ce qui est inconnu et pour les
+     * véhicules, objets et régions, que les services situent}
+     *
+     * @param ref  l'astre ou le système
+     * @param time l'instant en secondes d'univers
+     */
+    Optional<Pose> poseOf(Ref ref, double time);
 
-    private static void accept(Map<Id, Body> accepted, Map<Id, Id> claimedDimensions, Body body,
-            List<String> problems) {
-        Body kept = body;
-        if (body.surface() != null) {
-            Id owner = claimedDimensions.putIfAbsent(body.surface().dimension(), body.id());
-            if (owner != null) {
-                problems.add(body.id() + ": dimension " + body.surface().dimension() + " already belongs to " + owner
-                        + ", this body cannot be landed on");
-                kept = body.withoutSurface();
-            }
-        }
-        accepted.put(kept.id(), kept);
-    }
+    /**
+     * {@return l'astre qui domine ce point : celui de plus petite sphère d'influence qui le contient ; vide si aucune
+     * ne le contient}
+     *
+     * @param at   le point
+     * @param time l'instant en secondes d'univers
+     */
+    Optional<Body> dominantBodyAt(SpacePos at, double time);
 
-    public Collection<Body> bodies() {
-        return bodies.values();
-    }
-
-    public Optional<Body> body(Id id) {
-        return Optional.ofNullable(bodies.get(id));
-    }
-
-    public Optional<Body> bodyByDimension(Id dimension) {
-        return Optional.ofNullable(byDimension.get(dimension));
-    }
-
-    public SpacePos positionOf(Id id, double time) {
-        Body body = bodies.get(id);
-        if (body == null) {
-            throw new IllegalArgumentException("unknown body " + id);
-        }
-        Vec3d total = Vec3d.ZERO;
-        while (body.parent() != null) {
-            total = total.plus(Orbits.positionAt(body.orbit(), time));
-            body = bodies.get(body.parent());
-        }
-        return SpacePos.ORIGIN.plus(total);
-    }
-
-    /** L'astre dont la sphère d'influence, la plus petite, contient le point ; sinon la racine. */
-    public Body dominantBodyAt(SpacePos position, double time) {
-        if (root == null) {
-            throw new IllegalStateException("the universe has no bodies");
-        }
-        Body best = root;
-        double bestSize = Double.POSITIVE_INFINITY;
-        for (Body body : bodies.values()) {
-            if (body != root && body.sphereOfInfluence() < bestSize
-                    && positionOf(body.id(), time).distanceTo(position) <= body.sphereOfInfluence()) {
-                best = body;
-                bestSize = body.sphereOfInfluence();
-            }
-        }
-        return best;
-    }
+    /**
+     * {@return la distance en années-lumière entre deux points, du même système ou non}
+     *
+     * @param a un point
+     * @param b l'autre
+     * @throws IllegalArgumentException si un des systèmes est inconnu
+     */
+    double lightYears(SpacePos a, SpacePos b);
 }

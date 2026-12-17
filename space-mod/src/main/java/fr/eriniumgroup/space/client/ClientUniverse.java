@@ -3,14 +3,14 @@ package fr.eriniumgroup.space.client;
 import java.util.List;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.bodies.Anchor;
-import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.Universe;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
-import fr.eriniumgroup.space.core.coordinates.SpacePos;
-import fr.eriniumgroup.space.core.vessels.Vessel;
+import fr.eriniumgroup.space.core.legacy.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.legacy.vessels.Vessel;
 
 /**
  * Ce que le client sait de l'univers. N'emploie aucune classe réservée au client : le canal réseau, commun aux

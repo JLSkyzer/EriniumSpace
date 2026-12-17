@@ -1,7 +1,7 @@
 package fr.eriniumgroup.space.core.asteroids;
 
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.bodies.Anchor;
+import fr.eriniumgroup.space.core.legacy.bodies.Anchor;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import java.util.List;
 import java.util.Random;

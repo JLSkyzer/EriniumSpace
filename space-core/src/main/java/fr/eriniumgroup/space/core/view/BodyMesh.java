@@ -1,6 +1,6 @@
 package fr.eriniumgroup.space.core.view;
 
-import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.legacy.bodies.Body;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;

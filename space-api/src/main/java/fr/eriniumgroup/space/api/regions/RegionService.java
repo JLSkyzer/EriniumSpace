@@ -1,0 +1,104 @@
+package fr.eriniumgroup.space.api.regions;
+
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Label;
+import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.coordinates.Box;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+
+/**
+ * Les régions du serveur. Les méthodes qui changent une région lèvent {@link IllegalArgumentException} si elle n'existe
+ * pas.
+ */
+public interface RegionService {
+
+    /**
+     * {@return une demande de région, à compléter}
+     *
+     * @param type le type
+     */
+    RegionRequest request(Id type);
+
+    /**
+     * {@return la région de cet identifiant}
+     *
+     * @param id l'identifiant
+     */
+    Optional<Region> get(UUID id);
+
+    /**
+     * {@return la région qui couvre ce bloc ; les régions ne se chevauchent pas}
+     *
+     * @param level le monde
+     * @param pos   le bloc
+     */
+    Optional<Region> at(ServerLevel level, BlockPos pos);
+
+    /** {@return toutes les régions} */
+    Collection<Region> all();
+
+    /**
+     * {@return la région redessinée}
+     *
+     * @param id    la région
+     * @param boxes ses nouvelles boîtes, dans la même dimension
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException si elles en chevauchent une autre
+     */
+    Region setBoxes(UUID id, List<Box> boxes);
+
+    /**
+     * {@return la région renommée}
+     *
+     * @param id   la région
+     * @param name son nom
+     */
+    Region rename(UUID id, Label name);
+
+    /**
+     * {@return la région passée à un propriétaire}
+     *
+     * @param id    la région
+     * @param owner le propriétaire, {@code null} pour aucun
+     */
+    Region transfer(UUID id, @Nullable Owner owner);
+
+    /**
+     * {@return la région avec ces données, à la version actuelle de son type}
+     *
+     * @param id   la région
+     * @param data les données, copiées
+     */
+    Region setData(UUID id, CompoundTag data);
+
+    /**
+     * {@return la région avec cette place dans l'espace}
+     *
+     * @param id     la région
+     * @param anchor la place, {@code null} pour aucune
+     */
+    Region setAnchor(UUID id, @Nullable Anchor anchor);
+
+    /**
+     * {@return la région avec une nouvelle durée de vie, comptée de maintenant}
+     *
+     * @param id      la région
+     * @param seconds en secondes d'univers, {@link Double#POSITIVE_INFINITY} pour toujours
+     */
+    Region setLifetime(UUID id, double seconds);
+
+    /**
+     * Retire une région ; les blocs restent. Sans effet si elle n'existe pas.
+     *
+     * @param id la région
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException si un mod annule
+     */
+    void remove(UUID id);
+}

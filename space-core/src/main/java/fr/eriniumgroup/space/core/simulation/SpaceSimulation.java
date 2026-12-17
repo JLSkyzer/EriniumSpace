@@ -11,7 +11,7 @@ import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.RecordStore;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import fr.eriniumgroup.space.core.time.UniverseClock;
-import fr.eriniumgroup.space.core.vessels.VesselRegistry;
+import fr.eriniumgroup.space.core.legacy.vessels.VesselRegistry;
 import java.nio.ByteBuffer;
 import java.util.concurrent.ThreadLocalRandom;
 import java.io.IOException;
