@@ -104,6 +104,8 @@ jour, la météo et la graine propres à chaque planète (à prototyper).
   `entryY`, l'arrivée, placée sous `exitY` avec une marge pour ne pas repartir aussitôt. Le moteur refuse
   `entryY >= exitY`.
 - La pose au sol actuelle n'existe que parce que la navette d'essai ne vole pas ; elle reste dans le mod d'exemple.
+- Au-dessus de la hauteur de construction, Minecraft ferme son écran de chargement sans attendre le terrain : le
+  passage doit avoir son propre critère « terrain prêt ».
 
 ## 10. Plusieurs serveurs
 
