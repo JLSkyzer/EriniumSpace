@@ -1,0 +1,27 @@
+# Erinium Space — consignes du dépôt
+
+Mod Forge 1.20.1 (Java 17) : univers spatial au-dessus, à terme, d'AxionEngine.
+Source de vérité : `cahier-des-charges-espace-v2.md` puis la conception dans `docs/superpowers/specs/`.
+Suivi : `tasks/todo.md` ; leçons : `tasks/lessons.md`.
+
+## Règles
+
+- **Ne jamais modifier AxionEngine** (`M:\srv\projet\AXIONENGINE`, lecture seule). Ce qui lui manque va dans
+  `docs/BESOINS-AXIONENGINE.md`, demandes génériques.
+- `space-core` n'importe ni Minecraft ni Forge. La logique métier y vit ; `space-mod` adapte et dessine.
+- Le serveur fait autorité : toute demande d'un client est revérifiée.
+- Java pur : aucun natif, aucun programme séparé.
+
+## Construire et essayer
+
+Toujours sur le mini PC (`C:\srv\projet\ModSpatial`), jamais depuis `M:` sur le PC fixe, et par le lanceur commun
+(skill `lancer-minecraft`) :
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\.claude\outils\lancer-minecraft.ps1" -Build -Machine minipc -Projet ERINIUMSPACE -Dossier C:\srv\projet\ModSpatial -Commande ".\gradlew.bat build"
+```
+
+GameTests : même lanceur sans `-Build`, commande `.\gradlew.bat :space-mod:runGameTestServer`. Le code de retour ne
+suffit pas : lire la ligne `All N required tests passed`.
+
+Commit et push depuis le PC fixe, sur `M:`.
