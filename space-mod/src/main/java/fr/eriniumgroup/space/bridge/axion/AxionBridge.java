@@ -39,7 +39,17 @@ public final class AxionBridge {
     public static void listen() {
         if (compatible()) {
             InterModComms.sendTo(AxionContent.MOD_ID, AxionContent.REGISTER,
-                    () -> (ContentProvider) registrar -> registrar.registerAssemblyListener(AxionLifecycle.INSTANCE));
+                    () -> (ContentProvider) registrar -> {
+                        registrar.registerAssemblyListener(AxionLifecycle.INSTANCE);
+                        registrar.registerSeatListener(AxionSeats.INSTANCE);
+                    });
+        }
+    }
+
+    /** Les règles des sièges du serveur qui commence. */
+    public static void seats(SeatRules rules) {
+        if (compatible()) {
+            AxionSeats.INSTANCE.rules = rules;
         }
     }
 

@@ -37,5 +37,10 @@
   "message.eriniumspace_example.zone": "%s : %s",
   "zone.eriniumspace_example.radiation": "Ceinture de radiations de Cinder",
   "zone.eriniumspace_example.radiation.warning": "Radiations élevées : ne vous attardez pas.",
-  "destination.eriniumspace_example.place": "un lieu inconnu"
+  "destination.eriniumspace_example.place": "un lieu inconnu",
+  "eriniumspace.seat.aboard_elsewhere": "Vous êtes à bord d'un autre véhicule",
+  "eriniumspace.seat.full": "Plus de place à bord",
+  "eriniumspace.seat.not_allowed": "Vous n'avez pas le droit de monter à ce poste",
+  "eriniumspace.seat.cancelled": "La montée a été refusée",
+  "eriniumspace.seat.in_flight": "On ne quitte pas son siège en vol"
 }

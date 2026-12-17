@@ -166,6 +166,8 @@ public interface VesselService {
     /**
      * {@return {@code true} si l'entité est à bord après l'appel ; {@code false} s'il n'y a plus de place, si elle est à
      * bord d'un autre véhicule ou si un mod annule} Pour une entité déjà à bord, change son rôle. Ne vérifie aucun droit.
+     * Si le corps a des sièges, l'entité est aussi assise au premier libre, dès qu'ils sont connus ; sans siège libre,
+     * elle est à bord sans être assise. {@link #leave} la relève.
      *
      * @param id     le véhicule
      * @param entity l'entité

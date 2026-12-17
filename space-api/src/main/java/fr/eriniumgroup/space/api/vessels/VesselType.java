@@ -15,6 +15,10 @@ import net.minecraft.server.level.ServerPlayer;
  *
  * <p>Un opérateur ({@code OwnershipService.isOperator}) passe toujours : le moteur ne demande pas au type s'il peut
  * commander ou embarquer.
+ *
+ * <p>Un siège refusé dit au joueur l'une de ces clés de traduction, que le mod traduit :
+ * {@code eriniumspace.seat.aboard_elsewhere}, {@code .full}, {@code .not_allowed}, {@code .cancelled},
+ * {@code .in_flight}.
  */
 public interface VesselType extends DataType {
 

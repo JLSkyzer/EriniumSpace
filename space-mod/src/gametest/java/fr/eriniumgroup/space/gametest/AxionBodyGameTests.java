@@ -33,6 +33,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -321,7 +322,7 @@ public final class AxionBodyGameTests {
                 .thenSucceed();
     }
 
-    private static boolean skipped(GameTestHelper helper) {
+    static boolean skipped(GameTestHelper helper) {
         if (AxionBridge.ready()) {
             return false;
         }
@@ -340,19 +341,19 @@ public final class AxionBodyGameTests {
     }
 
     /** Un coin du monde à soi, loin des autres essais, dont on tient ou lâche les chunks. */
-    private static final class Site {
+    static final class Site {
         private final GameTestHelper helper;
-        private final ServerLevel level;
-        private final VesselService vessels;
+        final ServerLevel level;
+        final VesselService vessels;
         private final BlockPos centre;
         private final List<ChunkPos> forced = new ArrayList<>();
-        private UUID id;
+        UUID id;
 
-        private Site(GameTestHelper helper, int number) {
+        Site(GameTestHelper helper, int number) {
             this.helper = helper;
             this.level = helper.getLevel();
             this.vessels = SpaceApi.require(level.getServer()).vessels();
-            this.centre = new BlockPos(6008 + number * 400, helper.absolutePos(BlockPos.ZERO).getY() + 2, -5992);
+            this.centre = new BlockPos(6008 + number * 400, 200, -5992);
             force();
         }
 
@@ -373,32 +374,37 @@ public final class AxionBodyGameTests {
             forced.clear();
         }
 
-        private void loaded() {
+        void loaded() {
             helper.assertTrue(level.isPositionEntityTicking(centre)
                     && level.areEntitiesLoaded(ChunkPos.asLong(centre)), "chunk not loaded yet");
         }
 
-        private WorldPos at(int east) {
+        WorldPos at(int east) {
             return new WorldPos(OVERWORLD, new Vec3d(centre.getX() + east + 0.5, centre.getY(), centre.getZ() + 0.5),
                     Quat.IDENTITY);
         }
 
-        private void land(Id type) {
+        void land(Id type) {
+            // Un sol à soi, en plein air : le monde des essais a du relief, et un engin pris dans la roche n'a pas
+            // de place pour faire descendre.
+            for (BlockPos floor : BlockPos.betweenClosed(centre.offset(-6, -1, -6), centre.offset(14, -1, 6))) {
+                level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+            }
             id = vessels.request(type).at(Destination.orbit(HOME)).create().id();
             vessels.land(id, HOME, Surface.MAIN, at(0));
         }
 
-        private Vessel vessel() {
+        Vessel vessel() {
             return vessels.get(id).orElseThrow();
         }
 
-        private void embodied() {
+        void embodied() {
             PilotableBody body = vessels.bodyOf(id).filter(PilotableBody.class::isInstance)
                     .map(PilotableBody.class::cast).orElse(null);
             helper.assertTrue(body != null && !body.seats().isEmpty(), "no craft yet: " + body);
         }
 
-        private PilotableBody body() {
+        PilotableBody body() {
             return (PilotableBody) vessels.bodyOf(id).orElseThrow();
         }
 
@@ -411,7 +417,7 @@ public final class AxionBodyGameTests {
                     .toList();
         }
 
-        private void close() {
+        void close() {
             if (id != null && vessels.get(id).isPresent()) {
                 vessels.remove(id);
             }

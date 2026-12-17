@@ -37,5 +37,10 @@
   "message.eriniumspace_example.zone": "%s: %s",
   "zone.eriniumspace_example.radiation": "Cinder radiation belt",
   "zone.eriniumspace_example.radiation.warning": "High radiation: do not linger.",
-  "destination.eriniumspace_example.place": "an unknown place"
+  "destination.eriniumspace_example.place": "an unknown place",
+  "eriniumspace.seat.aboard_elsewhere": "You are aboard another vessel",
+  "eriniumspace.seat.full": "No room left aboard",
+  "eriniumspace.seat.not_allowed": "You may not board this vessel here",
+  "eriniumspace.seat.cancelled": "Boarding was refused",
+  "eriniumspace.seat.in_flight": "You cannot leave your seat in flight"
 }

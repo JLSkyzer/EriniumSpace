@@ -168,6 +168,15 @@ public final class TestDeclarations {
             public Optional<Id> definition(Vessel vessel) {
                 return Optional.of(definition);
             }
+
+            /** Les données du véhicule font mentir ou lever la règle, pour les essais des sièges. */
+            @Override
+            public boolean mayBoard(ServerPlayer player, Vessel vessel, Id role) {
+                if (vessel.data().contains("Throw")) {
+                    throw new IllegalStateException("this mod is broken on purpose");
+                }
+                return !vessel.data().contains("Refuse") && VesselType.super.mayBoard(player, vessel, role);
+            }
         };
     }
 

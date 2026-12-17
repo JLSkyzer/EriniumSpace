@@ -497,6 +497,8 @@ public final class SpaceServer {
                 }
                 current.regions.forget(event.getEntity().getUUID());
                 current.visibility.forget(event.getEntity().getUUID());
+                // Avant qu'il quitte son siège : il reste de son équipage.
+                current.vessels.departing(event.getEntity().getUUID());
             }
         }
 
@@ -545,6 +547,7 @@ public final class SpaceServer {
                 toSpawn(player);
             }
             if (current != null && event.getEntity() instanceof ServerPlayer player) {
+                current.vessels.returning(player.getUUID());
                 // Un client neuf ne sait rien : on repart de zéro.
                 current.visibility.forget(player.getUUID());
                 SpaceNetwork.sendClock(player, current.simulation.clock().time(), current.simulation.clock().rate());
