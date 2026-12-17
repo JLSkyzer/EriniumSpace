@@ -64,6 +64,15 @@ class VesselsTest {
     }
 
     @Test
+    void theReturnPadIsRemembered() throws IOException {
+        UUID player = UUID.randomUUID();
+        VesselRegistry.Pad pad = new VesselRegistry.Pad(Id.parse("minecraft:overworld"), 1, -60, 3);
+        open(RecordStore.open(dir)).setReturnPad(player, pad);
+        assertEquals(Optional.of(pad), open(RecordStore.open(dir)).returnPad(player));
+        assertEquals(Optional.empty(), open(RecordStore.open(dir)).returnPad(UUID.randomUUID()));
+    }
+
+    @Test
     void positionIsContinuousFromStartToEnd() {
         Vessel.Voyage voyage = new Vessel.Voyage(home, 10, 110, new SpacePos(0, 0, 0), new SpacePos(1000, 0, -1000));
         assertEquals(new SpacePos(0, 0, 0), voyage.position(0));

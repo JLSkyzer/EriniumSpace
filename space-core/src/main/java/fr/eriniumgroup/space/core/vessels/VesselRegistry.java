@@ -26,7 +26,12 @@ import java.util.UUID;
  */
 public final class VesselRegistry {
     private static final String TABLE = "vessels";
+    private static final String PADS = "return_pads";
     private static final int VERSION = 1;
+
+    /** Le pas de tir d'où un joueur est parti d'un astre, pour l'y ramener. */
+    public record Pad(Id dimension, int x, int y, int z) {
+    }
 
     private final RecordStore store;
     private final ParcelAllocator parcels;
@@ -110,6 +115,35 @@ public final class VesselRegistry {
     public Vessel move(UUID id, Destination at) {
         Vessel vessel = require(id);
         return write(new Vessel(id, vessel.owner(), vessel.name(), vessel.parcel(), at, null));
+    }
+
+    public void setReturnPad(UUID player, Pad pad) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream out = new DataOutputStream(bytes)) {
+            out.writeByte(VERSION);
+            out.writeUTF(pad.dimension().toString());
+            out.writeInt(pad.x());
+            out.writeInt(pad.y());
+            out.writeInt(pad.z());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        store.commit(new Transaction().put(padKey(player), bytes.toByteArray()));
+    }
+
+    public Optional<Pad> returnPad(UUID player) {
+        return store.get(padKey(player)).flatMap(bytes -> {
+            try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
+                return in.readByte() != VERSION ? Optional.empty()
+                        : Optional.of(new Pad(Id.parse(in.readUTF()), in.readInt(), in.readInt(), in.readInt()));
+            } catch (IOException | IllegalArgumentException e) {
+                return Optional.empty();
+            }
+        });
+    }
+
+    private static Key padKey(UUID player) {
+        return new Key(PADS, player.toString().substring(0, 1), player.toString());
     }
 
     private Vessel require(UUID id) {
