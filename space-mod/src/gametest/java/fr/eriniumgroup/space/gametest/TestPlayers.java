@@ -15,8 +15,12 @@ final class TestPlayers {
 
     /** Un joueur avec un vrai canal réseau, ce que le joueur simulé du jeu n'a pas. */
     static ServerPlayer connected(GameTestHelper helper) {
+        return connected(helper, UUID.randomUUID());
+    }
+
+    /** Le même avec l'identité donnée : ses données sauvegardées, s'il en a, sont lues comme à une vraie connexion. */
+    static ServerPlayer connected(GameTestHelper helper, UUID id) {
         MinecraftServer server = helper.getLevel().getServer();
-        UUID id = UUID.randomUUID();
         // Un nom à chacun : les équipes de Minecraft se composent par nom.
         ServerPlayer player = new ServerPlayer(server, helper.getLevel(),
                 new GameProfile(id, "t" + id.toString().substring(0, 8)));

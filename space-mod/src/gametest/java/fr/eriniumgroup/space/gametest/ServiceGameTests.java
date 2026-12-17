@@ -23,12 +23,20 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.common.MinecraftForge;
@@ -183,6 +191,36 @@ public final class ServiceGameTests {
         helper.assertTrue(keys.size() > 10, "settings found: " + keys);
         List<String> missing = keys.stream().filter(key -> !documentation.contains("`" + key + "`")).toList();
         helper.assertTrue(missing.isEmpty(), "not in docs/CONFIGURATION.md: " + missing);
+        helper.succeed();
+    }
+
+    /** Une partie dont la dimension n'existe plus (mod retiré) revient au point d'apparition de l'Overworld. */
+    @GameTest(template = "empty")
+    public static void aVanishedDimensionLeadsBackToTheSpawn(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        UUID id = UUID.randomUUID();
+        BlockPos spawn = server.overworld().getSharedSpawnPos();
+        CompoundTag saved = new CompoundTag();
+        saved.putInt("DataVersion", SharedConstants.getCurrentVersion().getDataVersion().getVersion());
+        saved.putString("Dimension", "essai:gone");
+        ListTag position = new ListTag();
+        for (double coordinate : new double[] {spawn.getX() + 4000, 200, spawn.getZ() + 4000}) {
+            position.add(DoubleTag.valueOf(coordinate));
+        }
+        saved.put("Pos", position);
+        Path file = server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(id + ".dat");
+        try {
+            Files.createDirectories(file.getParent());
+            NbtIo.writeCompressed(saved, file.toFile());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        ServerPlayer player = TestPlayers.connected(helper, id);
+        helper.assertTrue(player.level() == server.overworld(), "not in the overworld");
+        helper.assertTrue(Math.abs(player.getX() - spawn.getX()) < 2 && Math.abs(player.getZ() - spawn.getZ()) < 2,
+                "left at " + player.blockPosition() + " instead of the spawn " + spawn);
+        player.connection.disconnect(Component.literal("done"));
+        delete(file);
         helper.succeed();
     }
 

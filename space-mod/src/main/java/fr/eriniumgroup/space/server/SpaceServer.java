@@ -1,14 +1,14 @@
 package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
-import fr.eriniumgroup.space.bridge.axion.AxionBridge;
-import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.event.BodyRemoveEvent;
 import fr.eriniumgroup.space.api.event.UniverseChangedEvent;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
+import fr.eriniumgroup.space.bridge.axion.AxionBridge;
+import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.simulation.LiveUniverse;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
@@ -17,25 +17,33 @@ import fr.eriniumgroup.space.core.storage.StorageBackend;
 import fr.eriniumgroup.space.core.universe.BodyLayers;
 import fr.eriniumgroup.space.core.universe.Universes;
 import fr.eriniumgroup.space.network.SpaceNetwork;
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
@@ -345,6 +353,8 @@ public final class SpaceServer {
     public static final class Events {
         /** Le support ouvert avant que le monde ne soit chargé. */
         private StorageBackend backend;
+        /** Les joueurs dont la sauvegarde nomme une dimension qui n'existe plus, le temps de leur connexion. */
+        private final Set<UUID> displaced = new HashSet<>();
 
         @SubscribeEvent
         public void aboutToStart(ServerAboutToStartEvent event) {
@@ -489,16 +499,48 @@ public final class SpaceServer {
             }
         }
 
-        /** Espace coupé ou illisible : personne ne reste dans une dimension fermée. */
+        /**
+         * Minecraft met dans l'Overworld qui a été sauvegardé dans une dimension disparue (mod ou pack retiré), mais
+         * garde ses anciennes coordonnées : en plein ciel ou dans la roche.
+         */
+        @SubscribeEvent
+        public void loading(PlayerEvent.LoadFromFile event) {
+            if (event.getEntity() instanceof ServerPlayer player && savedDimensionIsGone(player.server,
+                    new File(event.getPlayerDirectory(), event.getPlayerUUID() + ".dat"))) {
+                displaced.add(player.getUUID());
+            }
+        }
+
+        private static boolean savedDimensionIsGone(MinecraftServer server, File file) {
+            if (!file.isFile()) {
+                return false;
+            }
+            try {
+                ResourceLocation saved = ResourceLocation.tryParse(NbtIo.readCompressed(file).getString("Dimension"));
+                return saved != null && !saved.getPath().isEmpty()
+                        && server.getLevel(ResourceKey.create(Registries.DIMENSION, saved)) == null;
+            } catch (IOException e) {
+                EriniumSpace.LOGGER.warn("Cannot read {}", file, e);
+                return false;
+            }
+        }
+
+        private static void toSpawn(ServerPlayer player) {
+            ServerLevel overworld = player.server.overworld();
+            BlockPos spawn = overworld.getSharedSpawnPos();
+            overworld.getChunkAt(spawn);
+            BlockPos top = overworld.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn);
+            player.teleportTo(overworld, top.getX() + 0.5, top.getY(), top.getZ() + 0.5, 0, 0);
+            player.resetFallDistance();
+        }
+
+        /** Personne ne reste dans le vide d'une dimension disparue, ni dans celle d'un espace coupé ou illisible. */
         @SubscribeEvent
         public void joined(PlayerEvent.PlayerLoggedInEvent event) {
-            if (current == null && event.getEntity() instanceof ServerPlayer player && !player.hasPermissions(2)
-                    && RegionProtection.closed(Convert.dimension(player.level()))) {
-                ServerLevel overworld = player.server.overworld();
-                BlockPos spawn = overworld.getSharedSpawnPos();
-                overworld.getChunkAt(spawn);
-                BlockPos top = overworld.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn);
-                player.teleportTo(overworld, top.getX() + 0.5, top.getY(), top.getZ() + 0.5, 0, 0);
+            if (event.getEntity() instanceof ServerPlayer player && (displaced.remove(player.getUUID())
+                    || current == null && !player.hasPermissions(2)
+                            && RegionProtection.closed(Convert.dimension(player.level())))) {
+                toSpawn(player);
             }
             if (current != null && event.getEntity() instanceof ServerPlayer player) {
                 // Un client neuf ne sait rien : on repart de zéro.
