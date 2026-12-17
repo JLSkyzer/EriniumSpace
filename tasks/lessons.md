@@ -21,3 +21,7 @@ Format : [date] | ce qui a mal tourné | cause | règle.
   calculer avec ce qu'il reçoit ; que retrouve-t-on après redémarrage (jamais de lambda dans un état) ; quelle version
   est écrite et que fait-on d'une plus récente ; la règle reçoit-elle de quoi décider ; deux mods peuvent-ils s'y
   brancher sans s'écraser.
+
+- [17/12] | Un essai en jeu a levé « Object cannot be cast to Event » à l'abonnement | `addListener` devine la classe
+  d'après le type du lambda ; d'une référence de méthode (`liste::add`) il ne la trouve pas | abonner un `Consumer` gardé
+  en variable avec la forme qui dit la classe : `addListener(EventPriority.NORMAL, false, Evenement.class, consumer)`.
