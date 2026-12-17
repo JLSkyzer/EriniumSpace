@@ -32,6 +32,7 @@ public final class Declarations {
         event.destinationType(chart());
         Areas.types().forEach(event::regionType);
         Events.types().forEach(event::eventType);
+        event.objectType(() -> Ids.PROBE);
     }
 
     /** Un astéroïde ou une épave : sa clé dit où il est. */

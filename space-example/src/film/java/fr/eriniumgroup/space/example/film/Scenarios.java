@@ -29,6 +29,7 @@ final class Scenarios {
             case "voyage" -> voyage();
             case "exploration" -> exploration();
             case "transit", "transit-mesure" -> transit();
+            case "serveur" -> server();
             default -> throw new IllegalArgumentException("unknown film scenario " + name);
         };
     }
@@ -220,6 +221,29 @@ final class Scenarios {
                 new Shot(null, 0, 2, at(pad()), ""),
                 act(Actions.use(ExampleContent.LAUNCH_PAD.get()), 0, 8, null, "Et le départ, à travers son atmosphère"),
                 new Shot(null, 0, 3, window, ""));
+    }
+
+    /**
+     * Sur un serveur dédié, une fois le joueur opérateur : une petite lune, une sonde, une station et un événement, que
+     * le redémarrage devra retrouver.
+     */
+    private static List<Shot> server() {
+        Supplier<Vec3> north = look(0, -0.15, -1);
+        Supplier<Vec3> down = look(0, -0.8, -0.5);
+        return List.of(
+                new Shot(null, 12, 0.5, north, ""),
+                setup("gamerule sendCommandFeedback false"),
+                setup("space moonlet add Pierre"),
+                setup("space probe launch"),
+                setup("setblock ~ ~ ~3 eriniumspace_example:launch_pad"),
+                act(Actions.use(ExampleContent.LAUNCH_PAD.get()), 4, 2, north, "Serveur dédié : à bord de la navette"),
+                new Shot(null, 0, 3, toward("moonlet_pierre"), "La lune ajoutée en cours de partie, reçue du serveur"),
+                new Shot("give @s eriniumspace_example:station_core", 0.5, 1, north, ""),
+                act(Actions.useHeld(), 2, 3, down, "Une station fondée sur le serveur"),
+                new Shot("space event start eriniumspace_example:comet", 2, 4, comet(), "Une comète, vue de tous"),
+                act(Actions.use(ExampleContent.NAV_CONSOLE.get()), 2, 4, at(ExampleContent.NAV_CONSOLE),
+                        "La carte, remplie par le serveur"),
+                act(Actions.close(), 1, 1, north, ""));
     }
 
     private static List<Shot> sky() {

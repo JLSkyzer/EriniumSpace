@@ -26,6 +26,8 @@ public final class Ids {
     public static final Id DECK = id("deck");
     public static final Id LANDING = id("landing_pad");
 
+    /** Un objet libre : une sonde qu'on laisse en orbite. */
+    public static final Id PROBE = id("probe");
     /** Type de destination d'un lieu à découvrir ; sa clé est un {@link SiteKey}. */
     public static final Id PLACE = id("site");
     /** Type qui ne désigne aucun lieu : il sert à proposer des destinations sur la carte. */

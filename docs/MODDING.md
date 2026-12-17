@@ -1,7 +1,9 @@
 # Adding content to Erinium Space
 
-Everything below goes in a data pack or in the `data/` folder of a mod. The bundled files under
-`space-mod/src/main/resources/data/eriniumspace/` are working examples.
+Erinium Space is an engine: its jar holds no planet, no block, no screen and no sky. Without a mod or data pack that
+declares something for it, it sleeps. Everything below goes in a data pack or in the `data/` folder of a mod. The files
+of the example mod, under `space-example/src/main/resources/data/eriniumspace_example/`, are working examples. The Java
+side is in [`api/README.md`](api/README.md), the settings in [`CONFIGURATION.md`](CONFIGURATION.md).
 
 A file that cannot be read is reported in the server log and skipped; `/space bodies` lists what was rejected. The
 others still load. `/reload` applies changes to a running server.
@@ -56,44 +58,34 @@ A `surface` needs a dimension that exists (`data/<namespace>/dimension/…`); se
 Minecraft only creates a data pack dimension when the world is loaded with the pack, so restart the server after
 adding one.
 
-The shuttles, stations and sky that still ship in this jar (they move to the example mod later) only understand a
-single tree of Kepler orbits in the default system, one surface per body, and read the appearance from the components
-`eriniumspace:colors` (`color`, `secondary_color`) and `eriniumspace:atmosphere` (`height`, `color`).
+Bodies can also be added, changed and removed while the game runs, with `SpaceApi.require(server).bodies()`; the
+change is kept with the world. The example does it with `/space moonlet add <name>`.
 
 ## Star systems
 
 `data/<namespace>/eriniumspace/systems/<name>.json`: `format` (`1`), `name`, `position` (`[x, y, z]` in light
 years), `components`. The system `eriniumspace:default` exists without being declared.
 
-## Asteroid fields
+## Spaces
 
-`data/<namespace>/eriniumspace/fields/<name>.json`
+`data/<namespace>/eriniumspace/spaces/<name>.json` says where regions that need a parcel of their own are laid out.
 
-| Field | Meaning |
-|---|---|
-| `format` | `1` |
-| `name` | Shown to players |
-| `around` | Id of the body the belt circles |
-| `radius`, `width`, `height` | Mean orbit radius, spread across it, spread above and below it |
-| `period` | Time for one turn |
-| `count` | Number of asteroids, at most 5000 |
-| `min_size`, `max_size` | Radius of an asteroid, in blocks (whole numbers) |
-| `rock` | Block they are made of |
-| `ores` | List of `{ "block": id, "chance": number }`, the share of blocks replaced by that ore |
+| Field | Required | Meaning |
+|---|---|---|
+| `format` | yes | `1` |
+| `dimension` | yes | An existing dimension, usually an empty one declared by the same pack |
+| `cell_spacing` | yes | Distance between the origins of two parcels, in blocks |
+| `cell_size` | yes | Side of the usable part of a cell |
+| `floor_y` | yes | Height of a parcel's floor |
 
-Each asteroid is computed from the field id and its number: it has the same place, shape and ores in every session.
-It only becomes real blocks when a player first steps out on it. Changing a field changes the asteroids nobody has
-visited; visited ones keep their blocks.
+The values are frozen in the world the first time the space is used. A freed parcel is emptied before it serves again.
 
-## Zones
+## What the example adds on top
 
-`data/<namespace>/eriniumspace/zones/<name>.json`: `format` (`1`), `name`, `around`, `radius`, `warning`.
-
-A player in space gets the warning when entering the sphere of that radius around the body.
-
-## Wreck loot
-
-Replace `data/eriniumspace/loot_tables/chests/wreck.json`, a standard Minecraft loot table.
+Asteroid belts, radiation zones, colours and atmospheres are not engine concepts: they are components of the example
+mod (`eriniumspace_example:asteroid_field`, `radiation`, `colors`, `atmosphere`), read by its own code. A mod does the
+same with its own keys, declared with `RegisterSpaceEvent.component`. Its wreck loot is the standard loot table
+`data/eriniumspace_example/loot_tables/chests/wreck.json`.
 
 ## Space event types (Java)
 
@@ -164,6 +156,13 @@ A passage between worlds is hidden only if asked for: declare a `PassageVeil` in
 client only) and name it in `TransitRequest.effect`. The engine asks for `eriniumspace:atmosphere` when entering or
 leaving an atmosphere.
 
-## What is not extensible yet
+## What the engine leaves to a mod
 
-Station blocks, shuttle design and the map screen have no extension point.
+Vehicles bodies and blocks, what a station is, maps and screens, the sky, what a player hears or reads when something
+happens: the engine draws and announces none of it. The example mod is one complete way of doing it.
+
+## When a mod or pack is removed
+
+Its vehicles, objects, regions and events are kept untouched in the world and are not shown to clients. With its rules
+gone, its regions are closed: only operators may change anything in them. Its dimensions disappear with it, and a player who was in one comes back at the Overworld spawn. Putting it back
+brings everything back. Data written by a newer engine is refused rather than read.

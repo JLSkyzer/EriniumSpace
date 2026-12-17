@@ -6,6 +6,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.List;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.Difficulty;
@@ -22,12 +25,14 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 /**
- * Joue un scénario et le filme, sans personne au clavier : crée un monde, enchaîne les plans, écrit
- * {@code done.txt} puis ferme le jeu. N'agit que si la propriété {@code eriniumspace.film} est posée.
+ * Joue un scénario et le filme, sans personne au clavier : crée un monde (ou rejoint le serveur nommé par
+ * {@code eriniumspace.film.server}), enchaîne les plans, écrit {@code done.txt} puis ferme le jeu. N'agit que si la
+ * propriété {@code eriniumspace.film} est posée.
  */
 @Mod.EventBusSubscriber(modid = EriniumSpaceExample.ID, value = Dist.CLIENT)
 public final class FilmDriver {
     private static final String SCENARIO = System.getProperty("eriniumspace.film");
+    private static final String SERVER = System.getProperty("eriniumspace.film.server");
     private static final double PAN_SECONDS = 1.6;
 
     private enum Phase {
@@ -78,13 +83,20 @@ public final class FilmDriver {
                 mc.getTutorial().setStep(TutorialSteps.NONE);
                 mc.options.tutorialStep = TutorialSteps.NONE;
                 mc.options.renderDistance().set(8);
-                createWorld(mc);
+                if (SERVER == null) {
+                    createWorld(mc);
+                } else {
+                    filmStart = System.nanoTime();
+                    ConnectScreen.startConnecting(mc.screen, mc, ServerAddress.parseString(SERVER),
+                            new ServerData("film", SERVER, false), false);
+                }
                 phase = Phase.LOADING;
                 shotStart = System.nanoTime();
             }
         } else if (phase == Phase.LOADING) {
-            if (mc.level != null && mc.player != null && mc.getSingleplayerServer() != null
-                    && mc.getSingleplayerServer().isReady() && mc.screen == null) {
+            boolean ready = SERVER != null
+                    || mc.getSingleplayerServer() != null && mc.getSingleplayerServer().isReady();
+            if (mc.level != null && mc.player != null && ready && mc.screen == null) {
                 if (elapsed(shotStart) > 6) {
                     // Hors du film du ciel, on garde l'interface : les messages font partie de ce qu'on montre.
                     mc.options.hideGui = SCENARIO.equals("sky");

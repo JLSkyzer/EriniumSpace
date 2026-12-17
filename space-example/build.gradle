@@ -57,6 +57,9 @@ minecraft {
             workingDirectory project.file(filmScenario ? 'run/film' : 'run/client')
             if (filmScenario) {
                 property 'eriniumspace.film', filmScenario
+                if (project.hasProperty('filmServer')) {
+                    property 'eriniumspace.film.server', project.property('filmServer')
+                }
                 args '--width', '1280', '--height', '720'
                 jvmArgs '-Xmx3G'
                 mods {

@@ -23,6 +23,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -142,5 +143,20 @@ public final class ExplorationGameTests {
 
             helper.getLevel().getServer().getPlayerList().remove(player);
         }).thenSucceed();
+    }
+
+    /** Les commandes qui ajoutent à l'univers pendant la partie : une petite lune, une sonde. */
+    @GameTest(template = "empty", batch = "exploration")
+    public static void bodiesAndProbesCanBeAddedWhileRunning(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        Id moonlet = Ids.id("moonlet_essai");
+        int probes = Trips.space(helper).objects().all().size();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "space moonlet add Essai");
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "space probe launch");
+        helper.assertTrue(Trips.space(helper).universe().body(moonlet).isPresent(), "no moonlet");
+        helper.assertTrue(Trips.space(helper).objects().all().size() == probes + 1, "no probe");
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "space moonlet remove essai");
+        helper.assertTrue(Trips.space(helper).universe().body(moonlet).isEmpty(), "the moonlet stayed");
+        helper.succeed();
     }
 }

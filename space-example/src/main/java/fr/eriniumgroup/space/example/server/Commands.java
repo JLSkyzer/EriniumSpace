@@ -9,25 +9,35 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RestoreReport;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.Motion;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.example.common.Ids;
+import fr.eriniumgroup.space.example.common.Looks;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.GameProfileArgument;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 /**
- * Ce que l'exemple ajoute sous {@code /space} : les stations et le pont d'observation. La voie normale est la navette ;
- * créer une station ou la rejoindre par commande demande un opérateur.
+ * Ce que l'exemple ajoute sous {@code /space} : les stations, le pont d'observation, les petites lunes et les
+ * sondes posées en cours de partie. La voie normale est la navette ; créer une station ou la rejoindre par commande demande un
+ * opérateur.
  */
 public final class Commands {
     private interface Action {
@@ -45,7 +55,57 @@ public final class Commands {
                                             .forEach(body -> builder.suggest(body.id().toString())));
                                     return builder.buildFuture();
                                 })
-                                .executes(context -> run(context, Commands::observe)))));
+                                .executes(context -> run(context, Commands::observe))))
+                .then(literal("probe").requires(source -> source.hasPermission(2))
+                        .then(literal("launch").executes(context -> run(context, Commands::launchProbe))))
+                .then(literal("moonlet").requires(source -> source.hasPermission(2))
+                        .then(literal("add").then(moonletName()
+                                .executes(context -> run(context, Commands::addMoonlet))))
+                        .then(literal("remove").then(moonletName()
+                                .executes(context -> run(context, Commands::removeMoonlet))))));
+    }
+
+    /** Une sonde de plus en orbite basse autour de la planète de départ : un objet libre, sans joueur ni chunk. */
+    private static int launchProbe(CommandContext<CommandSourceStack> context, SpaceService space) {
+        double phase = space.objects().all().size() * 0.7 % 6.28;
+        space.objects().spawn(Ids.PROBE,
+                new Anchor(Ref.body(Ids.id("home")),
+                        Motion.kepler(new OrbitElements(18_000, 0, 0.6, 0, 0, phase, 900))),
+                new CompoundTag(), Double.POSITIVE_INFINITY);
+        reply(context, "Probe launched");
+        return 1;
+    }
+
+    private static RequiredArgumentBuilder<CommandSourceStack, String> moonletName() {
+        return net.minecraft.commands.Commands.argument("moonlet", StringArgumentType.word());
+    }
+
+    private static Id moonlet(CommandContext<CommandSourceStack> context) {
+        return Ids.id("moonlet_" + StringArgumentType.getString(context, "moonlet").toLowerCase(Locale.ROOT));
+    }
+
+    /** Une petite lune de plus autour de la planète de départ : un astre ajouté en cours de partie, gardé avec le monde. */
+    private static int addMoonlet(CommandContext<CommandSourceStack> context, SpaceService space) {
+        String name = StringArgumentType.getString(context, "moonlet");
+        Id id = moonlet(context);
+        if (space.universe().body(id).isPresent()) {
+            throw new IllegalArgumentException("There is already a moonlet named " + name);
+        }
+        double phase = Math.floorMod(id.hashCode(), 628) / 100.0;
+        space.bodies().put(Body.builder(id).name(Label.literal(name)).type(new Id("eriniumspace", "moon"))
+                .parent(Ids.id("home")).radius(900).gravity(0.4).rotationPeriod(2400)
+                .motion(Motion.kepler(new OrbitElements(55_000, 0, 0.25, 0, 0, phase, 4200)))
+                .component(Looks.COLORS.id(), "{\"color\":\"#b9a58c\",\"secondary_color\":\"#8c7a66\"}").build());
+        reply(context, name + " now circles Terra");
+        return 1;
+    }
+
+    private static int removeMoonlet(CommandContext<CommandSourceStack> context, SpaceService space) {
+        if (!space.bodies().remove(moonlet(context), RemovalPolicy.REFUSE)) {
+            throw new IllegalArgumentException("No moonlet of that name");
+        }
+        reply(context, "Removed");
+        return 1;
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> literal(String name) {
