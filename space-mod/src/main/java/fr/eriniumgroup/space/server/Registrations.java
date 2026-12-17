@@ -80,6 +80,7 @@ public final class Registrations extends RegisterSpaceEvent {
         EngineTypes.destinations().forEach(type -> destinationTypes.add(type.id(), type, EriniumSpace.ID));
         TrajectoryPlanner direct = EngineTypes.direct();
         planners.add(direct.id(), direct, EriniumSpace.ID);
+        OwnershipImpl.builtIn().forEach(provider -> ownershipProviders.add(provider.id(), provider, EriniumSpace.ID));
         // La navette et ses lieux partiront avec le contenu du prototype.
         Shuttles.places().forEach(type -> destinationTypes.add(type.id(), type, EriniumSpace.ID));
         VesselType shuttle = Shuttles.type();

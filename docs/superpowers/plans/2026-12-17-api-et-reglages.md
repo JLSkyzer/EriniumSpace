@@ -278,6 +278,14 @@ Fournisseurs intégrés `eriniumspace:player` et `eriniumspace:team` (équipes v
 - [ ] **Step 2–4:** échec, implémentation, vert, **avec et sans** Rank.
 - [ ] **Step 5: Commit** `feat: propriété par groupes, permissions Rank facultatives`
 
+Écarts à l'exécution (17/12) :
+- Ajouts à la liste prévue : permission `eriniumspace.admin`, réglages `permissions.operator_level` et
+  `permissions.default_owner`. Une limite de rang à -1 rend le réglage du serveur, 0 refuse tout.
+- Une commande demande le plus haut de son niveau et de `operator_level`, ou la permission du rang. L'arbre des
+  commandes est celui envoyé à la connexion : un rang changé en jeu s'y voit à la reconnexion.
+- L'essai avec Rank (`-PrankOn`) passe par un rang par défaut temporaire : le serveur de GameTests n'a pas de cache de
+  profils, `rank player …` y lève.
+
 ### Task 8: Objets libres
 
 **Files:** `core/objects/{SpaceObjectImpl,ObjectRegistry}.java` (remplace `sectors/StaticObject`), `server/ObjectServiceImpl.java`.

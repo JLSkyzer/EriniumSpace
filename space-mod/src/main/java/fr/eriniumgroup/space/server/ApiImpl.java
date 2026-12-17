@@ -151,9 +151,9 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
-    @Temporary(until = "tâche 7", reason = "les propriétaires et leurs droits ne sont pas encore construits")
     public OwnershipService ownership() {
-        throw notYet("ownership");
+        onServerThread();
+        return space.ownership();
     }
 
     private UnsupportedOperationException notYet(String what) {

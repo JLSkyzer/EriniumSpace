@@ -48,7 +48,7 @@ public final class SpaceCommands {
                         })
                         .executes(context -> run(context, SpaceCommands::body))))
                 .then(StationCommands.tree())
-                .then(Commands.literal("event").requires(source -> source.hasPermission(2))
+                .then(Commands.literal("event").requires(Permissions.command("event", 0))
                         .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::events)))
                         .then(Commands.literal("start").then(Commands.argument("type", ResourceLocationArgument.id())
                                 .suggests((context, builder) -> {
@@ -56,7 +56,7 @@ public final class SpaceCommands {
                                     return builder.buildFuture();
                                 })
                                 .executes(context -> run(context, SpaceCommands::startEvent)))))
-                .then(Commands.literal("goto").requires(source -> source.hasPermission(2))
+                .then(Commands.literal("goto").requires(Permissions.command("goto", 0))
                         .then(Commands.argument("id", ResourceLocationArgument.id())
                                 .suggests((context, builder) -> {
                                     Definitions.universe().bodies()
@@ -65,14 +65,14 @@ public final class SpaceCommands {
                                 })
                                 .executes(context -> run(context, SpaceCommands::observe))))
                 .then(Commands.literal("time").executes(context -> run(context, SpaceCommands::time))
-                        .then(Commands.literal("rate").requires(source -> source.hasPermission(2))
+                        .then(Commands.literal("rate").requires(Permissions.command("time", 0))
                                 .then(Commands.argument("rate", DoubleArgumentType.doubleArg(0))
                                         .executes(context -> run(context, SpaceCommands::rate)))))
-                .then(Commands.literal("stats").requires(source -> source.hasPermission(2))
+                .then(Commands.literal("stats").requires(Permissions.command("stats", 0))
                         .executes(context -> run(context, SpaceCommands::stats)))
-                .then(Commands.literal("check").requires(source -> source.hasPermission(2))
+                .then(Commands.literal("check").requires(Permissions.command("check", 0))
                         .executes(context -> run(context, SpaceCommands::check)))
-                .then(Commands.literal("backup").requires(source -> source.hasPermission(3))
+                .then(Commands.literal("backup").requires(Permissions.command("backup", 3))
                         .executes(context -> run(context, SpaceCommands::backup))));
     }
 

@@ -79,6 +79,7 @@ public final class SpaceServer {
     private final ExecutorService background;
     private final LiveUniverse universe;
     private final ApiImpl api;
+    private final OwnershipImpl ownership;
     private final Places places;
     private final Transits transits;
     private final VesselServiceImpl vessels;
@@ -109,6 +110,7 @@ public final class SpaceServer {
         publish(universe.universe());
         this.definitionsSent = Definitions.version();
         this.api = new ApiImpl(this);
+        this.ownership = new OwnershipImpl(this);
         this.places = new Places(this);
         this.transits = new Transits(server);
         this.atmospheres = new Atmospheres(this);
@@ -145,9 +147,13 @@ public final class SpaceServer {
         vessels.tickTrips(true);
     }
 
+    OwnershipImpl ownership() {
+        return ownership;
+    }
+
     /** Un opérateur passe toujours. */
     boolean isOperator(ServerPlayer player) {
-        return player.hasPermissions(2);
+        return ownership.isOperator(player);
     }
 
     private BlockPos sitePad(int parcel) {

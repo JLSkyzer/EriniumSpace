@@ -35,10 +35,10 @@ final class StationCommands {
     static LiteralArgumentBuilder<CommandSourceStack> tree() {
         return Commands.literal("station")
                 .then(Commands.literal("list").executes(context -> run(context, StationCommands::list)))
-                .then(Commands.literal("create").requires(source -> source.hasPermission(2))
+                .then(Commands.literal("create").requires(Permissions.command("station.create", 0))
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .executes(context -> run(context, StationCommands::create))))
-                .then(Commands.literal("go").requires(source -> source.hasPermission(2))
+                .then(Commands.literal("go").requires(Permissions.command("station.go", 0))
                         .then(station().executes(context -> run(context, StationCommands::go))))
                 .then(Commands.literal("info")
                         .then(station().executes(context -> run(context, StationCommands::info))))
@@ -57,7 +57,7 @@ final class StationCommands {
                 .then(Commands.literal("delete").then(station()
                         .then(Commands.literal("confirm")
                                 .executes(context -> run(context, StationCommands::delete)))))
-                .then(Commands.literal("restore").requires(source -> source.hasPermission(3))
+                .then(Commands.literal("restore").requires(Permissions.command("station.restore", 3))
                         .then(station().executes(context -> run(context, StationCommands::restore))
                                 .then(Commands.argument("backup", StringArgumentType.word())
                                         .suggests((context, builder) -> {

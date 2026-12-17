@@ -87,6 +87,10 @@ dependencies {
     runtimeOnly fg.deobf("dev.axion:axion:${axion_version}")
     // Erinium Rank Renewed, facultatif : seul bridge/rank le touche.
     compileOnly fg.deobf("fr.eriniumgroup:erinium_rank_renewed:${rank_version}")
+    // -PrankOn : le charger aussi en jeu, pour essayer ce qu'il change.
+    if (project.hasProperty('rankOn')) {
+        runtimeOnly fg.deobf("fr.eriniumgroup:erinium_rank_renewed:${rank_version}")
+    }
     gametestImplementation sourceSets.main.output
 }
 

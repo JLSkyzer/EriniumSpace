@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.gametest;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.RegisterSpaceEvent;
+import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
 import fr.eriniumgroup.space.api.vessels.Vessel;
@@ -10,6 +11,7 @@ import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
 import fr.eriniumgroup.space.api.vessels.VesselType;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
+import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
@@ -38,6 +40,7 @@ public final class TestDeclarations {
     static final Id SLOW = new Id(EriniumSpace.ID, "test_slow");
     static final Id GATE = new Id(EriniumSpace.ID, "test_gate");
     static final Id HULL = new Id(EriniumSpace.ID, "test_hull");
+    static final Id BROKEN = new Id(EriniumSpace.ID, "test_broken_owner");
     static final int CREW = 2;
     /** Les véhicules dont le corps est en place. */
     static final Set<UUID> EMBODIED = new HashSet<>();
@@ -52,6 +55,27 @@ public final class TestDeclarations {
         event.trajectoryPlanner(slow());
         event.destinationType(gate());
         event.vesselBodyProvider(hulls());
+        event.ownershipProvider(broken());
+    }
+
+    /** Un groupe dont les règles lèvent : tout y est refusé. */
+    private static OwnershipProvider broken() {
+        return new OwnershipProvider() {
+            @Override
+            public Id id() {
+                return BROKEN;
+            }
+
+            @Override
+            public boolean isMember(Owner owner, UUID player) {
+                throw new IllegalStateException("this mod is broken on purpose");
+            }
+
+            @Override
+            public Label name(Owner owner) {
+                return Label.literal(owner.key());
+            }
+        };
     }
 
     private static VesselType ship(Id id) {

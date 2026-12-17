@@ -21,6 +21,8 @@ public final class SpaceConfig {
 
     public static final ForgeConfigSpec.IntValue DEFAULT_SPEED;
     public static final ForgeConfigSpec.IntValue MINIMUM_VOYAGE_SECONDS;
+    public static final ForgeConfigSpec.IntValue OPERATOR_LEVEL;
+    public static final ForgeConfigSpec.ConfigValue<String> DEFAULT_OWNER;
 
     /** 0 : sans limite. */
     public static final ForgeConfigSpec.IntValue VESSELS_PER_OWNER;
@@ -63,6 +65,15 @@ public final class SpaceConfig {
                 .defineInRange("defaultSpeed", 8000, 1, 1_000_000_000);
         MINIMUM_VOYAGE_SECONDS = builder.comment("Duration of the shortest voyage, in universe seconds.")
                 .defineInRange("minimumSeconds", 30, 1, 86_400);
+        builder.pop();
+
+        builder.push("permissions");
+        OPERATOR_LEVEL = builder.comment("Minecraft permission level that counts as operator for everything space: "
+                + "acting on what others own and using the administration commands.")
+                .defineInRange("operator_level", 2, 0, 4);
+        DEFAULT_OWNER = builder.comment("Ownership provider of what a player creates, for example "
+                + "eriniumspace:player or eriniumspace:team. A player the provider gives nothing keeps it.")
+                .define("default_owner", "eriniumspace:player");
         builder.pop();
 
         builder.push("limits");

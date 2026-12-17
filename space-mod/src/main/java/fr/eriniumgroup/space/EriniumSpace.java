@@ -2,6 +2,7 @@ package fr.eriniumgroup.space;
 
 import com.mojang.logging.LogUtils;
 import fr.eriniumgroup.space.api.SpaceApi;
+import fr.eriniumgroup.space.bridge.rank.RankBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.content.SpaceContent;
 import fr.eriniumgroup.space.network.SpaceNetwork;
@@ -30,7 +31,10 @@ public final class EriniumSpace {
         context.registerConfig(ModConfig.Type.SERVER, SpaceConfig.SPEC);
         // Une fois tous les mods construits : chacun déclare à son tour, des deux côtés.
         context.getModEventBus().addListener((FMLLoadCompleteEvent event) -> event.enqueueWork(
-                () -> ModLoader.get().postEventWrapContainerInModOrder(REGISTRATIONS)));
+                () -> {
+                    RankBridge.register();
+                    ModLoader.get().postEventWrapContainerInModOrder(REGISTRATIONS);
+                }));
         SpaceApi.install(SpaceServer::service);
         SpaceContent.register(context.getModEventBus());
         SpaceNetwork.register();

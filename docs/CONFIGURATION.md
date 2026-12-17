@@ -20,6 +20,8 @@ only matter once it is awake.
 | `travel.minimumSeconds` | `30` | Duration of the shortest voyage, in universe seconds |
 | `limits.vesselsPerOwner` | `0` | Vehicles one owner may have, `0` for no limit |
 | `limits.regionsPerOwner` | `0` | Regions one owner may have, `0` for no limit. Not applied yet: the region service is not there |
+| `permissions.operator_level` | `2` | Minecraft permission level that counts as operator: acting on what others own, administration commands (backup and station restore need at least 3) |
+| `permissions.default_owner` | `eriniumspace:player` | Ownership provider of what a player creates; a player it gives nothing keeps it |
 | `clock.maxRate` | `100000` | Highest number of universe seconds per real second that can be asked for |
 | `clock.policy` | `eriniumspace:elapsed` | What happens to universe time while the server is stopped: `eriniumspace:elapsed` (as if it had kept running), `eriniumspace:paused` (resumes where it was), or a policy a mod registers |
 | `protection.enabled` | `true` | Protect the space dimension against building outside one's own station |
@@ -35,3 +37,14 @@ content for the example mod.
 | `prototype.emptySectorGraceSeconds` | `600` | Universe seconds an emptied sector is kept |
 | `prototype.maxStationsPerPlayer` | `3` | Stations one player can own |
 | `prototype.siteLifetimeSeconds` | `604800` | Universe seconds a visited asteroid or wreck lasts when nobody mined or built on it |
+
+## Permissions with Erinium Rank Renewed
+
+Erinium Rank Renewed is optional. When it is there, these keys are declared:
+
+| Key | Type | Effect |
+|---|---|---|
+| `eriniumspace.admin` | boolean | Counts as operator |
+| `eriniumspace.vessel.max` | integer | Vehicles this player may own; `-1` (default) keeps `limits.vesselsPerOwner`, `0` forbids |
+| `eriniumspace.region.max` | integer | Regions this player may own; `-1` (default) keeps `limits.regionsPerOwner`, `0` forbids |
+| `eriniumspace.command.<name>` | boolean | Use one administration command: `event`, `goto`, `time`, `stats`, `check`, `backup`, `station.create`, `station.go`, `station.restore` |
