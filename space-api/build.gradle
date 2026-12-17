@@ -1,0 +1,54 @@
+// Ce que les autres mods compilent : interfaces, builders, événements. Aucun type d'AxionEngine.
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+}
+apply plugin: 'net.minecraftforge.gradle'
+
+base { archivesName = "${mod_id}-api-forge-${minecraft_version}" }
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(17)
+    withSourcesJar()
+    withJavadocJar()
+}
+
+def core = project(':space-core')
+evaluationDependsOn(':space-core')
+
+minecraft {
+    mappings channel: 'official', version: minecraft_version
+}
+
+repositories { mavenCentral() }
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    compileOnly core
+}
+
+tasks.named('javadoc', Javadoc) {
+    options.encoding = 'UTF-8'
+    options.addBooleanOption('Xdoclint:all', true)
+    options.addBooleanOption('Werror', true)
+}
+tasks.named('check') { dependsOn 'javadoc' }
+
+// L'artefact se suffit : les types du cœur que les signatures nomment sont dedans.
+tasks.named('jar', Jar).configure {
+    dependsOn ':space-core:classes'
+    from core.sourceSets.main.output
+    from(rootProject.file('LICENSE'))
+    finalizedBy 'reobfJar'
+}
+
+publishing {
+    publications {
+        // Les fichiers seuls : le composant Java mettrait dans le POM le Minecraft remappé de ce poste.
+        api(MavenPublication) {
+            artifactId = "${mod_id}-api"
+            artifact jar
+            artifact sourcesJar
+            artifact javadocJar
+        }
+    }
+}

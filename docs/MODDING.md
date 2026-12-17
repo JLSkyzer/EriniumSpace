@@ -67,7 +67,7 @@ Replace `data/eriniumspace/loot_tables/chests/wreck.json`, a standard Minecraft 
 Register during mod setup:
 
 ```java
-SpaceEventTypes.register(new EventType() {
+fr.eriniumgroup.space.server.SpaceEventTypes.register(new EventType() {
     public Id id() { return new Id("mymod", "meteor_shower"); }
     public double interval() { return 7200; }
     public double duration() { return 600; }

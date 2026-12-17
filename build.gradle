@@ -1,5 +1,62 @@
+plugins {
+    // Appliqué par les modules Forge. Déclaré ici une seule fois : ils partagent ainsi le même ForgeGradle.
+    id 'net.minecraftforge.gradle' version '[6.0.16,6.2)' apply false
+}
+
+// Le code provisoire (@Temporary, dans space-core) : on le liste, et rien ne se publie tant qu'il en reste.
+def temporaryCode = {
+    def found = []
+    subprojects.each { module ->
+        module.fileTree('src') { include '**/*.java' }.sort().each { file ->
+            // Les commentaires peuvent citer l'annotation : on les blanchit en gardant les lignes. Les chaînes sont
+            // reconnues pour qu'un « /* » écrit dans l'une d'elles n'avale pas la suite.
+            def source = file.getText('UTF-8').replaceAll(
+                    /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(?s:\/\*.*?\*\/)|\/\/[^\n]*/) { token ->
+                token.startsWith('/') ? token.replaceAll(/[^\n]/, '') : token
+            }
+            def uses = source =~ /@(?:fr\.eriniumgroup\.space\.core\.)?Temporary\s*\(((?:"(?:\\.|[^"\\])*"|[^)"])*)\)/
+            while (uses.find()) {
+                def line = source.substring(0, uses.start()).count('\n') + 1
+                // Une raison longue s'écrit en plusieurs chaînes jointes : on les recolle pour la lire.
+                def what = uses.group(1).trim().replaceAll(/"\s*\+\s*"/, '').replaceAll(/\s+/, ' ')
+                found << "${rootDir.toPath().relativize(file.toPath())}:${line}  ${what}".toString()
+            }
+        }
+    }
+    return found
+}
+
+tasks.register('listTemporary') {
+    group = 'verification'
+    description = 'Liste le code provisoire marqué @Temporary.'
+    doLast {
+        def found = temporaryCode()
+        found.each { println it }
+        println "${found.size()} temporary implementation(s)"
+    }
+}
+
+def checkNoTemporary = tasks.register('checkNoTemporary') {
+    group = 'verification'
+    description = 'Échoue tant qu\'il reste du code marqué @Temporary.'
+    doLast {
+        def found = temporaryCode()
+        if (found) {
+            throw new GradleException("No release while temporary implementations remain:\n" + found.join('\n'))
+        }
+    }
+}
+
+tasks.register('release') {
+    group = 'publishing'
+    description = 'Construit une version à publier : refusé tant qu\'il reste du code @Temporary.'
+    dependsOn checkNoTemporary
+    dependsOn subprojects.collect { "${it.path}:build" }
+}
+
 subprojects {
     group = mod_group_id
     version = mod_version
     tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+    tasks.withType(PublishToMavenRepository).configureEach { dependsOn ':checkNoTemporary' }
 }

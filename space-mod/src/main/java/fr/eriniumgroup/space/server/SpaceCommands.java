@@ -6,7 +6,6 @@ import com.mojang.brigadier.context.CommandContext;
 import fr.eriniumgroup.space.core.vessels.Vessel;
 import fr.eriniumgroup.space.core.sites.Site;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
-import fr.eriniumgroup.space.api.SpaceEventTypes;
 import fr.eriniumgroup.space.core.events.EventType;
 import fr.eriniumgroup.space.core.events.SpaceEvent;
 import fr.eriniumgroup.space.EriniumSpace;

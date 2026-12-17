@@ -1,7 +1,6 @@
 package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
-import fr.eriniumgroup.space.api.SpaceEventTypes;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.content.SpaceContent;
 import fr.eriniumgroup.space.core.Id;

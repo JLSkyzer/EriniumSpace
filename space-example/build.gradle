@@ -1,0 +1,166 @@
+// Le mod d'exemple : preuve que l'API suffit, modèle pour les moddeurs, banc d'essai et films.
+// Il compile contre space-api et space-core seulement ; le moteur n'est là qu'au lancement.
+plugins {
+    id 'java'
+}
+apply plugin: 'net.minecraftforge.gradle'
+
+def exampleId = "${mod_id}_example".toString()
+
+base { archivesName = "${exampleId}-forge-${minecraft_version}" }
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+def core = project(':space-core')
+def api = project(':space-api')
+def engine = project(':space-mod')
+evaluationDependsOn(':space-core')
+evaluationDependsOn(':space-api')
+evaluationDependsOn(':space-mod')
+
+// gametest : essais en jeu ; film : scénarios filmés. Jamais livrés.
+sourceSets {
+    gametest
+    film
+}
+
+configurations {
+    gametestImplementation.extendsFrom implementation
+    gametestCompileOnly.extendsFrom compileOnly
+    filmImplementation.extendsFrom implementation
+    filmCompileOnly.extendsFrom compileOnly
+}
+
+// -PfilmScenario=<nom> (pas -Pfilm : ce serait le nom du jeu de sources) : le client joue ce scénario, se filme et se ferme.
+def filmScenario = project.findProperty('filmScenario')
+
+minecraft {
+    mappings channel: 'official', version: minecraft_version
+    copyIdeResources = true
+    runs {
+        configureEach {
+            property 'forge.logging.console.level', 'info'
+            property 'forge.enabledGameTestNamespaces', exampleId
+            mods {
+                eriniumspace {
+                    source engine.sourceSets.main
+                    source core.sourceSets.main
+                    source api.sourceSets.main
+                }
+                "${exampleId}" {
+                    source sourceSets.main
+                }
+            }
+        }
+        client {
+            workingDirectory project.file(filmScenario ? 'run/film' : 'run/client')
+            if (filmScenario) {
+                property 'eriniumspace.film', filmScenario
+                args '--width', '1280', '--height', '720'
+                jvmArgs '-Xmx3G'
+                mods {
+                    "${exampleId}" { source sourceSets.film }
+                }
+            }
+        }
+        server {
+            workingDirectory project.file('run/server')
+            args '--nogui'
+        }
+        gameTestServer {
+            workingDirectory project.file('run/gametest')
+            mods {
+                "${exampleId}" { source sourceSets.gametest }
+            }
+        }
+    }
+}
+
+repositories {
+    mavenCentral()
+    maven {
+        name = 'EriniumLab snapshots'
+        url = 'https://maven.eriniumlab.com/snapshots'
+        content { includeGroup 'dev.axion' }
+    }
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    compileOnly core
+    compileOnly api
+    // Le moteur exige AxionEngine en jeu.
+    runtimeOnly fg.deobf("dev.axion:axion:${axion_version}")
+    gametestImplementation sourceSets.main.output
+    filmImplementation sourceSets.main.output
+    // Les films pilotent encore le contenu resté dans le moteur ; ils le quitteront avec lui.
+    filmCompileOnly engine.sourceSets.main.output
+}
+
+// mods {} ne crée aucune dépendance de tâche entre projets (piège noté dans D:\BDC).
+tasks.matching { it.name.startsWith('prepareRun') }.configureEach {
+    dependsOn ':space-core:classes', ':space-api:classes', ':space-mod:classes'
+}
+tasks.matching { it.name == 'prepareRunGameTestServer' }.configureEach {
+    dependsOn 'gametestClasses'
+    // Un monde gardé d'une passe à l'autre accumule parcelles et lieux, et les essais finissent par en dépendre.
+    doFirst { delete project.file('run/gametest/world') }
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    def values = [
+            mod_id: mod_id, mod_name: mod_name, mod_version: mod_version, mod_license: mod_license,
+            mod_authors: mod_authors, minecraft_version: minecraft_version, forge_version_range: forge_version_range
+    ]
+    inputs.properties values
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) { expand values }
+}
+
+// L'exemple ne doit citer que l'API et les paquets publics du cœur. Les sources film compilent encore contre le
+// moteur : elles ne sont pas vérifiées tant que le contenu n'a pas déménagé.
+def publicNames = ['api', 'example', 'core.Id', 'core.Temporary', 'core.bodies', 'core.coordinates', 'core.orbits', 'core.motion',
+                   'core.vessels', 'core.objects', 'core.regions', 'core.events', 'core.zones', 'core.view',
+                   'core.asteroids']
+
+tasks.register('checkPublicApiOnly') {
+    group = 'verification'
+    description = 'Refuse tout usage d\'un paquet du moteur qui n\'est pas public.'
+    def sources = files(sourceSets.main.java.srcDirs, sourceSets.gametest.java.srcDirs).asFileTree
+    inputs.files sources
+    doLast {
+        def refused = []
+        sources.each { file ->
+            file.readLines('UTF-8').eachWithIndex { line, index ->
+                (line =~ /fr\.eriniumgroup\.space\.([\w.]+)/).each { match ->
+                    def name = match[1]
+                    if (!publicNames.any { name == it || name.startsWith(it + '.') }) {
+                        refused << "${file}:${index + 1}: ${match[0]}"
+                    }
+                }
+            }
+        }
+        if (refused) {
+            throw new GradleException('Outside the public API:\n' + refused.join('\n'))
+        }
+    }
+}
+
+tasks.named('check') { dependsOn 'gametestClasses', 'filmClasses', 'checkPublicApiOnly' }
+
+// Chaque film repart d'un monde et d'images neufs, sans la question du narrateur au premier lancement.
+if (filmScenario) {
+    tasks.matching { it.name == 'prepareRunClient' }.configureEach {
+        dependsOn 'filmClasses'
+        doLast {
+            def dir = project.file('run/film')
+            delete new File(dir, 'saves/film'), new File(dir, 'frames'), new File(dir, 'done.txt')
+            dir.mkdirs()
+            new File(dir, 'options.txt').text =
+                    'onboardAccessibility:false\npauseOnLostFocus:false\nsoundCategory_master:0.0\nlang:fr_fr\n'
+        }
+    }
+}
+
+tasks.named('jar', Jar).configure {
+    from(rootProject.file('LICENSE'))
+    finalizedBy 'reobfJar'
+}

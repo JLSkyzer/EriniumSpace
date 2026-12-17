@@ -6,7 +6,9 @@ block-built stations, voyages that continue while nobody is watching, landable p
 **Status:** under construction. Today: the universe and its sky, stations, a shuttle that carries you between
 planets, moons and stations, two landable example worlds, an asteroid belt, wrecks, comets and solar storms.
 
-- Java 17, pure Java. `space-core` has no Minecraft dependency; `space-mod` is the Forge mod.
+- Java 17, pure Java. `space-core` has no Minecraft dependency, `space-api` is what other mods compile against,
+  `space-mod` is the engine and `space-example` a mod built on the API only.
+- Requires [AxionEngine](https://maven.eriniumlab.com/); Erinium Rank Renewed is optional.
 - Build: `./gradlew build`
 - Design: [docs/superpowers/specs](docs/superpowers/specs) (French)
 
@@ -45,7 +47,7 @@ Fluids or energy stored by other mods inside their block entities are restored a
 ## Data
 
 Celestial bodies, asteroid fields and zones are JSON files in `data/<namespace>/eriniumspace/bodies/`, `fields/`
-and `zones/` of any data pack or mod. See [docs/MODDING.md](docs/MODDING.md). Other mods can add event types with `SpaceEventTypes.register`.
+and `zones/` of any data pack or mod. See [docs/MODDING.md](docs/MODDING.md). Other mods can add event types (see docs/MODDING.md).
 World data lives in `<world>/eriniumspace/` (`data/` and dated `backups/`).
 
 Licensed under Apache-2.0.

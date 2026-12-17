@@ -10,4 +10,4 @@ plugins {
 }
 
 rootProject.name = 'eriniumspace'
-include 'space-core', 'space-mod'
+include 'space-core', 'space-api', 'space-mod', 'space-example'

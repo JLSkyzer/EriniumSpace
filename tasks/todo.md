@@ -14,6 +14,16 @@ Exécution en autonomie, lot par lot.
 | 7 | Astéroïdes, zones, événements, objets temporaires | fait (8 GameTests au total), à filmer | oui |
 | 8 | Mesures, charge, documentation, besoins AxionEngine, jar | à faire | — |
 
+## Plan « API et réglages » (`docs/superpowers/plans/2026-12-17-api-et-reglages.md`)
+
+| Tâche | Contenu | État |
+|---|---|---|
+| 1 | Modules, AxionEngine et Rank en dépendances, code provisoire `@Temporary` | fait |
+| 2 | Forme de l'API 0.2 | à faire relire avant la suite |
+| 3 et suivantes | Implémentation | en attente de la relecture |
+
+`gradlew listTemporary` liste le code provisoire ; `gradlew release` échoue tant qu'il en reste.
+
 ## Constaté
 
 - Le serveur GameTest de 1.20.1 charge les dimensions de datapack (`eriniumspace:space`), constaté le 17/12.

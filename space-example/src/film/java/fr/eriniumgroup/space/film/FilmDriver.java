@@ -25,7 +25,7 @@ import net.minecraftforge.fml.common.Mod;
  * Joue un scénario et le filme, sans personne au clavier : crée un monde, enchaîne les plans, écrit
  * {@code done.txt} puis ferme le jeu. N'agit que si la propriété {@code eriniumspace.film} est posée.
  */
-@Mod.EventBusSubscriber(modid = EriniumSpace.ID, value = Dist.CLIENT)
+@Mod.EventBusSubscriber(modid = "eriniumspace_example", value = Dist.CLIENT)
 public final class FilmDriver {
     private static final String SCENARIO = System.getProperty("eriniumspace.film");
     private static final double PAN_SECONDS = 1.6;

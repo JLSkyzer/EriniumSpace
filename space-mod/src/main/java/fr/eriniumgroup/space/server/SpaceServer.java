@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.bodies.Anchor;
 import fr.eriniumgroup.space.core.bodies.Body;
@@ -272,6 +273,9 @@ public final class SpaceServer {
                 simulation.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
                 current = new SpaceServer(server, simulation);
                 current.stations.refreshSilhouettes();
+                if (!AxionBridge.ready()) {
+                    EriniumSpace.LOGGER.warn("AxionEngine is not running: the space keeps working, vehicles cannot be embodied");
+                }
             } catch (IOException | RuntimeException e) {
                 // Le monde doit se charger quand même : on coupe l'espace, sans rien effacer.
                 EriniumSpace.LOGGER.error("Space features are off: cannot open {}", directory, e);

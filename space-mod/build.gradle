@@ -1,29 +1,26 @@
+// Le moteur. Son jar embarque le cœur et l'API.
 plugins {
     id 'java'
-    id 'net.minecraftforge.gradle' version '[6.0.16,6.2)'
 }
+apply plugin: 'net.minecraftforge.gradle'
 
 base { archivesName = "${mod_id}-forge-${minecraft_version}" }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 
 def core = project(':space-core')
+def api = project(':space-api')
 evaluationDependsOn(':space-core')
+evaluationDependsOn(':space-api')
 
-// gametest : essais en jeu ; film : scénarios filmés. Jamais livrés.
+// gametest : essais en jeu. Jamais livrés.
 sourceSets {
     gametest
-    film
 }
 
 configurations {
     gametestImplementation.extendsFrom implementation
     gametestCompileOnly.extendsFrom compileOnly
-    filmImplementation.extendsFrom implementation
-    filmCompileOnly.extendsFrom compileOnly
 }
-
-// -PfilmScenario=<nom> (pas -Pfilm : ce serait le nom du jeu de sources) : le client joue ce scénario, se filme et se ferme.
-def filmScenario = project.findProperty('filmScenario')
 
 minecraft {
     mappings channel: 'official', version: minecraft_version
@@ -36,19 +33,12 @@ minecraft {
                 eriniumspace {
                     source sourceSets.main
                     source core.sourceSets.main
+                    source api.sourceSets.main
                 }
             }
         }
         client {
-            workingDirectory project.file(filmScenario ? 'run/film' : 'run/client')
-            if (filmScenario) {
-                property 'eriniumspace.film', filmScenario
-                args '--width', '1280', '--height', '720'
-                jvmArgs '-Xmx3G'
-                mods {
-                    eriniumspace { source sourceSets.film }
-                }
-            }
+            workingDirectory project.file('run/client')
         }
         server {
             workingDirectory project.file('run/server')
@@ -56,6 +46,10 @@ minecraft {
         }
         gameTestServer {
             workingDirectory project.file('run/gametest')
+            // -PaxionOff : AxionEngine chargé mais désactivé, comme sans sa bibliothèque native.
+            if (project.hasProperty('axionOff')) {
+                property 'axion.general.enabled', 'false'
+            }
             mods {
                 eriniumspace { source sourceSets.gametest }
             }
@@ -63,51 +57,65 @@ minecraft {
     }
 }
 
-repositories { mavenCentral() }
+repositories {
+    mavenCentral()
+    maven {
+        name = 'EriniumLab snapshots'
+        url = 'https://maven.eriniumlab.com/snapshots'
+        content { includeGroup 'dev.axion' }
+    }
+    maven {
+        name = 'EriniumLab releases'
+        url = 'https://maven.eriniumlab.com/releases'
+        content {
+            includeGroup 'dev.axion'
+            includeGroup 'fr.eriniumgroup'
+        }
+    }
+}
 
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
-    // Compilation seule : à l'exécution les classes du cœur font partie du mod (mods {} et jar), les mettre
-    // aussi sur le classpath donnerait deux modules Java avec le même paquet.
+    // Compilation seule : à l'exécution les classes du cœur et de l'API font partie du mod (mods {} et jar), les
+    // mettre aussi sur le classpath donnerait deux modules Java avec le même paquet.
     compileOnly core
+    compileOnly api
+    // AxionEngine, obligatoire : son API à la compilation (seul bridge/axion la touche), son mod en jeu.
+    compileOnly "dev.axion:axion-api:${axion_api_version}"
+    runtimeOnly fg.deobf("dev.axion:axion:${axion_version}")
+    // Erinium Rank Renewed, facultatif : seul bridge/rank le touche.
+    compileOnly fg.deobf("fr.eriniumgroup:erinium_rank_renewed:${rank_version}")
     gametestImplementation sourceSets.main.output
-    filmImplementation sourceSets.main.output
 }
 
 // mods {} ne crée aucune dépendance de tâche entre projets (piège noté dans D:\BDC).
-tasks.matching { it.name.startsWith('prepareRun') }.configureEach { dependsOn ':space-core:classes' }
-tasks.matching { it.name == 'prepareRunGameTestServer' }.configureEach { dependsOn 'gametestClasses' }
+tasks.matching { it.name.startsWith('prepareRun') }.configureEach {
+    dependsOn ':space-core:classes', ':space-api:classes'
+}
+tasks.matching { it.name == 'prepareRunGameTestServer' }.configureEach {
+    dependsOn 'gametestClasses'
+    // Un monde gardé d'une passe à l'autre accumule parcelles et lieux, et les essais finissent par en dépendre.
+    doFirst { delete project.file('run/gametest/world') }
+}
 
 tasks.named('processResources', ProcessResources).configure {
     def values = [
             mod_id: mod_id, mod_name: mod_name, mod_version: mod_version, mod_license: mod_license,
             mod_authors: mod_authors, mod_description: mod_description,
-            minecraft_version: minecraft_version, forge_version_range: forge_version_range
+            minecraft_version: minecraft_version, forge_version_range: forge_version_range,
+            axion_version_range: axion_version_range, rank_version_range: rank_version_range
     ]
     inputs.properties values
     filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) { expand values }
 }
 
 // Les essais en jeu compilent avec le build, même sans les lancer.
-tasks.named('check') { dependsOn 'gametestClasses', 'filmClasses' }
-
-// Chaque film repart d'un monde et d'images neufs, sans la question du narrateur au premier lancement.
-if (filmScenario) {
-    tasks.matching { it.name == 'prepareRunClient' }.configureEach {
-        dependsOn 'filmClasses'
-        doLast {
-            def dir = project.file('run/film')
-            delete new File(dir, 'saves/film'), new File(dir, 'frames'), new File(dir, 'done.txt')
-            dir.mkdirs()
-            new File(dir, 'options.txt').text =
-                    'onboardAccessibility:false\npauseOnLostFocus:false\nsoundCategory_master:0.0\nlang:fr_fr\n'
-        }
-    }
-}
+tasks.named('check') { dependsOn 'gametestClasses' }
 
 tasks.named('jar', Jar).configure {
-    dependsOn ':space-core:classes'
+    dependsOn ':space-core:classes', ':space-api:classes'
     from core.sourceSets.main.output
+    from api.sourceSets.main.output
     from(rootProject.file('LICENSE'))
     manifest {
         attributes('Specification-Title': mod_id, 'Specification-Version': '1',

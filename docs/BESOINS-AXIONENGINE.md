@@ -66,3 +66,10 @@ après la 1.0 d'AxionEngine ; Erinium Space ne sera pas publié avant.
 
 Positions astronomiques, repères locaux et recentrage, orbites, zones, événements, calcul de l'environnement d'un
 lieu : dans Erinium Space. Rien n'est demandé au moteur pour eux.
+
+## En attendant : le code provisoire
+
+Ce qui attend AxionEngine reçoit une implémentation provisoire derrière la signature définitive de l'API, marquée
+`@Temporary(until = "…", reason = "…")` (`space-core`, visible de tous les modules). `gradlew listTemporary` en donne
+la liste ; `gradlew release` et toute publication vers un dépôt Maven échouent tant qu'il en reste. Le build et les
+essais ordinaires ne sont pas concernés.

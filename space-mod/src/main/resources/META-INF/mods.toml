@@ -22,3 +22,17 @@ description='''${mod_description}'''
     versionRange="[${minecraft_version}]"
     ordering="NONE"
     side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="axion"
+    mandatory=true
+    versionRange="${axion_version_range}"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="erinium_rank_renewed"
+    mandatory=false
+    versionRange="${rank_version_range}"
+    ordering="AFTER"
+    side="BOTH"

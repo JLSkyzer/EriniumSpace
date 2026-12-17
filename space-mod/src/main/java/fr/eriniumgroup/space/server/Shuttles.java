@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.content.SpaceContent;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Temporary;
 import fr.eriniumgroup.space.core.bodies.Anchor;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.BodyType;
@@ -43,6 +44,8 @@ import net.minecraft.world.phys.Vec3;
  * Les navettes dans le jeu : la cabine, le pas de tir, le sas, la carte et les voyages. Une navette reste où elle
  * est tant qu'on ne l'envoie pas ailleurs ; aucun rappel n'est instantané.
  */
+@Temporary(until = "AxionEngine M14", reason = "cabine immobile, téléportée d'un lieu à l'autre, en attendant que les "
+        + "véhicules volent avec AxionEngine")
 public final class Shuttles {
     private static final int HALF = 3;
     private static final int HEIGHT = 4;

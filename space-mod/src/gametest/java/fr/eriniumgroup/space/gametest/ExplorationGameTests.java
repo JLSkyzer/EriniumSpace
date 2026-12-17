@@ -1,7 +1,7 @@
 package fr.eriniumgroup.space.gametest;
 
 import fr.eriniumgroup.space.EriniumSpace;
-import fr.eriniumgroup.space.api.SpaceEventTypes;
+import fr.eriniumgroup.space.server.SpaceEventTypes;
 import fr.eriniumgroup.space.content.SpaceContent;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.asteroids.AsteroidField;

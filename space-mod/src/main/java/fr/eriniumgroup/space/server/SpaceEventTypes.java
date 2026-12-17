@@ -1,4 +1,4 @@
-package fr.eriniumgroup.space.api;
+package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.events.BuiltinEvents;
