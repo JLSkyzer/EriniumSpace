@@ -1,0 +1,2 @@
+{ "format": 1, "name": "Helios", "type": "star", "radius": 40000, "surface_gravity": 27.0,
+  "sphere_of_influence": 1000000000, "rotation_period": 36000, "color": "#ffd27a" }

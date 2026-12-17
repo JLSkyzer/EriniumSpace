@@ -1,0 +1,170 @@
+package fr.eriniumgroup.space.core.world_generation;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.Atmosphere;
+import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.BodyType;
+import fr.eriniumgroup.space.core.bodies.Surface;
+import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.orbits.OrbitElements;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
+
+/** Lit les définitions JSON du moddeur. Un fichier invalide est écarté et signalé, jamais fatal. */
+public final class DefinitionLoader {
+    private static final int FORMAT = 1;
+
+    private DefinitionLoader() {
+    }
+
+    public static Universe.Built loadBodies(Map<Id, String> jsonById) {
+        List<Body> bodies = new ArrayList<>();
+        List<String> problems = new ArrayList<>();
+        new TreeMap<>(jsonById).forEach((id, json) -> {
+            try {
+                bodies.add(body(id, new Fields(parse(json), "")));
+            } catch (IllegalArgumentException e) {
+                problems.add(id + ": " + e.getMessage());
+            }
+        });
+        Universe.Built built = Universe.of(bodies);
+        problems.addAll(built.problems());
+        return new Universe.Built(built.universe(), problems);
+    }
+
+    private static JsonObject parse(String json) {
+        try {
+            JsonElement root = JsonParser.parseString(json);
+            if (root.isJsonObject()) {
+                return root.getAsJsonObject();
+            }
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("unreadable JSON: " + e.getMessage(), e);
+        }
+        throw new IllegalArgumentException("the JSON root must be an object");
+    }
+
+    private static Body body(Id id, Fields fields) {
+        if (fields.number("format") != FORMAT) {
+            throw new IllegalArgumentException("unsupported 'format', expected " + FORMAT);
+        }
+        Id parent = fields.has("parent") ? Id.parse(fields.text("parent")) : null;
+        OrbitElements orbit = parent == null ? null : orbit(fields.object("orbit"));
+        Atmosphere atmosphere = null;
+        if (fields.has("atmosphere")) {
+            Fields a = fields.object("atmosphere");
+            atmosphere = new Atmosphere(a.atLeastZero("height"), a.color("color"));
+        }
+        Surface surface = null;
+        if (fields.has("surface")) {
+            Fields s = fields.object("surface");
+            int[] landing = s.point("landing");
+            surface = new Surface(Id.parse(s.text("dimension")), landing[0], landing[1], landing[2]);
+        }
+        return new Body(id, fields.text("name"), fields.type("type"), parent, orbit, fields.positive("radius"),
+                fields.atLeastZero("surface_gravity"), fields.positive("sphere_of_influence"),
+                fields.positive("rotation_period"), atmosphere, surface, fields.color("color"));
+    }
+
+    private static OrbitElements orbit(Fields o) {
+        return new OrbitElements(o.number("semi_major_axis"), o.number("eccentricity"),
+                Math.toRadians(o.number("inclination")), Math.toRadians(o.number("ascending_node")),
+                Math.toRadians(o.number("argument_of_periapsis")), Math.toRadians(o.number("mean_anomaly_at_epoch")),
+                o.number("period"));
+    }
+
+    /** Accès aux champs d'un objet JSON, avec le nom complet du champ dans chaque erreur. */
+    private record Fields(JsonObject json, String prefix) {
+        boolean has(String name) {
+            return json.has(name) && !json.get(name).isJsonNull();
+        }
+
+        private JsonElement get(String name) {
+            if (!has(name)) {
+                throw error(name, "is missing");
+            }
+            return json.get(name);
+        }
+
+        private IllegalArgumentException error(String name, String what) {
+            return new IllegalArgumentException("field '" + prefix + name + "' " + what);
+        }
+
+        String text(String name) {
+            JsonElement element = get(name);
+            if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
+                throw error(name, "must be a string");
+            }
+            return element.getAsString();
+        }
+
+        double number(String name) {
+            JsonElement element = get(name);
+            if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber()
+                    || !Double.isFinite(element.getAsDouble())) {
+                throw error(name, "must be a finite number");
+            }
+            return element.getAsDouble();
+        }
+
+        double positive(String name) {
+            double value = number(name);
+            if (value <= 0) {
+                throw error(name, "must be positive");
+            }
+            return value;
+        }
+
+        double atLeastZero(String name) {
+            double value = number(name);
+            if (value < 0) {
+                throw error(name, "must not be negative");
+            }
+            return value;
+        }
+
+        Fields object(String name) {
+            JsonElement element = get(name);
+            if (!element.isJsonObject()) {
+                throw error(name, "must be an object");
+            }
+            return new Fields(element.getAsJsonObject(), prefix + name + ".");
+        }
+
+        int color(String name) {
+            String value = text(name);
+            if (!value.matches("#[0-9a-fA-F]{6}")) {
+                throw error(name, "must look like #rrggbb");
+            }
+            return Integer.parseInt(value.substring(1), 16);
+        }
+
+        BodyType type(String name) {
+            try {
+                return BodyType.valueOf(text(name).toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                throw error(name, "must be star, planet or moon");
+            }
+        }
+
+        int[] point(String name) {
+            JsonElement element = get(name);
+            if (!element.isJsonArray() || element.getAsJsonArray().size() != 3) {
+                throw error(name, "must be [x, y, z]");
+            }
+            JsonArray array = element.getAsJsonArray();
+            int[] point = new int[3];
+            for (int i = 0; i < 3; i++) {
+                point[i] = array.get(i).getAsInt();
+            }
+            return point;
+        }
+    }
+}

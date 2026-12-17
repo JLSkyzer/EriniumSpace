@@ -6,8 +6,8 @@ Exécution en autonomie, lot par lot. Plan détaillé d'un lot écrit juste avan
 
 | Lot | Contenu | État | Vidéo |
 |---|---|---|---|
-| 1 | Cœur : coordonnées, horloge, astres, orbites, définitions | en cours | — |
-| 2 | Cœur : secteurs, stockage, journal, reprise, sauvegardes | à faire | — |
+| 1 | Cœur : coordonnées, horloge, astres, orbites, définitions | fait (26 tests) | — |
+| 2 | Cœur : secteurs, stockage, journal, reprise, sauvegardes | en cours | — |
 | 3 | Mod : configuration marche/arrêt, persistance, commandes, réseau | à faire | — |
 | 4 | Dimension spatiale et ciel | à faire | oui |
 | 5 | Stations : parcelles, protection, miroir, vue de loin | à faire | oui |
