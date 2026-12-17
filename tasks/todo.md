@@ -82,7 +82,7 @@ Restent :
 |---|---|---|
 | 1 | Épingle, garde de version, sondes | fait ; la sonde d'échelle à 500 blocs échoue (demande D1) |
 | 2 | Forme de l'API du pilotage | fait, **non relue** |
-| 3 | Repère de vol | **non faite**, à replanifier avec 6 et 7 (sonde d'échelle) |
+| 3 | Repère de vol | fait (rapprochement replanifié : 200 / 280 m en attendant D1) |
 | 4 | Corps AxionEngine d'un véhicule posé | fait |
 | 5 | Sièges et équipage | fait |
 | 6 et suivantes | Zone de vol, passages, énergie et amarrage | à faire |

@@ -330,4 +330,6 @@ Modèle : reprendre par référence celui de la luge d'AxionEngine (`axion:model
 - Tâche 6, à vérifier en premier : deux engins venus de cases éloignées et téléportés côte à côte passent bien à
   l'échelle 1. Si ce n'est pas le cas, arrêter et replanifier.
 - Tâche 7 inchangée.
-
+- Tâche 6, limite verticale : le rayon de recentrage (4 096) est une sphère alors qu'un monde de vol n'a que sa hauteur.
+  Un engin qui descend doit être recentré en hauteur bien avant le vide de Minecraft (plancher moins 64) : limite
+  verticale séparée, avec un essai « un engin qui plonge longtemps ne prend aucun dégât du vide ».
