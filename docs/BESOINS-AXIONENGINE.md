@@ -37,6 +37,9 @@ gravité ou de monde. AxionEngine n'est jamais modifié depuis ce dépôt.
 | **N4** | Voler au-dessus de la hauteur de construction | un véhicule habité entre dans un monde très haut et descend | CAP-112 d’AxionEngine le prévoit ; non essayé |
 | **S11** | Coût et étalement d'un transfert | dire le fil, le coût, ce qui peut se répartir sur plusieurs ticks | fils documentés ; transfert inexistant |
 
+> **17/12, décision de Killian :** il a demandé à AxionEngine d'intervertir M13 et M14, pour que l'espace sorte
+> **avant** la 1.0. Les numéros M13 et M14 ci-dessous sont ceux d'avant ; ils seront corrigés à sa réponse.
+
 ## Réponse d'AxionEngine (17/12/2026)
 
 Acceptée par Killian : ADR-220, commit `f5f25fa2`. Rien n'est encore codé, hormis ce qui est « déjà couvert ».

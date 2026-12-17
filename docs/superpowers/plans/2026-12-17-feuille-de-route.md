@@ -44,6 +44,9 @@ remplaçable ; le partage entre serveurs est « plus tard » (décision de Killi
 | paquet de plus de 1 Mio vers le client, 32 767 octets vers le serveur | découpage |
 | travail quand le serveur est éteint | rattrapage (lot 6) |
 
+> **17/12, décision de Killian :** il a demandé à AxionEngine d'intervertir M13 et M14, pour que l'espace sorte
+> **avant** la 1.0. Les numéros M13 et M14 ci-dessous sont ceux d'avant ; ils seront corrigés à sa réponse.
+
 ## Ce qui attend AxionEngine
 
 AxionEngine est obligatoire et possède le vol. Relevé du 17/12 (commit `6f59601c`) : publié en instantané sur
