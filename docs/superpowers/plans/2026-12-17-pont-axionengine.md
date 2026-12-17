@@ -204,7 +204,7 @@ Exemple : `{"format":1,"dimension":"mymod:flight","system":"mymod:sol","cell_spa
 - Modify: `server/{SpaceServer,Definitions,VesselServiceImpl,Places}.java`, `config/SpaceConfig.java`, `network/*`, `client/*` (vues), `docs/CONFIGURATION.md`
 - Test: `FlightGameTests.java` + `data/eriniumspace/eriniumspace/flight/test.json` des essais
 
-**Réglages :** `flight.recenterRadius` 4096, `flight.joinDistance` 1000, `flight.splitDistance` 1500, `flight.maxStep` 64 (blocs par tick), `flight.holdUnmanned` true, `flight.recallSeconds` 2, `clients.flightSyncTicks` 2. Au chargement, une zone incompatible avec eux est refusée avec la raison : `join < split < near` et `cell_spacing - 2 * recenterRadius - 2 * split > far`.
+**Réglages :** `flight.recenterRadius` 4096, `flight.joinDistance` 200, `flight.splitDistance` 280, `flight.clusterReach` 320 (les trois provisoires, `@Temporary(until = "AxionEngine D1")`), `flight.maxStep` 64 (blocs par tick), `flight.holdUnmanned` true, `flight.recallSeconds` 2, `clients.flightSyncTicks` 2. Au chargement, une zone incompatible avec eux est refusée avec la raison : `join < split < near`, `split < clusterReach` et `cell_spacing - 2 * recenterRadius - 2 * split > far`.
 
 **Comportement :**
 - Au démarrage : environnement nul et échelle de la zone posés sur sa dimension (le fichier de réglage d'AxionEngine du serveur l'emporte ; le calcul utilise `distanceFactor()` réellement lu).
@@ -215,7 +215,7 @@ Exemple : `{"format":1,"dimension":"mymod:flight","system":"mymod:sol","cell_spa
 - Point de vue d'un équipage en vol : état envoyé tous les `flightSyncTicks`, interpolé côté client.
 - Sans fichier de zone pour un système : rien ne change par rapport au lot 1.
 
-- [ ] **Step 1: essais.** `aFlyingCraftMovesFartherThanItsBlocks` (position d'univers = blocs × 20 ± 10 %) ; `itDoesNotFall` ; `recentringKeepsTheUniversePosition` (écart < 1 m, passager toujours assis, entité debout toujours dessus) ; `twoCraftShareACellWhenClose` (écart en blocs = écart en mètres ± 2) puis `splitWhenTheyLeave` ; `anUnmannedCraftWaits` ; `aStrayPlayerIsBroughtBack` ; `aSecondStartFindsTheSameZoneAndState` (état relu). Essai cœur : l'interpolation ne dépasse jamais la dernière position reçue. Sans AxionEngine : aucune zone posée, un véhicule `Flying` relu garde sa pose.
+- [ ] **Step 1: essais.** `aFlyingCraftMovesFartherThanItsBlocks` (position d'univers = blocs × 20 ± 10 %) ; `itDoesNotFall` ; `recentringKeepsTheUniversePosition` (écart < 1 m, passager toujours assis, entité debout toujours dessus) ; `twoCraftShareACellWhenClose` (écart en blocs = écart en mètres ± 2 ; `distanceScale()` = 1 pour les deux en moins de 40 ticks, y compris à 270 blocs) puis `splitWhenTheyLeave` ; `anUnmannedCraftWaits` ; `aStrayPlayerIsBroughtBack` ; `aSecondStartFindsTheSameZoneAndState` (état relu). Essai cœur : l'interpolation ne dépasse jamais la dernière position reçue. Sans AxionEngine : aucune zone posée, un véhicule `Flying` relu garde sa pose.
 - [ ] **Step 2–4:** échec, code, les deux passes vertes. Mesurer et noter le temps de tick avec `near` 2000 et dix engins (une valeur, pas un objectif).
 - [ ] **Step 5: Commit** `feat: zone de vol (échelle, recentrage, rapprochement des véhicules)`
 
@@ -318,3 +318,16 @@ Modèle : reprendre par référence celui de la luge d'AxionEngine (`axion:model
 - **Tâche 5 :** un changement de siège dans le même engin ne passe par aucun écouteur d'AxionEngine (demande D3) : le
   poste de l'équipage ne le suit pas. `VesselService.board` assoit au premier siège libre, quel que soit le poste.
 - L'état `Flying` n'est atteint par aucun chemin avant les tâches 6 et 7 : l'essai « en vol » le pose dans la flotte.
+
+### Replanification du vol après la sonde à 500 blocs (17/12)
+
+- **On n'attend pas D1** (règle « jamais à l'arrêt ») : le rapprochement passe sous la portée d'une grappe, soit 200 m pour
+  se rejoindre et 280 m pour se séparer au lieu de 1 000 et 1 500. Ce sont des réglages : un serveur qui agrandit
+  `sim.simulation_radius` peut les relever, et les défauts reviennent quand D1 arrive.
+- **Ce que ça change en jeu :** un autre véhicule n'apparaît comme corps (vu, percuté, amarrable) qu'à moins d'environ
+  200 m.
+- La tâche 3 reprend telle quelle : les distances sont des paramètres, pas des constantes du cœur.
+- Tâche 6, à vérifier en premier : deux engins venus de cases éloignées et téléportés côte à côte passent bien à
+  l'échelle 1. Si ce n'est pas le cas, arrêter et replanifier.
+- Tâche 7 inchangée.
+
