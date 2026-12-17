@@ -1,0 +1,333 @@
+# Erinium Space moteur — plan du lot 1 (moteur, API, mod de démonstration)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task, **one task at a time** (they share files). Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** `eriniumspace` devient un moteur sans aucun contenu, ouvert par une API ; tout le contenu actuel vit dans un mod de démonstration qui n'utilise que cette API.
+
+**Architecture:** `space-core` (Java seul), `space-api` (interfaces, événements Forge, points d'enregistrement), `space-mod` (implémentation ; le jar embarque les trois), `space-demo` (second mod, compilé sans voir `space-mod`). Le moteur reste dormant tant qu'aucun mod ni data pack ne déclare quelque chose.
+
+**Tech Stack:** Java 17, Forge 1.20.1-47.4.23, ForgeGradle 6, Gradle 8.8, JUnit 5.10.2.
+
+**Spec:** `docs/superpowers/specs/2026-12-17-planetes-pilotage-api-design.md`, **corrigée par l'exigence de Killian du 17/12** (ci-dessous), qui l'emporte.
+
+## Global Constraints
+
+- « Le mod est un MOTEUR et une passerelle, un outil de développement. Il n'ajoute aucun contenu (ni bloc, ni objet, ni astre, ni recette, ni texture, ni événement, ni champ, ni zone, ni cabine). Installé seul, il ne change rien. D'autres mods l'activent et apportent tout. L'API ne doit pas limiter ce qu'un développeur peut construire. »
+- Identifiants : moteur `eriniumspace` ; démonstration `eriniumspace_demo`, paquet `fr.eriniumgroup.space.demo`.
+- `space-core` n'importe ni Minecraft ni Forge. `space-api` ne voit jamais `space-mod`. `space-demo` ne voit que `space-api` et les types valeur du cœur : `core.Id`, `core.bodies`, `core.coordinates`, `core.orbits`, `core.motion`, `core.zones`, `core.vessels`, `core.regions`, `core.events`.
+- Le serveur fait autorité ; toute demande d'un client est revérifiée. Pas de mixin ; transformateur d'accès autorisé.
+- Une erreur dans le code d'un mod client de l'API est journalisée et n'arrête pas le serveur ; une protection qui échoue **refuse**.
+- Une donnée sauvegardée dont le type n'est plus enregistré est conservée telle quelle, jamais effacée.
+- Version 0.1 non publiée : **aucune migration** des mondes d'essai (formats d'enregistrement incrémentés).
+- Build et essais : seulement sur le mini PC par le lanceur (`CLAUDE.md`). Build : `-Build … -Commande ".\gradlew.bat build"`. Essais en jeu : `.\gradlew.bat :space-mod:runGameTestServer` (moteur seul) et `.\gradlew.bat :space-demo:runGameTestServer` (avec la démonstration) ; lire `All N required tests passed`. Commit et push depuis `M:`.
+
+## Review Focus
+
+1. Démonstration retirée puis remise sur le même monde : navettes, stations et lieux réapparaissent intacts ; entre-temps rien ne plante et un joueur resté dans sa dimension revient à l'Overworld (tâche 4).
+2. Deux mods enregistrent le même identifiant : refus au chargement avec les deux noms de mods, jamais un écrasement silencieux (tâche 2).
+3. Une fonction d'un mod lève une exception (planificateur, protection, type d'événement, rendu) : serveur debout, protection fermée, rendu par défaut (tâches 2, 6, 9).
+4. Dimension créée en cours de partie, serveur redémarré avec un joueur dedans : il y réapparaît (tâche 8).
+5. Client sans le type de mouvement d'un objet reçu (versions différentes) : l'objet n'est pas dessiné, pas de déconnexion (tâche 7).
+
+## Règles en dur à lever
+
+| Aujourd'hui | Moteur | Tâche |
+|---|---|---|
+| Contenu livré par le mod | tout passe dans `space-demo` | 4 à 9 |
+| Une navette par joueur | véhicules en nombre libre, avec ou sans propriétaire, typés | 3 |
+| Cabine fixe 7×5×7, pas de tir, sas, console | le type de véhicule fournit (ou non) un intérieur ; blocs dans la démo | 3, 4 |
+| Destinations fermées (orbite, quai, lieu) | `DestinationType` enregistrable | 3 |
+| Trajet droit, vitesse et durée minimale globales | `TrajectoryPlanner` par type de véhicule | 3 |
+| Véhicule à quai ou en trajet seulement | état `Free(anchor)` mis à jour par le mod (pilotage) | 3 |
+| Retour « chez soi » sur l'Overworld, pont d'observation, passagers | règles de la démo | 4 |
+| Trois événements, période et durée figées | aucun intégré ; types libres avec données et début/fin ; réglages par fichier | 5 |
+| Historique 200, rattrapage 20 | réglages serveur | 5 |
+| Zones : sphère + texte | `ZoneShape` et `ZoneType` enregistrables | 5 |
+| Stations et lieux : deux registres, rôles, 3 par joueur, quai imposé | `Region` typée ; `RegionType` décide droits, limite, protection | 6 |
+| Une seule dimension spatiale ; parcelles 4096/512, quai à y 96, case 0 réservée | « espaces » déclarés par fichier, chacun sa grille | 6 |
+| Astéroïdes : 4 listés, 24 dessinés, 250 000 de portée, 5 000 par champ | paramètres du champ (démo) ; le plafond 5 000 devient un réglage serveur | 6 |
+| Une seule racine, un seul système | plusieurs racines, chacune à sa position | 7 |
+| Orbites de Kepler seulement | `MotionType` enregistrable ; Kepler et point fixe intégrés | 7 |
+| `STAR/PLANET/MOON`, rendu à deux couleurs | type libre (identifiant), `BodyRenderer` remplaçable | 7, 9 |
+| Dimensions figées au chargement | création et retrait en cours de partie | 8 |
+| Ciel, objets du ciel (3 genres), carte, transition imposés | points d'extension client ; effet de transition dans la démo | 9 |
+| Horloge : rattrapage = durée d'arrêt × vitesse | `ClockPolicy` remplaçable | 2 |
+
+Limites qui **restent** après ce lot : un type de dimension, un biome et des réglages de bruit nouveaux doivent exister au chargement du serveur (registres synchronisés au client) — une dimension créée en jeu les réutilise, avec le générateur de son choix ; une dimension créée en jeu n'apparaît dans la complétion des commandes qu'après reconnexion ; installé seul, le moteur laisse quand même à Forge son fichier `serverconfig` et son canal réseau ; positions au bloc près sur 64 bits.
+
+**Choix faits ici, à corriger si besoin :** le moteur garde un dessin du ciel et une carte **par défaut**, remplaçables, sans texture ni donnée propre ; un data pack suffit à activer le moteur, sans mod.
+
+---
+
+### Task 1: Modules `space-api` et `space-demo`, moteur dormant
+
+**Files:**
+- Create: `space-api/build.gradle`, `space-api/src/main/java/fr/eriniumgroup/space/api/SpaceApi.java`
+- Create: `space-demo/build.gradle`, `space-demo/src/main/resources/META-INF/mods.toml`, `.../demo/EriniumSpaceDemo.java`
+- Modify: `settings.gradle`, `build.gradle` (ForgeGradle déclaré `apply false` à la racine), `space-mod/build.gradle`
+- Delete: `space-mod/src/main/java/fr/eriniumgroup/space/api/SpaceEventTypes.java` (remplacé en tâche 5 ; jusque-là, déplacé dans `space-api`)
+
+**Interfaces:**
+- Produces: `SpaceApi.VERSION = 1` ; `static Optional<SpaceService> SpaceApi.get(MinecraftServer server)` ; `SpaceService` vide pour l'instant ; tâche Gradle `:space-demo:checkPublicApiOnly`, rattachée à `check`.
+
+- [ ] **Step 1:** `space-api` : projet ForgeGradle, `compileOnly project(':space-core')`, `maven-publish` d'un jar non réobfusqué embarquant le cœur (artefact `eriniumspace-api`). `space-mod` : `compileOnly project(':space-api')`, `from api.sourceSets.main.output` dans `jar`, `source project(':space-api').sourceSets.main` dans chaque `mods { eriniumspace }`, `prepareRun*` dépend de `:space-api:classes` (même piège que pour le cœur).
+- [ ] **Step 2:** `space-demo` : `compileOnly` de `:space-api` et `:space-core` seulement ; ses runs chargent les deux mods ; `forge.enabledGameTestNamespaces = eriniumspace_demo`. Copier `gametest/…/structures/empty.nbt` sous `data/eriniumspace_demo/structures/`.
+- [ ] **Step 3:** `checkPublicApiOnly` : échoue si un fichier de `space-demo/src` importe `fr.eriniumgroup.space.` hors des paquets listés dans les contraintes. Vérifier qu'il échoue avec un import de `fr.eriniumgroup.space.server.Definitions` ajouté pour l'essai, puis le retirer.
+- [ ] **Step 4:** Build, puis les deux serveurs GameTest. Attendu : build réussi ; moteur : `All N required tests passed` avec les essais existants ; démo : un essai `demoIsLoaded` (`helper.assertTrue(ModList.get().isLoaded("eriniumspace_demo"), …)`).
+- [ ] **Step 5: Commit** `build: modules space-api et space-demo`
+
+### Task 2: Enregistrement, façade, événements Forge, stockage des mods, activation
+
+**Files:**
+- Create: `space-api/.../api/{SpaceService,RegisterSpaceEvent,SpaceStorage,ClockPolicy,SpaceEngine}.java`, `.../api/event/*.java`
+- Create: `space-mod/.../server/{ApiImpl,Registrations}.java`
+- Modify: `EriniumSpace.java`, `SpaceServer.java`, `SpaceCommands.java`, `space-core/.../simulation/SpaceSimulation.java`
+- Test: `space-demo/.../demo/gametest/ApiGameTests.java`, `space-mod/.../gametest/DormantGameTests.java`
+
+**Interfaces (Produces):**
+```java
+public final class RegisterSpaceEvent extends Event implements IModBusEvent { String modId(); }   // les méthodes d'enregistrement arrivent avec les tâches 3 à 7
+public interface SpaceService { double time(); double timeRate(); void setTimeRate(double rate); SpaceStorage storage(Id table); }
+public interface SpaceStorage { Optional<CompoundTag> get(String key); void put(String key, CompoundTag value); void remove(String key); Set<String> keys(); }
+@FunctionalInterface public interface ClockPolicy { double catchUp(double savedTime, double rate, double realSecondsStopped); }
+```
+Posté par `ModLoader.get().postEvent(...)` depuis `FMLCommonSetupEvent.enqueueWork`. Actif = au moins un enregistrement **ou** un fichier sous `data/*/eriniumspace/`. Inactif : ni `SpaceServer`, ni dossier `<monde>/eriniumspace`, et `/space` porte `.requires(s -> SpaceServer.get() != null)`.
+
+- [ ] **Step 1: essais qui échouent.**
+```java
+// ApiGameTests
+var service = SpaceApi.get(helper.getLevel().getServer()).orElseThrow();
+var table = service.storage(Id.parse("eriniumspace_demo:scores"));
+CompoundTag tag = new CompoundTag(); tag.putInt("n", 7); table.put("a", tag);
+helper.assertTrue(table.get("a").orElseThrow().getInt("n") == 7, "stored value lost");
+// DormantGameTests (moteur seul ; vert seulement après la tâche 7, marqué required=false jusque-là)
+helper.assertTrue(SpaceServer.get() == null, "engine must stay idle alone");
+helper.assertFalse(Files.exists(server.getWorldPath(new LevelResource("eriniumspace"))), "no data folder");
+helper.assertTrue(server.getCommands().getDispatcher().getRoot().getChild("space").canUse(source) == false, "no command");
+```
+- [ ] **Step 2:** Lancer : échec de compilation attendu.
+- [ ] **Step 3:** Implémenter. `SpaceStorage` écrit par `RecordStore`/`Transaction` (table préfixée `addon_`). Doublon d'identifiant à l'enregistrement : `IllegalStateException` nommant les deux mods. `SpaceSimulation.Settings` reçoit la `ClockPolicy`.
+- [ ] **Step 4:** JUnit (`UniverseClockTest`) : politique « 0 » → l'heure ne bouge pas après un arrêt. GameTests verts.
+- [ ] **Step 5: Commit** `feat(api): enregistrement, stockage des mods, moteur dormant`
+
+### Task 3: Véhicules et destinations ouverts
+
+**Files:**
+- Modify: `space-core/.../vessels/{Vessel,Destination,VesselRegistry,Navigation}.java`, `space-mod/.../network/SpaceNetwork.java`, `server/Shuttles.java`
+- Create: `space-api/.../api/vessel/{VesselType,DestinationType,TrajectoryPlanner,VesselService}.java`, événements `VesselDepartEvent`, `VesselArriveEvent`
+- Test: `space-core/.../vessels/VesselsTest.java`, `ApiGameTests`
+
+**Interfaces (Produces):**
+```java
+public record Destination(Id type, String key) { static Destination orbit(Id body); }          // type intégré eriniumspace:orbit
+public record Vessel(UUID id, Id type, UUID owner /* nullable */, String name, Status status, byte[] data) {}
+public sealed interface Status { record Parked(Destination at) … record Travelling(Destination from, Destination to, double departure, double arrival, SpacePos start, SpacePos end) … record Free(Anchor anchor) … }
+public interface VesselType { Id id(); TrajectoryPlanner planner(); default void arrived(ServerLevel any, Vessel vessel) {} }
+public interface TrajectoryPlanner { double duration(SpacePos from, SpacePos to); default SpacePos position(Status.Travelling leg, double time) { /* interpolation actuelle, adoucie */ } }
+public interface DestinationType { Id id(); Optional<Anchor> anchor(String key); Component name(String key); default List<Destination> list(@Nullable UUID viewer, SpacePos from) { return List.of(); } }
+public interface VesselService { Vessel create(Id type, UUID owner, String name, Destination at); Optional<Vessel> get(UUID id); List<Vessel> ownedBy(UUID owner); List<Vessel> all(); Vessel travel(UUID id, Destination to); Vessel park(UUID id, Destination at); Vessel free(UUID id, Anchor anchor); Vessel setData(UUID id, CompoundTag data); void remove(UUID id); }
+```
+`RegisterSpaceEvent.vesselType(VesselType)`, `.destinationType(DestinationType)`. `VesselDepartEvent` est `@Cancelable` et porte `getDuration()/setDuration(double)`.
+
+- [ ] **Step 1: essais.**
+```java
+Vessel a = registry.create(TYPE, player, "a", Destination.orbit(HOME));
+Vessel b = registry.create(TYPE, player, "b", Destination.orbit(HOME));
+assertEquals(2, registry.ownedBy(player).size());                       // plus de limite à une
+assertNull(registry.create(TYPE, null, "drone", Destination.orbit(HOME)).owner());
+registry.free(a.id(), anchor);  assertInstanceOf(Status.Free.class, reopen().get(a.id()).orElseThrow().status());
+// type inconnu : conservé
+assertEquals(Id.parse("gone:ship"), reopen().get(c.id()).orElseThrow().type());
+```
+En jeu : un `VesselDepartEvent` annulé laisse le véhicule `Parked`.
+- [ ] **Step 2:** `.\gradlew.bat :space-core:test` : échec attendu.
+- [ ] **Step 3:** Implémenter ; enregistrement version 2 ; une exception du planificateur annule le départ. La navette actuelle devient un `VesselType` encore dans `space-mod`.
+- [ ] **Step 4:** JUnit et les deux GameTest verts.
+- [ ] **Step 5: Commit** `feat(api): véhicules et destinations ouverts`
+
+### Task 4: La navette part dans la démonstration
+
+**Files:**
+- Move to `space-demo`: `content/{LaunchPadBlock,AirlockBlock,NavConsoleBlock,SpaceContent}.java`, la cabine et les règles de `server/{Shuttles,Arrival,LandingSite}.java`, leurs ressources (textures, modèles, `lang`, recettes, `loot_tables/blocks`, tag `mineable`), `gametest/ShuttleGameTests.java`, `TestPlayers.java`, scénarios film `voyage`
+- Create: `space-api/.../api/{TransitService,ViewpointService}.java` ; `space-demo/.../demo/shuttle/*`
+
+**Interfaces:**
+- Consumes: `VesselService`, `SpaceStorage`.
+- Produces:
+```java
+public interface TransitService { void move(List<ServerPlayer> passengers, ServerLevel to, BlockPos at, Predicate<ServerPlayer> stillValid, Consumer<List<ServerPlayer>> move, @Nullable Id effect); boolean pending(UUID player); }
+public interface ViewpointService { void set(ServerPlayer player, Anchor anchor); void follow(ServerPlayer player, UUID vessel); Optional<SpacePos> positionOf(ServerPlayer player); }
+```
+Le moteur ne connaît plus `Definitions.OVERWORLD` : retour chez soi, pas de tir de retour, pont d'observation et droit de piloter sont dans la démonstration (`SpaceStorage`, table `eriniumspace_demo:return_pads`).
+
+- [ ] **Step 1:** Porter les essais de `ShuttleGameTests` dans la démo (mêmes noms, mêmes assertions, identifiants `eriniumspace_demo:…`) et ajouter :
+```java
+// deux navettes d'un même joueur, chacune à son pas de tir
+helper.assertTrue(service.vessels().ownedBy(player.getUUID()).size() == 2, "second shuttle refused");
+```
+- [ ] **Step 2:** `:space-demo:runGameTestServer` : échec attendu.
+- [ ] **Step 3:** Déplacer et réécrire sur l'API ; `checkPublicApiOnly` vert. À `PlayerLoggedInEvent`, un joueur dans une dimension dont le mod n'est plus là va au spawn de l'Overworld.
+- [ ] **Step 4:** Deux GameTest verts. Essai manuel du Review Focus 1 sur un monde de serveur dédié : lancer avec la démo, retirer, relancer, remettre ; consigner le résultat dans `tasks/todo.md`.
+- [ ] **Step 5: Commit** `refactor: la navette devient du contenu de démonstration`
+
+### Task 5: Événements et zones
+
+**Files:**
+- Modify: `space-core/.../events/{EventManager,EventType}.java`, `zones/Zone.java`, `world_generation/DefinitionLoader.java`, `server/Exploration.java`
+- Delete: `core/events/BuiltinEvents.java` (→ `space-demo`), `data/…/zones/` (→ démo), `api/SpaceEventTypes.java`
+- Create: `space-api/.../api/{EventService,SpaceEventHandler,ZoneShape,ZoneType}.java`, `SpaceEventStartEvent`, `SpaceEventEndEvent`
+
+**Interfaces (Produces):**
+```java
+// EventType : interval() == 0 → jamais tiré tout seul ; ajout de  default byte[] payload(Random random)
+public record SpaceEvent(UUID id, Id type, double start, double end, Anchor anchor, byte[] payload) {}
+boolean EventManager.end(UUID id, double now);
+public interface EventService { SpaceEvent start(Id type); SpaceEvent schedule(SpaceEvent event); boolean end(UUID id); List<SpaceEvent> active(); List<SpaceEvent> history(); }
+public record Zone(Id id, String name, Id around, Id shape, String params, Id type) {}
+public interface ZoneShape { Id id(); boolean contains(Vec3d fromCentre, String params); }        // intégrés : sphere, box
+public interface ZoneType { Id id(); default void entered(ServerPlayer p, Zone z) {} default void left(ServerPlayer p, Zone z) {} }
+```
+Réglages par fichier `data/<ns>/eriniumspace/events/<nom>.json` : `{"format":1,"type":"ns:nom","enabled":true,"interval":3600,"duration":1800}` ; prioritaires sur le code.
+
+- [ ] **Step 1: essais** (`EventManagerTest`, `DefinitionLoaderTest`) :
+```java
+manager.advance(universe, List.of(type(100)), 1000);                    // curseur au rang 10
+var changes = manager.advance(universe, List.of(type(500)), 1600);      // période rallongée : rang 3 < 10
+assertFalse(changes.isEmpty(), "a longer interval must not silence the type");
+assertTrue(manager.end(id, 1700));  assertEquals(SpaceEvent.State.ENDED, manager.get(id).orElseThrow().stateAt(1700));
+assertEquals(List.of(), loader.loadEvents(Map.of(ID, "{\"format\":1,\"type\":\"a:b\",\"interval\":-1}")).items());
+```
+- [ ] **Step 2:** `:space-core:test` : échec (aujourd'hui le curseur reste à 10 et rien n'arrive).
+- [ ] **Step 3:** Implémenter : si `due < last`, curseur = `due - 1` ; `HISTORY` et `CATCH_UP` deviennent des paramètres du constructeur (`events.history`, `events.catch_up`). Comète, tempête, épave, leurs textes et la zone de Cinder passent en démo.
+- [ ] **Step 4:** Tout vert.
+- [ ] **Step 5: Commit** `feat(api): événements et zones ouverts`
+
+### Task 6: Régions (stations, lieux) et espaces
+
+**Files:**
+- Replace: `core/stations/{Station,StationRegistry,Parcels}.java`, `core/sites/{Site,SiteRegistry,SiteKeys}.java` → `core/regions/{Region,RegionRegistry,ParcelLayout}.java`
+- Modify: `StationMirror`, `ParcelAllocator`, `server/{Stations,StationBlocks,StationProtection,Exploration,StationCommands}.java`
+- Create: `space-api/.../api/region/{RegionType,RegionService}.java`, `RegionCreateEvent`, `RegionRemoveEvent`, `RegionProtectionEvent`
+- Move to `space-demo`: noyau de station, quai, pont, astéroïdes (accostage, `LISTED`, `DRAWN`, `SIGHT`), épave et son butin, `loot_tables/chests`, essais Station et Exploration
+
+**Interfaces (Produces):**
+```java
+public record ParcelLayout(int spacing, int size, int floorY) { int centerX(int i); int centerZ(int i); int indexAt(int x, int z); }
+public record Region(UUID id, Id type, Id space, int parcel, UUID owner, Set<UUID> members, boolean open, String name, Anchor anchor, double expiresAt, byte[] data) {}
+public interface RegionType { Id id(); default boolean mayModify(Player p, Region r, BlockPos pos); /* défaut : propriétaire ou membre */
+    default boolean mayInteract(Player p, Region r, BlockPos pos); default boolean mirrored() { return false; } default void touched(Region r, BlockPos pos) {} }
+public interface RegionService { Region create(Id type, Id space, UUID owner, String name, Anchor anchor, double lifetime); Optional<Region> get(UUID id); Optional<Region> at(ServerLevel level, BlockPos pos); List<Region> all(); Region update(Region region); void remove(UUID id); BlockPos center(Region region); }
+```
+Un espace : `data/<ns>/eriniumspace/spaces/<nom>.json` `{"format":1,"dimension":"…","parcel_spacing":4096,"parcel_size":512,"floor_y":96}`. La grille est **écrite dans le monde au premier usage** ; un fichier qui la change ensuite est ignoré avec un message. Hauteur : celle de la dimension. Limite par joueur, noms et rôles : au type, pas au moteur.
+
+- [ ] **Step 1: essais** (`core/regions/RegionsTest`) :
+```java
+var small = new ParcelLayout(1024, 256, 64);
+for (int i = 0; i < 200; i++) assertEquals(i, small.indexAt(small.centerX(i), small.centerZ(i)));
+assertThrows(IllegalArgumentException.class, () -> new ParcelLayout(256, 512, 64));   // parcelle plus grande que le pas
+assertEquals(first, registry.layout(SPACE, small));                                    // la grille du monde gagne
+```
+En jeu : `RegionType.mayModify` qui lève une exception → la pose est refusée ; `RegionCreateEvent` annulé → aucune parcelle réservée.
+- [ ] **Step 2:** Échec attendu.
+- [ ] **Step 3:** Implémenter ; porter les essais Station et Exploration dans la démo.
+- [ ] **Step 4:** Tout vert.
+- [ ] **Step 5: Commit** `feat(api): régions typées et espaces déclarés`
+
+### Task 7: Univers ouvert et contenu astronomique hors du moteur
+
+**Files:**
+- Modify: `core/bodies/{Body,Universe,Anchor,BodyType}.java`, `core/view/SkyView.java`, `DefinitionLoader`, `Definitions`, `SpaceNetwork`, `ClientUniverse`, `SpaceDimension` (supprimé : `buildDeck` en démo), `SpaceEffects`
+- Create: `core/motion/{Motion,MotionType,Motions}.java`, `space-api/.../api/body/BodyBuilder.java`
+- Move to `space-demo`: `data/eriniumspace/{eriniumspace,dimension,dimension_type,worldgen}/**`, sous `eriniumspace_demo`
+
+**Interfaces (Produces):**
+```java
+public record Motion(Id type, String params) { static Motion kepler(OrbitElements o); static Motion fixed(Vec3d offset); }
+public interface MotionType { Id id(); DoubleFunction<Vec3d> read(String params); }
+public record Anchor(Id body, Motion motion) { SpacePos position(Universe u, double time); }
+public record Body(Id id, String name, Id type, Id parent, Motion motion, SpacePos origin /* racines */, double radius, double surfaceGravity, double sphereOfInfluence, double rotationPeriod, Atmosphere atmosphere, Surface surface, int color, int secondaryColor, String extra) {}
+public final class BodyBuilder { static BodyBuilder body(Id id); /* un setter par champ */ String toJson(); }
+```
+`RegisterSpaceEvent.motionType(MotionType)`, `.body(BodyBuilder)` ; `SpaceService.universe()`, `putBody(BodyBuilder)`, `removeBody(Id)`. Un astre posé en code passe par le **même JSON** que les data packs (chargement et envoi au client inchangés) ; un fichier de même identifiant l'emporte. Les accesseurs sont stables, **les constructeurs des records ne le sont pas** : construire par les builders.
+
+- [ ] **Step 1: essais :**
+```java
+var built = Universe.of(List.of(star("a:sun", origin(0)), star("b:sun", origin(1_000_000_000L))), motions);
+assertEquals(2, built.universe().roots().size());  assertEquals(List.of(), built.problems());
+assertTrue(SkyView.of(built.universe(), observerNearA, 0).stream().noneMatch(s -> s.body().id().namespace().equals("b")));
+motions.register(spiral); assertEquals(spiral.read("{}").apply(10), motions.at(new Motion(spiral.id(), "{}"), 10));
+assertEquals(bodyFromJson, bodyFrom(BodyBuilder.body(ID)./* mêmes valeurs */.toJson()));
+assertTrue(motions.at(new Motion(Id.parse("gone:x"), "{}"), 0) == null);   // inconnu : non dessiné, pas d'erreur
+```
+- [ ] **Step 2:** Échec attendu (`one body may have no parent`).
+- [ ] **Step 3:** Implémenter ; déplacer les données ; retirer `required=false` de `DormantGameTests`.
+- [ ] **Step 4:** Moteur seul : `All N required tests passed`, dormant compris. Vérifier que le jar du moteur ne contient ni `assets/` de bloc ni `data/` : `jar tf space-mod/build/libs/*.jar` sur le mini PC ; seuls `lang` des commandes et `META-INF` sont attendus.
+- [ ] **Step 5: Commit** `feat: univers ouvert, le moteur ne livre plus aucun contenu`
+
+### Task 8: Dimensions créées en cours de partie
+
+Vérifié sur le jar 1.20.1-47.4.23 (lecture du bytecode, pas exécuté) : `MinecraftServer.forgeGetWorldMap()` et `markWorldsDirty()` sont publics ; `createLevels` fabrique chaque dimension secondaire avec `new ServerLevel(...)` + `DerivedLevelData`, l'ajoute à la table, pose l'écouteur de bordure et publie `LevelEvent.Load`. Le client n'a besoin que du **type** de dimension (`handleRespawn`). `executor`, `storageSource`, `progressListenerFactory` sont inaccessibles : transformateur d'accès.
+
+**Files:**
+- Create: `space-mod/src/main/resources/META-INF/accesstransformer.cfg`, `space-mod/.../server/RuntimeDimensions.java`, `space-api/.../api/DimensionService.java`
+- Modify: `space-mod/build.gradle` (`accessTransformer`), `SpaceServer.java`
+- Test: `space-demo/.../gametest/DimensionGameTests.java`
+
+**Interfaces (Produces):**
+```java
+public interface DimensionService { ServerLevel create(ResourceKey<Level> key, LevelStem stem); boolean remove(ResourceKey<Level> key, boolean deleteFiles); Set<ResourceKey<Level>> created(); }
+```
+La liste est gardée par le moteur (NBT : `LevelStem.CODEC` avec `RegistryOps`) et recréée à `ServerStartingEvent`, avant tout joueur. On ne touche pas au registre `LEVEL_STEM` (pas de dégel).
+
+- [ ] **Step 1: essai :**
+```java
+var key = dimensionKey("eriniumspace_demo:runtime_test");
+ServerLevel made = service.dimensions().create(key, stemLikeMoon(server));
+helper.assertTrue(server.getLevel(key) == made, "not registered");
+player.teleportTo(made, 0.5, 120, 0.5, 0, 0);
+helper.assertTrue(player.level() == made, "teleport failed");
+helper.assertFalse(service.dimensions().remove(key, true), "a dimension with players must not be removed");
+```
+- [ ] **Step 2:** Échec attendu.
+- [ ] **Step 3:** Implémenter ; noms SRG du transformateur tirés du fichier de correspondance du build, pas devinés ; retrait hors de l'itération des mondes (fin de tick) : sauvegarder, `LevelEvent.Unload`, fermer, retirer, `markWorldsDirty`.
+- [ ] **Step 4:** GameTest vert, puis **serveur dédié** : créer, se placer dedans, redémarrer, se reconnecter au même endroit ; consigner dans `tasks/todo.md`.
+- [ ] **Step 5: Commit** `feat(api): dimensions créées et retirées en jeu`
+
+### Task 9: Client remplaçable
+
+Dépend du verdict de Killian sur le prototype d'entrée d'atmosphère (`client/AtmosphereEntry.java`, `server/Transits.java`, non commités au moment d'écrire ce plan) : la **mécanique** (préchargement, départ, écrans retenus, abandon) reste au moteur ; l'**effet** (tremblement, plasma, hublots, grondement, textes) part en démo. S'il est refusé, seul le point d'extension est fait.
+
+**Files:**
+- Create: `space-api/.../api/client/{RegisterSpaceClientEvent,BodyRenderer,SkyObjectRenderer,TransitionEffect,MapScreenFactory,SpaceClientView}.java`
+- Modify: `SpaceSky.java`, `SpaceEffects.java`, `MapScreen.java`, `SpaceNetwork.java`, `ClientUniverse.java`
+
+**Interfaces (Produces):**
+```java
+public interface BodyRenderer { void render(PoseStack pose, Body body, Vec3d direction, Vec3d towardStar, double angularRadius); }
+public interface SkyObjectRenderer { void render(PoseStack pose, Vec3d direction, double distance, CompoundTag data); }
+public interface TransitionEffect { void render(GuiGraphics g, float progress, Stage stage); enum Stage { LEAVING, SWAPPING, ARRIVING } default void cameraShake(ViewportEvent.ComputeCameraAngles e, float progress) {} }
+public interface MapScreenFactory { Screen create(List<MapEntry> entries, List<MapZone> zones); }   // MapEntry, MapZone déplacés de SpaceNetwork vers space-api
+// RegisterSpaceClientEvent : bodyRenderer(Id typeOrBody, …), skyObject(Id, …), transition(Id, …), mapScreen(…)
+```
+`SkyObject(Id kind, Anchor anchor, CompoundTag data)` remplace les trois genres numérotés. Sans effet enregistré, le moteur laisse les écrans de Minecraft.
+
+- [ ] **Step 1:** Essai en jeu côté serveur : une transition sans effet (`effect == null`) téléporte ; avec effet, `TransitService.pending` puis arrivée. Aucun essai automatisé ne couvre le dessin : le film de la tâche 10 le remplace.
+- [ ] **Step 2:** Implémenter ; chaque appel à un rendu de mod est entouré d'un `try` qui journalise une fois et revient au rendu par défaut ; porter les étoiles au sol des astres sans atmosphère et la phase qui met Terra au-dessus de l'horizon de Luna (spec §8) dans le rendu par défaut et les données de démo.
+- [ ] **Step 3:** Deux GameTest verts.
+- [ ] **Step 4: Commit** `feat(api): rendu, carte et transition remplaçables`
+
+### Task 10: Réglages, documentation, preuve
+
+**Files:**
+- Modify: `config/SpaceConfig.java`, `docs/MODDING.md`, `README.md`
+- Create: `docs/CONFIGURATION.md`, `space-api/api.txt`, `space-api/src/test/java/…/ApiSurfaceTest.java`
+
+**Interfaces:**
+- Consumes: tout ce qui précède.
+- Produces: `serverconfig/eriniumspace-server.toml` (`ModConfig.Type.SERVER`, chargé par Forge avant le démarrage et envoyé au client ; **ne rien lire avant**, surtout pas dans `Definitions`) : `enabled`, `storage.sectorSize`, `storage.emptySectorGraceSeconds`, `storage.backupIntervalMinutes`, `storage.backupsKept`, `events.history`, `events.catchUp`, `limits.asteroidsPerField`. Vitesse, stations par joueur, durée de vie des lieux : réglages de la démo.
+
+- [ ] **Step 1:** `ApiSurfaceTest` : liste triée des signatures publiques de `fr.eriniumgroup.space.api..` comparée à `api.txt` ; une ligne disparue échoue (on déprécie avant de retirer), une ligne ajoutée demande de mettre `api.txt` à jour.
+- [ ] **Step 2:** GameTest `everySettingIsDocumented` : chaque clé de `SpaceConfig.SPEC` figure dans `docs/CONFIGURATION.md` (lu depuis `../../../docs/`).
+- [ ] **Step 3:** `docs/MODDING.md` réécrit pour un développeur : activer, déclarer, véhicules, destinations, régions, événements, dimensions, client ; chaque section renvoie à la classe de la démo qui l'emploie.
+- [ ] **Step 4:** Build complet, deux serveurs GameTest, films de la démo sur le mini PC (dont le trajet avec transition), relus image par image, copiés dans `C:\Users\killi\Videos\Erinium Space\`, images supprimées.
+- [ ] **Step 5: Commit** `docs: moteur 0.2, réglages et guide des développeurs`
