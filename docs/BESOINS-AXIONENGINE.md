@@ -42,6 +42,7 @@ Les engins d'exemple ne sont chargés que si la propriété `axion.content.examp
 |---|---|---|---|
 | **D1** | L'échelle de distance doit voir tout voisin à moins de `near`, quelle que soit la grappe de simulation | le jugement de `near`/`far` sur toute la dimension, ou des grappes qui se rejoignent à `far` blocs | chaque grappe est un monde physique ; sa portée est `2 × sim.simulation_radius + 64` (320 blocs par défaut, 1 088 au réglage maximal) : au-delà, deux assemblies éveillées ne se voient pas et gardent l'échelle pleine |
 | **D2** | Une échelle de distance par assembly (ou par ensemble attaché), en plus de celle de la dimension | `Assembly.setDistanceScale(scale, cause)` | par dimension seulement : deux engins éloignés doivent se tenir dans des cases distinctes d'un même monde de vol |
+| **D3** | Un changement de siège dans la même assembly passe par les écouteurs des sièges, comme une montée (jugeable et signalé) | `allowEnter` puis `entered` (ou un `moved(assembly, de, vers, passager)` refusable) | lu dans le code, non essayé en jeu : `AxionEntity.place` change le siège d'un passager déjà à bord sans appeler aucun écouteur ; un mod ne peut ni réserver un siège à un poste ni suivre qui l'occupe |
 
 ## Demandes ouvertes, par priorité
 

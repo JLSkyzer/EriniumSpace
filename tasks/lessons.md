@@ -53,3 +53,10 @@ Format : [date] | ce qui a mal tourné | cause | règle.
 - [17/12] | Un commit du cœur, essais tous verts, ne compilait pas : une classe publique (`Transaction`) appelait une
   classe interne (`Names`) | `:space-core:test` ne passe pas `compilePublicCore`, qui compile les paquets publics seuls |
   un changement du cœur se vérifie par `build` avant le commit, pas par ses seuls essais.
+
+- [17/12] | Verrou de lancement resté posé, jeu d'essai coupé en route | le lanceur était suivi d'un
+  `Select-Object -First N` : PowerShell arrête tout le pipeline à la N-ième ligne, lanceur compris | écrire la sortie du
+  lanceur dans un fichier, puis le filtrer.
+- [17/12] | Un joueur ne pouvait pas descendre d'un engin d'essai (« aucune place libre ») | le monde des GameTests a du
+  relief : l'engin posé à la hauteur de la structure, loin d'elle, était dans la roche | un essai qui travaille hors de
+  sa structure construit son sol, en hauteur.

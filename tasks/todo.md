@@ -70,13 +70,27 @@ pont gardée après la déconnexion. Dernière passe : build complet (151 essais
 
 Restent :
 
-- le contournement `SENT` de l'exemple (`server/Areas`) reste : il couvre ses propres `teleportTo`, que le moteur ne
-  voit pas. Un `RegionService.release(joueur)` public l'enlèverait (non ajouté) ;
 - un bloc tombant relu du disque en plein vol n'a plus son point de départ : il se pose sans être jugé ;
 - un composant d'astre dont le codec ne sait pas s'écrire ferait encore échouer l'envoi (seules les données montrées
   aux clients sont isolées) ;
 - `/space check` et le journal des écritures ratées : essayés dans le cœur, pas en jeu ;
 - le feu et les blocs tombants quand un autre mod remplace ce code : le message du journal n'a pas d'essai.
+
+## Lot 2 : pont vers AxionEngine (`docs/superpowers/plans/2026-12-17-pont-axionengine.md`)
+
+| Tâche | Contenu | État |
+|---|---|---|
+| 1 | Épingle, garde de version, sondes | fait ; la sonde d'échelle à 500 blocs échoue (demande D1) |
+| 2 | Forme de l'API du pilotage | fait, **non relue** |
+| 3 | Repère de vol | **non faite**, à replanifier avec 6 et 7 (sonde d'échelle) |
+| 4 | Corps AxionEngine d'un véhicule posé | fait |
+| 5 | Sièges et équipage | fait |
+| 6 et suivantes | Zone de vol, passages, énergie et amarrage | à faire |
+
+`RegionService.release(joueur)` ajouté ; le contournement `SENT` de l'exemple est retiré.
+
+À vérifier sur un vrai client : monter et descendre au clic et au sneak, refus affichés, reconnexion assis ; arrêt
+brutal du serveur avec un engin (journal d'AxionEngine) ; véhicule emporté par un joueur déconnecté.
 
 ## Reste à vérifier
 

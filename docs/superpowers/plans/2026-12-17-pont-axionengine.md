@@ -307,3 +307,14 @@ Modèle : reprendre par référence celui de la luge d'AxionEngine (`axion:model
 - La sonde à 500 blocs reste, facultative (`probeDistanceScaleBeyondACluster`) : elle passera au vert quand D1 sera là.
 - Les engins d'exemple d'AxionEngine ne se chargent que sous `axion.content.examples=true` (posé pour les essais du moteur).
 
+### Tâches 2, 4 et 5 (17/12)
+
+- **Tâche 2 :** pas de relecture par une personne avant la suite. Ajouts hors forme prévue : `VesselBody.key()` et
+  `Vessel.bodyKey()` (le lien d'un corps qui dure). Le lien s'écrit en section finale facultative : le format de la
+  flotte reste 1 et les fiches du lot 1 se relisent.
+- **Tâche 4 :** les fiches des véhicules retirés gardent l'identifiant de leur engin (table `fleet_abandoned`), pour le
+  retirer s'il reparaît. Sans zone de vol (tâche 7), un véhicule à corps qui dure ne quitte pas son monde : `travel`,
+  `park`, `release` sont refusés (`UNREACHABLE`), `land` dans le même monde déplace l'engin (`@Temporary`).
+- **Tâche 5 :** un changement de siège dans le même engin ne passe par aucun écouteur d'AxionEngine (demande D3) : le
+  poste de l'équipage ne le suit pas. `VesselService.board` assoit au premier siège libre, quel que soit le poste.
+- L'état `Flying` n'est atteint par aucun chemin avant les tâches 6 et 7 : l'essai « en vol » le pose dans la flotte.
