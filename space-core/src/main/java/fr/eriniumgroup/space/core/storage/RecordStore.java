@@ -94,7 +94,7 @@ public final class RecordStore {
             }
             if (journaled) {
                 hook.at("cleanup");
-                Files.delete(root.resolve(JOURNAL));
+                DurableFiles.delete(root.resolve(JOURNAL));
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -117,10 +117,14 @@ public final class RecordStore {
         return List.copyOf(problems.subList(before, problems.size()));
     }
 
-    /** Copie datée du dossier ; tient le verrou, donc aucune écriture n'est à moitié faite dans la copie. */
-    public synchronized Path snapshot(Path backupDir, int keep, long epochMillis) throws IOException {
-        recover();
-        return Backups.snapshot(root, backupDir, keep, epochMillis);
+    /** Copie datée du dossier. La copie tient le verrou : aucune écriture n'y est à moitié faite. */
+    public Path snapshot(Path backupDir, int keep, long epochMillis) throws IOException {
+        Path partial;
+        synchronized (this) {
+            recover();
+            partial = Backups.copy(root, backupDir, epochMillis);
+        }
+        return Backups.publish(partial, keep);
     }
 
     private Path tableDirectory(String table) {
@@ -198,21 +202,24 @@ public final class RecordStore {
         }
         ShardCodec.Decoded decoded = ShardCodec.decode(content);
         if (decoded.damaged() != null) {
-            Path aside = setAside(file);
+            // Copié de côté, pas déplacé : si la réécriture échoue, l'original reste là et sera retraité.
+            Path aside = asideName(file);
+            DurableFiles.replace(aside, content);
+            hook.at("salvage");
+            write(file, decoded.records());
             problems.add(root.relativize(file) + ": " + decoded.damaged() + "; original kept as "
                     + aside.getFileName() + ", " + decoded.records().size() + " record(s) recovered");
-            write(file, decoded.records());
         }
         return decoded.records();
     }
 
-    private static Path setAside(Path file) throws IOException {
+    private static Path asideName(Path file) {
         long now = System.currentTimeMillis();
         Path aside = file.resolveSibling(file.getFileName() + ".corrupt-" + now);
         for (int n = 1; Files.exists(aside); n++) {
             aside = file.resolveSibling(file.getFileName() + ".corrupt-" + now + "-" + n);
         }
-        return Files.move(file, aside);
+        return aside;
     }
 
     private void removeTemporaryFiles() throws IOException {
@@ -229,19 +236,23 @@ public final class RecordStore {
     /** Termine une transaction journalisée restée en plan. */
     private void recover() throws IOException {
         Path journal = root.resolve(JOURNAL);
-        if (!Files.exists(journal)) {
+        byte[] content;
+        try {
+            content = Files.readAllBytes(journal);
+        } catch (NoSuchFileException e) {
             return;
         }
-        List<Transaction.Op> ops = decodeJournal(Files.readAllBytes(journal));
+        List<Transaction.Op> ops = decodeJournal(content);
         if (ops == null) {
-            Path aside = setAside(journal);
+            Path aside = asideName(journal);
+            DurableFiles.rename(journal, aside);
             problems.add(JOURNAL + " is unreadable; kept as " + aside.getFileName() + " and not applied");
             return;
         }
         for (Map.Entry<ShardName, List<Transaction.Op>> entry : group(ops).entrySet()) {
             apply(entry.getKey(), entry.getValue());
         }
-        Files.delete(journal);
+        DurableFiles.delete(journal);
     }
 
     private static byte[] encodeJournal(List<Transaction.Op> ops) throws IOException {

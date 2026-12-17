@@ -50,4 +50,27 @@ class BackupsTest {
         assertEquals(state, UniverseState.decode(state.encode()));
         assertThrows(IllegalArgumentException.class, () -> UniverseState.decode(new byte[] {1, 2}));
     }
+
+    @Test
+    void aClockGoingBackNeverDeletesTheSnapshotJustMade() throws IOException {
+        Path data = Files.createDirectories(dir.resolve("data"));
+        Path backups = dir.resolve("backups");
+        Backups.snapshot(data, backups, 2, 3_000_000);
+        Backups.snapshot(data, backups, 2, 4_000_000);
+        Path fresh = Backups.snapshot(data, backups, 2, 1_000);
+        assertTrue(Files.isDirectory(fresh));
+        try (var entries = Files.list(backups)) {
+            assertTrue(entries.count() == 2);
+        }
+    }
+
+    @Test
+    void leftoversOfFailedSnapshotsAreRemoved() throws IOException {
+        Path data = Files.createDirectories(dir.resolve("data"));
+        Path backups = dir.resolve("backups");
+        Path leftover = Files.createDirectories(backups.resolve("partial-snapshot-19990101-000000-000/t_x"));
+        Files.write(leftover.resolve("big"), new byte[] {1});
+        Backups.snapshot(data, backups, 2, 1_000);
+        assertTrue(Files.notExists(leftover.getParent()));
+    }
 }

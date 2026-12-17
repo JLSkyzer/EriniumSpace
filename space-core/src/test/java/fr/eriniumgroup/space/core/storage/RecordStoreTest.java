@@ -169,4 +169,39 @@ class RecordStoreTest {
         assertEquals("value 4999", read(store, new Key("objects", "s" + (4999 % 64), "id4999")));
         assertTrue(store.verify().isEmpty());
     }
+
+    @Test
+    void aFailureWhileSalvagingLosesNothing() throws IOException {
+        Key first = new Key("t", "s", "first");
+        Key second = new Key("t", "s", "second");
+        RecordStore.open(dir).commit(new Transaction().put(first, bytes("keep me")).put(second, bytes("damaged")));
+        Path file = files().get(0);
+        byte[] content = Files.readAllBytes(file);
+        content[content.length - 1] ^= 0x55;
+        Files.write(file, content);
+
+        List<String> once = new ArrayList<>(List.of("salvage"));
+        RecordStore store = RecordStore.open(dir, at -> {
+            if (once.remove(at)) {
+                throw new IOException("disk full");
+            }
+        });
+        assertThrows(UncheckedIOException.class, () -> store.get(first));
+        assertEquals("keep me", read(store, first));
+        assertEquals("keep me", read(RecordStore.open(dir), first));
+    }
+
+    @Test
+    void aFileFromANewerVersionIsRefusedAndLeftAlone() throws IOException {
+        RecordStore.open(dir).commit(new Transaction().put(A, bytes("one")));
+        Path file = files().get(0);
+        byte[] content = Files.readAllBytes(file);
+        content[5] = 99;
+        Files.write(file, content);
+        RecordStore store = RecordStore.open(dir);
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> store.get(A));
+        assertTrue(e.getMessage().contains("newer"), e.getMessage());
+        assertArrayEquals(content, Files.readAllBytes(file));
+        assertEquals(1, files().size());
+    }
 }

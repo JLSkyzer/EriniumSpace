@@ -73,6 +73,10 @@ public final class SectorStore {
         Key key = new Key("meta", "world", "sector_size");
         Optional<byte[]> saved = store.get(key);
         if (saved.isEmpty()) {
+            if (store.tables().stream().anyMatch(table -> table.startsWith(TABLE))) {
+                throw new IllegalStateException("the sector size record of this world is lost; restore it from a "
+                        + "backup before opening sectors");
+            }
             store.commit(new Transaction().put(key, Integer.toString(sectorSize).getBytes(UTF_8)));
             return;
         }

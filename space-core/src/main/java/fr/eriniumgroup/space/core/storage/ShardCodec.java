@@ -46,7 +46,15 @@ final class ShardCodec {
         Map<String, byte[]> records = new TreeMap<>();
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(file));
         try {
-            if (in.readInt() != MAGIC || in.readShort() != VERSION) {
+            if (in.readInt() != MAGIC) {
+                return new Decoded(records, "unknown header");
+            }
+            int version = in.readShort();
+            if (version > VERSION) {
+                // Pas un fichier abîmé : le mettre de côté viderait un monde ouvert avec une version ancienne.
+                throw new IllegalStateException("written by a newer version of the mod (format " + version + ")");
+            }
+            if (version != VERSION) {
                 return new Decoded(records, "unknown header");
             }
             int count = in.readInt();

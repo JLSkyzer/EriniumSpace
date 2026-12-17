@@ -165,4 +165,14 @@ class SectorStoreTest {
         assertEquals(3, again.near(FRAME, new Vec3d(256, 0, 0), 256).size());
         assertEquals(2000, again.near(FRAME, Vec3d.ZERO, 1e12).size());
     }
+
+    @Test
+    void aLostSectorSizeIsNotReplacedSilently() throws IOException {
+        open(dir).put(FRAME, object(1, Double.NaN));
+        RecordStore.open(dir).commit(new fr.eriniumgroup.space.core.storage.Transaction()
+                .remove(new fr.eriniumgroup.space.core.storage.Key("meta", "world", "sector_size")));
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> new SectorStore(RecordStore.open(dir), 512, 100));
+        assertTrue(e.getMessage().contains("sector size"), e.getMessage());
+    }
 }
