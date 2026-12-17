@@ -37,6 +37,22 @@ gravité ou de monde. AxionEngine n'est jamais modifié depuis ce dépôt.
 | **N4** | Voler au-dessus de la hauteur de construction | un véhicule habité entre dans un monde très haut et descend | CAP-112 d’AxionEngine le prévoit ; non essayé |
 | **S11** | Coût et étalement d'un transfert | dire le fil, le coût, ce qui peut se répartir sur plusieurs ticks | fils documentés ; transfert inexistant |
 
+## Réponse d'AxionEngine (17/12/2026)
+
+Acceptée par Killian : ADR-220, commit `f5f25fa2`. Rien n'est encore codé, hormis ce qui est « déjà couvert ».
+
+| Demande | Jalon AxionEngine |
+|---|---|
+| S5/S6 environnement fourni par un mod, gravité comprise (CAP-95) | M5b ; gravité centrée sur un astre : M14 |
+| N1, S4, N2 retrouver par UUID, énumérer, imposer les vitesses, masse et inertie (CAP-114) | M5b |
+| N4 entrée très haut et descente en volant (CAP-112) | M5b |
+| S9 impact venu de l'extérieur | M6 |
+| S1, S2 capture et restauration, sans perte ni doublon (CAP-41) | M10 |
+| S3 changement de monde avec occupants et attaches (CAP-35) | M11 |
+| S11 coût d'un transfert, fil, étalement | mesuré et documenté avec S1 et S3 |
+| S8 collisions statiques sans assembly (CAP-115) | M14 ; d'ici là des blocs ou une assembly immobilisée |
+| N3 versions numérotées d'`axion-api` | dès M5b ; stable à la 1.0 (M13) |
+
 ## Attendu du jalon M14 d'AxionEngine (déjà à sa feuille de route)
 
 Six degrés de liberté pour les vaisseaux, gravité par zone et apesanteur, marcher dans un grand vaisseau en mouvement,

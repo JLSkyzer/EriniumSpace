@@ -15,7 +15,7 @@ Chaque identifiant de l'audit est rangé **une fois**, dans le lot qui le termin
 | Lot | Contenu | Identifiants |
 |---|---|---|
 | **1. Découpage, forme de l'API, socle** | moteur sans contenu ni interface, mod d'exemple, dépendances AxionEngine et Rank, forme de toute l'API, stockage, univers à deux étages, véhicules et équipage, entrée et sortie d'atmosphère en altitude (hauteurs par astre, à partir du prototype), propriété et permissions, objets libres, régions, synchronisation filtrée | L01 L04 L05 L06 L08 L10 L12 L13 L14 L15 L16 L17 L18 L19 L22 L25 L26 L27 L30 L31 L33 L35 L36 L37 L38 L39 L40 L41 L42 L43 L45 L46 L47 L48 L50 L51 L54 L56 L62 L66 M16 M26 M27 |
-| **2. Pont AxionEngine** | ce que l'API d'aujourd'hui permet : véhicule incarné par une assembly, pose et vitesses lues, recentrage (`teleport`) et échelle de distance dans l'espace, sièges et équipage, amarrage par attaches, énergie lue, changement de monde (à prototyper) | M11 M13 |
+| **2. Pont AxionEngine** | ce que l'API d'aujourd'hui permet : véhicule incarné par une assembly, pose et vitesses lues, recentrage (`teleport`) et échelle de distance dans l'espace, sièges et équipage, amarrage par attaches, énergie lue ; changement de monde par AxionEngine quand il l'offre (M11), sans contournement maison | M11 M13 |
 | **3. Mondes et constructions** | dimensions créées en jeu avec graine, jour et météo propres (transformateurs d'accès, puis mixins), univers procédural, états des surfaces, capture et pose de constructions, chunks tenus, protection contre les machines | L02 L03 L20 L21 L28 L29 L58 L59 L63 M21 M22 M29 |
 | **4. Environnement et événements** | gravité, air, température, radiations, zones et effets, météo spatiale et planétaire, événements à conditions, météorites ; fournisseur d'environnement prêt pour AxionEngine | L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 |
 | **5. Physique abstraite** | index spatial, requêtes, collisions par formes simples, dégâts, combat (logique), capteurs et communication, secteurs | L09 L64 M08 M09 M10 M23 M28 |
@@ -50,15 +50,18 @@ AxionEngine est obligatoire et possède le vol. Relevé du 17/12 (commit `6f5960
 `maven.eriniumlab.com` (`dev.axion:axion-api`, `dev.axion:axion`), non publié en version ; son espace (M14) vient
 **après** sa 1.0 (M13). **La publication d'Erinium Space attend donc M14 et les demandes ci-dessous.**
 
-| Attend | Demande | Lot concerné |
+Réponse d'AxionEngine du 17/12 (ADR-220, commit `f5f25fa2`) ; rien n'est encore codé.
+
+| Attend | Jalon AxionEngine | Lot concerné |
 |---|---|---|
-| gravité et milieu (air, vide, vent) appliqués à un véhicule selon le lieu : le natif a `SET_DIMENSION_ENV`, le mod ne l'envoie jamais ; seul `physics.gravity`, global, est réglable | S5/S6, fournisseur d'environnement | 4, 9 |
-| changer de monde sans perte ni duplication | S1, S2, S3 | 2 (prototype par la NBT de l'entité), 9 (garanti) |
-| imposer une vitesse, connaître la masse | S4, N2 | 2, 9 |
-| retrouver une assembly par identifiant, énumérer | N1 | 2 |
-| impacts venus de l'extérieur ; corps statiques (stations, astéroïdes) | S9, S8 | 5, 9 |
-| marcher dans un vaisseau en mouvement, apesanteur, étages, passage atmosphère ↔ espace, très grandes vitesses | M14 d'AxionEngine | 9 |
-| version stable de `axion-api` (surfaces aujourd'hui `@Experimental`) | N3 | 10 |
+| environnement fourni par un mod, gravité comprise, sur les véhicules | M5b | 4 |
+| retrouver une assembly, imposer les vitesses, masse et inertie | M5b | 2 |
+| entrée très au-dessus de la hauteur de construction, descente en volant | M5b | 2 |
+| impacts venus de l'extérieur | M6 | 5 |
+| capture et restauration, sans perte ni doublon | M10 | 9 |
+| changer de monde avec occupants et attaches | M11 | 9 |
+| gravité centrée sur un astre ; corps statiques ; marcher dans un vaisseau en mouvement, apesanteur, étages, atmosphère ↔ espace, très grandes vitesses | M14 | 9 |
+| `axion-api` en versions numérotées (dès M5b), stable à la 1.0 | M13 | 10 |
 
 Faisable maintenant, sans rien attendre : lecture de la pose et des vitesses, forces, impulsions et couples,
 `teleport` avec les attaches, mode cinématique, gel, sièges, entités portées, attaches entre assemblies d'un même
