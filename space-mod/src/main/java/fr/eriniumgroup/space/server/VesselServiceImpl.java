@@ -9,11 +9,14 @@ import fr.eriniumgroup.space.api.event.VesselBodyAttachedEvent;
 import fr.eriniumgroup.space.api.event.VesselBodyMissingEvent;
 import fr.eriniumgroup.space.api.event.VesselCreateEvent;
 import fr.eriniumgroup.space.api.event.VesselDepartEvent;
+import fr.eriniumgroup.space.api.event.VesselDockEvent;
 import fr.eriniumgroup.space.api.event.VesselLeaveEvent;
+import fr.eriniumgroup.space.api.event.VesselLinkEvent;
 import fr.eriniumgroup.space.api.event.VesselPlaceEvent;
 import fr.eriniumgroup.space.api.event.VesselRemoveEvent;
 import fr.eriniumgroup.space.api.event.VesselSeatEvent;
 import fr.eriniumgroup.space.api.event.VesselTransferEvent;
+import fr.eriniumgroup.space.api.event.VesselUndockEvent;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
 import fr.eriniumgroup.space.api.vessels.Vessel;
@@ -25,6 +28,7 @@ import fr.eriniumgroup.space.api.vessels.BodyLink;
 import fr.eriniumgroup.space.api.vessels.BodySeat;
 import net.minecraft.world.level.ChunkPos;
 import fr.eriniumgroup.space.bridge.axion.BodyChanges;
+import fr.eriniumgroup.space.bridge.axion.LinkRules;
 import java.util.Set;
 import java.util.HashSet;
 import fr.eriniumgroup.space.bridge.axion.SeatRules;
@@ -64,6 +68,7 @@ import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import fr.eriniumgroup.space.core.fleet.Passage;
@@ -131,6 +136,9 @@ final class VesselServiceImpl implements VesselService {
     }
     /** Vrai pendant que le moteur assoit ou déplace lui-même : ses propres gestes ne sont pas jugés. */
     private boolean acting;
+    /** Ce qui tient à chaque véhicule, tel que le moteur l'a vu : de quoi dire ce qui est rétabli, et ce qui a cédé. */
+    private final Map<UUID, Map<String, BodyLink>> known = new HashMap<>();
+    private int watching;
 
     private record Seated(UUID vessel, BodySeat seat) {
     }
@@ -138,6 +146,7 @@ final class VesselServiceImpl implements VesselService {
     VesselServiceImpl(SpaceServer space) {
         this.space = space;
         AxionBridge.seats(new Seats());
+        AxionBridge.links(new Links());
         this.engine = AxionBridge.bodies(this::definition, this::poseWithoutBody,
                 (id, pose) -> space.flights().relocate(id, pose));
         this.fleet = new Fleet(space.simulation().store(), new Rules());
@@ -1173,25 +1182,209 @@ final class VesselServiceImpl implements VesselService {
         unannounced.remove(id);
     }
 
+    // Amarrage
+
     @Override
-    @Temporary(until = "Erinium Space lot 2, tâche 8", reason = "docking by AxionEngine attachments is not written yet")
     public DockResult dock(UUID vessel, String socket, UUID other, String otherSocket, @Nullable ServerPlayer by) {
-        require(vessel);
-        require(other);
-        return bodies.containsKey(vessel) && bodies.containsKey(other) ? DockResult.REFUSED : DockResult.NO_BODY;
+        onServerThread();
+        Objects.requireNonNull(socket, "socket");
+        Objects.requireNonNull(otherSocket, "otherSocket");
+        FleetVessel first = require(vessel);
+        FleetVessel second = require(other);
+        if (vessel.equals(other)) {
+            return DockResult.UNREACHABLE;
+        }
+        VesselBody mine = coupled(first);
+        VesselBody there = coupled(second);
+        if (mine == null || there == null) {
+            return DockResult.NO_BODY;
+        }
+        if (!(mine instanceof PilotableBody body)) {
+            return DockResult.REFUSED;
+        }
+        // Un véhicule qui change de monde n'a pas encore sa place : l'amarrer maintenant ne tiendrait pas.
+        if (space.passages().passing(vessel) || space.passages().passing(other)) {
+            return DockResult.REFUSED;
+        }
+        WorldPos here = ModCalls.ask("body location of vessel " + vessel, null, mine::location);
+        WorldPos beyond = ModCalls.ask("body location of vessel " + other, null, there::location);
+        if (here == null || beyond == null || !here.dimension().equals(beyond.dimension())) {
+            return DockResult.UNREACHABLE;
+        }
+        double reach = SpaceConfig.DOCK_REACH.get();
+        if (reach > 0 && here.position().minus(beyond.position()).length() > reach) {
+            return DockResult.UNREACHABLE;
+        }
+        if (!ModCalls.accepted(new VesselDockEvent(view(first), socket, view(second), otherSocket, by))) {
+            return DockResult.REFUSED;
+        }
+        DockResult[] result = {DockResult.REFUSED};
+        ModCalls.tell("dock of vessel " + vessel, () -> acting(() -> {
+            DockResult answered = body.dock(socket, there, otherSocket);
+            result[0] = answered == null ? DockResult.REFUSED : answered;
+        }));
+        if (DockResult.DOCKED.equals(result[0])) {
+            watch(vessel);
+            watch(other);
+        }
+        return result[0];
     }
 
     @Override
-    @Temporary(until = "Erinium Space lot 2, tâche 8", reason = "docking by AxionEngine attachments is not written yet")
     public boolean undock(UUID vessel, String socket, @Nullable ServerPlayer by) {
-        require(vessel);
-        return false;
+        onServerThread();
+        Objects.requireNonNull(socket, "socket");
+        FleetVessel record = require(vessel);
+        PilotableBody body = pilotable(vessel).orElse(null);
+        BodyLink link = body == null ? null : linksOf(vessel, body).stream()
+                .filter(one -> one.socket().equals(socket)).findFirst().orElse(null);
+        if (link == null || !ModCalls.accepted(new VesselUndockEvent(view(record), link, by))) {
+            return false;
+        }
+        boolean[] done = {false};
+        ModCalls.tell("undock of vessel " + vessel, () -> acting(() -> done[0] = body.undock(socket)));
+        if (done[0]) {
+            unlinked(vessel, link);
+        }
+        return done[0];
     }
 
     @Override
-    @Temporary(until = "Erinium Space lot 2, tâche 8", reason = "docking by AxionEngine attachments is not written yet")
     public List<BodyLink> links(UUID vessel) {
-        return List.of();
+        onServerThread();
+        require(vessel);
+        return linksOf(vessel);
+    }
+
+    /** Ce qui tient aux prises de ce véhicule, ce que son corps en dit, et l'autre véhicule nommé quand on le connaît. */
+    List<BodyLink> linksOf(UUID vessel) {
+        return pilotable(vessel).map(body -> linksOf(vessel, body)).orElse(List.of());
+    }
+
+    List<BodyLink> linksOf(UUID vessel, PilotableBody body) {
+        return ModCalls.ask("links of vessel " + vessel, List.<BodyLink>of(), body::links).stream()
+                .map(this::named).toList();
+    }
+
+    /**
+     * Le corps d'un mod dit l'autre corps, pas l'autre véhicule : la flotte sait lequel c'est, même si ce corps n'est
+     * pas chargé.
+     */
+    private BodyLink named(BodyLink link) {
+        if (link.otherVessel().isPresent() || link.otherBody().isEmpty()) {
+            return link;
+        }
+        Optional<UUID> other = linked(link.otherBody().get()).map(FleetVessel::id);
+        return other.isEmpty() ? link : BodyLink.builder(link.socket()).otherVessel(other.get())
+                .otherBody(link.otherBody().get()).otherSocket(link.otherSocket()).anchor(link.anchor().orElse(null))
+                .build();
+    }
+
+    /** Le corps d'un véhicule pour l'amarrer : celui qui est là, sauf épave. */
+    @Nullable
+    private VesselBody coupled(FleetVessel vessel) {
+        Embodiment link = vessel.embodiment();
+        VesselBody body = bodies.get(vessel.id());
+        return body != null && valid(body) && (link == null || !link.wrecked()) ? body : null;
+    }
+
+    /** Retient ce qui tient à ce véhicule, sans le dire à personne : l'appelant le sait déjà. */
+    private void watch(UUID vessel) {
+        Map<String, BodyLink> now = new LinkedHashMap<>();
+        linksOf(vessel).forEach(link -> now.put(link.socket(), link));
+        if (now.isEmpty()) {
+            known.remove(vessel);
+        } else {
+            known.put(vessel, now);
+        }
+    }
+
+    /** Retient ce qui tient à cette prise, sans le dire à personne. */
+    private void remember(UUID vessel, String socket) {
+        linksOf(vessel).stream().filter(link -> link.socket().equals(socket)).findFirst()
+                .ifPresent(link -> known.computeIfAbsent(vessel, id -> new LinkedHashMap<>()).put(socket, link));
+    }
+
+    /** Un amarrage de moins pour les deux véhicules, que l'appelant a défait lui-même. */
+    void unlinked(UUID vessel, BodyLink link) {
+        forgetLink(vessel, link.socket());
+        link.otherVessel().ifPresent(other -> forgetLink(other, link.otherSocket()));
+    }
+
+    /** Un amarrage de nouveau pour les deux véhicules, que l'appelant a refait lui-même. */
+    void relinked(UUID vessel, BodyLink link) {
+        watch(vessel);
+        link.otherVessel().ifPresent(this::watch);
+    }
+
+    private void forgetLink(UUID vessel, String socket) {
+        Map<String, BodyLink> held = known.get(vessel);
+        if (held != null) {
+            held.remove(socket);
+        }
+    }
+
+    /**
+     * Relit ce qui tient aux véhicules : un amarrage qu'on n'avait pas vu est un amarrage rétabli, au chargement des
+     * corps ou après un redémarrage.
+     */
+    @Temporary(until = "AxionEngine D6 (signal d'amarrage rétabli)",
+            reason = "AxionEngine says nothing when it restores an attachment after a reload: the links are read back every few ticks")
+    private void watchLinks() {
+        if (++watching < SpaceConfig.LINK_WATCH_TICKS.get()) {
+            return;
+        }
+        watching = 0;
+        known.keySet().removeIf(id -> pilotable(id).isEmpty());
+        for (UUID id : List.copyOf(bodies.keySet())) {
+            FleetVessel vessel = fleet.get(id).orElse(null);
+            PilotableBody body = pilotable(id).orElse(null);
+            if (vessel == null || body == null || space.passages().passing(id)) {
+                continue;
+            }
+            Map<String, BodyLink> now = new LinkedHashMap<>();
+            linksOf(id, body).forEach(link -> now.put(link.socket(), link));
+            Map<String, BodyLink> before = known.getOrDefault(id, Map.of());
+            if (now.isEmpty()) {
+                known.remove(id);
+            } else {
+                known.put(id, now);
+            }
+            now.forEach((socket, link) -> {
+                if (!before.containsKey(socket)) {
+                    ModCalls.tell("restored link of vessel " + id,
+                            () -> ModCalls.accepted(new VesselLinkEvent.Restored(view(vessel), link)));
+                }
+            });
+        }
+    }
+
+    /** Ce qu'AxionEngine fait des amarrages par un geste ou pour un autre mod, jugé comme ce que le moteur fait. */
+    private final class Links implements LinkRules {
+        @Override
+        public String mayInteract(UUID vessel, ServerPlayer player, String action) {
+            if (acting || fleet.get(vessel).isEmpty()) {
+                return null;
+            }
+            return mayCommand(player, vessel) ? null : "eriniumspace.dock.not_allowed";
+        }
+
+        @Override
+        public boolean mayAttach(Optional<UUID> vessel, Optional<UUID> other, String socket, String otherSocket,
+                @Nullable ServerPlayer by) {
+            FleetVessel first = vessel.flatMap(fleet::get).orElse(null);
+            FleetVessel second = other.flatMap(fleet::get).orElse(null);
+            if (acting) {
+                return true;
+            }
+            for (FleetVessel each : Arrays.asList(first, second)) {
+                if (by != null && each != null && !mayCommand(by, each.id())) {
+                    return false;
+                }
+            }
+            return first == null || second == null
+                    || ModCalls.accepted(new VesselDockEvent(view(first), socket, view(second), otherSocket, by));
+        }
     }
 
     @Override
@@ -1881,6 +2074,7 @@ final class VesselServiceImpl implements VesselService {
             missing.remove(id);
             ModCalls.tell("body of vessel " + id, () -> follow(vessel, body.location()));
         }
+        watchLinks();
     }
 
     /** Retient où est le corps : la place du véhicule posé, et celle de son lien. */
@@ -2049,6 +2243,45 @@ final class VesselServiceImpl implements VesselService {
         }
 
         @Override
+        public void linkEnded(End from, @Nullable End to, String cause) {
+            ended(from, to, cause);
+            if (to != null) {
+                ended(to, from, cause);
+            }
+        }
+
+        /** Dit à un côté de l'amarrage qu'il a cédé, s'il est d'un véhicule que la flotte connaît encore. */
+        private void ended(End one, @Nullable End other, String cause) {
+            FleetVessel vessel = one.vessel().flatMap(fleet::get).or(() -> linked(one.key())).orElse(null);
+            if (vessel == null) {
+                return;
+            }
+            BodyLink link = known.getOrDefault(vessel.id(), new HashMap<>()).remove(one.socket());
+            if (link == null) {
+                BodyLink.Builder built = BodyLink.builder(one.socket());
+                if (other != null) {
+                    built.otherBody(other.key()).otherSocket(other.socket()).otherVessel(other.vessel()
+                            .or(() -> linked(other.key()).map(FleetVessel::id)).orElse(null));
+                }
+                link = built.build();
+            }
+            BodyLink lost = link;
+            ModCalls.tell("broken link of vessel " + vessel.id(),
+                    () -> ModCalls.accepted(new VesselLinkEvent.Broken(view(vessel), lost, cause)));
+        }
+
+        @Override
+        public void linkMade(End from, @Nullable End to) {
+            // Un geste ou un autre mod : rien à dire, mais ce n'est pas un amarrage rétabli.
+            for (End end : Arrays.asList(from, to)) {
+                if (end != null) {
+                    end.vessel().flatMap(fleet::get).or(() -> linked(end.key()))
+                            .ifPresent(vessel -> remember(vessel.id(), end.socket()));
+                }
+            }
+        }
+
+        @Override
         public void gone(UUID key, Entity leaving, WorldPos last, boolean destroyed) {
             FleetVessel vessel = linked(key).orElse(null);
             if (vessel == null) {
@@ -2064,6 +2297,8 @@ final class VesselServiceImpl implements VesselService {
             if (noted == null || !valid(noted) || noted.holds(leaving)) {
                 bodies.remove(vessel.id());
                 missing.remove(vessel.id());
+                // Ce qui tenait à lui sera dit rétabli quand son corps reviendra.
+                known.remove(vessel.id());
                 // Déchargé loin de sa dernière place notée : c'est là qu'il faudra le chercher.
                 follow(vessel, last);
             }

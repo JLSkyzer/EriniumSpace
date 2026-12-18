@@ -5,9 +5,11 @@ import dev.axion.api.assembly.Assembly;
 import dev.axion.api.assembly.EnergyStore;
 import dev.axion.api.assembly.Seat;
 import dev.axion.api.assembly.Transform;
+import dev.axion.api.attach.AttachResult;
 import dev.axion.api.attach.Attachments;
 import dev.axion.api.content.DefinitionDescription;
 import dev.axion.api.vehicle.VehicleControl;
+import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
 import fr.eriniumgroup.space.api.vessels.BodySeat;
 import fr.eriniumgroup.space.api.vessels.DockResult;
@@ -207,18 +209,35 @@ final class AxionBody implements PilotableBody {
             throw new IllegalArgumentException("the craft is in " + now.dimension() + ", not " + at.dimension());
         }
         Vec3 by = vec(at.position()).subtract(vec(now.position()));
-        // Ceux qui sont debout dessus restent sur place quand AxionEngine le déplace : on les emmène.
-        List<Entity> standing = assembly.carried();
+        // Ceux qui sont debout dessus restent sur place quand AxionEngine le déplace : on les emmène. Il emmène aussi
+        // tout ce qui lui est attaché, d'un seul bloc ; ceux qui sont debout sur ces engins-là, ou assis dedans, aussi.
+        List<Assembly> hauled = attached();
+        List<Entity> standing = new ArrayList<>(assembly.carried());
+        hauled.forEach(other -> standing.addAll(other.carried()));
         SeatRules rules = AxionSeats.INSTANCE.rules;
         if (rules != null) {
             List<Entity> moved = new ArrayList<>(standing);
             assembly.seats().forEach(seat -> assembly.occupant(seat.name()).ifPresent(moved::add));
+            hauled.forEach(other -> other.seats().forEach(seat -> other.occupant(seat.name()).ifPresent(moved::add)));
             rules.carriedAway(moved);
         }
         assembly.teleport(new Transform(vec(at.position()), rotation(at.orientation()), assembly.transform().scale()),
                 !keepMotion);
         standing.forEach(entity -> entity.teleportTo(entity.getX() + by.x, entity.getY() + by.y,
                 entity.getZ() + by.z));
+    }
+
+    /** Les autres engins qu'AxionEngine déplace avec celui-ci : tout ce qui lui est attaché, de proche en proche. */
+    private List<Assembly> attached() {
+        List<Assembly> found = new ArrayList<>(List.of(assembly));
+        Set<UUID> known = new java.util.HashSet<>(Set.of(assembly.id()));
+        for (int i = 0; i < found.size(); i++) {
+            for (Attachments.Attachment each : found.get(i).attachments().list()) {
+                each.other().flatMap(id -> AxionApi.get().assemblies().byId(id)).filter(one -> known.add(one.id()))
+                        .ifPresent(found::add);
+            }
+        }
+        return found.subList(1, found.size());
     }
 
     /**
@@ -319,7 +338,7 @@ final class AxionBody implements PilotableBody {
 
     @Override
     public boolean undock(String socket) {
-        return assembly.attachments().detach(socket);
+        return AxionLinks.INSTANCE.quietly(() -> assembly.attachments().detach(socket));
     }
 
     @Override
@@ -328,7 +347,13 @@ final class AxionBody implements PilotableBody {
         if (there.isEmpty() || there.get().entity().level() != assembly.entity().level()) {
             return there.isEmpty() ? DockResult.NO_BODY : DockResult.UNREACHABLE;
         }
-        return switch (assembly.attachments().attach(socket, there.get(), otherSocket).status()) {
+        AttachResult result = AxionLinks.INSTANCE.quietly(
+                () -> assembly.attachments().attach(socket, there.get(), otherSocket));
+        if (result.status() != AttachResult.Status.ATTACHED) {
+            EriniumSpace.LOGGER.debug("AxionEngine refused to attach {} to {}: {} ({})", socket, otherSocket,
+                    result.status(), result.message());
+        }
+        return switch (result.status()) {
             case ATTACHED -> DockResult.DOCKED;
             case UNKNOWN_SOCKET -> DockResult.UNKNOWN_SOCKET;
             case INCOMPATIBLE -> DockResult.INCOMPATIBLE;

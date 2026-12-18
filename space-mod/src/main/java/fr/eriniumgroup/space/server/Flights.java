@@ -396,8 +396,7 @@ final class Flights {
                 if (body == null) {
                     continue;
                 }
-                for (BodyLink link : ModCalls.ask("links of vessel " + unit.get(i).id(), List.<BodyLink>of(),
-                        body::links)) {
+                for (BodyLink link : space.vessels().linksOf(unit.get(i).id(), body)) {
                     link.otherVessel().map(byId::get).filter(other -> taken.add(other.id())).ifPresent(unit::add);
                 }
             }

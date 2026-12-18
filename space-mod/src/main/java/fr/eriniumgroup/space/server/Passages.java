@@ -361,7 +361,7 @@ final class Passages {
             seats.forEach((entity, seat) -> space.vessels().acting(() -> body.sit(seat, riders.get(entity))));
             body.unhold(HELD);
             body.setMotion(before, spin);
-            redock(body, links);
+            redock(id, body, links);
             fail(run, "the craft could not change world", veiled);
             return;
         }
@@ -409,18 +409,21 @@ final class Passages {
      */
     @Nullable
     private List<BodyLink> detach(FleetVessel vessel, PilotableBody body) {
-        List<BodyLink> links = ModCalls.ask("links of vessel " + vessel.id(), List.<BodyLink>of(), body::links);
+        List<BodyLink> links = space.vessels().linksOf(vessel.id(), body);
         for (BodyLink link : links) {
             if (!ModCalls.accepted(new VesselUndockEvent(space.vessels().view(vessel), link, null))) {
                 return null;
             }
         }
-        links.forEach(link -> space.vessels().acting(() -> body.undock(link.socket())));
+        links.forEach(link -> {
+            space.vessels().acting(() -> body.undock(link.socket()));
+            space.vessels().unlinked(vessel.id(), link);
+        });
         return links;
     }
 
     /** Un passage qui n'a pas eu lieu : les attaches défaites sont refaites, avec ce que le corps sait refaire. */
-    private void redock(PilotableBody body, List<BodyLink> links) {
+    private void redock(UUID vessel, PilotableBody body, List<BodyLink> links) {
         for (BodyLink link : links) {
             PilotableBody other = link.otherVessel().flatMap(space.vessels()::pilotable).orElse(null);
             if (other == null) {
@@ -431,7 +434,9 @@ final class Passages {
             DockResult[] result = {DockResult.REFUSED};
             ModCalls.tell("dock of a body", () -> space.vessels().acting(
                     () -> result[0] = body.dock(link.socket(), other, link.otherSocket())));
-            if (!DockResult.DOCKED.equals(result[0])) {
+            if (DockResult.DOCKED.equals(result[0])) {
+                space.vessels().relinked(vessel, link);
+            } else {
                 EriniumSpace.LOGGER.warn("[passage] the link {} could not be made again: {}", link.socket(),
                         result[0].reason());
             }

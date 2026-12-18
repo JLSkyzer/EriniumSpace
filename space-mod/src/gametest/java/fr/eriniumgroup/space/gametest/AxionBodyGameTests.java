@@ -485,13 +485,22 @@ public final class AxionBodyGameTests {
         }
 
         void land(Id type) {
-            // Un sol à soi, en plein air : le monde des essais a du relief, et un engin pris dans la roche n'a pas
-            // de place pour faire descendre.
-            for (BlockPos floor : BlockPos.betweenClosed(centre.offset(-6, -1, -6), centre.offset(14, -1, 6))) {
+            floor();
+            id = landAt(type, 0);
+        }
+
+        /** Un sol à soi, en plein air : le monde des essais a du relief, et un engin pris dans la roche n'a pas de place pour faire descendre. */
+        void floor() {
+            for (BlockPos floor : BlockPos.betweenClosed(centre.offset(-6, -1, -6), centre.offset(30, -1, 6))) {
                 level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
             }
-            id = vessels.request(type).at(Destination.orbit(HOME)).create().id();
-            vessels.land(id, HOME, Surface.MAIN, at(0));
+        }
+
+        /** Un véhicule posé sur ce sol, {@code east} blocs à l'est ; l'appelant le retire. */
+        UUID landAt(Id type, int east) {
+            UUID landed = vessels.request(type).at(Destination.orbit(HOME)).create().id();
+            vessels.land(landed, HOME, Surface.MAIN, at(east));
+            return landed;
         }
 
         Vessel vessel() {

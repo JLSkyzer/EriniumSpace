@@ -42,5 +42,6 @@
   "eriniumspace.seat.full": "No room left aboard",
   "eriniumspace.seat.not_allowed": "You may not board this vessel here",
   "eriniumspace.seat.cancelled": "Boarding was refused",
-  "eriniumspace.seat.in_flight": "You cannot leave your seat in flight"
+  "eriniumspace.seat.in_flight": "You cannot leave your seat in flight",
+  "eriniumspace.dock.not_allowed": "You do not command this vessel: you cannot dock or undock it"
 }

@@ -28,6 +28,9 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue VESSELS_PER_OWNER;
     public static final ForgeConfigSpec.IntValue RESEAT_SECONDS;
     /** 0 : sans limite. */
+    public static final ForgeConfigSpec.DoubleValue DOCK_REACH;
+    public static final ForgeConfigSpec.IntValue LINK_WATCH_TICKS;
+    /** 0 : sans limite. */
     public static final ForgeConfigSpec.IntValue REGIONS_PER_OWNER;
 
     public static final ForgeConfigSpec.DoubleValue MAX_CLOCK_RATE;
@@ -89,6 +92,12 @@ public final class SpaceConfig {
         builder.push("vessels");
         RESEAT_SECONDS = builder.comment("Seconds a player who was seated has to be seated again after rejoining,",
                 "before leaving the crew. 0 keeps them aboard for ever.").defineInRange("reseatSeconds", 15, 0, 3600);
+        DOCK_REACH = builder.comment("Blocks between two vessels beyond which a dock is refused as unreachable, so that",
+                "two craft in different cells of the flight zone never couple. 0 for no limit.")
+                .defineInRange("dockReach", 64.0, 0.0, 30_000_000.0);
+        LINK_WATCH_TICKS = builder.comment("Ticks between two readings of the docked vessels, which tell the mods about",
+                "a dock found again after a reload (VesselLinkEvent.Restored).")
+                .defineInRange("linkWatchTicks", 10, 1, 1200);
         builder.pop();
 
         builder.push("permissions");

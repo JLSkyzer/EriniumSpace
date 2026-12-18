@@ -42,5 +42,6 @@
   "eriniumspace.seat.full": "Plus de place à bord",
   "eriniumspace.seat.not_allowed": "Vous n'avez pas le droit de monter à ce poste",
   "eriniumspace.seat.cancelled": "La montée a été refusée",
-  "eriniumspace.seat.in_flight": "On ne quitte pas son siège en vol"
+  "eriniumspace.seat.in_flight": "On ne quitte pas son siège en vol",
+  "eriniumspace.dock.not_allowed": "Vous ne commandez pas ce véhicule : vous ne pouvez ni l'amarrer ni le détacher"
 }

@@ -74,6 +74,8 @@ public final class TestDeclarations {
     static final Id LASTING = new Id(EriniumSpace.ID, "test_lasting");
     /** Un véhicule à deux sièges, conducteur et passager : definition de ces essais. */
     static final Id TWO_SEATS = new Id(EriniumSpace.ID, "test_two_seats");
+    /** Un véhicule dont le corps est le treuil d'exemple d'AxionEngine : une prise, `sortie_cable`, sans siège ni énergie. */
+    static final Id WINCH = new Id(EriniumSpace.ID, "test_winch");
     /** Les corps durables que leur fournisseur ne retrouve plus. */
     static final Set<UUID> LOST = new HashSet<>();
     /** Les véhicules pour qui un corps durable a été fait, une entrée par corps. */
@@ -102,6 +104,7 @@ public final class TestDeclarations {
         event.vesselType(craft(CRAFT, new Id("axion", "example/buggy")));
         event.vesselType(craft(NO_CRAFT, new Id(EriniumSpace.ID, "nothing")));
         event.vesselType(craft(TWO_SEATS, new Id(EriniumSpace.ID, "two_seats")));
+        event.vesselType(craft(WINCH, new Id("axion", "example/winch_rope")));
         event.vesselType(ship(LASTING));
         event.vesselBodyProvider(hulls());
         event.vesselBodyProvider(lasting());

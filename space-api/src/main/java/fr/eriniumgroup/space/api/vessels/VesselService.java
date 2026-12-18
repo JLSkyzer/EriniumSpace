@@ -282,6 +282,11 @@ public interface VesselService {
     /**
      * {@return le résultat de l'amarrage des deux véhicules par leurs corps} Ne vérifie aucun droit.
      *
+     * <p>Sont refusés sans que les mods soient interrogés : un véhicule amarré à lui-même ou à un autre monde, trop loin
+     * ({@code vessels.dockReach}), ou en passage entre deux mondes ({@code UNREACHABLE}, {@code REFUSED}), ou sans corps
+     * ({@code NO_BODY}, aussi quand AxionEngine est absent ou désactivé : jamais d'exception). Les autres sont d'abord
+     * soumis à {@link fr.eriniumgroup.space.api.event.VesselDockEvent}, que tout mod peut annuler ({@code REFUSED}).
+     *
      * @param vessel      un véhicule
      * @param socket      une prise de son corps
      * @param other       l'autre véhicule
@@ -304,20 +309,22 @@ public interface VesselService {
     }
 
     /**
-     * {@return le résultat de l'amarrage, après vérification que le joueur commande {@code vessel}} La forme à employer
-     * pour toute demande venue d'un joueur.
+     * {@return le résultat de l'amarrage, après vérification que le joueur commande les deux véhicules} La forme à
+     * employer pour toute demande venue d'un joueur : on n'amarre pas le véhicule d'un autre à son insu.
      *
      * @param commander   le joueur qui demande
      * @param vessel      un véhicule
      * @param socket      une prise de son corps
      * @param other       l'autre véhicule
      * @param otherSocket une prise de son corps
-     * @throws SpaceRefusedException s'il n'a pas le droit
+     * @throws SpaceRefusedException s'il n'a pas le droit sur l'un des deux
      */
     default DockResult dock(ServerPlayer commander, UUID vessel, String socket, UUID other, String otherSocket) {
-        if (!mayCommand(commander, vessel)) {
-            throw new SpaceRefusedException(SpaceRefusedException.NOT_ALLOWED,
-                    commander.getGameProfile().getName() + " may not dock vessel " + vessel);
+        for (UUID each : List.of(vessel, other)) {
+            if (!mayCommand(commander, each)) {
+                throw new SpaceRefusedException(SpaceRefusedException.NOT_ALLOWED,
+                        commander.getGameProfile().getName() + " may not dock vessel " + each);
+            }
         }
         return dock(vessel, socket, other, otherSocket, commander);
     }

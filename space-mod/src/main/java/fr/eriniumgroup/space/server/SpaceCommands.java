@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.server;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import fr.eriniumgroup.space.core.vessels.VesselState;
@@ -10,6 +11,10 @@ import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.core.events.SpaceEventImpl;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.vessels.BodyLink;
+import fr.eriniumgroup.space.api.vessels.DockResult;
+import fr.eriniumgroup.space.api.vessels.EnergyReading;
+import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
@@ -20,10 +25,13 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.function.ToIntBiFunction;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
+import net.minecraft.commands.arguments.UuidArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -70,7 +78,29 @@ public final class SpaceCommands {
                 .then(Commands.literal("check").requires(Permissions.command("check", 0))
                         .executes(context -> run(context, SpaceCommands::check)))
                 .then(Commands.literal("backup").requires(Permissions.command("backup", 3))
-                        .executes(context -> run(context, SpaceCommands::backup))));
+                        .executes(context -> run(context, SpaceCommands::backup)))
+                .then(Commands.literal("dock").requires(Permissions.command("dock", 0))
+                        .then(vessel("vessel").then(Commands.argument("socket", StringArgumentType.word())
+                                .then(vessel("other").then(Commands.argument("otherSocket", StringArgumentType.word())
+                                        .executes(context -> run(context, SpaceCommands::dock)))))))
+                .then(Commands.literal("undock").requires(Permissions.command("undock", 0))
+                        .then(vessel("vessel").then(Commands.argument("socket", StringArgumentType.word())
+                                .executes(context -> run(context, SpaceCommands::undock)))))
+                .then(Commands.literal("links").requires(Permissions.command("links", 0))
+                        .then(vessel("vessel").executes(context -> run(context, SpaceCommands::links))))
+                .then(Commands.literal("energy").requires(Permissions.command("energy", 0))
+                        .then(vessel("vessel").executes(context -> run(context, SpaceCommands::energy)))));
+    }
+
+    /** Un véhicule par son identifiant, proposés ceux de la flotte. */
+    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, UUID> vessel(String name) {
+        return Commands.argument(name, UuidArgument.uuid()).suggests((context, builder) -> {
+            SpaceServer space = SpaceServer.get();
+            if (space != null) {
+                space.vessels().all().forEach(vessel -> builder.suggest(vessel.id().toString()));
+            }
+            return builder.buildFuture();
+        });
     }
 
     private static int run(CommandContext<CommandSourceStack> context,
@@ -230,5 +260,83 @@ public final class SpaceCommands {
             }
         }));
         return 1;
+    }
+
+    // Amarrage et énergie
+
+    private static boolean known(CommandContext<CommandSourceStack> context, SpaceServer space, String name) {
+        UUID id = UuidArgument.getUuid(context, name);
+        if (space.vessels().get(id).isPresent()) {
+            return true;
+        }
+        context.getSource().sendFailure(Component.literal("Unknown vessel " + id));
+        return false;
+    }
+
+    private static int dock(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        if (!known(context, space, "vessel") || !known(context, space, "other")) {
+            return 0;
+        }
+        ServerPlayer by = context.getSource().getEntity() instanceof ServerPlayer player ? player : null;
+        DockResult result = space.vessels().dock(UuidArgument.getUuid(context, "vessel"),
+                StringArgumentType.getString(context, "socket"), UuidArgument.getUuid(context, "other"),
+                StringArgumentType.getString(context, "otherSocket"), by);
+        if (DockResult.DOCKED.equals(result)) {
+            reply(context, "Docked");
+            return 1;
+        }
+        context.getSource().sendFailure(Component.literal("Dock refused: " + result.reason().path()
+                + (DockResult.NO_BODY.equals(result) ? " (a vessel has no physical body, or AxionEngine is off)" : "")));
+        return 0;
+    }
+
+    private static int undock(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        if (!known(context, space, "vessel")) {
+            return 0;
+        }
+        ServerPlayer by = context.getSource().getEntity() instanceof ServerPlayer player ? player : null;
+        String socket = StringArgumentType.getString(context, "socket");
+        if (space.vessels().undock(UuidArgument.getUuid(context, "vessel"), socket, by)) {
+            reply(context, "Undocked " + socket);
+            return 1;
+        }
+        context.getSource().sendFailure(Component.literal("Nothing undocked at " + socket
+                + ": the socket is free, the vessel has no body, or a mod refused"));
+        return 0;
+    }
+
+    private static int links(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        if (!known(context, space, "vessel")) {
+            return 0;
+        }
+        List<BodyLink> links = space.vessels().links(UuidArgument.getUuid(context, "vessel"));
+        if (links.isEmpty()) {
+            reply(context, "No link");
+        }
+        links.forEach(link -> reply(context, link.socket() + " -> "
+                + link.otherVessel().map(UUID::toString).or(() -> link.otherBody().map(id -> "body " + id))
+                        .orElse(link.anchor().map(block -> "block " + block.toShortString()).orElse("nothing"))
+                + (link.otherSocket().isEmpty() ? "" : " (" + link.otherSocket() + ")")));
+        return links.size();
+    }
+
+    private static int energy(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        if (!known(context, space, "vessel")) {
+            return 0;
+        }
+        UUID id = UuidArgument.getUuid(context, "vessel");
+        Optional<EnergyReading> reading = space.vessels().pilotable(id).flatMap(PilotableBody::energy);
+        if (reading.isEmpty()) {
+            reply(context, "No energy: the vessel has no body that holds any");
+            return 0;
+        }
+        reading.get().stores().forEach(store -> reply(context, String.format(Locale.ROOT, "%s %s/%s%s",
+                store.name(), trimmed(store.amount()), trimmed(store.capacity()),
+                store.carrier().isEmpty() ? "" : " (" + store.carrier() + ")")));
+        return reading.get().stores().size();
+    }
+
+    private static String trimmed(double value) {
+        return value == Math.rint(value) ? Long.toString((long) value) : String.format(Locale.ROOT, "%.2f", value);
     }
 }

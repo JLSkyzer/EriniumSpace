@@ -4,7 +4,9 @@ import dev.axion.api.AxionApi;
 import dev.axion.api.RuntimeState;
 import dev.axion.api.assembly.Assembly;
 import dev.axion.api.assembly.AssemblyService;
+import dev.axion.api.assembly.InteractionListener;
 import dev.axion.api.assembly.SeatListener;
+import dev.axion.api.attach.AttachmentListener;
 import dev.axion.api.content.AxionContent;
 import dev.axion.api.content.ContentProvider;
 import dev.axion.api.content.ContentQuery;
@@ -45,6 +47,8 @@ public final class AxionBridge {
                     () -> (ContentProvider) registrar -> {
                         registrar.registerAssemblyListener(AxionLifecycle.INSTANCE);
                         registrar.registerSeatListener(AxionSeats.INSTANCE);
+                        registrar.registerAttachmentListener(AxionLinks.INSTANCE);
+                        registrar.registerInteractionListener(AxionLinks.INSTANCE);
                     });
         }
     }
@@ -56,6 +60,7 @@ public final class AxionBridge {
     public static void follow() {
         if (compatible()) {
             AxionLifecycle.INSTANCE.follow(true);
+            AxionLinks.INSTANCE.follow(true);
         }
     }
 
@@ -63,7 +68,16 @@ public final class AxionBridge {
     public static void unfollow() {
         if (compatible()) {
             AxionLifecycle.INSTANCE.follow(false);
+            AxionLinks.INSTANCE.follow(false);
+            AxionLinks.INSTANCE.rules(null);
             AxionSeats.INSTANCE.rules = null;
+        }
+    }
+
+    /** Les règles des amarrages que pose AxionEngine lui-même, pour le serveur qui commence. */
+    public static void links(LinkRules rules) {
+        if (compatible()) {
+            AxionLinks.INSTANCE.rules(rules);
         }
     }
 
@@ -101,6 +115,7 @@ public final class AxionBridge {
     public static void drain(BodyChanges changes, Function<UUID, Pose> poses, BiConsumer<UUID, Pose> relocate) {
         if (compatible()) {
             AxionLifecycle.INSTANCE.drain(changes, poses, relocate);
+            AxionLinks.INSTANCE.drain(changes);
         }
     }
 
@@ -114,7 +129,9 @@ public final class AxionBridge {
                 compatible = has(AssemblyService.class, "byId") && has(Assembly.class, "setLinearVelocity")
                         && has(PhysicsService.class, "setEnvironment") && has(ContentQuery.class, "describe")
                         // Sans elle, un changement de siège ne passe par aucune règle.
-                        && has(SeatListener.class, "allowSwitch");
+                        && has(SeatListener.class, "allowSwitch")
+                        // Sans eux, un amarrage défait ou posé par ailleurs ne serait ni dit ni jugé.
+                        && has(AttachmentListener.class, "detached") && has(InteractionListener.class, "allow");
             } catch (LinkageError e) {
                 compatible = false;
             }
