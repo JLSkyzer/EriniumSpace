@@ -439,3 +439,16 @@ Neuf défauts signalés : huit reproduits par un essai tombé avant correction, 
 - Deux essais instables : causes dans `tasks/lessons.md` (parcelle voisine peuplée par un événement spatial ; fluides
   attendus avant que les chunks ne tournent).
 
+### Essai instable `twoVesselsPassAtOnce` : pas un doublon (18/12)
+
+- Reproduit en jeu (`-Ptests=PassageGameTests.twoVesselsPassAtOnce -Prepeat=N`, nouveau, voir `TestFilter`) : il ne tombe
+  que sur le premier essai d'un serveur froid, avec « copies: 0 and 1 » et non 2. Le décompte (`getAllEntities`) ne voit pas
+  un engin dont le chunk n'a pas encore ses entités chargées (les cases de la zone sont sur un bord de chunk : l'engin
+  se pose à ±4·10⁻¹⁰ du bord) ; il se montre quelques ticks plus tard (7 ticks relevés), sans que le moteur ait rien perdu
+  ni dédoublé. Le serveur d'essais enchaîne ses ticks sans attendre le chargement des chunks.
+- Corrigé dans l'essai (le moteur n'a pas changé) : le décompte attend que l'engin se montre, et vérifie à part qu'il n'y en a
+  jamais eu deux, tick par tick (`Trip.oneCopy`, `Trip.neverTwo`). Aucun doublon n'a été vu sur les lancements rejoués.
+- Les cinq corrections de la relecture ont été défaites une à une : chaque essai associé tombe sans elle (voie du voile,
+  note jusqu'à la sauvegarde, reprise depuis le départ, sonde `canChangeWorld`, attaches refaites, jumeaux immobilisés).
+  Deux trous comblés : un essai pour le refus immédiat d'un trajet par `passTo` (`aTripOfABodyThatCannotChangeWorldIsRefusedAtOnce`),
+  et l'essai des jumeaux vérifie maintenant qu'ils sont immobilisés, pas seulement qu'ils existent encore.

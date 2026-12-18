@@ -6,6 +6,7 @@ import dev.axion.api.assembly.EnergyStore;
 import dev.axion.api.content.DefinitionRef;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
+import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.event.AtmosphereEntryEvent;
 import fr.eriniumgroup.space.api.event.AtmosphereExitEvent;
@@ -101,10 +102,12 @@ public final class PassageGameTests {
                         && "conducteur".equals(trip.seat(pilot[0])), "the pilot is in "
                         + pilot[0].level().dimension().location() + " on " + trip.seat(pilot[0])))
                 .thenIdle(5)
+                // Un engin que Minecraft cache le temps que son chunk voisin se charge n'est pas perdu : on attend qu'il se montre.
+                .thenWaitUntil(trip::oneCopy)
                 .thenExecute(() -> {
                     Assembly craft = trip.assembly();
                     helper.assertTrue(craft.id().equals(trip.key), "another craft: " + craft.id());
-                    helper.assertTrue(trip.copies() == 1, trip.copies() + " craft for this vessel");
+                    trip.neverTwo();
                     helper.assertTrue(Trip.contents(craft).equals(before), before + " became " + Trip.contents(craft));
                     Entity stand = trip.zone.getEntity(standing[0].getUUID());
                     Vec3d at = trip.body().location().position();
@@ -176,10 +179,12 @@ public final class PassageGameTests {
                 .thenWaitUntil(() -> helper.assertTrue(pilot[0].level() == trip.site.level
                         && "conducteur".equals(trip.seat(pilot[0])), "the pilot is in "
                         + pilot[0].level().dimension().location() + " on " + trip.seat(pilot[0])))
+                // Un engin que Minecraft cache le temps que son chunk voisin se charge n'est pas perdu : on attend qu'il se montre.
+                .thenWaitUntil(trip::oneCopy)
                 .thenExecute(() -> {
                     helper.assertTrue(arrived[0] > 90 && arrived[0] <= 101, "arrived at y " + arrived[0]);
                     helper.assertTrue(arrived[1] >= -21, "falling at " + arrived[1]);
-                    helper.assertTrue(trip.copies() == 1, trip.copies() + " craft for this vessel");
+                    trip.neverTwo();
                     trip.close();
                 })
                 .thenSucceed();
@@ -252,6 +257,8 @@ public final class PassageGameTests {
                 })
                 .thenWaitUntil(() -> helper.assertTrue(refused[0] > 0, "no passage tried yet"))
                 .thenIdle(20)
+                // Un engin que Minecraft cache le temps que son chunk voisin se charge n'est pas perdu : on attend qu'il se montre.
+                .thenWaitUntil(trip::oneCopy)
                 .thenExecute(() -> {
                     MinecraftForge.EVENT_BUS.unregister(refuse);
                     trip.expectLanded();
@@ -259,7 +266,7 @@ public final class PassageGameTests {
                     helper.assertTrue(pilot[0].level() == trip.site.level && "conducteur".equals(trip.seat(pilot[0])),
                             "the pilot is in " + pilot[0].level().dimension().location() + " on "
                                     + trip.seat(pilot[0]));
-                    helper.assertTrue(trip.copies() == 1, trip.copies() + " craft for this vessel");
+                    trip.neverTwo();
                     helper.assertTrue(SpaceServer.get().passagePending(trip.id).isEmpty(), "the note stayed");
                     trip.close();
                 })
@@ -309,8 +316,10 @@ public final class PassageGameTests {
                 .thenWaitUntil(trip::expectFlying)
                 .thenWaitUntil(() -> helper.assertTrue(SpaceServer.get().passagePending(trip.id).isEmpty(),
                         "the note stayed"))
+                // Un engin que Minecraft cache le temps que son chunk voisin se charge n'est pas perdu : on attend qu'il se montre.
+                .thenWaitUntil(trip::oneCopy)
                 .thenExecute(() -> {
-                    helper.assertTrue(trip.copies() == 1, trip.copies() + " craft for this vessel");
+                    trip.neverTwo();
                     trip.close();
                 })
                 .thenSucceed();
@@ -378,6 +387,7 @@ public final class PassageGameTests {
         Trip first = new Trip(helper, 6);
         Trip second = new Trip(helper, 7);
         ServerPlayer[] pilots = new ServerPlayer[2];
+        List<String> trace = new ArrayList<>();
         helper.startSequence()
                 .thenWaitUntil(() -> {
                     first.site.loaded();
@@ -402,12 +412,30 @@ public final class PassageGameTests {
                     first.expectFlying();
                     second.expectFlying();
                 })
-                .thenIdle(20)
+                // Jamais deux engins pour un véhicule, à aucun tick. Un engin que Minecraft cache le temps que son chunk
+                // voisin se charge (les cases de la zone sont sur un bord de chunk : une dérive d'un milliardième le
+                // fait changer de chunk) n'est pas un doublon : le décompte attend qu'il se montre.
+                .thenExecuteFor(20, () -> {
+                    trace.add(first.sample(pilots[0]));
+                    trace.add("   second: " + second.sample(pilots[1]));
+                    helper.assertTrue(first.copies() <= 1 && second.copies() <= 1,
+                            "duplicate: " + first.copies() + " and " + second.copies() + " " + trace);
+                })
+                .thenWaitUntil(() -> {
+                    if (trace.size() < 120) {
+                        trace.add(first.sample(pilots[0]));
+                    }
+                    helper.assertTrue(first.copies() == 1 && second.copies() == 1, "copies: " + first.copies() + " and "
+                            + second.copies() + " [" + first.census() + "] [" + second.census() + "] " + trace);
+                })
                 .thenExecute(() -> {
+                    helper.assertTrue(first.mostCopies <= 1 && second.mostCopies <= 1, "duplicate: " + first.mostCopies
+                            + " and " + second.mostCopies + " " + trace);
+                    if (trace.stream().anyMatch(line -> line.contains("copies 0"))) {
+                        EriniumSpace.LOGGER.info("[gametest] a craft was hidden, then came back: {}", trace);
+                    }
                     helper.assertTrue("conducteur".equals(first.seat(pilots[0])), "first pilot " + first.seat(pilots[0]));
                     helper.assertTrue("conducteur".equals(second.seat(pilots[1])), "second " + second.seat(pilots[1]));
-                    helper.assertTrue(first.copies() == 1 && second.copies() == 1, "copies: " + first.copies() + " and "
-                            + second.copies());
                     first.close();
                     second.close();
                 })
@@ -629,6 +657,55 @@ public final class PassageGameTests {
                             + where[0].y() + " to " + player[0].getY());
                     helper.assertTrue(stages.isEmpty(), "a veil for a passage that does not happen: " + stages);
                     helper.assertTrue(undocked[0] == 0, undocked[0] + " undock events");
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Un trajet d'un corps qui dure mais ne sait pas changer de monde est refusé tout de suite : l'état du véhicule ne
+     * change pas, ni voile, ni attache défaite, ni équipier qui bouge.
+     */
+    @GameTest(template = "empty", batch = "passageStuckTrip", timeoutTicks = 600)
+    public static void aTripOfABodyThatCannotChangeWorldIsRefusedAtOnce(GameTestHelper helper) {
+        Trip trip = new Trip(helper, 23);
+        List<Byte> stages = new ArrayList<>();
+        ServerPlayer[] player = new ServerPlayer[1];
+        int[] undocked = new int[1];
+        Consumer<VesselUndockEvent> undock = event -> {
+            if (event.vessel().id().equals(trip.id)) {
+                undocked[0]++;
+            }
+        };
+        VesselState[] before = new VesselState[1];
+        helper.startSequence()
+                .thenWaitUntil(trip.site::loaded)
+                .thenExecute(() -> trip.land(TestDrone.STUCK))
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselUndockEvent.class, undock);
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    drone.links.add(BodyLink.builder("winch").otherBody(UUID.randomUUID()).build());
+                    player[0] = trip.rider(drone);
+                    before[0] = trip.state();
+                    try {
+                        trip.vessels.travel(trip.id, Destination.orbit(MOON));
+                        helper.fail("the trip was not refused");
+                    } catch (SpaceRefusedException e) {
+                        helper.assertTrue(e.reason().path().equals("unreachable"), "refused with " + e.reason());
+                    }
+                    helper.assertTrue(trip.state().equals(before[0]), "the vessel is now " + trip.state());
+                })
+                .thenIdle(30)
+                .thenExecute(() -> {
+                    TestPlayers.drainStages(player[0], stages);
+                    MinecraftForge.EVENT_BUS.unregister(undock);
+                    helper.assertTrue(stages.isEmpty(), "a veil for a trip that was refused: " + stages);
+                    helper.assertTrue(undocked[0] == 0, undocked[0] + " undock events");
+                    helper.assertTrue(TestDrone.CRAFTS.get(trip.id).docked.isEmpty(), "the links were touched: "
+                            + TestDrone.CRAFTS.get(trip.id).docked);
+                    helper.assertTrue(player[0].level() == trip.site.level, "the rider was moved");
+                    trip.expectLanded();
                     trip.close();
                 })
                 .thenSucceed();
@@ -865,10 +942,12 @@ public final class PassageGameTests {
                 })
                 .thenWaitUntil(() -> helper.assertTrue(SpaceServer.get().passagePending(trip.id).isEmpty(),
                         "the note stayed"))
+                // Un engin que Minecraft cache le temps que son chunk voisin se charge n'est pas perdu : on attend qu'il se montre.
+                .thenWaitUntil(trip::oneCopy)
                 .thenExecute(() -> {
                     trip.expectLanded();
                     helper.assertTrue(sameSurface(trip.state(), departure[0]), "state " + trip.state());
-                    helper.assertTrue(trip.copies() == 1, trip.copies() + " craft for this vessel");
+                    trip.neverTwo();
                     trip.close();
                 })
                 .thenSucceed();
@@ -912,6 +991,11 @@ public final class PassageGameTests {
                 .thenExecute(() -> {
                     helper.assertTrue(!twin[0].isRemoved() && trip.site.level.getEntity(twin[0].getUUID()) != null,
                             "the twin was removed");
+                    // Immobilisé, pas seulement laissé : il pourrait sinon continuer de voler, de se charger, de partir.
+                    helper.assertTrue(AxionApi.get().assemblies().byEntity(twin[0])
+                            .map(craft -> craft.freezeCauses().contains("eriniumspace:duplicate")).orElse(false),
+                            "the twin is not held: " + AxionApi.get().assemblies().byEntity(twin[0])
+                                    .map(Assembly::freezeCauses));
                     trip.expectFlying();
                     helper.assertTrue(trip.body().location().dimension().equals(ZONE), "the body is the twin: "
                             + trip.body().location());
@@ -1106,6 +1190,24 @@ public final class PassageGameTests {
                     .orElseThrow(() -> new GameTestAssertException("the craft " + key + " is gone"));
         }
 
+        /** Le plus d'engins vus à la fois pour ce véhicule : plus de un, c'est un doublon, quel que soit le moment. */
+        int mostCopies;
+
+        /**
+         * Attend que l'engin de ce véhicule se montre, une seule fois : un engin que Minecraft cache le temps qu'un chunk
+         * voisin se charge (il a franchi un bord de chunk) n'est ni perdu ni doublé, il revient avec le chunk ; deux
+         * engins ne seraient jamais autre chose qu'un doublon.
+         */
+        void oneCopy() {
+            helper.assertTrue(copies() == 1, copies() + " craft for this vessel: " + census());
+        }
+
+        /** Jamais deux engins pour ce véhicule, à aucun des moments où on l'a compté. */
+        void neverTwo() {
+            helper.assertTrue(copies() == 1 && mostCopies <= 1, "duplicate: " + mostCopies
+                    + " craft at once for this vessel: " + census());
+        }
+
         /** Les engins qui portent l'identité de ce véhicule, tous mondes confondus. */
         int copies() {
             int found = 0;
@@ -1115,7 +1217,55 @@ public final class PassageGameTests {
                                 .map(bytes -> new String(bytes).equals(id.toString())).orElse(false))
                         .count();
             }
+            mostCopies = Math.max(mostCopies, found);
             return found;
+        }
+
+        /** Où en est l'engin de ce véhicule, monde par monde : pour comprendre un décompte qui ne tombe pas juste. */
+        String census() {
+            StringBuilder text = new StringBuilder("vessel ").append(id);
+            PilotableBody body = vessels.bodyOf(id).filter(PilotableBody.class::isInstance)
+                    .map(PilotableBody.class::cast).orElse(null);
+            if (body == null) {
+                return text.append(", no body").toString();
+            }
+            UUID craft = body.key().orElse(null);
+            WorldPos at = body.location();
+            text.append(", craft ").append(craft).append(" at ").append(at.dimension()).append(' ').append(at.position())
+                    .append(", valid ").append(AxionApi.get().assemblies().byId(craft).isPresent());
+            for (ServerLevel level : helper.getLevel().getServer().getAllLevels()) {
+                Entity entity = level.getEntity(craft);
+                net.minecraft.core.BlockPos block = net.minecraft.core.BlockPos.containing(at.position().x(),
+                        at.position().y(), at.position().z());
+                text.append(" | ").append(level.dimension().location()).append(": ")
+                        .append(entity == null ? "no entity" : "entity removed=" + entity.isRemoved() + "/"
+                                + entity.getRemovalReason() + " at " + entity.blockPosition())
+                        .append(", listed ").append(AxionApi.get().assemblies().all(level).stream()
+                                .filter(a -> a.id().equals(craft)).count());
+                if (level == zone) {
+                    text.append(", chunk loaded ").append(level.hasChunkAt(block)).append(", entities loaded ")
+                            .append(level.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.asLong(block)))
+                            .append(", ticking ").append(level.isPositionEntityTicking(block));
+                }
+            }
+            return text.toString();
+        }
+
+        /** Une ligne par tick : où en sont l'engin et son pilote, pour voir le moment où quelque chose se perd. */
+        String sample(ServerPlayer pilot) {
+            PilotableBody body = vessels.bodyOf(id).filter(PilotableBody.class::isInstance)
+                    .map(PilotableBody.class::cast).orElse(null);
+            if (body == null) {
+                return "no body";
+            }
+            WorldPos at = body.location();
+            net.minecraft.core.BlockPos block = net.minecraft.core.BlockPos.containing(at.position().x(),
+                    at.position().y(), at.position().z());
+            return "t" + helper.getLevel().getServer().getTickCount() + " copies " + copies() + " x " + at.position().x()
+                    + " in chunk " + (block.getX() >> 4) + " loaded/entities/ticking "
+                    + zone.hasChunkAt(block) + "/" + zone.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.asLong(block))
+                    + "/" + zone.isPositionEntityTicking(block) + ", pilot at x " + pilot.getX() + " in "
+                    + pilot.level().dimension().location() + " ticking " + zone.isPositionEntityTicking(pilot.blockPosition());
         }
 
         static List<String> contents(Assembly craft) {

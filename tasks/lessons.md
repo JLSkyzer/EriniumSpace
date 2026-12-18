@@ -116,3 +116,16 @@ Format : [date] | ce qui a mal tourné | cause | règle.
   été retiré. Le coût de vol s'est réduit autrement (cache de `refresh`, zones par balayage).
 - [18/12] | Un délai de reprise de passage ne s'écoulait pas : `ticks++` dans une boucle qui tourne tous les dix ticks |
   même cause que `takeoffTicks` | les délais se comptent avec `server.getTickCount()`.
+- [18/12] | `twoVesselsPassAtOnce` tombait de temps en temps (« copies: 0 and 1 »), pris pour un possible doublon d'engin | `copies()`
+  compte les entités que le monde montre (`getAllEntities`) : un engin arrivé dans un chunk dont les entités ne sont pas encore
+  chargées (ou posé sur un bord de chunk : les cases de la zone sont à x = 0 et 16 384, une dérive de 4·10⁻¹⁰ le met dans le chunk
+  voisin) n'est dans aucun monde pour quelques ticks, puis revient ; le serveur d'essais enchaîne les ticks sans pause, donc
+  « vingt ticks plus tard » n'est qu'une fraction de seconde, et le premier essai d'un serveur froid est celui qui tombe | « zéro
+  engin » se lit « pas encore montré », jamais « perdu » ni « doublé » : un décompte attend que l'engin se montre
+  (`Trip.oneCopy`) et vérifie à part qu'il n'y en a jamais eu deux (`Trip.mostCopies` relevé à chaque comptage, `neverTwo`) ;
+  pour rejouer un essai instable, `-Ptests=Classe.méthode -Prepeat=N` (essais de `space-mod`, voir `TestFilter`) : un lancement
+  de 80 s joue l'essai N fois, et c'est le premier de chaque lancement qui tombe, pas les suivants.
+- [18/12] | Cinq essais écrits après leur correction n'avaient jamais été vus tomber ; l'un (`twinCraftsAreFrozenNeverRemoved`) restait
+  vert si l'on ne faisait plus rien du jumeau, et le refus immédiat d'un trajet par `passTo` n'avait aucun essai | un essai de
+  « jamais retiré » ne dit pas « immobilisé » | pour chaque correction, défaire seulement elle, voir l'essai tomber, la rétablir ;
+  asserter l'effet voulu (`freezeCauses` contient `eriniumspace:duplicate`), pas l'absence du pire.
