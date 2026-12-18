@@ -89,7 +89,8 @@ Restent :
 | 6 | Zone de vol | fait (essais serveur ; à voir sur un vrai client) |
 | 7 | Passages entre mondes, décollage, atterrissage | fait (essais serveur ; à voir sur un vrai client) |
 | Relecture de 6 et 7 | Dix défauts (voile resté, note de passage, corps de mod, attaches, orientation, `grounded`, sortie retentée, `maxStep`, coût, qualité des essais) | fait le 18/12 (voir « Écarts à l'exécution » du plan) |
-| 8 et suivantes | Énergie et amarrage, exemple qui vole | à faire |
+| 8 | Énergie et amarrage (service, événements, commandes, recentrage de groupe) | fait le 18/12 (essais serveur ; `Restored` relu par sondage `@Temporary` D6 ; gestes à voir sur un vrai client) |
+| 9 et suivantes | Exemple qui vole | à faire |
 
 **D1 et D3 livrées** (épingle `203940`, 17/12 au soir) : sièges suivis par `allowSwitch`/`switched` sans
 surveillance à chaque tick ; sonde à 500 blocs obligatoire et verte ; rapprochement revenu à 1 000 / 1 500 m.

@@ -452,3 +452,61 @@ Neuf défauts signalés : huit reproduits par un essai tombé avant correction, 
   note jusqu'à la sauvegarde, reprise depuis le départ, sonde `canChangeWorld`, attaches refaites, jumeaux immobilisés).
   Deux trous comblés : un essai pour le refus immédiat d'un trajet par `passTo` (`aTripOfABodyThatCannotChangeWorldIsRefusedAtOnce`),
   et l'essai des jumeaux vérifie maintenant qu'ils sont immobilisés, pas seulement qu'ils existent encore.
+
+### Tâche 8 : amarrage et énergie (18/12)
+
+- **Écrit :** `VesselService.dock`, `undock` et `links` pour le corps d'AxionEngine comme pour celui d'un mod (le corps
+  d'un mod s'amarre au corps d'AxionEngine par sa `key()` ; ses liens ne disent que `otherBody`, le service retrouve
+  `otherVessel` par la flotte, y compris pour un corps pas chargé) ; l'énergie (`energy`, `setEnergy`, `fillEnergy`) existait
+  dans `AxionBody` depuis la tâche 4 et n'a rien demandé de plus.
+- **Ordre de `dock` :** véhicules existants (sinon `IllegalArgumentException`), le même deux fois : `UNREACHABLE`, un corps
+  absent ou épave : `NO_BODY` (AxionEngine absent ou désactivé de même, sans exception), le premier corps qui n'amarre pas :
+  `REFUSED`, un véhicule entre deux mondes : `REFUSED`, deux mondes ou plus loin que `vessels.dockReach` :
+  `UNREACHABLE`, **puis** `VesselDockEvent` (annulé : `REFUSED`), **puis** le corps. Les mods ne sont donc interrogés que
+  pour un amarrage possible.
+- **Réglage ajouté, absent du plan : `vessels.dockReach` (64 blocs, `0` sans limite).** AxionEngine n'a aucun contrôle de
+  distance à l'attache : sans lui, deux engins de deux cases de la zone, à des millions de blocs, s'amarraient.
+  `vessels.linkWatchTicks` (10) règle la relecture dont il est question plus bas.
+- **Droits :** `dock(ServerPlayer, ...)` vérifie `mayCommand` sur **les deux** véhicules (le plan ne le faisait que sur le
+  premier) : le joueur qui commande son buggy ne l'amarre pas au treuil d'un autre. `undock(ServerPlayer, ...)` vérifie
+  celui qu'il nomme. Aucun paquet client n'amarre : la demande forgée d'un client n'a pas de chemin ; l'essai est celui
+  des formes du service (joueur sans droit, sur un seul des deux, opérateur).
+- **Correspondance des refus d'AxionEngine :** `UNKNOWN_SOCKET`, `INCOMPATIBLE`, `SOCKET_BUSY`, `UNREACHABLE` gardent leur
+  nom, `CYCLE`, `CHAIN`, `NOT_ANCHORABLE`, `MAGNET_OFF` et le reste sont `REFUSED`, comme le plan le dit ; le message
+  d'AxionEngine est journalisé au niveau debug. **Non essayés :** aucune definition d'AxionEngine à deux prises n'existe
+  (le buggy et le treuil n'en ont qu'une chacun, et un nom de prise est celui d'un node de l'asset qui porte
+  `axion.role = socket` : E-7001 pour une definition d'essai qui en nomme une autre), donc ni `CYCLE`, ni `CHAIN`, ni
+  `MAGNET_OFF`, ni `NOT_ANCHORABLE` ne se produisent dans nos essais.
+- **`VesselLinkEvent.Broken` et `Restored`, plus `@Temporary` :** `Broken` porte maintenant `cause()` (la cause d'AxionEngine :
+  `detached`, `broken`, `misaligned`, `magnet_off`, `removed`). Il est publié une fois par véhicule concerné, au tick du
+  serveur qui suit (`AxionLinks` note, le service lit), jamais pour ce que `dock` ou `undock` ont fait eux-mêmes (compteur
+  silencieux autour des appels). L'essai : un `detach` direct d'AxionEngine donne `detached` des deux côtés, le retrait d'un
+  véhicule amarré donne `removed` à celui qui reste, et dock puis undock par le service ne disent rien.
+  **`Restored` n'a pas de signal d'AxionEngine** (une attache relue de la sauvegarde n'appelle aucun écouteur, une attache
+  suspendue dont l'autre bout est déchargé non plus : lu dans `AttachmentRuntime`, `restoring`, `SUSPENDED`) : le service
+  relit les liens tous les `vessels.linkWatchTicks` ticks et dit « rétabli » celui qu'il n'avait pas vu
+  (`VesselServiceImpl.watchLinks`, **`@Temporary(until = "AxionEngine D6")`**, demande D6 de `docs/BESOINS-AXIONENGINE.md`).
+  Ce qui a été défait par un geste, un autre mod ou le service est retenu au passage pour ne pas être redit. Un corps lâché
+  (`gone`) fait oublier ses liens : à son retour, ils sont rétablis.
+- **Gestes et amarrage venus d'AxionEngine :** `AxionLinks` est aussi `InteractionListener` : un joueur qui ne commande pas
+  l'engin ne s'attache ni ne se détache par un clic (clé de traduction `eriniumspace.dock.not_allowed`, traduite dans
+  l'exemple), et une attache entre deux engins de nos véhicules (geste ou autre mod) passe par `VesselDockEvent`
+  annulable (`by` : le joueur du même tick, vide pour un mod). **Limite :** la détache par un geste n'offre pas
+  `VesselUndockEvent` (AxionEngine n'a pas de `allow` pour elle, ni ne donne le joueur à `detached`) : D6. Non essayé en
+  jeu : aucune essai ne clique (le chemin du geste n'a pas d'essai).
+- **Recentrage en groupe :** `Flights.arrange` groupait déjà les engins liés (par `links()`), mais `AxionBody.moveTo` n'emmenait
+  que ceux qui sont debout sur son propre engin : AxionEngine déplace l'ensemble attaché d'un bloc et laisse sur place
+  ceux qui sont debout sur les autres. `moveTo` emmène maintenant ceux qui sont debout sur, ou assis dans, tout
+  l'ensemble. Essai : deux véhicules amarrés en vol, un saut de 300 blocs, un armor stand sur le treuil ; **sans ce
+  changement l'essai tombe** (« the one standing on the winch was left at (16384.0, 71.3, 0.0) for (16390.0, 128.0, 0.0) »).
+- **Passage entre mondes :** `Passages.detach` et `redock` lisent `linksOf` (liens nommés par véhicule, y compris pour un
+  corps de mod) et le disent au service (`unlinked`, `relinked`), pour qu'un passage ne soit pas relu comme un amarrage
+  rétabli ; l'essai existant des attaches d'AxionEngine passe toujours.
+- **Commandes :** `/space dock <vehicule> <prise> <autre> <prise>`, `/space undock <vehicule> <prise>`, `/space links
+  <vehicule>`, `/space energy <vehicule>` ; opérateurs, ou `eriniumspace.command.dock|undock|links|energy` avec Erinium Rank.
+- **Essais :** `DockingGameTests` (14 essais) ; un lot d'essais tourne ensemble, donc chaque écouteur d'événement ne répond
+  qu'aux véhicules de son essai (`own`). `-Prepeat` ne vaut pas pour eux : les copies prennent la même parcelle.
+- **Essais instables des premiers lancements à froid :** corrigés dans `Chunks`/`Chunks.Await` (voir `tasks/lessons.md`) ;
+  l'échec « naturel » n'a pas été reproduit sur une machine au repos, la preuve est l'essai de régression `ChunkWaitGameTests`
+  (trois échecs sur trois avec une attente en ticks) et cinq lancements à froid verts.
+

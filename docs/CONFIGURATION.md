@@ -19,6 +19,8 @@ only matter once it is awake.
 | `travel.defaultSpeed` | `8000` | Metres per universe second of a voyage, when nothing else decides |
 | `travel.minimumSeconds` | `30` | Duration of the shortest voyage, in universe seconds |
 | `vessels.reseatSeconds` | `15` | Seconds a player who was seated has to be seated again after rejoining, before leaving the crew (a cancelable `VesselLeaveEvent`); `0` keeps them aboard for ever |
+| `vessels.dockReach` | `64` | Blocks between two vessels beyond which `dock` answers `UNREACHABLE` (AxionEngine itself has no distance check, and two craft in different cells of the flight zone are millions of blocks apart); `0` for no limit |
+| `vessels.linkWatchTicks` | `10` | Ticks between two readings of the docked vessels; what appears between two readings without a dock call or a gesture is told to the mods as `VesselLinkEvent.Restored` (a dock found again after a reload or a restart) |
 | `limits.vesselsPerOwner` | `0` | Vehicles one owner may have, `0` for no limit |
 | `limits.regionsPerOwner` | `0` | Regions one owner may have, `0` for no limit. Prototype stations are regions and count too |
 | `permissions.operator_level` | `2` | Minecraft permission level that counts as operator: acting on what others own, administration commands (backup and station restore need at least 3) |

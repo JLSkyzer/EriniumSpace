@@ -137,3 +137,7 @@ Format : [date] | ce qui a mal tourné | cause | règle.
   moins 50 ms, passées à faire avancer le chargement (`ServerChunkCache.pollTask`), et dit dans son message le temps et les ticks
   écoulés ; l'essai `ChunkWaitGameTests` demande ses chunks après 1,5 s réelles et tombait trois fois sur trois avec l'attente en
   ticks. Une attente qui doit durer se mesure sur l'horloge, pas sur le compteur de ticks.
+- [18/12] | Les essais d'amarrage tombaient tantôt sur « told of [] », tantôt sur « a reload was told as a break », sans cause dans le moteur | Les essais d'un même lot tournent en parallèle sur un seul bus d'événements : l'écouteur de l'un entendait les événements des autres (et un écouteur qui annule en aurait empêché d'autres) | Dans un essai, chaque écouteur de bus filtre sur les véhicules de l'essai (`DockingGameTests.own`) ; jamais d'écouteur global qui annule
+- [18/12] | `-Prepeat=3` faisait tomber « still loaded » sur un essai qui tient sa parcelle | Les copies d'un essai tournent ensemble sur la même parcelle (mêmes coordonnées de `Site`) : l'une la force pendant que l'autre la décharge | `-Prepeat` pour les essais sans parcelle propre seulement ; pour les autres, des lancements l'un après l'autre (`cold.ps1`)
+- [18/12] | « Rétabli » n'était jamais dit après un rechargement | L'état retenu (`known`) n'était vidé que par une relecture périodique : le corps pouvait être lâché puis revenir entre deux relectures | Un état qui dépend d'une disparition se vide sur le signal de la disparition (`gone`), la relecture n'est qu'un filet
+

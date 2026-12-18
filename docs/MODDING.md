@@ -172,8 +172,35 @@ A `VesselType` names the AxionEngine definition of its body (`definition`), or a
   `CrewMember.PASSENGER`. `VesselType.role` changes that, per seat. A role of your own, given with `board`, is kept when
   the player moves between seats or rejoins. `VesselSeatEvent.Enter`, `.Entered` and `.Leave` report the seats;
   `VesselLeaveEvent` is only published when somebody actually leaves the crew.
-- **Coupling**: `dock` and `undock` take the acting player, both are cancelable, and `BodyLink` can describe another
-  vehicle, a loose body (winch load, crate) or a block anchor. The engine body does not couple yet (lot 2, task 8).
+- **Coupling**: `dock` and `undock` take the acting player, both are cancelable (`VesselDockEvent`,
+  `VesselUndockEvent`), and `BodyLink` can describe another vehicle, a loose body (winch load, crate) or a block anchor.
+  - `VesselService.dock(vessel, socket, other, otherSocket)` answers a `DockResult`, never throws for a missing body:
+    `NO_BODY` (no body, a wreck, or AxionEngine absent or off), `UNREACHABLE` (the same vessel, two worlds, farther
+    than `vessels.dockReach`), `REFUSED` (a mod cancelled the event, a vessel is between two worlds, or AxionEngine said
+    CYCLE, CHAIN, NOT_ANCHORABLE, MAGNET_OFF or anything else), then `UNKNOWN_SOCKET`, `INCOMPATIBLE`, `SOCKET_BUSY`,
+    `DOCKED`. The mods are asked only for a dock that could happen. The form that takes a `ServerPlayer` checks
+    `mayCommand` on **both** vessels and throws `SpaceRefusedException(NOT_ALLOWED)`; `undock(player, ...)` checks the
+    vessel it names. A player's request is never taken from a packet: the engine has none for docking, so a mod that
+    adds one must go through these forms.
+  - A mod body docks with the engine body through `PilotableBody.dock(socket, other, otherSocket)`: the other body is
+    found by its `key()` (the AxionEngine assembly id). A mod body's `links()` may name only `otherBody`: the service
+    fills `otherVessel` in from the fleet (`VesselService.links`).
+  - What AxionEngine does by itself is told, once per vessel and a tick later, never for what `dock` or `undock` did:
+    `VesselLinkEvent.Broken` (with `cause()`: `detached` for a player's gesture or another mod, `broken` past its force,
+    `misaligned`, `magnet_off`, `removed` when the other end is gone) and `VesselLinkEvent.Restored` (a dock found again
+    after a reload or restart, read back every `vessels.linkWatchTicks` ticks until AxionEngine says it, demand D6).
+  - Gestures are judged too: a player who does not command a vessel cannot attach or detach its assembly by clicking
+    (the refusal is the translation key `eriniumspace.dock.not_allowed`, to translate in your mod), and an attach
+    between two vessels of the engine asks `VesselDockEvent` (`by` is the player, empty for another mod). A detach by
+    gesture is not offered to `VesselUndockEvent` (D6).
+  - Docked vessels are one body for AxionEngine: moving one (`moveTo`, recentring) moves them all, and whoever
+    stands on or sits in any of them. A vessel that changes world is undocked first (`VesselUndockEvent`, `by` empty)
+    and the links are lost if it goes (a failed passage docks them again).
+- **Energy**: `PilotableBody.energy()` lists the stores the body declares (name, carrier, amount, capacity); empty for a
+  body without any. `setEnergy(store, amount)` and `fillEnergy(store, carrier, amount)` act on one. `/space energy
+  <vessel>` reads them.
+- **Administration**: `/space dock <vessel> <socket> <other> <otherSocket>`, `/space undock <vessel> <socket>`,
+  `/space links <vessel>`, `/space energy <vessel>`; operators, or the `eriniumspace.command.<name>` permission.
 
 ## Flight
 
