@@ -702,9 +702,11 @@ public final class FlightGameTests {
         private final List<UUID> ids = new ArrayList<>();
         private final List<ServerPlayer> players = new ArrayList<>();
         private final List<ChunkPos> forced = new ArrayList<>();
+        private final Chunks.Await wait;
 
         Sky(GameTestHelper helper, int slot) {
             this.helper = helper;
+            this.wait = new Chunks.Await(helper);
             this.server = helper.getLevel().getServer();
             this.level = server.getLevel(ZONE);
             helper.assertTrue(level != null, "no test_zone dimension");
@@ -820,11 +822,9 @@ public final class FlightGameTests {
             PilotableBody body = vessels.bodyOf(id).filter(PilotableBody.class::isInstance)
                     .map(PilotableBody.class::cast).orElse(null);
             helper.assertTrue(body != null && !body.seats().isEmpty(), "no craft yet: " + body);
-            // Le serveur d'essai ne s'endort pas entre deux ticks : les chunks arrivent bien après leur demande.
-            for (ChunkPos chunk : forced) {
-                helper.assertTrue(level.isPositionEntityTicking(chunk.getWorldPosition().above(128)),
-                        "chunk " + chunk + " is not ticking yet");
-            }
+            // Le serveur d'essai ne s'endort pas entre deux ticks : les chunks arrivent bien après leur demande, on les
+            // attend en temps réel.
+            wait.until(level, forced.stream().map(chunk -> chunk.getWorldPosition().above(128)).toList());
         }
 
         Vec3d at(UUID id) {

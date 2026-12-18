@@ -129,3 +129,11 @@ Format : [date] | ce qui a mal tourné | cause | règle.
   vert si l'on ne faisait plus rien du jumeau, et le refus immédiat d'un trajet par `passTo` n'avait aucun essai | un essai de
   « jamais retiré » ne dit pas « immobilisé » | pour chaque correction, défaire seulement elle, voir l'essai tomber, la rétablir ;
   asserter l'effet voulu (`freezeCauses` contient `eriniumspace:duplicate`), pas l'absence du pire.
+- [18/12] | Les premiers essais d'un serveur d'essais froid tombaient de temps en temps sur « chunk not loaded yet » (vu aussi une fois
+  sur `enteringArrivesAtTheEntryHeight`), malgré des attentes par condition | `thenWaitUntil` compte en ticks, et le serveur d'essais
+  enchaîne ses ticks sans pause alors que charger un chunk prend du temps réel (8,6 s mesurées pour le premier chunk d'un
+  lancement à froid, 1,5 s ensuite, bien plus quand la machine est chargée) : quelques centaines de ticks peuvent ne durer qu'une
+  seconde | une attente de chunks se compte en temps réel : `Chunks.Await.until` fait durer chaque tick d'attente qui échoue au
+  moins 50 ms, passées à faire avancer le chargement (`ServerChunkCache.pollTask`), et dit dans son message le temps et les ticks
+  écoulés ; l'essai `ChunkWaitGameTests` demande ses chunks après 1,5 s réelles et tombait trois fois sur trois avec l'attente en
+  ticks. Une attente qui doit durer se mesure sur l'horloge, pas sur le compteur de ticks.

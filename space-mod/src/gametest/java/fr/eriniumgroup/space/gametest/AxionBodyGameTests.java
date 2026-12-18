@@ -434,10 +434,12 @@ public final class AxionBodyGameTests {
         final VesselService vessels;
         private final BlockPos centre;
         private final List<ChunkPos> forced = new ArrayList<>();
+        private final Chunks.Await wait;
         UUID id;
 
         Site(GameTestHelper helper, int number) {
             this.helper = helper;
+            this.wait = new Chunks.Await(helper);
             this.level = helper.getLevel();
             this.vessels = SpaceApi.require(level.getServer()).vessels();
             this.centre = new BlockPos(6008 + number * 400, 200, -5992);
@@ -462,9 +464,19 @@ public final class AxionBodyGameTests {
             forced.clear();
         }
 
+        /** Attend, en temps réel, que les neuf chunks tenus autour du site tournent avec leurs entités. */
         void loaded() {
-            helper.assertTrue(level.isPositionEntityTicking(centre)
-                    && level.areEntitiesLoaded(ChunkPos.asLong(centre)), "chunk not loaded yet");
+            wait.until(level, surroundings());
+        }
+
+        private List<BlockPos> surroundings() {
+            List<BlockPos> around = new ArrayList<>();
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    around.add(centre.offset(x * 16, 0, z * 16));
+                }
+            }
+            return around;
         }
 
         WorldPos at(int east) {

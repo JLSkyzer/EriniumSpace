@@ -75,7 +75,7 @@ public final class PassageGameTests {
         ArmorStand[] standing = new ArmorStand[1];
         List<String> before = new ArrayList<>();
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDeclarations.CRAFT))
                 .thenWaitUntil(trip.site::embodied)
                 .thenIdle(5)
@@ -129,7 +129,7 @@ public final class PassageGameTests {
         ServerPlayer[] pilot = new ServerPlayer[1];
         Entity[] pig = new Entity[1];
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDeclarations.TWO_SEATS))
                 .thenWaitUntil(trip.site::embodied)
                 .thenIdle(5)
@@ -163,7 +163,7 @@ public final class PassageGameTests {
         ServerPlayer[] pilot = new ServerPlayer[1];
         double[] arrived = new double[2];
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.vessel(TestDeclarations.CRAFT))
                 .thenExecute(() -> trip.vessels.fly(trip.id, Ref.body(HOME), new Vec3d(0, 25_000, 0)))
                 .thenWaitUntil(trip::flyingWithBody)
@@ -208,7 +208,7 @@ public final class PassageGameTests {
             }
         };
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDeclarations.CRAFT))
                 .thenWaitUntil(trip.site::embodied)
                 .thenIdle(5)
@@ -245,7 +245,7 @@ public final class PassageGameTests {
             }
         };
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDeclarations.CRAFT))
                 .thenWaitUntil(trip.site::embodied)
                 .thenIdle(5)
@@ -287,7 +287,7 @@ public final class PassageGameTests {
         VesselState.Flying[] arrival = new VesselState.Flying[1];
         VesselState[] departure = new VesselState[1];
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDeclarations.CRAFT))
                 .thenWaitUntil(trip.site::embodied)
                 .thenIdle(5)
@@ -340,7 +340,7 @@ public final class PassageGameTests {
             }
         };
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDeclarations.CRAFT))
                 .thenWaitUntil(trip.site::embodied)
                 .thenIdle(5)
@@ -452,7 +452,7 @@ public final class PassageGameTests {
         ServerPlayer[] player = new ServerPlayer[2];
         Entity[] pig = new Entity[1];
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDeclarations.TWO_SEATS))
                 .thenWaitUntil(trip.site::embodied)
                 .thenIdle(5)
@@ -490,7 +490,7 @@ public final class PassageGameTests {
             }
         };
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDrone.TYPE))
                 .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
                 .thenExecute(() -> {
@@ -527,7 +527,7 @@ public final class PassageGameTests {
             }
         };
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDrone.TYPE))
                 .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
                 .thenExecute(() -> {
@@ -581,7 +581,7 @@ public final class PassageGameTests {
             }
         };
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDrone.STUCK))
                 .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
                 .thenExecute(() -> {
@@ -635,7 +635,7 @@ public final class PassageGameTests {
         };
         Vec3d[] where = new Vec3d[1];
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDrone.PLAIN))
                 .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
                 .thenExecute(() -> {
@@ -679,7 +679,7 @@ public final class PassageGameTests {
         };
         VesselState[] before = new VesselState[1];
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDrone.STUCK))
                 .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
                 .thenExecute(() -> {
@@ -770,7 +770,7 @@ public final class PassageGameTests {
         Quat quarter = new Quat(0, Math.sin(half), 0, Math.cos(half));
         Vec3d[] aside = new Vec3d[1];
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDrone.TYPE))
                 .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
                 .thenExecute(() -> {
@@ -818,7 +818,7 @@ public final class PassageGameTests {
         Trip trip = new Trip(helper, 18);
         VesselState[] departure = new VesselState[1];
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDrone.TYPE))
                 .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
                 .thenExecute(() -> {
@@ -877,7 +877,7 @@ public final class PassageGameTests {
         };
         Assembly[] winch = new Assembly[1];
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDeclarations.CRAFT))
                 .thenWaitUntil(trip.site::embodied)
                 .thenIdle(5)
@@ -921,7 +921,7 @@ public final class PassageGameTests {
         Trip trip = new Trip(helper, 20);
         VesselState[] departure = new VesselState[1];
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDeclarations.CRAFT))
                 .thenWaitUntil(trip.site::embodied)
                 .thenIdle(5)
@@ -965,7 +965,7 @@ public final class PassageGameTests {
         Trip trip = new Trip(helper, 21);
         Entity[] twin = new Entity[1];
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDeclarations.CRAFT))
                 .thenWaitUntil(trip.site::embodied)
                 .thenIdle(5)
@@ -1025,7 +1025,7 @@ public final class PassageGameTests {
             }
         };
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDeclarations.CRATE))
                 .thenWaitUntil(() -> helper.assertTrue(trip.vessels.bodyOf(trip.id).isPresent(), "no crate yet"))
                 .thenIdle(30)
@@ -1079,7 +1079,7 @@ public final class PassageGameTests {
         TestDrone[] drone = new TestDrone[1];
         double[] ground = new double[1];
         helper.startSequence()
-                .thenWaitUntil(trip.site::loaded)
+                .thenWaitUntil(trip::loaded)
                 .thenExecute(() -> trip.land(TestDrone.TYPE))
                 .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
                 .thenExecute(() -> {
@@ -1144,6 +1144,9 @@ public final class PassageGameTests {
         final ServerLevel zone;
         UUID id;
         UUID key;
+        private final Chunks.Await zoneWait;
+        /** Les chunks de la première case de la zone de vol, où arrive un engin qui sort, tenus pour l'essai. */
+        private final List<net.minecraft.world.level.ChunkPos> zoneChunks = new ArrayList<>();
         private final List<ServerPlayer> players = new ArrayList<>();
         private final List<Entity> others = new ArrayList<>();
 
@@ -1155,6 +1158,14 @@ public final class PassageGameTests {
             this.zone = helper.getLevel().getServer().getLevel(net.minecraft.resources.ResourceKey.create(
                     net.minecraft.core.registries.Registries.DIMENSION,
                     net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "test_zone")));
+            this.zoneWait = new Chunks.Await(helper);
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    if (zone.setChunkForced(x, z, true)) {
+                        zoneChunks.add(new net.minecraft.world.level.ChunkPos(x, z));
+                    }
+                }
+            }
             // Un essai tombé ne laisse rien au suivant.
             vessels.all().stream().filter(v -> v.state() instanceof VesselState.Flying)
                     .map(fr.eriniumgroup.space.api.vessels.Vessel::id).toList().forEach(vessels::remove);
@@ -1162,6 +1173,15 @@ public final class PassageGameTests {
                 player.stopRiding();
                 player.server.getPlayerList().remove(player);
             });
+        }
+
+        /**
+         * Attend en temps réel le site, et les chunks où un engin qui sort arrive : au démarrage à froid d'un serveur
+         * ils se chargent des secondes après leur demande, quel que soit le nombre de ticks que l'essai compte.
+         */
+        void loaded() {
+            site.loaded();
+            zoneWait.until(zone, java.util.List.of(new net.minecraft.core.BlockPos(8, 128, 8)));
         }
 
         void vessel(Id type) {
@@ -1417,6 +1437,8 @@ public final class PassageGameTests {
                 }
             });
             site.close();
+            zoneChunks.forEach(chunk -> zone.setChunkForced(chunk.x, chunk.z, false));
+            zoneChunks.clear();
         }
     }
 }
