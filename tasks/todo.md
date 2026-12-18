@@ -88,6 +88,7 @@ Restent :
 | Relecture de 1, 2, 4, 5 | Neuf défauts signalés et la forme de l'API (voir « Écarts à l'exécution » du plan) | fait |
 | 6 | Zone de vol | fait (essais serveur ; à voir sur un vrai client) |
 | 7 | Passages entre mondes, décollage, atterrissage | fait (essais serveur ; à voir sur un vrai client) |
+| Relecture de 6 et 7 | Dix défauts (voile resté, note de passage, corps de mod, attaches, orientation, `grounded`, sortie retentée, `maxStep`, coût, qualité des essais) | fait le 18/12 (voir « Écarts à l'exécution » du plan) |
 | 8 et suivantes | Énergie et amarrage, exemple qui vole | à faire |
 
 **D1 et D3 livrées** (épingle `203940`, 17/12 au soir) : sièges suivis par `allowSwitch`/`switched` sans
@@ -102,6 +103,17 @@ disent rien. Plus aucune demande D ouverte.
 
 À vérifier sur un vrai client : monter et descendre au clic et au sneak, refus affichés, reconnexion assis ; arrêt
 brutal du serveur avec un engin (journal d'AxionEngine) ; véhicule emporté par un joueur déconnecté.
+
+## Relecture des tâches 6 et 7 : mesures et restes (18/12)
+
+- Vol : `flight cost` dix engins, service de vol 0,447 ms par tick (0,556 et 0,625 mesurés avant) ; l'essai exige moins de
+  5 ms. `flight recentre` 709,27 m avec recentrage, 709,27 m sans (le recentrage est exact). `flight fast` 11 200 m en
+  14 pas de 800 m (80 blocs par tick) sans être pris pour un saut. `flight unforced` 1 544,7 m en 120 ticks sans chunk forcé.
+- D5 ouverte dans `docs/BESOINS-AXIONENGINE.md` : contact au sol de toute assembly (provisoire `@Temporary` dans `AxionBody.grounded`).
+- Non vérifié : arrêt brutal réel avec deux mondes (seuls les cas « note effacée » sont rejoués) ; l'état d'abîme d'un
+  engin (AxionEngine n'expose pas les dégâts à l'épingle) ; un équipier en transit qui retarde une descente (pas d'essai
+  propre) ; `twovesselspassatonce` est tombé une fois sur quatre passes (« copies », sans le détail des nombres : le
+  message les donne désormais).
 
 ## Reste à vérifier
 

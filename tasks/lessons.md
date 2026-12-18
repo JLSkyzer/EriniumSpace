@@ -92,3 +92,27 @@ Format : [date] | ce qui a mal tourné | cause | règle.
   pris pour « entité retirée » ; le signal `removed(UNLOADED)` arrivait mais `gone` l'ignorait tant que l'entité n'était pas
   retirée | un signal de sortie d'un moteur tiers se juge par l'entité qui sort (`holds`), pas par l'état de retrait de
   l'entité ; l'essai du signal part d'un événement réel (`LevelEvent.Unload`), tombé avant la correction.
+
+- [18/12] | Relecture lot 2 tâches 6 et 7 : un passage échoué laissait le voile blanc (35 s) et défaisait les attaches ;
+  un corps de mod qui ne sait pas changer de monde éjectait l'équipage à chaque tentative ; après un arrêt brutal la
+  flotte et le monde disaient deux choses | on faisait les effets (attaches défaites, sièges quittés, voile) puis on
+  demandait si l'engin pouvait partir ; la note de passage s'effaçait dès l'écriture de la flotte alors que les chunks ne
+  sont écrits qu'à la sauvegarde suivante | **sonder avant d'agir** : toute capacité d'un tiers (`canChangeWorld`) se
+  demande avant le premier effet de bord, et un échec en cours de route rend tout ce qui a été pris (voile levé par
+  ABORT, attaches refaites) ; une note qui sert à réparer un arrêt brutal reste jusqu'à ce que **les deux** mondes
+  soient sauvegardés (`LevelEvent.Save`) et garde l'état de départ ; en cas de doublon on fige (`hold`), on ne supprime jamais.
+- [18/12] | `onlyMembersBuildAndNeverOnTheDock` tombait par moments : « built in someone else's cell » | l'essai
+  supposait que la parcelle voisine (`dock + 4096, 0, 10`) était fermée ; un événement spatial (épave, astéroïde) y pose
+  un site où miner est permis | un essai ne suppose jamais vide ou fermé un lieu que le monde peuple tout seul : il crée
+  lui-même l'autre parcelle (deux stations) ou balaie les cellules et exclut celles qui ont une région.
+- [18/12] | `liquidsDoNotFlowIntoARegion` tombait par moments : « the water did not flow at all » | l'essai attendait un
+  nombre de ticks fixe ; les ticks de fluide ne tournent que dans des chunks qui tournent, et le serveur d'essais en
+  charge les siens des dizaines de ticks après (même cause que la leçon des essais de vol) | attendre que les chunks
+  tournent (`isPositionEntityTicking`) et que le flux **soit observé** avant de juger qu'il ne passe pas la frontière.
+- [18/12] | Écriture de l'état de vol de la flotte espacée de 5 ticks (`flight.writeTicks`) pour gagner du coût : treize
+  essais de vol sont tombés | tout ce qui lit l'état de la flotte (reprise après redémarrage, passages, suivi des
+  corps) suppose l'état du tick ; le gain mesuré (0,44 ms au lieu de 0,56 à 0,63 ms pour dix engins) ne valait pas
+  une flotte en retard | ne pas espacer une écriture lue par d'autres sans avoir listé ses lecteurs ; le réglage a
+  été retiré. Le coût de vol s'est réduit autrement (cache de `refresh`, zones par balayage).
+- [18/12] | Un délai de reprise de passage ne s'écoulait pas : `ticks++` dans une boucle qui tourne tous les dix ticks |
+  même cause que `takeoffTicks` | les délais se comptent avec `server.getTickCount()`.

@@ -408,3 +408,34 @@ Neuf défauts signalés : huit reproduits par un essai tombé avant correction, 
   pas une entité seule » le vérifie maintenant (il attendait avant que l'engin reste en l'air).
 - Les essais qui changent un réglage passent par `Settings.hold` et `Settings.release` : Forge relit le fichier de
   réglages après chaque `set` et la relecture d'une écriture intermédiaire rendait l'ancienne valeur (voir `tasks/lessons.md`).
+
+### Relecture des tâches 6 et 7 : défauts corrigés (18/12)
+
+- Un passage qui échoue après la demande du voile envoie `TRANSIT_ABORT` à chaque joueur voilé (sur tous les chemins
+  d'échec) ; l'essai vérifie qu'un `SWAP` est toujours suivi d'un `ABORT`.
+- **Sonder avant d'agir** : `PilotableBody.canChangeWorld(to, at)` (défaut `false`, `AxionBody` répond selon l'assembly)
+  est demandé avant de défaire une attache, de quitter un siège ou de lever le voile. Un corps durable qui ne sait pas
+  partir reste en place, sans événement d'attache ni équipage éjecté ; un corps qui ne dure pas ne porte personne dans
+  la zone (ses passagers restent où ils sont). Une attache défaite pour un passage qui échoue ensuite est refaite
+  (`dock`, réel dans `AxionBody` : `Attachments.attach`), les liens ancrés à un bloc ne sont pas refaits.
+- L'orientation, les décalages des passagers et la vitesse de rotation se lisent **à la copie**, pas à la demande : le
+  voile dure 44 ticks au moins.
+- La note de passage porte l'état de départ et le monde d'où l'engin part, et reste jusqu'à la sauvegarde des deux
+  mondes ; `resolve` rend à l'engin retrouvé dans le monde de départ son état d'avant, et deux engins pour un même
+  véhicule sont figés (`eriniumspace:duplicate`), jamais retirés. Limite : si un seul des deux mondes est sauvegardé,
+  l'engin n'existe plus que dans l'autre et la note le décrit : c'est ce cas que la note couvre.
+- `grounded()` de `AxionBody` ne valait que pour un véhicule : un provisoire `@Temporary(until = "AxionEngine D5")` lit les
+  collisions sous la boîte de l'engin (demande générique D5 dans `docs/BESOINS-AXIONENGINE.md`). Essai avec un vrai
+  `AxionBody` (une caisse décolle et se repose).
+- `Atmospheres.descend` rend `STARTED`, `BUSY` ou `REFUSED` ; un équipier en transit retarde la descente sans refaire
+  l'événement (sans essai propre) ; la sortie refusée n'est retentée qu'après le délai de reprise (comptés en ticks du jeu).
+- `flight.maxStep` n'est plus une limite brute : `FlightMath.stepLimit` l'élargit à 1,5 fois le pas que la vitesse
+  d'AxionEngine permet ; un engin à 16 000 m/s avance de 80 blocs par tick sans être pris pour un saut (essai).
+- Coût : la lecture de `refresh()` est en cache, les zones sont calculées une fois par balayage, l'état de vol est écrit
+  à chaque tick comme avant (l'espacer cassait treize essais). `tenCraftTogether` : service de vol 0,44 ms par tick pour
+  dix engins (0,56 et 0,63 mesurés avant), borne vérifiée à 5 ms.
+- `recentringKeepsTheUniversePosition` : 709,27 m en 80 ticks avec recentrage et 709,27 m sans : le recentrage est exact, les
+  11 % sous les 800 m idéaux sont la traînée de l'air ; l'essai compare désormais les deux (5 %), non plus 550-850 m.
+- Deux essais instables : causes dans `tasks/lessons.md` (parcelle voisine peuplée par un événement spatial ; fluides
+  attendus avant que les chunks ne tournent).
+
