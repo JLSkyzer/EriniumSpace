@@ -32,6 +32,27 @@ public final class FlightMath {
         return advanced.isFinite() ? advanced : offset;
     }
 
+    /** La durée d'un tick du jeu, en secondes. */
+    private static final double TICK = 0.05;
+
+    /**
+     * {@return le plus long chemin d'un tick, en blocs, qui compte encore comme du chemin} C'est {@code maxStep}, ou plus
+     * si la vitesse que dit le corps le demande : un engin qui va à {@code speed} mètres par seconde sous un facteur
+     * {@code factor} fait {@code speed × 0,05 / factor} blocs par tick, de 50 % près et de deux blocs près. Un saut sans
+     * rapport avec sa vitesse (un recentrage, un mod qui le téléporte) dépasse cette limite et n'ajoute rien ; un engin
+     * rapide, dont AxionEngine borne la vitesse bien au-dessus de {@code maxStep}, n'est plus pris pour un saut.
+     *
+     * @param maxStep le plus long chemin d'un tick quand le corps ne dit rien de sa vitesse, en blocs
+     * @param speed   la vitesse du corps, en mètres par seconde réelle
+     * @param factor  les mètres d'un bloc parcouru
+     */
+    public static double stepLimit(double maxStep, double speed, double factor) {
+        if (!(speed > 0) || !(factor > 0) || Double.isInfinite(speed) || Double.isInfinite(factor)) {
+            return maxStep;
+        }
+        return Math.max(maxStep, 1.5 * speed * TICK / factor + 2);
+    }
+
     /**
      * {@return la place à montrer entre deux états reçus} On va de l'avant-dernier au dernier le temps qu'ils ont mis
      * à se suivre, puis on attend : jamais au-delà du dernier reçu.

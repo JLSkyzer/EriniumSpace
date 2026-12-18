@@ -62,29 +62,45 @@ public final class MechanismGameTests {
         world.setBlock(at.offset(7, 0, 0), stone, 2);
     }
 
-    @GameTest(template = "empty", batch = "mechanisms", timeoutTicks = 200)
+    /**
+     * Un liquide ne s'écoule que dans des chunks qui tournent, et le serveur d'essai ne s'endort pas : ses chunks arrivent
+     * bien après la demande. L'eau n'est donc posée qu'une fois les deux auges dans des chunks qui tournent, et l'on
+     * attend qu'elle ait coulé au lieu de compter un nombre de ticks (le flux manquait par intermittence : « the water did
+     * not flow at all »).
+     */
+    @GameTest(template = "empty", batch = "mechanisms", timeoutTicks = 600)
     public static void liquidsDoNotFlowIntoARegion(GameTestHelper helper) {
         ServerLevel world = helper.getLevel();
         BlockPos outer = helper.absolutePos(new BlockPos(0, 20, 0));
         BlockPos inner = outer.offset(0, 0, 8);
-        trough(world, outer);
-        trough(world, inner);
-        Region border = region(helper, outer.offset(3, 0, -1), outer.offset(6, 1, 1));
-        Region home = region(helper, inner.offset(3, 0, -1), inner.offset(6, 1, 1));
-        world.setBlockAndUpdate(outer.offset(1, 0, 0), Blocks.WATER.defaultBlockState());
-        world.setBlockAndUpdate(inner.offset(4, 0, 0), Blocks.WATER.defaultBlockState());
-        helper.runAfterDelay(80, () -> {
-            helper.assertTrue(!world.getFluidState(outer.offset(2, 0, 0)).isEmpty(), "the water did not flow at all");
-            helper.assertTrue(world.getFluidState(outer.offset(3, 0, 0)).isEmpty(), "water entered the region");
-            helper.assertTrue(!world.getFluidState(inner.offset(5, 0, 0)).isEmpty(),
-                    "water stopped inside the region it started from");
-            helper.assertTrue(!world.getFluidState(inner.offset(2, 0, 0)).isEmpty(), "water could not leave");
-            regions(helper).remove(border.id());
-            regions(helper).remove(home.id());
-            clear(world, outer.offset(-1, -1, -1), outer.offset(7, 1, 1));
-            clear(world, inner.offset(-1, -1, -1), inner.offset(7, 1, 1));
-            helper.succeed();
-        });
+        Region[] regions = new Region[2];
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(world.isPositionEntityTicking(outer)
+                        && world.isPositionEntityTicking(inner), "the chunks do not tick yet"))
+                .thenExecute(() -> {
+                    trough(world, outer);
+                    trough(world, inner);
+                    regions[0] = region(helper, outer.offset(3, 0, -1), outer.offset(6, 1, 1));
+                    regions[1] = region(helper, inner.offset(3, 0, -1), inner.offset(6, 1, 1));
+                    world.setBlockAndUpdate(outer.offset(1, 0, 0), Blocks.WATER.defaultBlockState());
+                    world.setBlockAndUpdate(inner.offset(4, 0, 0), Blocks.WATER.defaultBlockState());
+                })
+                // L'eau a coulé des deux côtés : elle a eu le temps d'entrer dans la région, si elle le pouvait.
+                .thenWaitUntil(() -> {
+                    helper.assertTrue(!world.getFluidState(outer.offset(2, 0, 0)).isEmpty(), "the water did not flow at all");
+                    helper.assertTrue(!world.getFluidState(inner.offset(2, 0, 0)).isEmpty(), "water could not leave");
+                    helper.assertTrue(!world.getFluidState(inner.offset(5, 0, 0)).isEmpty(),
+                            "water stopped inside the region it started from");
+                })
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    helper.assertTrue(world.getFluidState(outer.offset(3, 0, 0)).isEmpty(), "water entered the region");
+                    regions(helper).remove(regions[0].id());
+                    regions(helper).remove(regions[1].id());
+                    clear(world, outer.offset(-1, -1, -1), outer.offset(7, 1, 1));
+                    clear(world, inner.offset(-1, -1, -1), inner.offset(7, 1, 1));
+                })
+                .thenSucceed();
     }
 
     /** Fait brûler ce foyer autant de fois qu'il faut pour que tout ce qui peut prendre ait pris. */

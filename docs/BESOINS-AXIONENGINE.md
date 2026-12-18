@@ -51,6 +51,12 @@ Les engins d'exemple ne sont chargés que si la propriété `axion.content.examp
 (`probeDistanceScaleBeyondACluster`, devenue obligatoire) ; un changement de siège est jugé par `allowSwitch` et dit par
 `switched`.
 
+**D5 : ouverte (18/12, relevée à la revue du lot 2).** Un décollage ou un atterrissage d'une caisse, d'une fusée ou de
+tout engin qui n'est pas du genre `vehicle` n'avait aucune lecture du sol (`AxionBody.grounded()` rendait toujours faux).
+Le pont lit maintenant, pour ceux-là, une boîte de 0,3 bloc sous l'emprise de l'entité et les blocs qu'elle rencontre ;
+essayé avec une caisse d'exemple (`aCraftThatIsNotAVehicleTakesOffAndLands`). Ni le contact avec une autre assembly ni un
+sol en mouvement n'y sont lus. À remplacer par la lecture d'AxionEngine dès qu'elle existe.
+
 **D4 : livrée.** Commit `eee84441` d'AxionEngine, dans les instantanés du 18/12 à 06 h 13 (`axion-api`
 `1.0.0-20261218.051325-242`, mod `-235`), épinglés ici. Lu dans son code : `removed` se dit au rappel de retrait de
 l'entité (donc au déchargement d'un tronçon, `UNLOADED`), à la fermeture d'un monde (`LevelEvent.Unload`, `UNLOADED`) et
@@ -76,6 +82,7 @@ retiré fait lâcher le corps (`aClosedWorldIsNotAWreck`) ; le lien et l'état r
 | **N3** | Une version stable et datée de `axion-api` | publication en `releases`, surfaces sorties de `@Experimental` | instantanés seulement |
 | **N4** | Voler au-dessus de la hauteur de construction | un véhicule habité entre dans un monde très haut et descend | CAP-112 d’AxionEngine le prévoit ; non essayé |
 | **S11** | Coût et étalement d'un transfert | dire le fil, le coût, ce qui peut se répartir sur plusieurs ticks | fils documentés ; transfert inexistant |
+| **D5** | Savoir si une assembly touche le sol, quelle que soit sa définition | une lecture de contact au sol sur `Assembly` (ex. `Assembly.groundContact()` : vrai si un de ses corps repose sur un bloc ou une autre assembly), pas seulement pour le genre `vehicle` | `Assembly.vehicle()` est vide hors du genre `vehicle`, donc `BodyView.onGround()` aussi ; les `ContactListener` ne disent que les impacts au-dessus d'un seuil, pas un contact au repos. Provisoire chez nous : une boîte sous l'emprise de l'entité (`AxionBody.grounded`) |
 
 > **17/12, confirmé par AxionEngine (ADR-221) :** l'espace est son M13 et la 1.0 son M14 ; l'espace sort donc avant la 1.0.
 

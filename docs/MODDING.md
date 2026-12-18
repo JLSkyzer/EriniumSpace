@@ -205,12 +205,30 @@ A pilotable craft goes from a surface to the flight zone and back with its crew,
 - `travel`, `park`, `release`, `land` and `fly` take the craft with them; during a trip it waits, held, in the zone.
   Without a flight zone, a craft whose body lasts cannot leave its world (`UNREACHABLE`).
 - **A vessel whose craft is between two worlds refuses `travel`, `park`, `release`, `land`, `fly` and `abort` (`BUSY`).**
-- Attachments are undone first (`VesselUndockEvent`, cancel it to keep the craft where it is). `EntityTravelToDimensionEvent`
-  is posted for AxionEngine craft; cancelling it leaves craft and crew where they were.
+- Attachments are undone first (`VesselUndockEvent`, cancel it to keep the craft where it is), and only once the body has
+  said it can change world. If the change then fails, the attachments to another vessel's body are made again with
+  `PilotableBody.dock`; one anchored to a block cannot be made again through the API and stays undone. A failed passage
+  puts the crew back in their seats and lifts the veil of every client. `EntityTravelToDimensionEvent` is posted for
+  AxionEngine craft; cancelling it leaves craft and crew where they were.
+- The craft arrives as it is at the moment of the copy, not as it was when the passage was asked: the veil lasts, and a
+  craft turns during it. Orientation, the way people standing on it are placed and, for `AtmosphereExit` and entry, the
+  spin are taken then.
 - `TakeoffEvent` (cancel it to put the craft back on its last ground place) and `LandingEvent` follow
-  `PilotableBody.grounded`.
-- **Your own `PilotableBody`**: implement `changeWorld` to be moved with its state. A body that does not, and does not
-  last, is released and asked again from its provider in the arrival world; a lasting one stays where it is.
+  `PilotableBody.grounded`. An AxionEngine craft of any kind reads it (a vehicle by its own contact, any other by a box
+  under its footprint, until AxionEngine says it, see `BESOINS-AXIONENGINE.md` D5); **a body of your own that does not
+  override `grounded` never takes off nor lands**.
+- **The note of a passage stays until both worlds are saved.** The fleet is written at once, the chunks and players
+  only at the next save: after a hard stop in between, the craft may be in only one of the two worlds. The note keeps the
+  state of the vessel before the passage, and the world it left. A craft found where it arrived takes the arrival state;
+  a craft found where it left takes the former state back; two craft carrying one vessel, one in each world, are not
+  deleted: the one that is where the vessel says it is stays its body, the other is held (`eriniumspace:duplicate`) for
+  an operator to remove. A world saved while the other is not (the craft left the first and the second never reached
+  the disk) cannot be repaired by this engine; only the physics engine's own capture and journal can.
+- **Your own `PilotableBody`**: implement `canChangeWorld` and `changeWorld` together to be moved with its state. The
+  default of `canChangeWorld` is `false`, and the engine asks it **before** it ejects anyone or undoes an attachment: a
+  lasting body that keeps the defaults is left where it is, with nothing touched and no event published, at each retry.
+  A body that does not last is released and asked again from its provider in the arrival world, only when the vessel
+  keeps a body there (flying or landed): a trip does not carry a body that does not last, nor its crew.
 
 ## What the engine leaves to a mod
 

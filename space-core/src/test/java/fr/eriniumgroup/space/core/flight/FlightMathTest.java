@@ -20,6 +20,23 @@ class FlightMathTest {
     }
 
     @Test
+    void aFastCraftIsNotTakenForAJump() {
+        // 8 000 m/s sous une échelle de 1 : 400 blocs par tick, bien plus que les 64 de maxStep.
+        double limit = FlightMath.stepLimit(64, 8_000, 1);
+        assertTrue(limit >= 400, "limit " + limit);
+        assertEquals(new Vec3d(500, -50, 7), FlightMath.advance(OFFSET, Vec3d.ZERO, new Vec3d(400, 0, 0), 1, limit));
+        // Un saut sans rapport avec sa vitesse reste un saut.
+        assertEquals(OFFSET, FlightMath.advance(OFFSET, Vec3d.ZERO, new Vec3d(1_500, 0, 0), 1, limit));
+        // Un corps qui ne dit rien de sa vitesse, ou la dit absurde : le réglage seul.
+        assertEquals(64, FlightMath.stepLimit(64, 0, 1));
+        assertEquals(64, FlightMath.stepLimit(64, Double.NaN, 1));
+        assertEquals(64, FlightMath.stepLimit(64, 100, 0));
+        assertEquals(64, FlightMath.stepLimit(64, Double.POSITIVE_INFINITY, 1));
+        // Lent, le réglage l'emporte : un saut de 100 blocs n'est pas du chemin d'un engin à 10 m/s.
+        assertEquals(64, FlightMath.stepLimit(64, 10, 1));
+    }
+
+    @Test
     void aJumpBeyondTheMaximumStepAddsNothing() {
         assertEquals(OFFSET, FlightMath.advance(OFFSET, Vec3d.ZERO, new Vec3d(64.5, 0, 0), 20, 64));
         // Chaque axe sous le maximum, la longueur au-dessus.

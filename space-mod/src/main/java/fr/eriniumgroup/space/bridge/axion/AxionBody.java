@@ -7,6 +7,7 @@ import dev.axion.api.assembly.Seat;
 import dev.axion.api.assembly.Transform;
 import dev.axion.api.attach.Attachments;
 import dev.axion.api.content.DefinitionDescription;
+import dev.axion.api.vehicle.VehicleControl;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
 import fr.eriniumgroup.space.api.vessels.BodySeat;
 import fr.eriniumgroup.space.api.vessels.DockResult;
@@ -32,6 +33,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
@@ -39,6 +41,10 @@ import org.joml.Quaternionf;
 final class AxionBody implements PilotableBody {
     /** L'espace de noms des données que le moteur range sur l'engin : l'identifiant du véhicule. */
     private static final String MARK = "eriniumspace";
+    /** Sous l'emprise d'un engin sans lecture de contact, ce qui compte comme toucher le sol, en blocs. */
+    private static final double GROUND_REACH = 0.3;
+    /** Ce dont un engin au repos peut s'enfoncer dans le sol sans cesser de le toucher, en blocs. */
+    private static final double GROUND_SKIN = 0.05;
 
     private final Assembly assembly;
     private final Supplier<Pose> pose;
@@ -164,9 +170,23 @@ final class AxionBody implements PilotableBody {
         return assembly.distanceScale();
     }
 
+    /**
+     * Le contact avec le sol que le véhicule lit lui-même ; pour tout autre engin (fusée, aéroglisseur qui n'est pas de
+     * type véhicule), une boîte juste sous son emprise qui rencontre un bloc.
+     */
     @Override
+    @Temporary(until = "AxionEngine D5 (contact au sol de toute assembly)",
+            reason = "AxionEngine only says if a vehicle is on the ground: the others are read by a box under their footprint")
     public boolean grounded() {
-        return assembly.vehicle().map(vehicle -> vehicle.state().body().onGround()).orElse(false);
+        Optional<VehicleControl> vehicle = assembly.vehicle();
+        if (vehicle.isPresent()) {
+            return vehicle.get().state().body().onGround();
+        }
+        Entity entity = assembly.entity();
+        AABB footprint = entity.getBoundingBox();
+        AABB below = new AABB(footprint.minX, footprint.minY - GROUND_REACH, footprint.minZ, footprint.maxX,
+                footprint.minY + GROUND_SKIN, footprint.maxZ);
+        return entity.level().getBlockCollisions(null, below).iterator().hasNext();
     }
 
     @Override
@@ -205,6 +225,12 @@ final class AxionBody implements PilotableBody {
      * Minecraft recopie l'engin dans l'autre monde : même identifiant, données, énergie et variables. Les passagers en
      * descendent et les attaches se perdent ; le moteur les fait descendre avant et les remet après.
      */
+    @Override
+    public boolean canChangeWorld(ServerLevel to, WorldPos at) {
+        Entity entity = assembly.entity();
+        return to != null && assembly.isValid() && !entity.isRemoved() && entity.level() != to;
+    }
+
     @Override
     @Temporary(until = "AxionEngine M11",
             reason = "the assembly is copied by Minecraft; seats, attachments and velocities are restored by the engine")
@@ -297,9 +323,19 @@ final class AxionBody implements PilotableBody {
     }
 
     @Override
-    @Temporary(until = "Erinium Space lot 2, tâche 8", reason = "docking by AxionEngine attachments is not written yet")
     public DockResult dock(String socket, VesselBody other, String otherSocket) {
-        return DockResult.REFUSED;
+        Optional<Assembly> there = other.key().flatMap(key -> AxionApi.get().assemblies().byId(key));
+        if (there.isEmpty() || there.get().entity().level() != assembly.entity().level()) {
+            return there.isEmpty() ? DockResult.NO_BODY : DockResult.UNREACHABLE;
+        }
+        return switch (assembly.attachments().attach(socket, there.get(), otherSocket).status()) {
+            case ATTACHED -> DockResult.DOCKED;
+            case UNKNOWN_SOCKET -> DockResult.UNKNOWN_SOCKET;
+            case INCOMPATIBLE -> DockResult.INCOMPATIBLE;
+            case SOCKET_BUSY -> DockResult.SOCKET_BUSY;
+            case UNREACHABLE -> DockResult.UNREACHABLE;
+            default -> DockResult.REFUSED;
+        };
     }
 
     @Override

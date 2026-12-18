@@ -5,6 +5,7 @@ import fr.eriniumgroup.space.api.transit.TransitService;
 import fr.eriniumgroup.space.api.event.AtmosphereEntryEvent;
 import fr.eriniumgroup.space.api.event.AtmosphereExitEvent;
 import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
@@ -15,7 +16,9 @@ import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.function.Predicate;
 import java.util.Optional;
@@ -57,6 +60,9 @@ final class Atmospheres {
     Atmospheres(SpaceServer space) {
         this.space = space;
     }
+
+    /** La zone de vol de chaque astre, le temps d'un passage de {@link #tick}. */
+    private final Map<Id, Optional<FlightZone>> zones = new HashMap<>();
 
     boolean entering(UUID vessel) {
         return entering.contains(vessel);
@@ -133,45 +139,59 @@ final class Atmospheres {
             vessels().arrived(vessel.id(), new VesselState.Parked(to), to);
             return;
         }
-        if (!descend(vessel, body, surface, point.x().orElse(surface.arrivalX()),
+        Descent outcome = descend(vessel, body, surface, point.x().orElse(surface.arrivalX()),
                 point.z().orElse(surface.arrivalZ()), record -> record.state().equals(leg),
-                () -> vessels().landedFrom(vessel.id(), to))) {
+                () -> vessels().landedFrom(vessel.id(), to));
+        // Occupé (un équipier déjà en transit, un passage en cours) : le trajet est repris au tour suivant.
+        if (outcome == Descent.REFUSED) {
             vessels().arrived(vessel.id(), new VesselState.Parked(to), to);
         }
     }
 
+    /** Ce que devient une descente demandée. */
+    enum Descent {
+        /** Le passage est parti. */
+        STARTED,
+        /** Rien ne l'empêche pour toujours, mais pas maintenant : on redemande, sans interroger les mods de nouveau. */
+        BUSY,
+        /** Un mod s'y oppose, ou la surface n'a pas de monde : inutile de redemander. */
+        REFUSED
+    }
+
     /**
-     * Fait descendre un engin d'une zone de vol sur une surface, à la hauteur d'entrée, jamais au sol. Faux si un mod s'y
-     * oppose ou si la surface n'a pas de monde.
+     * Fait descendre un engin d'une zone de vol sur une surface, à la hauteur d'entrée, jamais au sol. Occupé tant que
+     * le passage ne peut pas partir : l'événement n'est alors pas publié, il le sera à la vraie tentative.
      */
-    private boolean descend(Vessel vessel, Body body, Surface surface, int x, int z, Predicate<FleetVessel> wanted,
+    private Descent descend(Vessel vessel, Body body, Surface surface, int x, int z, Predicate<FleetVessel> wanted,
             Runnable arrived) {
         ServerLevel world = Convert.level(space.server(), surface.dimension());
         PilotableBody craft = vessels().pilotable(vessel.id()).orElse(null);
-        if (world == null || craft == null) {
-            return false;
+        if (world == null) {
+            return Descent.REFUSED;
+        }
+        if (craft == null || !space.passages().ready(vessel.id())) {
+            return Descent.BUSY;
         }
         List<Entity> crew = crew(vessel);
         AtmosphereEntryEvent event = new AtmosphereEntryEvent(body, surface, vessel,
                 crew.isEmpty() ? null : crew.get(0), world.dimension(), new BlockPos(x, surface.entryY(), z));
         ServerLevel level = ModCalls.accepted(event) ? space.server().getLevel(event.level()) : null;
         if (level == null) {
-            return false;
+            return Descent.REFUSED;
         }
         BlockPos place = event.arrival();
-        Quat heading = craft.location().orientation();
-        if (SpaceConfig.LEVEL_ON_ENTRY.get()) {
-            heading = level(heading);
-        }
+        // Le cap est relu au moment de la copie : le voile dure, et l'engin tourne pendant ce temps.
+        boolean flat = SpaceConfig.LEVEL_ON_ENTRY.get();
         WorldPos at = new WorldPos(Convert.dimension(level),
-                new Vec3d(place.getX() + 0.5, place.getY(), place.getZ() + 0.5), heading);
-        VesselState landed = new VesselState.Landed(body.id(), surface.id(), at);
+                new Vec3d(place.getX() + 0.5, place.getY(), place.getZ() + 0.5), craft.location().orientation());
         double fastest = SpaceConfig.ENTRY_SPEED.get();
         // Vers le bas, et sans dépasser la vitesse d'entrée.
-        space.passages().start(new Passages.Order(vessel.id(), level, at, moving -> landed,
-                moving -> new Vec3d(0, -Math.min(moving.velocity().length(), fastest), 0), wanted, false, body.id(),
-                arrived, () -> near.remove(vessel.id())));
-        return true;
+        boolean started = space.passages().start(new Passages.Order(vessel.id(), level, at, vessel.state(),
+                (moving, there) -> new VesselState.Landed(body.id(), surface.id(), there),
+                moving -> new Vec3d(0, -Math.min(moving.velocity().length(), fastest), 0),
+                flat ? Atmospheres::level : heading -> heading, true, wanted, false, body.id(), arrived,
+                () -> near.remove(vessel.id())));
+        return started ? Descent.STARTED : Descent.BUSY;
     }
 
     /** La même orientation, remise à plat : seul le cap reste. */
@@ -209,10 +229,11 @@ final class Atmospheres {
                             || pose.position().relativeTo(centre.position()).length() >= body.radius() * factor) {
                         continue;
                     }
-                    under.add(id);
-                    if (!near.contains(id)) {
-                        enterFromFlight(record, body);
+                    if (!near.contains(id) && enterFromFlight(record, body) == Descent.BUSY) {
+                        // Pas maintenant : la même descente est redemandée au prochain tour, sans nouvel événement.
+                        return;
                     }
+                    under.add(id);
                     return;
                 }
             });
@@ -221,16 +242,16 @@ final class Atmospheres {
         near.addAll(under);
     }
 
-    private void enterFromFlight(FleetVessel record, Body body) {
+    private Descent enterFromFlight(FleetVessel record, Body body) {
         Surface surface = body.surface(Surface.MAIN)
                 .filter(main -> Convert.level(space.server(), main.dimension()) != null)
                 .orElseGet(() -> body.surfaces().stream()
                         .filter(other -> Convert.level(space.server(), other.dimension()) != null).findFirst()
                         .orElse(null));
         if (surface == null) {
-            return;
+            return Descent.REFUSED;
         }
-        descend(vessels().view(record), body, surface, surface.arrivalX(), surface.arrivalZ(),
+        return descend(vessels().view(record), body, surface, surface.arrivalX(), surface.arrivalZ(),
                 current -> current.state() instanceof VesselState.Flying, () -> {
                 });
     }
@@ -258,6 +279,7 @@ final class Atmospheres {
 
     /** Publie une sortie par franchissement, à la montée, et fait entrer les engins en vol. */
     void tick() {
+        zones.clear();
         entries();
         for (Body body : space.universe().universe().bodies()) {
             for (Surface surface : body.surfaces()) {
@@ -273,9 +295,11 @@ final class Atmospheres {
         for (Vessel vessel : vessels().all()) {
             // Un corps qui dure ne quitte pas son monde sans zone de vol où aller.
             UUID id = vessel.id();
-            if (!(vessel.state() instanceof VesselState.Landed)
-                    || vessels().keepsBody(id) && zoneFor(body, vessels().pilotable(id)).isEmpty()
-                    || space.passages().passing(id) || space.passages().blocked(id)) {
+            // Seuls ceux posés sur cette surface comptent : les autres ne coûtent ni zone ni contexte.
+            if (!(vessel.state() instanceof VesselState.Landed landed) || !landed.body().equals(body.id())
+                    || !landed.surface().equals(surface.id())
+                    || space.passages().passing(id) || space.passages().blocked(id)
+                    || vessels().keepsBody(id) && zoneFor(body, vessels().pilotable(id)).isEmpty()) {
                 continue;
             }
             WorldPos at = vessels().location(vessel).orElse(null);
@@ -315,8 +339,10 @@ final class Atmospheres {
         if (craft.isEmpty()) {
             return Optional.empty();
         }
-        return space.places().context(space.simulation().clock().time()).poseOf(Ref.body(body.id()))
-                .flatMap(pose -> space.flights().zoneOf(pose.position().system()));
+        // Une seule fois par astre et par passage : le contexte et la zone ne changent pas dans un même tick.
+        return zones.computeIfAbsent(body.id(), unused -> space.places()
+                .context(space.simulation().clock().time()).poseOf(Ref.body(body.id()))
+                .flatMap(pose -> space.flights().zoneOf(pose.position().system())));
     }
 
     /** Sortie d'un engin : il passe dans une case libre et vole autour de l'astre, à la place dite. */
@@ -325,16 +351,19 @@ final class Atmospheres {
         PilotableBody craft = vessels().pilotable(id).orElseThrow();
         ServerLevel to = Convert.level(space.server(), zone.dimension());
         WorldPos free = FlightGrid.origin(zone, space.flights().freeCell(zone));
+        // L'orientation de départ n'est qu'un point de départ : elle est relue à la copie, après le voile.
         WorldPos at = new WorldPos(free.dimension(), free.position(), craft.location().orientation());
-        boolean started = to != null && space.passages().start(new Passages.Order(id, to, at,
-                moving -> flying(id, body, anchor, moving, at), PilotableBody::velocity,
-                current -> current.state() instanceof VesselState.Landed, true, body.id(), () -> {
+        boolean started = to != null && space.passages().start(new Passages.Order(id, to, at, vessel.state(),
+                (moving, there) -> flying(id, body, anchor, moving, there), PilotableBody::velocity,
+                heading -> heading, true, current -> current.state() instanceof VesselState.Landed, true, body.id(),
+                () -> {
                 }, () -> above.remove(id)));
-        if (!started) {
-            above.remove(id);
-        } else {
+        if (started) {
             // Au-delà du seuil d'entrée : il n'y rentre pas aussitôt.
             near.add(id);
+        } else {
+            // Rien ne le laisse partir : l'événement a été publié, il ne l'est pas de nouveau à chaque tour.
+            EriniumSpace.LOGGER.warn("[atmosphere] vessel {} cannot leave {} now", id, body.id());
         }
     }
 
@@ -368,9 +397,16 @@ final class Atmospheres {
             above.remove(key);
             return;
         }
-        if (!above.add(key)) {
+        if (above.contains(key)) {
             return;
         }
+        // Un engin qui ne peut pas partir (un équipier déjà en transit, son corps pas encore chargé) n'est pas encore
+        // « sorti » : l'événement n'est publié que quand le passage peut vraiment avoir lieu.
+        if (vessel != null && vessels().pilotable(vessel.id()).isPresent()
+                && !space.passages().ready(vessel.id())) {
+            return;
+        }
+        above.add(key);
         AtmosphereExitEvent event =
                 new AtmosphereExitEvent(body, surface, vessel, entity, Flight.lowOrbit(body));
         if (!ModCalls.accepted(event) || !event.leaving()) {

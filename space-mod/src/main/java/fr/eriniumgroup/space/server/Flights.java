@@ -77,6 +77,10 @@ final class Flights {
     private final Map<Id, FlightZone> applied = new HashMap<>();
     private final Set<String> told = new HashSet<>();
     private Map<Id, FlightZone> zones = Map.of();
+    /** La liste des zones des datapacks qu'on a lue, pour ne la relire que si elle change. */
+    private Map<Id, FlightZone> read;
+    private Universe readIn;
+    private List<Double> readWith = List.of();
     private int ticks;
 
     private static final class Seen {
@@ -152,6 +156,17 @@ final class Flights {
     /** Les zones des data packs que les réglages et ce serveur permettent ; leur environnement est posé. */
     private void refresh() {
         Universe universe = space.universe().universe();
+        // Les datapacks et l'univers ne changent qu'à un /reload : sans nouvelle liste, les zones sont celles d'avant.
+        Map<Id, FlightZone> listed = Definitions.flightZones();
+        List<Double> limits = List.of(SpaceConfig.JOIN_DISTANCE.get(), SpaceConfig.SPLIT_DISTANCE.get(),
+                SpaceConfig.RECENTER_RADIUS.get(), SpaceConfig.RECENTER_HEIGHT.get());
+        if (listed == read && universe == readIn && limits.equals(readWith)) {
+            apply();
+            return;
+        }
+        read = listed;
+        readIn = universe;
+        readWith = limits;
         Map<Id, FlightZone> usable = new LinkedHashMap<>();
         Set<Id> systems = new HashSet<>();
         List<String> problems = new ArrayList<>();
@@ -330,22 +345,25 @@ final class Flights {
                     // Première vue : pas de chemin à compter, et sa vitesse est celle qu'on avait notée.
                     seen.put(vessel.id(), new Seen(now.position()));
                 } else {
+                    double limit = maxStep;
                     if (!craft.ticking) {
                         // Pas déplacé tant que ses chunks ne tournent pas, et ce qui est dessus se repose après.
                         known.stalled = true;
                         known.jumped = ticks;
                     } else if (Boolean.FALSE.equals(known.held)) {
                         double factor = ModCalls.ask("body of vessel " + vessel.id(), 1.0, body::distanceFactor);
-                        craft.offset = FlightMath.advance(state.offset(), known.last, now.position(), factor,
-                                maxStep);
                         Vec3d velocity = ModCalls.ask("body of vessel " + vessel.id(), state.velocity(),
                                 body::velocity);
+                        // Un engin rapide fait plus de chemin par tick que maxStep : sa vitesse dit ce qui est du vol.
+                        limit = FlightMath.stepLimit(maxStep, Math.max(velocity.isFinite() ? velocity.length() : 0,
+                                state.velocity().length()), factor);
+                        craft.offset = FlightMath.advance(state.offset(), known.last, now.position(), factor, limit);
                         // Au tick qui suit un saut, AxionEngine dit encore zéro.
                         if (velocity.isFinite() && ticks - known.jumped > 1 && !known.stalled) {
                             craft.velocity = velocity;
                         }
                     }
-                    if (now.position().minus(known.last).length() > maxStep) {
+                    if (now.position().minus(known.last).length() > limit) {
                         known.jumped = ticks;
                     }
                     known.last = now.position();

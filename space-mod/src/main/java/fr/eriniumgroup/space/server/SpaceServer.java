@@ -202,8 +202,20 @@ public final class SpaceServer {
     }
 
     /** Écrit la note d'un passage comme si le serveur s'était arrêté au milieu, pour les essais. */
-    public void forcePassageNote(UUID vessel, VesselState.Flying arrival) {
-        vessels.notePassage(vessel, new Passage(arrival, arrival.at(), Map.of()));
+    public void forcePassageNote(UUID vessel, VesselState departure, VesselState.Flying arrival, Id from) {
+        // Comme passTo : le véhicule a déjà l'état d'arrivée quand la note s'écrit.
+        vessels.setState(vessel, arrival);
+        vessels.notePassage(vessel, new Passage(departure, arrival, from, arrival.at(), Map.of()));
+    }
+
+    /** Vrai si la note de ce véhicule attend la sauvegarde des mondes avant de s'effacer, pour les essais. */
+    public boolean passageAwaitsSave(UUID vessel) {
+        return passages.awaitingSave(vessel);
+    }
+
+    /** Sauvegarde tous les mondes comme le fait la sauvegarde automatique, pour les essais. */
+    public void saveWorlds() {
+        server.saveAllChunks(true, false, true);
     }
 
     /** Oublie les passages en cours, comme un redémarrage : ne restent que les notes. */
@@ -507,9 +519,14 @@ public final class SpaceServer {
 
         @SubscribeEvent
         public void save(LevelEvent.Save event) {
-            if (current != null && event.getLevel() instanceof Level level && level.dimension() == Level.OVERWORLD) {
+            if (current == null || !(event.getLevel() instanceof Level level)) {
+                return;
+            }
+            if (level.dimension() == Level.OVERWORLD) {
                 current.save();
             }
+            // Un monde sauvegardé : ce que dit la flotte d'un passage y est enfin écrit aussi.
+            guard("passage notes", () -> current.passages.saved(Convert.dimension(level)));
         }
 
         @SubscribeEvent

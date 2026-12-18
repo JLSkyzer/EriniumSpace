@@ -53,7 +53,25 @@ public final class StationGameTests {
         helper.assertTrue(breaks(space, free, owner), "the owner cannot build");
         helper.assertTrue(!breaks(space, dock, owner), "the dock could be broken");
         helper.assertTrue(!breaks(space, dock.offset(Ids.CELL_SIZE / 2, 0, 0), owner), "built outside the parcel");
-        helper.assertTrue(!breaks(space, dock.offset(4096, 0, 10), owner), "built in someone else's cell");
+        // La parcelle voisine n'est ni vide ni à personne : un événement de l'espace y pose un site à miner (épave,
+        // astéroïde) que tous peuvent entamer, et l'essai y a échoué par intermittence. On choisit donc ce qu'on sait :
+        // la station d'un autre, et une parcelle où aucune région n'est.
+        ServerPlayer other = TestPlayers.connected(helper);
+        Region theirs = newStation(helper, other);
+        helper.assertTrue(!breaks(space, Stations.dock(theirs).offset(10, 0, 0), owner),
+                "built in someone else's station");
+        helper.assertTrue(breaks(space, Stations.dock(theirs).offset(10, 0, 0), other), "the other owner cannot build");
+        BlockPos empty = null;
+        for (int cell = 2; cell < 40 && empty == null; cell++) {
+            BlockPos candidate = dock.offset(4096 * cell, 0, 10);
+            if (Trips.space(helper).regions().allAt(space, candidate).isEmpty()) {
+                empty = candidate;
+            }
+        }
+        helper.assertTrue(empty != null, "every cell nearby is taken");
+        helper.assertTrue(!breaks(space, empty, owner), "built where nothing is claimed: " + empty);
+        Stations.delete(helper.getLevel().getServer(), theirs);
+        helper.getLevel().getServer().getPlayerList().remove(other);
 
         ServerPlayer stranger = TestPlayers.connected(helper);
         helper.assertTrue(!breaks(space, free, stranger), "a stranger could break a block");

@@ -87,14 +87,22 @@ public final class Fleet {
         }
     }
 
-    /** La place d'abord, puis les sièges, puis le véhicule tel qu'il sera : sa section finale est facultative. */
+    /**
+     * La place d'arrivée, la dimension de départ de l'engin, les sièges, le véhicule tel qu'il était (précédé de sa
+     * longueur), puis tel qu'il sera : sa section finale, le lien du corps, est facultative. Une note d'avant ces champs
+     * ne se relit pas : elle est signalée et ignorée (rien n'est publié, et une note ne vit que le temps d'un passage).
+     */
     private Passage passage(UUID id, DataInputStream in) throws IOException {
         WorldPos at = Wire.worldPos(in);
+        Id from = Wire.id(in);
         Map<UUID, String> seats = new HashMap<>();
         for (int i = in.readInt(); i > 0; i--) {
             seats.put(Wire.uuid(in), Wire.text(in));
         }
-        return new Passage(decode(id, in).state(), at, seats);
+        byte[] left = new byte[in.readInt()];
+        in.readFully(left);
+        VesselState departure = Wire.read(left, shut -> decode(id, shut)).state();
+        return new Passage(departure, decode(id, in).state(), from, at, seats);
     }
 
     /** Les passages notés et pas encore terminés, par véhicule. */
@@ -109,14 +117,19 @@ public final class Fleet {
     /** Note qu'un engin va changer de monde ; le véhicule lui-même ne change pas. */
     public void note(UUID id, Passage passage) {
         FleetVessel arrived = require(id).withState(passage.arrival());
+        FleetVessel left = arrived.withState(passage.departure());
         passages.put(id, passage);
         store.commit(new Transaction().put(passageKey(id), Wire.bytes(out -> {
             Wire.worldPos(out, passage.at());
+            Wire.id(out, passage.from());
             out.writeInt(passage.seats().size());
             for (Map.Entry<UUID, String> seat : new TreeMap<>(passage.seats()).entrySet()) {
                 Wire.uuid(out, seat.getKey());
                 Wire.text(out, seat.getValue());
             }
+            byte[] before = Wire.bytes(shut -> encode(shut, left));
+            out.writeInt(before.length);
+            out.write(before);
             encode(out, arrived);
         })));
     }

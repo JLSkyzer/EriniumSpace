@@ -134,8 +134,10 @@ public final class SpaceConfig {
                 "blocks as in metres. Must be under splitDistance.").defineInRange("joinDistance", 1000d, 1, 1e6);
         SPLIT_DISTANCE = builder.comment("Metres over which two craft of a cell leave it for cells of their own.",
                 "Must be under the 'near' of the zone.").defineInRange("splitDistance", 1500d, 2, 1e6);
-        MAX_STEP = builder.comment("Longest path of one tick counted as flight, in blocks: a longer jump is a",
-                "teleport and moves nothing in space.").defineInRange("maxStep", 64d, 1, 10_000);
+        MAX_STEP = builder.comment("Longest path of one tick counted as flight, in blocks, for a craft whose speed",
+                "does not say more: a longer jump is a teleport and moves nothing in space. A fast craft is allowed",
+                "the path its own speed makes (1.5 times, and 2 blocks), so the speed limit of the physics engine",
+                "never turns it into a teleport.").defineInRange("maxStep", 64d, 1, 10_000);
         HOLD_UNMANNED = builder.comment("Hold still a craft nobody is aboard or near, in its flight zone.")
                 .define("holdUnmanned", true);
         NEARBY_RADIUS = builder.comment("Blocks around a craft within which a player keeps it flying.")

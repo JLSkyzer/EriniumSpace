@@ -66,6 +66,8 @@ public final class TestDeclarations {
     static final Id PROBE = new Id(EriniumSpace.ID, "test_probe");
     /** Un véhicule dont le corps est l'engin d'exemple d'AxionEngine. */
     static final Id CRAFT = new Id(EriniumSpace.ID, "test_craft");
+    /** Un véhicule dont le corps n'est pas un véhicule d'AxionEngine : une caisse, qui n'a ni siège ni commandes. */
+    static final Id CRATE = new Id(EriniumSpace.ID, "test_crate");
     /** Un véhicule qui nomme une definition que personne n'a enregistrée. */
     static final Id NO_CRAFT = new Id(EriniumSpace.ID, "test_no_craft");
     /** Un véhicule à corps qui dure, fourni par un mod : sans AxionEngine. */
@@ -105,6 +107,13 @@ public final class TestDeclarations {
         event.vesselBodyProvider(lasting());
         event.vesselType(TestDrone.type());
         event.vesselBodyProvider(TestDrone.provider());
+        event.vesselType(TestDrone.type(TestDrone.STUCK));
+        event.vesselBodyProvider(TestDrone.provider(TestDrone.STUCK, false, true));
+        event.vesselType(TestDrone.type(TestDrone.KEPT));
+        event.vesselBodyProvider(TestDrone.provider(TestDrone.KEPT, true, true));
+        event.vesselType(craft(CRATE, new Id("axion", "example/crate")));
+        event.vesselType(TestDrone.type(TestDrone.PLAIN));
+        event.vesselBodyProvider(TestDrone.provider(TestDrone.PLAIN, false, false));
         event.ownershipProvider(broken());
         event.objectType(probe());
         event.eventType(EventGameTests.type(EventGameTests.STORM, 0));

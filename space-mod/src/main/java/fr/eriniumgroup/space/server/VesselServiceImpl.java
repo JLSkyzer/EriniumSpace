@@ -521,6 +521,11 @@ final class VesselServiceImpl implements VesselService {
         Pose from = departure(vessel, to, context);
         // Un engin pilotable part avec lui dans la zone de vol ; sans zone, un corps qui dure le retient.
         Optional<FlightZone> zone = pilotable(vessel.id()).flatMap(body -> zoneFor(from));
+        // Le corps d'un mod qui ne dure pas n'est pas emmené dans la zone pour un trajet : un véhicule en route n'a pas de
+        // corps, il serait refait nulle part et son équipage laissé à l'altitude de sortie. Il est retiré, comme au lot 1.
+        if (zone.isPresent() && !keepsBody(vessel.id()) && !inZone(vessel.id())) {
+            zone = Optional.empty();
+        }
         if (zone.isEmpty() && keepsBody(vessel.id())) {
             throw unreachable("vessel " + vessel.id() + " has a body that cannot leave its world: no flight zone");
         }
@@ -558,28 +563,49 @@ final class VesselServiceImpl implements VesselService {
             body.hold(Passages.HELD);
             return fleet.update(vessel.withState(next));
         }
-        passTo(vessel, next, zone.dimension(), freePlace(zone, now.orientation()), null, true, () -> {
+        passTo(vessel, next, zone.dimension(), freePlace(zone, now.orientation()), null, true, true, () -> {
         });
         return require(id);
     }
 
-    /** Fait passer l'engin dans un autre monde ; le véhicule a l'état demandé dès maintenant. */
+    /**
+     * Fait passer l'engin dans un autre monde ; le véhicule a l'état demandé dès maintenant. L'orientation de {@code at}
+     * est reprise de l'engin à l'instant de la copie quand {@code derived} : elle n'est alors qu'un point de départ.
+     */
     private void passTo(FleetVessel vessel, VesselState next, Id dimension, WorldPos at,
-            @Nullable Function<PilotableBody, Vec3d> velocity, boolean exit, Runnable arrived) {
+            @Nullable Function<PilotableBody, Vec3d> velocity, boolean exit, boolean derived, Runnable arrived) {
         UUID id = vessel.id();
         ServerLevel to = Convert.level(space.server(), dimension);
         if (to == null) {
             throw unreachable("this server has no dimension " + dimension);
         }
+        PilotableBody craft = pilotable(id).orElse(null);
+        if (craft != null && keepsBody(id) && !ModCalls.allows("body of vessel " + id,
+                () -> craft.canChangeWorld(to, at))) {
+            throw unreachable("the body of vessel " + id + " cannot change world");
+        }
         VesselState before = vessel.state();
         Runnable back = () -> fleet.get(id).filter(record -> record.state().equals(next))
                 .ifPresent(record -> fleet.update(record.withState(before)));
         fleet.update(vessel.withState(next));
-        if (!space.passages().start(new Passages.Order(id, to, at, body -> next, velocity,
+        if (!space.passages().start(new Passages.Order(id, to, at, before,
+                (body, place) -> derived ? reoriented(next, place) : next, velocity,
+                derived ? heading -> heading : null, derived,
                 record -> record.state().equals(next), exit, null, arrived, back))) {
             back.run();
             throw unreachable("the craft of vessel " + id + " cannot leave now");
         }
+    }
+
+    /** Le même état, à cette place : seules la place et l'orientation d'un état posé ou en vol en dépendent. */
+    private static VesselState reoriented(VesselState next, WorldPos at) {
+        if (next instanceof VesselState.Flying flying) {
+            return new VesselState.Flying(flying.around(), flying.offset(), at.orientation(), flying.velocity(), at);
+        }
+        if (next instanceof VesselState.Landed landed) {
+            return new VesselState.Landed(landed.body(), landed.surface(), at);
+        }
+        return next;
     }
 
     private WorldPos freePlace(FlightZone zone, Quat orientation) {
@@ -665,7 +691,7 @@ final class VesselServiceImpl implements VesselService {
         if (next instanceof VesselState.Landed landed) {
             ModCalls.publish(new VesselPlaceEvent(view(vessel), next));
             if (!body.location().dimension().equals(landed.at().dimension())) {
-                passTo(require(id), next, landed.at().dimension(), landed.at(), unused -> Vec3d.ZERO, false, () -> {
+                passTo(require(id), next, landed.at().dimension(), landed.at(), unused -> Vec3d.ZERO, false, false, () -> {
                 });
                 return require(id);
             }
@@ -721,7 +747,7 @@ final class VesselServiceImpl implements VesselService {
         ModCalls.publish(new VesselPlaceEvent(view(vessel), next));
         if (craft != null && !craft.location().dimension().equals(zone.dimension())) {
             space.flights().expect(id);
-            passTo(require(id), next, zone.dimension(), next.at(), unused -> Vec3d.ZERO, true, () -> {
+            passTo(require(id), next, zone.dimension(), next.at(), unused -> Vec3d.ZERO, true, false, () -> {
             });
             return view(require(id));
         }
@@ -861,7 +887,7 @@ final class VesselServiceImpl implements VesselService {
             arrived(id, flying, leg.to());
             return;
         }
-        passTo(vessel, flying, zone.dimension(), at, unused -> Vec3d.ZERO, false, () -> landedFrom(id, leg.to()));
+        passTo(vessel, flying, zone.dimension(), at, unused -> Vec3d.ZERO, false, true, () -> landedFrom(id, leg.to()));
     }
 
     /** Un passage vers une surface vient d'aboutir : le véhicule y a déjà son état. */
@@ -1860,7 +1886,7 @@ final class VesselServiceImpl implements VesselService {
     /** Retient où est le corps : la place du véhicule posé, et celle de son lien. */
     private void follow(FleetVessel vessel, @Nullable WorldPos at) {
         // En passage, c'est le passage qui dit où il est.
-        if (at == null || space.passages().passing(vessel.id())) {
+        if (at == null || space.passages().passing(vessel.id()) || twin(vessel.id(), at)) {
             return;
         }
         FleetVessel changed = vessel;
@@ -1896,6 +1922,19 @@ final class VesselServiceImpl implements VesselService {
         if (changed != vessel) {
             fleet.update(changed);
         }
+    }
+
+    /**
+     * Vrai si ce lieu est celui d'un jumeau : le véhicule vient de passer dans un autre monde, sa note attend encore la
+     * sauvegarde, et un second engin du même véhicule se montre là d'où il est parti (monde pas encore sauvegardé).
+     * Le véhicule n'y a pas bougé.
+     */
+    private boolean twin(UUID id, WorldPos at) {
+        Passage note = fleet.passage(id).orElse(null);
+        VesselBody known = bodies.get(id);
+        return note != null && at.dimension().equals(note.from()) && !at.dimension().equals(note.at().dimension())
+                && known != null && valid(known) && ModCalls.ask("body location", false,
+                        () -> known.location().dimension().equals(note.at().dimension()));
     }
 
     private Optional<FleetVessel> linked(UUID key) {
@@ -1940,6 +1979,12 @@ final class VesselServiceImpl implements VesselService {
                 return;
             }
             if (link.provider().equals(ours) && link.keyIfAny().equals(Optional.of(key))) {
+                VesselBody known = bodies.get(id);
+                if (known != null && valid(known) && !inWorldOf(known, body)) {
+                    // Le même engin dans deux mondes : un arrêt brutal entre la sauvegarde de l'un et celle de l'autre.
+                    twins(vessel, known, body);
+                    return;
+                }
                 if (link.wrecked()) {
                     fleet.update(vessel.withBody(new Embodiment(ours, key, body.location(), false)));
                 }
@@ -1959,6 +2004,37 @@ final class VesselServiceImpl implements VesselService {
                 body.release();
             } else {
                 doubt(body, id);
+            }
+        }
+
+        private boolean inWorldOf(VesselBody one, VesselBody other) {
+            WorldPos at = ModCalls.ask("body location", null, one::location);
+            WorldPos there = ModCalls.ask("body location", null, other::location);
+            return at == null || there == null || at.dimension().equals(there.dimension());
+        }
+
+        /**
+         * Deux engins portent l'identité du même véhicule, un dans chaque monde. Celui qui est où la flotte dit que le
+         * véhicule est reste le corps ; l'autre est immobilisé, jamais retiré : il peut porter de l'énergie ou un
+         * chargement, et c'est à un opérateur de le retirer. Sans note de passage, la flotte est celle du lien du corps.
+         */
+        private void twins(FleetVessel vessel, VesselBody known, PilotableBody found) {
+            UUID id = vessel.id();
+            Id expected = fleet.passage(id).map(note -> note.at().dimension())
+                    .orElseGet(() -> vessel.embodiment() == null ? null : vessel.embodiment().at().dimension());
+            Id foundIn = found.location().dimension();
+            boolean keepFound = foundIn.equals(expected) && !known.location().dimension().equals(expected);
+            EriniumSpace.LOGGER.warn("Two craft carry vessel {}, one in {} and one in {}: the one in {} is the body, "
+                    + "the other is held, not removed", id, known.location().dimension(), foundIn,
+                    keepFound ? foundIn : known.location().dimension());
+            if (keepFound) {
+                take(id, found, BodyCause.LOADED);
+                follow(require(id), found.location());
+                if (known instanceof PilotableBody twin) {
+                    twin.hold(new Id(EriniumSpace.ID, "duplicate"));
+                }
+            } else {
+                found.hold(new Id(EriniumSpace.ID, "duplicate"));
             }
         }
 

@@ -29,19 +29,35 @@ import net.minecraft.server.level.ServerLevel;
  */
 final class TestDrone implements PilotableBody {
     static final Id TYPE = new Id(EriniumSpace.ID, "test_drone");
+    /** Un corps qui dure mais ne sait pas changer de monde : il garde les défauts de l'API. */
+    static final Id STUCK = new Id(EriniumSpace.ID, "test_stuck_drone");
+    /** Un corps qui ne dure pas et ne sait pas changer de monde non plus. */
+    static final Id PLAIN = new Id(EriniumSpace.ID, "test_plain_drone");
+    /** Un corps qui dure et sait changer de monde. */
+    static final Id KEPT = new Id(EriniumSpace.ID, "test_kept_drone");
     /** Les mètres d'un de ses blocs. */
     static final double FACTOR = 10;
     static final Map<UUID, TestDrone> CRAFTS = new HashMap<>();
 
     WorldPos location;
     Vec3d velocity = Vec3d.ZERO;
+    Vec3d spin = Vec3d.ZERO;
+    /** Faux pour un corps qui ne redéfinit pas {@code changeWorld} ni {@code canChangeWorld}. */
+    private final boolean mobile;
+    /** Vrai pour un corps qui dit pouvoir changer de monde puis refuse : un autre mod a annulé le changement. */
+    boolean liar;
+    /** Ce qui est dessus : un essai y met ce qu'il veut. */
+    final List<net.minecraft.world.entity.Entity> riding = new ArrayList<>();
+    /** Ce que le corps a su de ses attaches défaites ou refaites, dans l'ordre. */
+    final List<String> docked = new ArrayList<>();
     final Set<Id> holds = new LinkedHashSet<>();
     private boolean released;
     boolean grounded;
     final List<BodyLink> links = new ArrayList<>();
 
-    private TestDrone(WorldPos at) {
+    private TestDrone(WorldPos at, boolean mobile) {
         location = at;
+        this.mobile = mobile;
     }
 
     /** Un tick de sa propre physique : en blocs, sa vitesse divisée par l'échelle. */
@@ -53,10 +69,14 @@ final class TestDrone implements PilotableBody {
     }
 
     static VesselType type() {
+        return type(TYPE);
+    }
+
+    static VesselType type(Id id) {
         return new VesselType() {
             @Override
             public Id id() {
-                return TYPE;
+                return id;
             }
 
             @Override
@@ -67,10 +87,19 @@ final class TestDrone implements PilotableBody {
     }
 
     static VesselBodyProvider provider() {
+        return provider(TYPE, true, false);
+    }
+
+    static VesselBodyProvider provider(Id id, boolean mobile, boolean lasting) {
         return new VesselBodyProvider() {
             @Override
             public Id id() {
-                return TYPE;
+                return id;
+            }
+
+            @Override
+            public boolean persistent() {
+                return lasting;
             }
 
             @Override
@@ -80,10 +109,10 @@ final class TestDrone implements PilotableBody {
 
             @Override
             public Optional<PilotableBody> embodyInFlight(Vessel vessel, ServerLevel level, WorldPos at) {
-                if (!vessel.type().equals(TYPE)) {
+                if (!vessel.type().equals(id)) {
                     return Optional.empty();
                 }
-                TestDrone craft = new TestDrone(at);
+                TestDrone craft = new TestDrone(at, mobile);
                 CRAFTS.put(vessel.id(), craft);
                 return Optional.of(craft);
             }
@@ -109,13 +138,39 @@ final class TestDrone implements PilotableBody {
 
     @Override
     public boolean undock(String socket) {
+        docked.add("undock " + socket);
         return links.removeIf(link -> link.socket().equals(socket));
     }
 
     @Override
+    public boolean canChangeWorld(ServerLevel to, WorldPos at) {
+        return mobile;
+    }
+
+    @Override
     public Optional<PilotableBody> changeWorld(ServerLevel to, WorldPos at) {
+        if (!mobile || liar) {
+            return Optional.empty();
+        }
         location = at;
         return Optional.of(this);
+    }
+
+    @Override
+    public fr.eriniumgroup.space.api.vessels.DockResult dock(String socket, VesselBody other, String otherSocket) {
+        docked.add("dock " + socket);
+        links.add(BodyLink.builder(socket).otherBody(other.key().orElse(null)).otherSocket(otherSocket).build());
+        return fr.eriniumgroup.space.api.vessels.DockResult.DOCKED;
+    }
+
+    @Override
+    public java.util.Collection<net.minecraft.world.entity.Entity> carried() {
+        return List.copyOf(riding);
+    }
+
+    @Override
+    public Vec3d angularVelocity() {
+        return spin;
     }
 
     @Override
@@ -155,6 +210,7 @@ final class TestDrone implements PilotableBody {
     @Override
     public void setMotion(Vec3d linear, Vec3d angular) {
         velocity = linear;
+        spin = angular;
     }
 
     @Override

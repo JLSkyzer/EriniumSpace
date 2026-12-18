@@ -32,7 +32,7 @@ only matter once it is awake.
 | `flight.recenterHeight` | `128` | Blocks the lowest craft of a group may be under or over the height of its cell before the group is brought back, so that a diving craft never reaches the void of the dimension |
 | `flight.joinDistance` | `1000` | Metres of space under which two craft fly in the same cell, as far apart in blocks as in metres. Must be under `flight.splitDistance` |
 | `flight.splitDistance` | `1500` | Metres over which two craft of a cell leave it for cells of their own. Must be under the `near` of the zone |
-| `flight.maxStep` | `64` | Longest path of one tick counted as flight, in blocks: a longer jump is a teleport and moves nothing in space |
+| `flight.maxStep` | `64` | Longest path of one tick counted as flight, in blocks, for a craft whose speed does not say more: a longer jump is a teleport and moves nothing in space. A fast craft is allowed 1.5 times the path its speed makes in a tick (and 2 blocks more), so the speed cap of the physics engine never turns it into a teleport |
 | `flight.holdUnmanned` | `true` | Hold still, in its flight zone, a craft that no player is aboard or near. Its velocity is kept and given back. A vessel type may answer otherwise (`VesselType.holdWhenUnattended`) |
 | `flight.nearbyRadius` | `256` | Blocks around a craft within which a player keeps it flying |
 | `flight.preloadSeconds` | `2` | Seconds of its way ahead of a flying craft whose chunks are asked for in advance (512 blocks at most); `0` asks for none. A craft that enters chunks not ready yet stops until they are, then takes its velocity back |

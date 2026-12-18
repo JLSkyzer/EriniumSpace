@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
@@ -132,6 +133,7 @@ public final class FlightGameTests {
         ArmorStand[] standing = new ArmorStand[1];
         ServerPlayer[] pilot = new ServerPlayer[1];
         Vec3d[] mark = new Vec3d[2];
+        double[] free = new double[1];
         helper.startSequence()
                 .thenExecute(() -> {
                     Settings.hold(SpaceConfig.RECENTER_RADIUS, 200d);
@@ -169,6 +171,16 @@ public final class FlightGameTests {
                     helper.assertTrue(standing[0].position().distanceTo(Sky.vec(sky.at(id))) < 8,
                             "the one standing on it was left at " + standing[0].position());
                     standing[0].discard();
+                    // D'abord sans recentrage (quatre secondes à 200 m/s font une quarantaine de blocs, loin de 4096) :
+                    // ce que la physique fait de toute façon.
+                    Settings.release(SpaceConfig.RECENTER_RADIUS);
+                    sky.body(id).setMotion(new Vec3d(200, 0, 0), Vec3d.ZERO);
+                })
+                .thenIdle(10)
+                .thenExecute(() -> mark[1] = sky.space(id))
+                .thenIdle(80)
+                .thenExecute(() -> {
+                    free[0] = sky.space(id).x() - mark[1].x();
                     Settings.hold(SpaceConfig.RECENTER_RADIUS, 16d);
                     sky.body(id).setMotion(new Vec3d(200, 0, 0), Vec3d.ZERO);
                 })
@@ -178,10 +190,119 @@ public final class FlightGameTests {
                         "never recentred: " + sky.at(id)))
                 .thenExecute(() -> {
                     double metres = sky.space(id).x() - mark[1].x();
-                    EriniumSpace.LOGGER.info("flight recentre: {} m in 80 ticks across recentrings", metres);
-                    // Quatre secondes à 200 m/s un peu freinés, et au plus un tick perdu par recentrage.
-                    helper.assertTrue(metres > 550 && metres < 850, "80 ticks at 200 m/s made " + metres + " m");
+                    EriniumSpace.LOGGER.info("flight recentre: {} m in 80 ticks across recentrings, {} m without",
+                            metres, free[0]);
+                    // La même physique, au recentrage près : un recentrage ne fait perdre ni chemin ni vitesse.
+                    helper.assertTrue(free[0] > 600, "80 ticks at 200 m/s made only " + free[0] + " m by themselves");
+                    helper.assertTrue(Math.abs(metres - free[0]) < free[0] * 0.05, "across recentrings "
+                            + metres + " m, " + free[0] + " m without");
                     Settings.release(SpaceConfig.RECENTER_RADIUS);
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Un engin plus rapide par tick que {@code flight.maxStep} fait du chemin, pas un saut : AxionEngine borne sa
+     * vitesse bien au-dessus de ce que 64 blocs par tick laissent. Il est aussi recentré.
+     */
+    @GameTest(template = "empty", batch = "flightFast", timeoutTicks = 800)
+    public static void aCraftFasterThanTheMaximumStepStillMakesItsWay(GameTestHelper helper) {
+        Sky sky = new Sky(helper, 12);
+        CompoundTag alone = new CompoundTag();
+        alone.putBoolean("Alone", true);
+        UUID id = sky.vessels.request(TestDrone.TYPE).at(Destination.orbit(HOME)).data(alone).create().id();
+        sky.track(id);
+        Vec3d[] mark = new Vec3d[1];
+        // 80 blocs par tick : 16 000 m/s sous une échelle de 10, au-dessus des 64 de maxStep.
+        Vec3d fast = new Vec3d(16_000, 0, 0);
+        helper.startSequence()
+                .thenExecute(() -> {
+                    Settings.hold(SpaceConfig.RECENTER_RADIUS, 300d);
+                    sky.fly(id, sky.offset(0));
+                })
+                .thenWaitUntil(() -> {
+                    sky.force(id);
+                    helper.assertTrue(sky.vessels.bodyOf(id).isPresent(), "no drone yet");
+                })
+                .thenExecute(() -> {
+                    sky.runway(id, 1200);
+                    sky.drone(id).velocity = fast;
+                })
+                .thenIdle(2)
+                .thenExecute(() -> mark[0] = sky.space(id))
+                .thenExecuteFor(14, () -> sky.drone(id).step())
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    double made = sky.space(id).x() - mark[0].x();
+                    EriniumSpace.LOGGER.info("flight fast: {} m in 14 steps of 800 m, {} blocks from its cell origin",
+                            made, sky.at(id).minus(sky.origin(id)).length());
+                    helper.assertTrue(Math.abs(made - 14 * 800) < 14 * 800 * 0.1, "14 steps of 800 m made " + made);
+                    helper.assertTrue(Math.abs(sky.state(id).velocity().x() - 16_000) < 1, "velocity not followed: "
+                            + sky.state(id).velocity());
+                })
+                // Recentré, puis assez calme pour l'être de nouveau : il ne dérive pas sans fin.
+                .thenExecuteFor(20, () -> sky.drone(id).step())
+                .thenIdle(8)
+                .thenExecute(() -> {
+                    helper.assertTrue(sky.at(id).minus(sky.origin(id)).length() < 1100,
+                            "never recentred: " + sky.at(id));
+                    Settings.release(SpaceConfig.RECENTER_RADIUS);
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Rien n'est forcé : les chunks où un engin vole sont ceux que le moteur tient et demande d'avance, pas ceux d'un
+     * essai. Un engin qui va vite y entre sans les voir manquer.
+     */
+    @GameTest(template = "empty", batch = "flightUnforced", timeoutTicks = 900)
+    public static void aCraftFliesInChunksNobodyForced(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Sky sky = new Sky(helper, 13);
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        ServerPlayer[] pilot = new ServerPlayer[1];
+        Vec3d[] mark = new Vec3d[1];
+        java.util.Set<Long> forcedBefore = new java.util.HashSet<>();
+        helper.startSequence()
+                .thenExecute(() -> sky.vessels.fly(id, Ref.body(HOME), sky.offset(0)))
+                .thenWaitUntil(() -> {
+                    PilotableBody body = sky.vessels.bodyOf(id).filter(PilotableBody.class::isInstance)
+                            .map(PilotableBody.class::cast).orElse(null);
+                    helper.assertTrue(body != null && !body.seats().isEmpty(), "no craft yet");
+                    helper.assertTrue(sky.level.isPositionEntityTicking(Sky.block(sky.at(id))),
+                            "its chunk does not tick yet");
+                })
+                .thenExecute(() -> {
+                    pilot[0] = sky.pilot(id, GameType.CREATIVE);
+                    // D'autres essais de cette zone peuvent avoir laissé des chunks forcés : ceux-là ne comptent pas.
+                    forcedBefore.addAll(sky.level.getForcedChunks());
+                    helper.assertTrue(!forcedBefore.contains(ChunkPos.asLong(Sky.block(sky.at(id)))),
+                            "its chunk is forced by another test");
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    mark[0] = sky.space(id);
+                    sky.body(id).setMotion(new Vec3d(600, 0, 0), Vec3d.ZERO);
+                })
+                .thenIdle(120)
+                .thenExecute(() -> {
+                    double made = sky.space(id).x() - mark[0].x();
+                    EriniumSpace.LOGGER.info("flight unforced: {} m in 120 ticks at 600 m/s, speed {}, ticking {}",
+                            made, sky.body(id).velocity().length(),
+                            sky.level.isPositionEntityTicking(Sky.block(sky.at(id))));
+                    // Six secondes lancé à 600 m/s, freiné par l'air : bien plus que ce que ferait un engin arrêté net.
+                    helper.assertTrue(made > 1000, "120 ticks at 600 m/s made only " + made + " m: " + sky.seen(id));
+                    helper.assertTrue(sky.level.isPositionEntityTicking(Sky.block(sky.at(id))),
+                            "it flew out of the ticking chunks: " + sky.seen(id));
+                    helper.assertTrue(sky.body(id).velocity().length() > 150, "it is no longer flying: " + sky.seen(id));
+                    helper.assertTrue(forcedBefore.equals(sky.level.getForcedChunks()), "chunks were forced");
+                    helper.assertTrue(!sky.level.getForcedChunks().contains(ChunkPos.asLong(Sky.block(sky.at(id)))),
+                            "the chunk it is in is forced");
+                    helper.assertTrue(pilot[0].getVehicle() != null, "the pilot got off");
                     sky.close();
                 })
                 .thenSucceed();
@@ -560,6 +681,10 @@ public final class FlightGameTests {
                             + "flight service {} ms", cells, sky.server.getAverageTickTime(), before[0],
                             SpaceServer.get().flightTickMillis());
                     helper.assertTrue(cells == 1, "in " + cells + " cells");
+                    // Mesuré le 18/12 à 0,56 et 0,63 ms avant d'écrire l'état moins souvent : une marge large pour un
+                    // PC qui sert à d'autres, serrée pour une régression qui coûterait un tick entier.
+                    helper.assertTrue(SpaceServer.get().flightTickMillis() < 5, "the flight service takes "
+                            + SpaceServer.get().flightTickMillis() + " ms a tick for ten craft");
                     sky.close();
                 })
                 .thenSucceed();
@@ -603,6 +728,14 @@ public final class FlightGameTests {
             List<Entity> left = new ArrayList<>();
             level.getAllEntities().forEach(left::add);
             left.forEach(Entity::discard);
+            // Ni les chunks qu'un essai tombé a laissés forcés.
+            new ArrayList<>(level.getForcedChunks()).forEach(chunk -> level.setChunkForced(
+                    ChunkPos.getX(chunk), ChunkPos.getZ(chunk), false));
+        }
+
+        /** Un véhicule créé par l'essai, retiré à sa fin. */
+        void track(UUID id) {
+            ids.add(id);
         }
 
         UUID craft(Id type) {

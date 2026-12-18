@@ -38,7 +38,10 @@ public interface PilotableBody extends VesselBody {
         return 1;
     }
 
-    /** {@return {@code true} s'il touche le sol ; {@code false} par défaut} */
+    /**
+     * {@return {@code true} s'il touche le sol ; {@code false} par défaut} C'est ce qui fait les décollages et les
+     * atterrissages ({@code TakeoffEvent}, {@code LandingEvent}) : un corps de mod qui ne le dit pas n'en a jamais.
+     */
     default boolean grounded() {
         return false;
     }
@@ -71,11 +74,29 @@ public interface PilotableBody extends VesselBody {
     }
 
     /**
-     * {@return le corps arrivé dans l'autre monde, occupants compris ; vide si c'est refusé, le corps étant alors
-     * inchangé} L'objet rendu remplace celui-ci, qui n'est plus valable. Refusé par défaut.
+     * {@return {@code true} si {@link #changeWorld} peut aboutir pour ce monde et cette place, {@code false} par défaut}
+     * Le moteur le demande <strong>avant</strong> de toucher à quoi que ce soit : tant que la réponse est non, personne
+     * n'est fait descendre de son siège, aucune attache n'est défaite, aucun événement n'est publié, et le passage est
+     * refusé sans bruit. Un corps qui redéfinit {@link #changeWorld} répond donc oui ici. Un corps qui ne dure pas
+     * ({@link VesselBodyProvider#persistent} faux) n'a pas besoin de répondre oui : le moteur le retire et le redemande à
+     * son fournisseur dans le monde d'arrivée.
      *
      * @param to le monde d'arrivée
      * @param at la place voulue, dans ce monde
+     */
+    default boolean canChangeWorld(ServerLevel to, WorldPos at) {
+        return false;
+    }
+
+    /**
+     * {@return le corps arrivé dans l'autre monde, occupants compris ; vide si c'est refusé, le corps étant alors
+     * inchangé} L'objet rendu remplace celui-ci, qui n'est plus valable. Refusé par défaut. Appelé seulement quand
+     * {@link #canChangeWorld} a dit oui ; si malgré tout il refuse (un autre mod annule le changement de monde), le
+     * moteur rend à l'engin ses occupants, ses vitesses et ses attaches.
+     *
+     * @param to le monde d'arrivée
+     * @param at la place voulue, dans ce monde ; son orientation est celle de l'engin à cet instant, éventuellement
+     *           remise à plat par le moteur
      */
     default Optional<PilotableBody> changeWorld(ServerLevel to, WorldPos at) {
         return Optional.empty();

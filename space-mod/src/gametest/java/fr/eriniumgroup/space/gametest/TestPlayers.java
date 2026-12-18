@@ -1,11 +1,14 @@
 package fr.eriniumgroup.space.gametest;
 
 import com.mojang.authlib.GameProfile;
+import fr.eriniumgroup.space.network.SpaceNetwork;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.List;
 import java.util.UUID;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -28,5 +31,17 @@ final class TestPlayers {
         new EmbeddedChannel(connection);
         server.getPlayerList().placeNewPlayer(connection, player);
         return player;
+    }
+
+    /** Les étapes de passage envoyées à ce joueur depuis la dernière lecture, dans l'ordre. */
+    static void drainStages(ServerPlayer player, List<Byte> into) {
+        EmbeddedChannel channel = (EmbeddedChannel) player.connection.connection.channel();
+        channel.runPendingTasks();
+        Object message;
+        while ((message = channel.readOutbound()) != null) {
+            if (message instanceof ClientboundCustomPayloadPacket payload) {
+                SpaceNetwork.transitStage(payload.getIdentifier(), payload.getData()).ifPresent(into::add);
+            }
+        }
     }
 }

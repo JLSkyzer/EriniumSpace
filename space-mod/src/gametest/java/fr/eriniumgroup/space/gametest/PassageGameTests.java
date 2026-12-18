@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.gametest;
 import dev.axion.api.AxionApi;
 import dev.axion.api.assembly.Assembly;
 import dev.axion.api.assembly.EnergyStore;
+import dev.axion.api.content.DefinitionRef;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceService;
@@ -17,12 +18,14 @@ import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.VesselService;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
+import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.server.SpaceServer;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +35,7 @@ import java.util.function.Consumer;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -46,6 +50,7 @@ import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import org.joml.Quaternionf;
 
 /**
  * Les passages d'un monde à l'espace et retour : l'engin, son équipage et son état partent ensemble, ou rien ne part.
@@ -261,7 +266,11 @@ public final class PassageGameTests {
                 .thenSucceed();
     }
 
-    /** Arrêté entre la note et la copie, ou après la copie : la note est résolue par l'endroit où est l'engin. */
+    /**
+     * Arrêté entre la note et la copie, ou après la copie : la note est résolue par l'endroit où est l'engin. Le véhicule
+     * a déjà l'état d'arrivée quand la note s'écrit (c'est ce que fait {@code passTo}) : resté au départ, il doit
+     * retrouver son état d'avant.
+     */
     @GameTest(template = "empty", batch = "passageInterrupted", timeoutTicks = 800)
     public static void anInterruptedPassageResolvesByWhereTheCraftIs(GameTestHelper helper) {
         if (AxionBodyGameTests.skipped(helper)) {
@@ -269,6 +278,7 @@ public final class PassageGameTests {
         }
         Trip trip = new Trip(helper, 4);
         VesselState.Flying[] arrival = new VesselState.Flying[1];
+        VesselState[] departure = new VesselState[1];
         helper.startSequence()
                 .thenWaitUntil(trip.site::loaded)
                 .thenExecute(() -> trip.land(TestDeclarations.CRAFT))
@@ -277,25 +287,29 @@ public final class PassageGameTests {
                 .thenExecute(() -> {
                     Vec3d in = new Vec3d(5 * 16384 + 0.5, 128, 0.5);
                     trip.forceZone(in);
+                    departure[0] = trip.state();
                     arrival[0] = new VesselState.Flying(Ref.body(HOME), new Vec3d(0, 25_000, 0),
                             fr.eriniumgroup.space.core.coordinates.Quat.IDENTITY, Vec3d.ZERO,
                             new WorldPos(ZONE, in, fr.eriniumgroup.space.core.coordinates.Quat.IDENTITY));
-                    SpaceServer.get().forcePassageNote(trip.id, arrival[0]);
+                    SpaceServer.get().forcePassageNote(trip.id, departure[0], arrival[0], OVERWORLD);
+                    helper.assertTrue(trip.state() instanceof VesselState.Flying, "the vessel does not say it left");
                     SpaceServer.get().restartPassages();
                 })
-                .thenIdle(10)
+                .thenWaitUntil(() -> helper.assertTrue(SpaceServer.get().passagePending(trip.id).isEmpty(),
+                        "the note stayed"))
                 .thenExecute(() -> {
-                    // La copie n'a pas eu lieu : rien ne change.
+                    // La copie n'a pas eu lieu : le véhicule retrouve son état d'avant, l'engin est resté.
                     trip.expectLanded();
-                    helper.assertTrue(SpaceServer.get().passagePending(trip.id).isEmpty(), "the note stayed");
-                    SpaceServer.get().forcePassageNote(trip.id, arrival[0]);
+                    helper.assertTrue(sameSurface(trip.state(), departure[0]), "state " + trip.state());
+                    SpaceServer.get().forcePassageNote(trip.id, departure[0], arrival[0], OVERWORLD);
                     Vec3d at = arrival[0].at().position();
                     trip.assembly().entity().teleportTo(trip.zone, at.x(), at.y(), at.z(), java.util.Set.of(), 0, 0);
                     SpaceServer.get().restartPassages();
                 })
                 .thenWaitUntil(trip::expectFlying)
+                .thenWaitUntil(() -> helper.assertTrue(SpaceServer.get().passagePending(trip.id).isEmpty(),
+                        "the note stayed"))
                 .thenExecute(() -> {
-                    helper.assertTrue(SpaceServer.get().passagePending(trip.id).isEmpty(), "the note stayed");
                     helper.assertTrue(trip.copies() == 1, trip.copies() + " craft for this vessel");
                     trip.close();
                 })
@@ -392,7 +406,8 @@ public final class PassageGameTests {
                 .thenExecute(() -> {
                     helper.assertTrue("conducteur".equals(first.seat(pilots[0])), "first pilot " + first.seat(pilots[0]));
                     helper.assertTrue("conducteur".equals(second.seat(pilots[1])), "second " + second.seat(pilots[1]));
-                    helper.assertTrue(first.copies() == 1 && second.copies() == 1, "copies");
+                    helper.assertTrue(first.copies() == 1 && second.copies() == 1, "copies: " + first.copies() + " and "
+                            + second.copies());
                     first.close();
                     second.close();
                 })
@@ -470,6 +485,496 @@ public final class PassageGameTests {
                 .thenSucceed();
     }
 
+    /** Un passage qui échoue après le voile le lève : sans cela le client reste sous l'écran blanc jusqu'à son délai. */
+    @GameTest(template = "empty", batch = "passageVeil", timeoutTicks = 600)
+    public static void aFailedPassageLiftsTheVeil(GameTestHelper helper) {
+        Trip trip = new Trip(helper, 12);
+        List<Byte> stages = new ArrayList<>();
+        ServerPlayer[] player = new ServerPlayer[1];
+        int[] refused = new int[1];
+        Consumer<VesselUndockEvent> refuse = event -> {
+            if (event.vessel().id().equals(trip.id)) {
+                refused[0]++;
+                event.setCanceled(true);
+            }
+        };
+        helper.startSequence()
+                .thenWaitUntil(trip.site::loaded)
+                .thenExecute(() -> trip.land(TestDrone.TYPE))
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselUndockEvent.class, refuse);
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    drone.links.add(BodyLink.builder("winch").otherBody(UUID.randomUUID()).build());
+                    player[0] = trip.rider(drone);
+                    trip.lift(drone);
+                })
+                .thenWaitUntil(() -> {
+                    TestPlayers.drainStages(player[0], stages);
+                    helper.assertTrue(stages.contains(SpaceNetwork.TRANSIT_SWAP) && refused[0] > 0,
+                            "no passage tried yet: " + stages);
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    TestPlayers.drainStages(player[0], stages);
+                    MinecraftForge.EVENT_BUS.unregister(refuse);
+                    int swap = stages.indexOf(SpaceNetwork.TRANSIT_SWAP);
+                    helper.assertTrue(stages.size() > swap + 1 && stages.get(swap + 1) == SpaceNetwork.TRANSIT_ABORT,
+                            "the veil was not lifted: " + stages);
+                    helper.assertTrue(!stages.contains(SpaceNetwork.TRANSIT_ARRIVED), "arrived: " + stages);
+                    helper.assertTrue(player[0].level() == trip.site.level, "the rider left");
+                    trip.expectLanded();
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Un corps qui dure mais ne sait pas changer de monde n'est pas touché : ni attache défaite, ni événement, ni
+     * équipier qui descend, à chaque nouvelle tentative.
+     */
+    @GameTest(template = "empty", batch = "passageStuck", timeoutTicks = 800)
+    public static void aLastingBodyThatCannotChangeWorldIsLeftAlone(GameTestHelper helper) {
+        Trip trip = new Trip(helper, 13);
+        List<Byte> stages = new ArrayList<>();
+        ServerPlayer[] player = new ServerPlayer[1];
+        int[] undocked = new int[1];
+        int[] exits = new int[1];
+        long[] started = new long[1];
+        Consumer<VesselUndockEvent> undock = event -> {
+            if (event.vessel().id().equals(trip.id)) {
+                undocked[0]++;
+            }
+        };
+        Consumer<Event> exit = event -> {
+            if (event instanceof AtmosphereExitEvent leaving
+                    && leaving.vessel().map(v -> v.id().equals(trip.id)).orElse(false)) {
+                exits[0]++;
+            }
+        };
+        helper.startSequence()
+                .thenWaitUntil(trip.site::loaded)
+                .thenExecute(() -> trip.land(TestDrone.STUCK))
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselUndockEvent.class, undock);
+                    listen(AtmosphereExitEvent.class, exit);
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    drone.links.add(BodyLink.builder("winch").otherBody(UUID.randomUUID()).build());
+                    player[0] = trip.rider(drone);
+                    trip.lift(drone);
+                    started[0] = helper.getTick();
+                })
+                // Deux tentatives au moins : le moteur réessaie toutes les 100 ticks.
+                .thenWaitUntil(() -> helper.assertTrue(exits[0] >= 2, exits[0] + " attempts"))
+                .thenExecute(() -> {
+                    // Une tentative par délai de reprise, pas une à chaque balayage (tous les dix ticks).
+                    helper.assertTrue(helper.getTick() - started[0] >= 100, exits[0] + " exit events in "
+                            + (helper.getTick() - started[0]) + " ticks: the exit is retried at every scan");
+                    TestPlayers.drainStages(player[0], stages);
+                    MinecraftForge.EVENT_BUS.unregister(undock);
+                    MinecraftForge.EVENT_BUS.unregister(exit);
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    helper.assertTrue(undocked[0] == 0, undocked[0] + " undock events for a passage that cannot happen");
+                    helper.assertTrue(drone.docked.isEmpty() && drone.links.size() == 1,
+                            "the links were touched: " + drone.docked);
+                    helper.assertTrue(player[0].level() == trip.site.level, "the rider was moved");
+                    // Chaque tentative qui a levé le voile le baisse aussitôt : un SWAP est toujours suivi d'un ABORT.
+                    for (int i = 0; i < stages.size(); i++) {
+                        helper.assertTrue(stages.get(i) != SpaceNetwork.TRANSIT_SWAP || i + 1 < stages.size()
+                                && stages.get(i + 1) == SpaceNetwork.TRANSIT_ABORT, "veil left on: " + stages);
+                    }
+                    trip.expectLanded();
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Un trajet d'un corps qui ne dure pas ne l'emmène pas dans la zone de vol : il est retiré, comme avant, et son
+     * équipage reste où il est au lieu d'être jeté à l'altitude de sortie sans rien dessous.
+     */
+    @GameTest(template = "empty", batch = "passagePlain", timeoutTicks = 600)
+    public static void aTripOfABodyThatDoesNotLastLeavesTheCrewWhereItIs(GameTestHelper helper) {
+        Trip trip = new Trip(helper, 14);
+        List<Byte> stages = new ArrayList<>();
+        ServerPlayer[] player = new ServerPlayer[1];
+        int[] undocked = new int[1];
+        Consumer<VesselUndockEvent> undock = event -> {
+            if (event.vessel().id().equals(trip.id)) {
+                undocked[0]++;
+            }
+        };
+        Vec3d[] where = new Vec3d[1];
+        helper.startSequence()
+                .thenWaitUntil(trip.site::loaded)
+                .thenExecute(() -> trip.land(TestDrone.PLAIN))
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselUndockEvent.class, undock);
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    drone.links.add(BodyLink.builder("winch").otherBody(UUID.randomUUID()).build());
+                    player[0] = trip.rider(drone);
+                    where[0] = new Vec3d(player[0].getX(), player[0].getY(), player[0].getZ());
+                    trip.vessels.travel(trip.id, Destination.orbit(MOON));
+                })
+                .thenIdle(60)
+                .thenExecute(() -> {
+                    TestPlayers.drainStages(player[0], stages);
+                    MinecraftForge.EVENT_BUS.unregister(undock);
+                    helper.assertTrue(trip.state() instanceof VesselState.Travelling, "state " + trip.state());
+                    helper.assertTrue(player[0].level() == trip.site.level, "the crew was moved to "
+                            + player[0].level().dimension().location());
+                    helper.assertTrue(Math.abs(player[0].getY() - where[0].y()) < 3, "the crew was thrown from "
+                            + where[0].y() + " to " + player[0].getY());
+                    helper.assertTrue(stages.isEmpty(), "a veil for a passage that does not happen: " + stages);
+                    helper.assertTrue(undocked[0] == 0, undocked[0] + " undock events");
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Une attache défaite pour un passage qui n'a pas eu lieu est refaite, et l'équipage rendu à l'engin. */
+    @GameTest(template = "empty", batch = "passageRedock", timeoutTicks = 800)
+    public static void aPassageThatFailsAfterTheLinksWereUndoneRestoresThem(GameTestHelper helper) {
+        Trip trip = new Trip(helper, 15);
+        Trip other = new Trip(helper, 16);
+        List<Byte> stages = new ArrayList<>();
+        ServerPlayer[] player = new ServerPlayer[1];
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    trip.site.loaded();
+                    other.site.loaded();
+                })
+                .thenExecute(() -> {
+                    trip.land(TestDrone.KEPT);
+                    other.land(TestDrone.TYPE);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id)
+                        && TestDrone.CRAFTS.containsKey(other.id), "no drones yet"))
+                .thenExecute(() -> {
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    // Il dit pouvoir partir, puis refuse : un autre mod a annulé le changement de monde.
+                    drone.liar = true;
+                    drone.links.add(BodyLink.builder("winch").otherVessel(other.id)
+                            .otherBody(UUID.randomUUID()).otherSocket("hook").build());
+                    player[0] = trip.rider(drone);
+                    trip.lift(drone);
+                })
+                .thenWaitUntil(() -> {
+                    TestPlayers.drainStages(player[0], stages);
+                    helper.assertTrue(stages.contains(SpaceNetwork.TRANSIT_ABORT), "no failed passage yet: " + stages);
+                })
+                .thenExecute(() -> {
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    helper.assertTrue(drone.docked.size() >= 2 && drone.docked.get(0).equals("undock winch")
+                            && drone.docked.get(1).equals("dock winch"), "links: " + drone.docked);
+                    helper.assertTrue(drone.links.size() == 1 && drone.links.get(0).socket().equals("winch"),
+                            "link not restored: " + drone.links);
+                    helper.assertTrue(drone.holds.isEmpty(), "the craft stayed held: " + drone.holds);
+                    helper.assertTrue(player[0].level() == trip.site.level, "the rider left");
+                    trip.expectLanded();
+                    trip.close();
+                    other.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * L'engin a tourné pendant le voile : il arrive comme il est au moment de la copie (et non comme il était à la
+     * demande), sa vitesse de rotation gardée, et ceux qui sont dessus gardent leur place par rapport à lui.
+     */
+    @GameTest(template = "empty", batch = "passageTurn", timeoutTicks = 800)
+    public static void aCraftArrivesAsItIsWhenTheVeilLifts(GameTestHelper helper) {
+        Trip trip = new Trip(helper, 17);
+        List<Byte> stages = new ArrayList<>();
+        ServerPlayer[] player = new ServerPlayer[1];
+        double half = Math.PI / 4;
+        Quat quarter = new Quat(0, Math.sin(half), 0, Math.cos(half));
+        Vec3d[] aside = new Vec3d[1];
+        helper.startSequence()
+                .thenWaitUntil(trip.site::loaded)
+                .thenExecute(() -> trip.land(TestDrone.TYPE))
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
+                .thenExecute(() -> {
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    drone.spin = new Vec3d(0, 1, 0);
+                    player[0] = trip.rider(drone);
+                    aside[0] = new Vec3d(player[0].getX(), player[0].getY(), player[0].getZ())
+                            .minus(drone.location.position());
+                    trip.lift(drone);
+                    // Debout sur l'engin, il l'a suivi.
+                    player[0].teleportTo(trip.site.level, player[0].getX(), player[0].getY() + 320, player[0].getZ(),
+                            0, 0);
+                })
+                .thenWaitUntil(() -> {
+                    TestPlayers.drainStages(player[0], stages);
+                    helper.assertTrue(stages.contains(SpaceNetwork.TRANSIT_START), "the veil has not begun");
+                })
+                // Le voile dure : l'engin se tourne d'un quart de tour avant que la copie n'ait lieu.
+                .thenExecute(() -> {
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    drone.location = new WorldPos(drone.location.dimension(), drone.location.position(), quarter);
+                })
+                .thenWaitUntil(trip::expectFlying)
+                .thenExecute(() -> {
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    Quat now = drone.location.orientation();
+                    helper.assertTrue(same(now, quarter), "arrived turned as " + now);
+                    VesselState.Flying state = (VesselState.Flying) trip.state();
+                    helper.assertTrue(same(state.orientation(), quarter),
+                            "the vessel says " + state.orientation());
+                    helper.assertTrue(Math.abs(drone.spin.y() - 1) < 1e-6, "the spin was lost: " + drone.spin);
+                    Vec3d seen = new Vec3d(player[0].getX(), player[0].getY(), player[0].getZ())
+                            .minus(drone.location.position());
+                    helper.assertTrue(player[0].level() == trip.zone && seen.minus(aside[0]).length() < 0.5,
+                            "the rider is " + seen + " from the craft in " + player[0].level().dimension().location()
+                            + ", not " + aside[0]);
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /** La note d'un passage reste écrite jusqu'à la sauvegarde des mondes ; un arrêt avant elle est résolu. */
+    @GameTest(template = "empty", batch = "passageNote", timeoutTicks = 800)
+    public static void aPassageNoteLivesUntilTheWorldsAreSaved(GameTestHelper helper) {
+        Trip trip = new Trip(helper, 18);
+        VesselState[] departure = new VesselState[1];
+        helper.startSequence()
+                .thenWaitUntil(trip.site::loaded)
+                .thenExecute(() -> trip.land(TestDrone.TYPE))
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
+                .thenExecute(() -> {
+                    departure[0] = trip.state();
+                    trip.lift(TestDrone.CRAFTS.get(trip.id));
+                })
+                .thenWaitUntil(trip::expectFlying)
+                .thenExecute(() -> {
+                    // Écrite, et connue de ce qui l'attend : mais ce véhicule n'est pas pour autant « en passage ».
+                    helper.assertTrue(SpaceServer.get().passagePending(trip.id).isPresent(), "no note");
+                    helper.assertTrue(SpaceServer.get().passageAwaitsSave(trip.id), "the note does not wait the save");
+                    // Un arrêt brutal avant la sauvegarde : le véhicule dit « en vol », l'engin est resté au départ.
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    drone.location = ((VesselState.Landed) departure[0]).at();
+                    SpaceServer.get().restartPassages();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(SpaceServer.get().passagePending(trip.id).isEmpty(),
+                        "the note stayed"))
+                .thenExecute(() -> {
+                    trip.expectLanded();
+                    helper.assertTrue(sameSurface(trip.state(), departure[0]), "state " + trip.state() + " not "
+                            + departure[0]);
+                    // Rendu à son monde : plus immobilisé par le passage (l'absence de joueur le retient autrement).
+                    helper.assertTrue(!TestDrone.CRAFTS.get(trip.id).holds.contains(
+                            new Id(EriniumSpace.ID, "passage")), "still held by the passage: "
+                            + TestDrone.CRAFTS.get(trip.id).holds);
+                    // Le même passage, cette fois sauvegardé : la note s'efface.
+                    trip.lift(TestDrone.CRAFTS.get(trip.id));
+                })
+                .thenWaitUntil(trip::expectFlying)
+                .thenExecute(() -> {
+                    helper.assertTrue(SpaceServer.get().passageAwaitsSave(trip.id), "the note does not wait the save");
+                    SpaceServer.get().saveWorlds();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(SpaceServer.get().passagePending(trip.id).isEmpty()
+                        && !SpaceServer.get().passageAwaitsSave(trip.id), "the note stayed after the save"))
+                .thenExecute(() -> {
+                    trip.expectFlying();
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Une attache d'AxionEngine est défaite avant le départ, l'événement la dit, et rien d'autre ne bouge. */
+    @GameTest(template = "empty", batch = "passageAttached", timeoutTicks = 800)
+    public static void anAttachedCraftIsUndoneBeforeItLeaves(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Trip trip = new Trip(helper, 19);
+        List<String> undocked = new ArrayList<>();
+        Consumer<VesselUndockEvent> undock = event -> {
+            if (event.vessel().id().equals(trip.id)) {
+                undocked.add(event.link().socket());
+            }
+        };
+        Assembly[] winch = new Assembly[1];
+        helper.startSequence()
+                .thenWaitUntil(trip.site::loaded)
+                .thenExecute(() -> trip.land(TestDeclarations.CRAFT))
+                .thenWaitUntil(trip.site::embodied)
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    trip.pilot(GameType.SURVIVAL);
+                    Vec3d at = trip.site.at(4).position();
+                    winch[0] = AxionApi.get().assemblies().spawn(trip.site.level,
+                            new DefinitionRef(new ResourceLocation("axion", "example/winch_rope")),
+                            new Vec3(at.x(), at.y(), at.z()), new Quaternionf());
+                })
+                .thenWaitUntil(() -> helper.assertTrue(winch[0].isValid() && winch[0].massProperties().isPresent(),
+                        "the winch is not simulated yet"))
+                .thenExecute(() -> {
+                    var result = trip.assembly().attachments().attach("attelage", winch[0], "sortie_cable", "rope");
+                    helper.assertTrue(result.attached(), "not attached: " + result);
+                    helper.assertTrue(trip.body().links().size() == 1, "links " + trip.body().links());
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselUndockEvent.class, undock);
+                    trip.climbOut();
+                })
+                .thenWaitUntil(trip::expectFlying)
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(undock);
+                    helper.assertTrue(undocked.equals(List.of("attelage")), "undocked " + undocked);
+                    helper.assertTrue(trip.assembly().attachments().list().isEmpty(), "still attached: "
+                            + trip.assembly().attachments().list());
+                    helper.assertTrue(winch[0].isValid() && winch[0].entity().level() == trip.site.level,
+                            "the winch was taken along");
+                    winch[0].entity().discard();
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Arrêté juste après la copie, l'engin retrouvé là d'où il partait reprend l'état d'avant, et son équipage. */
+    @GameTest(template = "empty", batch = "passageCrash", timeoutTicks = 900)
+    public static void aCraftFoundWhereItLeftFromGoesBackToItsFormerState(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Trip trip = new Trip(helper, 20);
+        VesselState[] departure = new VesselState[1];
+        helper.startSequence()
+                .thenWaitUntil(trip.site::loaded)
+                .thenExecute(() -> trip.land(TestDeclarations.CRAFT))
+                .thenWaitUntil(trip.site::embodied)
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    trip.pilot(GameType.SURVIVAL);
+                    departure[0] = trip.state();
+                    trip.climbOut();
+                })
+                .thenWaitUntil(trip::expectFlying)
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    helper.assertTrue(SpaceServer.get().passageAwaitsSave(trip.id), "the note does not wait the save");
+                    // Le monde de départ n'a pas été sauvegardé : au redémarrage, l'engin y est encore.
+                    WorldPos home = trip.site.at(0);
+                    trip.body().changeWorld(trip.site.level, new WorldPos(OVERWORLD,
+                            home.position().plus(new Vec3d(0, 1, 0)), home.orientation())).orElseThrow();
+                    SpaceServer.get().restartPassages();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(SpaceServer.get().passagePending(trip.id).isEmpty(),
+                        "the note stayed"))
+                .thenExecute(() -> {
+                    trip.expectLanded();
+                    helper.assertTrue(sameSurface(trip.state(), departure[0]), "state " + trip.state());
+                    helper.assertTrue(trip.copies() == 1, trip.copies() + " craft for this vessel");
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Le même engin dans deux mondes, après un arrêt brutal entre la sauvegarde de l'un et celle de l'autre : celui où
+     * le véhicule est reste le corps, l'autre est immobilisé et jamais retiré.
+     */
+    @GameTest(template = "empty", batch = "passageTwins", timeoutTicks = 900)
+    public static void twinCraftsAreFrozenNeverRemoved(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Trip trip = new Trip(helper, 21);
+        Entity[] twin = new Entity[1];
+        helper.startSequence()
+                .thenWaitUntil(trip.site::loaded)
+                .thenExecute(() -> trip.land(TestDeclarations.CRAFT))
+                .thenWaitUntil(trip.site::embodied)
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    trip.pilot(GameType.SURVIVAL);
+                    trip.climbOut();
+                })
+                .thenWaitUntil(trip::expectFlying)
+                .thenWaitUntil(() -> trip.assembly())
+                .thenExecute(() -> {
+                    // Le monde de départ n'a pas été sauvegardé : l'engin y est encore, en plus de celui de l'arrivée.
+                    net.minecraft.nbt.CompoundTag tag = new net.minecraft.nbt.CompoundTag();
+                    trip.assembly().entity().save(tag);
+                    Vec3d home = trip.site.at(0).position();
+                    twin[0] = EntityType.loadEntityRecursive(tag, trip.site.level, entity -> {
+                        entity.moveTo(home.x(), home.y() + 1, home.z());
+                        return entity;
+                    });
+                    helper.assertTrue(twin[0] != null, "no twin");
+                    trip.site.level.addFreshEntity(twin[0]);
+                })
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    helper.assertTrue(!twin[0].isRemoved() && trip.site.level.getEntity(twin[0].getUUID()) != null,
+                            "the twin was removed");
+                    trip.expectFlying();
+                    helper.assertTrue(trip.body().location().dimension().equals(ZONE), "the body is the twin: "
+                            + trip.body().location());
+                    twin[0].discard();
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Une caisse n'a pas de commandes : son contact avec le sol se lit pourtant, et décollage et atterrissage suivent. */
+    @GameTest(template = "empty", batch = "passageCrate", timeoutTicks = 1200)
+    public static void aCraftThatIsNotAVehicleTakesOffAndLands(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Trip trip = new Trip(helper, 22);
+        int[] takeoffs = new int[1];
+        int[] landings = new int[1];
+        Consumer<TakeoffEvent> takeoff = event -> {
+            if (event.vessel().id().equals(trip.id)) {
+                takeoffs[0]++;
+            }
+        };
+        Consumer<LandingEvent> landing = event -> {
+            if (event.vessel().id().equals(trip.id)) {
+                landings[0]++;
+            }
+        };
+        helper.startSequence()
+                .thenWaitUntil(trip.site::loaded)
+                .thenExecute(() -> trip.land(TestDeclarations.CRATE))
+                .thenWaitUntil(() -> helper.assertTrue(trip.vessels.bodyOf(trip.id).isPresent(), "no crate yet"))
+                .thenIdle(30)
+                .thenExecute(() -> {
+                    helper.assertTrue(trip.body().grounded(), "a crate on the floor is not on the ground, at "
+                            + trip.body().location());
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, TakeoffEvent.class, takeoff);
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, LandingEvent.class, landing);
+                    WorldPos at = trip.body().location();
+                    trip.body().moveTo(new WorldPos(at.dimension(), at.position().plus(new Vec3d(0, 14, 0)),
+                            at.orientation()), false);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(takeoffs[0] == 1, takeoffs[0] + " takeoffs, grounded "
+                        + trip.body().grounded() + " at " + trip.body().location().position().y()))
+                .thenExecute(() -> {
+                    helper.assertTrue(!trip.body().grounded(), "a crate in the air is on the ground");
+                    // Reposé sur son sol : AxionEngine ne le laisse pas retomber de lui-même dans cet essai.
+                    WorldPos at = trip.body().location();
+                    trip.body().moveTo(new WorldPos(at.dimension(), at.position().plus(new Vec3d(0, -14, 0)),
+                            at.orientation()), false);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(landings[0] == 1, landings[0] + " landings, grounded "
+                        + trip.body().grounded() + " at " + trip.body().location().position().y()))
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(takeoff);
+                    MinecraftForge.EVENT_BUS.unregister(landing);
+                    helper.assertTrue(takeoffs[0] == 1 && landings[0] == 1, takeoffs[0] + " takeoffs, " + landings[0]
+                            + " landings");
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
     @GameTest(template = "empty", batch = "passageTakeoff", timeoutTicks = 800)
     public static void takeoffCanBeRefusedAndLandingIsAnnouncedOnce(GameTestHelper helper) {
         Trip trip = new Trip(helper, 10);
@@ -528,6 +1033,17 @@ public final class PassageGameTests {
                     trip.close();
                 })
                 .thenSucceed();
+    }
+
+    /** Vrai si les deux états posent le véhicule sur la même surface : où, dedans, suit l'engin et change à son gré. */
+    private static boolean sameSurface(VesselState now, VesselState before) {
+        return now instanceof VesselState.Landed a && before instanceof VesselState.Landed b
+                && a.body().equals(b.body()) && a.surface().equals(b.surface());
+    }
+
+    /** Vrai si ces deux quaternions sont la même rotation (le signe n'y change rien). */
+    private static boolean same(Quat a, Quat b) {
+        return Math.abs(Math.abs(a.x() * b.x() + a.y() * b.y() + a.z() * b.z() + a.w() * b.w()) - 1) < 1e-6;
     }
 
     @SuppressWarnings("unchecked")
@@ -681,6 +1197,22 @@ public final class PassageGameTests {
             body.moveTo(new WorldPos(at.dimension(),
                     new Vec3d(at.position().x(), 510, at.position().z()), at.orientation()), false);
             body.setMotion(new Vec3d(0, 30, 0), Vec3d.ZERO);
+        }
+
+        /** Un joueur à côté de ce corps de mod, qui le porte. */
+        ServerPlayer rider(TestDrone drone) {
+            ServerPlayer player = TestPlayers.connected(helper);
+            players.add(player);
+            player.setGameMode(GameType.SURVIVAL);
+            beside(player);
+            drone.riding.add(player);
+            return player;
+        }
+
+        /** Un corps de mod au-dessus de l'altitude de sortie. */
+        void lift(TestDrone drone) {
+            drone.location = new WorldPos(drone.location.dimension(),
+                    drone.location.position().plus(new Vec3d(0, 320, 0)), drone.location.orientation());
         }
 
         void forceZone(Vec3d at) {

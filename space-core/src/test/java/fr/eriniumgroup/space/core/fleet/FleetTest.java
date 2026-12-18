@@ -394,14 +394,20 @@ class FleetTest {
         FleetVessel ship = fleet.add(ship(ALICE, parked()), -1);
         FleetVessel other = fleet.add(ship(ALICE, parked()), -1);
         UUID pilot = UUID.randomUUID();
-        fleet.note(ship.id(), new Passage(flying, at, Map.of(pilot, "seat")));
-        fleet.note(other.id(), new Passage(parked(), at, Map.of()));
+        Id from = Id.parse("minecraft:overworld");
+        VesselState landed = new VesselState.Landed(HOME, Id.parse("t:main"),
+                new WorldPos(from, new Vec3d(9, 8, 7), Quat.IDENTITY));
+        fleet.note(ship.id(), new Passage(landed, flying, from, at, Map.of(pilot, "seat")));
+        fleet.note(other.id(), new Passage(parked(), parked(), from, at, Map.of()));
         fleet.remove(other.id());
         first.flush();
 
         Fleet second = new Fleet(store(), rules(0));
         assertEquals(List.of(), second.problems());
-        assertEquals(Map.of(ship.id(), new Passage(flying, at, Map.of(pilot, "seat"))), second.passages());
+        assertEquals(Map.of(ship.id(), new Passage(landed, flying, from, at, Map.of(pilot, "seat"))), second.passages());
+        // Ce qu'il était avant le passage, et d'où partait l'engin : de quoi revenir en arrière.
+        assertEquals(landed, second.passage(ship.id()).orElseThrow().departure());
+        assertEquals(from, second.passage(ship.id()).orElseThrow().from());
         // La note ne change rien au véhicule lui-même.
         assertEquals(parked(), second.get(ship.id()).orElseThrow().state());
         second.clearPassage(ship.id());
