@@ -29,4 +29,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\.claude\outils\lancer
 GameTests : même lanceur sans `-Build`, commande `.\gradlew.bat :space-mod:runGameTestServer`. Le code de retour ne
 suffit pas : lire la ligne `All N required tests passed`.
 
+Rejouer un seul essai (ou plusieurs, séparés par des virgules) ou le répéter dans un même lancement, pour un essai instable :
+`.\gradlew.bat :space-mod:runGameTestServer -Ptests=PassageGameTests.twoVesselsPassAtOnce -Prepeat=20` (motifs sur
+`Classe.méthode`, voir `TestFilter` ; le premier essai d'un lancement à froid est celui qui tombe, les suivants sont chauds).
+
 Commit et push depuis le PC fixe, sur `M:`.

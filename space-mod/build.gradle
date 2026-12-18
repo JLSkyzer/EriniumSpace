@@ -57,6 +57,14 @@ minecraft {
             property 'eriniumspace.docs', rootProject.file('docs/CONFIGURATION.md').absolutePath
             // Les engins d'exemple d'AxionEngine, sur lesquels le pont est essayé.
             property 'axion.content.examples', 'true'
+            // -Ptests=<regex> : seuls les essais dont le nom Classe.méthode correspond ; -Prepeat=<n> : chacun n fois
+            // (voir TestFilter). Pour rejouer un essai instable sans refaire la passe.
+            if (project.hasProperty('tests')) {
+                property 'eriniumspace.tests', project.property('tests')
+                if (project.hasProperty('repeat')) {
+                    property 'eriniumspace.repeat', project.property('repeat')
+                }
+            }
             // -PaxionOff : AxionEngine chargé mais désactivé, comme sans sa bibliothèque native.
             if (project.hasProperty('axionOff')) {
                 property 'axion.general.enabled', 'false'
