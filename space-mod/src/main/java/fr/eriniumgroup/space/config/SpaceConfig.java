@@ -49,6 +49,12 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.BooleanValue HOLD_UNMANNED;
     public static final ForgeConfigSpec.DoubleValue NEARBY_RADIUS;
     public static final ForgeConfigSpec.DoubleValue PRELOAD_SECONDS;
+    public static final ForgeConfigSpec.DoubleValue ENTRY_FACTOR;
+    public static final ForgeConfigSpec.DoubleValue ENTRY_SPEED;
+    public static final ForgeConfigSpec.BooleanValue LEVEL_ON_ENTRY;
+    public static final ForgeConfigSpec.IntValue TAKEOFF_TICKS;
+    public static final ForgeConfigSpec.DoubleValue TAKEOFF_HEIGHT;
+    public static final ForgeConfigSpec.IntValue LANDING_TICKS;
     /** 0 : personne n'est repris. */
     public static final ForgeConfigSpec.IntValue RECALL_SECONDS;
 
@@ -137,6 +143,18 @@ public final class SpaceConfig {
         PRELOAD_SECONDS = builder.comment("Seconds of its way ahead of a flying craft whose chunks are asked for in",
                 "advance; 0 asks for none. A craft that enters chunks not ready yet stops until they are.")
                 .defineInRange("preloadSeconds", 2d, 0, 30);
+        ENTRY_FACTOR = builder.comment("A flying craft closer to the centre of a body with a surface than this many",
+                "times its radius enters its atmosphere.").defineInRange("entryFactor", 1.2d, 1, 100);
+        ENTRY_SPEED = builder.comment("Fastest downward speed, in metres per second, a craft keeps on arriving on a",
+                "surface from space.").defineInRange("entrySpeed", 20d, 0, 10_000);
+        LEVEL_ON_ENTRY = builder.comment("Put a craft level, keeping its heading, as it arrives on a surface.")
+                .define("levelOnEntry", true);
+        TAKEOFF_TICKS = builder.comment("Ticks without ground contact before a craft can be said to take off.")
+                .defineInRange("takeoffTicks", 10, 1, 12_000);
+        TAKEOFF_HEIGHT = builder.comment("Blocks a craft must gain over its last place on the ground to take off.")
+                .defineInRange("takeoffHeight", 2d, 0, 10_000);
+        LANDING_TICKS = builder.comment("Ticks of ground contact after a flight before a craft has landed.")
+                .defineInRange("landingTicks", 10, 1, 12_000);
         RECALL_SECONDS = builder.comment("Seconds a player may stay in a flight zone without being seated or carried",
                 "by a craft before being put back aboard, or sent to their respawn point. 0 never does it.")
                 .defineInRange("recallSeconds", 2, 0, 3600);

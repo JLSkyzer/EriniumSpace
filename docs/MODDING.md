@@ -193,6 +193,25 @@ reads the path its body makes there, multiplied by `PilotableBody.distanceFactor
 - A player left in the zone without a craft is brought back after `flight.recallSeconds`: cancel `FlightStrayEvent` to
   leave them there (space walks).
 
+## Changing world
+
+A pilotable craft goes from a surface to the flight zone and back with its crew, those standing on it and its state:
+
+- **Out**: above `exit_y`, with a flight zone for the system, `AtmosphereExitEvent` then the craft flies around the body
+  at the event's anchor, pushed past the entry threshold if the anchor is under it. An event that sets a destination
+  keeps the crew behaviour of a bodiless vessel.
+- **In**: a flying craft under `flight.entryFactor` radii of a body with a surface arrives at its arrival column and
+  `entry_y`, never on the ground (`AtmosphereEntryEvent` may move the place or refuse).
+- `travel`, `park`, `release`, `land` and `fly` take the craft with them; during a trip it waits, held, in the zone.
+  Without a flight zone, a craft whose body lasts cannot leave its world (`UNREACHABLE`).
+- **A vessel whose craft is between two worlds refuses `travel`, `park`, `release`, `land`, `fly` and `abort` (`BUSY`).**
+- Attachments are undone first (`VesselUndockEvent`, cancel it to keep the craft where it is). `EntityTravelToDimensionEvent`
+  is posted for AxionEngine craft; cancelling it leaves craft and crew where they were.
+- `TakeoffEvent` (cancel it to put the craft back on its last ground place) and `LandingEvent` follow
+  `PilotableBody.grounded`.
+- **Your own `PilotableBody`**: implement `changeWorld` to be moved with its state. A body that does not, and does not
+  last, is released and asked again from its provider in the arrival world; a lasting one stays where it is.
+
 ## What the engine leaves to a mod
 
 Vehicles bodies and blocks, what a station is, maps and screens, the sky, what a player hears or reads when something

@@ -22,6 +22,7 @@ import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -476,10 +477,15 @@ public final class AxionDefectGameTests {
                     key[0] = site.body().key().orElseThrow();
                     site.body().hold(new Id(EriniumSpace.ID, "test"));
                 })
-                .thenIdle(40)
+                // Au-dessus du ciel, c'est le véhicule qui passe dans l'espace, avec son engin : pas une entité seule.
+                .thenWaitUntil(() -> helper.assertTrue(site.vessels.get(site.id).orElseThrow().state()
+                                instanceof VesselState.Flying && site.body().location().dimension()
+                                .equals(Id.parse("eriniumspace:test_zone")),
+                        "the vessel did not pass to space: " + site.vessels.get(site.id).orElseThrow().state()))
+                .thenIdle(5)
                 .thenExecute(() -> {
                     MinecraftForge.EVENT_BUS.unregister(listener);
-                    helper.assertTrue(site.body().location().position().y() > 500, "the craft is not above the sky");
+                    helper.assertTrue(site.body().key().orElseThrow().equals(key[0]), "another craft");
                     helper.assertTrue(!reported.contains(key[0]), "the craft was reported on its own");
                     site.close();
                 })

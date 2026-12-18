@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.core.fleet;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.internal.Wire;
@@ -37,6 +38,8 @@ public final class Fleet {
     /** Les corps de véhicules retirés : reparus plus tard, ils sont à retirer. Un enregistrement vide par corps. */
     private static final String ABANDONED = "fleet_abandoned";
     private static final String REPLACED = "fleet_replaced";
+    /** Les passages d'un monde à l'autre pas encore terminés. */
+    private static final String PASSAGES = "fleet_passages";
     private static final int FORMAT = 1;
 
     /** Ce que l'enregistrement demande aux types déclarés. */
@@ -56,6 +59,7 @@ public final class Fleet {
     private final Map<UUID, UUID> aboard = new HashMap<>();
     private final Set<UUID> abandoned = new HashSet<>();
     private final Set<UUID> replaced = new HashSet<>();
+    private final Map<UUID, Passage> passages = new HashMap<>();
     private final List<String> problems = new ArrayList<>();
 
     public Fleet(Records store, SaveRules rules) {
@@ -72,6 +76,59 @@ public final class Fleet {
         }
         read(ABANDONED, abandoned);
         read(REPLACED, replaced);
+        for (String shard : store.shards(PASSAGES)) {
+            store.readShard(PASSAGES, shard).forEach((id, bytes) -> {
+                try {
+                    passages.put(UUID.fromString(id), Wire.read(bytes, in -> passage(UUID.fromString(id), in)));
+                } catch (IOException | RuntimeException e) {
+                    problems.add("passage of vessel " + id + " is unreadable and ignored: " + e.getMessage());
+                }
+            });
+        }
+    }
+
+    /** La place d'abord, puis les sièges, puis le véhicule tel qu'il sera : sa section finale est facultative. */
+    private Passage passage(UUID id, DataInputStream in) throws IOException {
+        WorldPos at = Wire.worldPos(in);
+        Map<UUID, String> seats = new HashMap<>();
+        for (int i = in.readInt(); i > 0; i--) {
+            seats.put(Wire.uuid(in), Wire.text(in));
+        }
+        return new Passage(decode(id, in).state(), at, seats);
+    }
+
+    /** Les passages notés et pas encore terminés, par véhicule. */
+    public Map<UUID, Passage> passages() {
+        return Map.copyOf(passages);
+    }
+
+    public Optional<Passage> passage(UUID id) {
+        return Optional.ofNullable(passages.get(id));
+    }
+
+    /** Note qu'un engin va changer de monde ; le véhicule lui-même ne change pas. */
+    public void note(UUID id, Passage passage) {
+        FleetVessel arrived = require(id).withState(passage.arrival());
+        passages.put(id, passage);
+        store.commit(new Transaction().put(passageKey(id), Wire.bytes(out -> {
+            Wire.worldPos(out, passage.at());
+            out.writeInt(passage.seats().size());
+            for (Map.Entry<UUID, String> seat : new TreeMap<>(passage.seats()).entrySet()) {
+                Wire.uuid(out, seat.getKey());
+                Wire.text(out, seat.getValue());
+            }
+            encode(out, arrived);
+        })));
+    }
+
+    public void clearPassage(UUID id) {
+        if (passages.remove(id) != null) {
+            store.commit(new Transaction().remove(passageKey(id)));
+        }
+    }
+
+    private static Key passageKey(UUID id) {
+        return new Key(PASSAGES, id.toString().substring(0, 1), id.toString());
     }
 
     /** Un jeu de clés de corps : une table dont seules les clés comptent. */
@@ -166,6 +223,7 @@ public final class Fleet {
     }
 
     public void remove(UUID id) {
+        clearPassage(id);
         remember(id);
         FleetVessel vessel = vessels.remove(id);
         if (vessel != null) {

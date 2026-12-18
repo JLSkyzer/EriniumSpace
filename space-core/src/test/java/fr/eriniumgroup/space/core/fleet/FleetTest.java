@@ -384,4 +384,27 @@ class FleetTest {
         store.flush();
         assertEquals(java.util.Set.copyOf(before), java.util.Set.copyOf(new Fleet(store(), rules(0)).all()));
     }
+
+    @Test
+    void aPassageNoteIsReadBackAfterARestartAndGoesWithItsVessel() throws IOException {
+        CachedStore first = store();
+        Fleet fleet = new Fleet(first, rules(0));
+        WorldPos at = new WorldPos(Id.parse("t:zone"), new Vec3d(1, 2, 3), Quat.IDENTITY);
+        VesselState flying = new VesselState.Flying(Ref.body(HOME), new Vec3d(5, 0, 0), Quat.IDENTITY, Vec3d.ZERO, at);
+        FleetVessel ship = fleet.add(ship(ALICE, parked()), -1);
+        FleetVessel other = fleet.add(ship(ALICE, parked()), -1);
+        UUID pilot = UUID.randomUUID();
+        fleet.note(ship.id(), new Passage(flying, at, Map.of(pilot, "seat")));
+        fleet.note(other.id(), new Passage(parked(), at, Map.of()));
+        fleet.remove(other.id());
+        first.flush();
+
+        Fleet second = new Fleet(store(), rules(0));
+        assertEquals(List.of(), second.problems());
+        assertEquals(Map.of(ship.id(), new Passage(flying, at, Map.of(pilot, "seat"))), second.passages());
+        // La note ne change rien au véhicule lui-même.
+        assertEquals(parked(), second.get(ship.id()).orElseThrow().state());
+        second.clearPassage(ship.id());
+        assertTrue(second.passage(ship.id()).isEmpty());
+    }
 }

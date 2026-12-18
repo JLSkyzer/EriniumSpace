@@ -77,3 +77,12 @@ Format : [date] | ce qui a mal tourné | cause | règle.
   engin dans un chunk qui ne tourne pas est figé | un essai attend une condition (`thenWaitUntil`), jamais un nombre de
   ticks, dès qu'un chunk peut devoir se charger ; son message d'échec dit la vitesse, l'échelle et si le chunk tourne.
 
+- [18/12] | Un réglage changé par un essai puis remis restait à la valeur d'essai : joinDistance à 1501 refusait la zone de
+  vol pour tous les essais suivants, recenterRadius revenait à sa valeur d'avant | Forge écrit chaque `set` dans le
+  fichier de réglages, puis relit le fichier quand il change : la relecture d'une écriture intermédiaire écrase la
+  valeur posée depuis dans le même tick | un essai ne pose pas un réglage par `set` : il passe par `Settings.hold` et
+  `Settings.release` (`space-mod/src/gametest`), qui reposent la valeur voulue à chaque tick, et tout essai qui dépend
+  d'un réglage commence par `Settings.reset()`.
+- [18/12] | Un décollage mettait cent ticks à être vu au lieu de dix | la surveillance du sol tourne tous les dix ticks et
+  comptait ses appels comme des ticks | un délai réglé en ticks se compte avec `getTickCount()`, pas avec le nombre
+  de passages d'une boucle qui ne tourne pas à chaque tick.

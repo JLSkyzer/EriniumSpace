@@ -129,13 +129,12 @@ public final class FlightGameTests {
         }
         Sky sky = new Sky(helper, 2);
         UUID id = sky.craft(TestDeclarations.CRAFT);
-        double radius = SpaceConfig.RECENTER_RADIUS.get();
         ArmorStand[] standing = new ArmorStand[1];
         ServerPlayer[] pilot = new ServerPlayer[1];
         Vec3d[] mark = new Vec3d[2];
         helper.startSequence()
                 .thenExecute(() -> {
-                    SpaceConfig.RECENTER_RADIUS.set(200d);
+                    Settings.hold(SpaceConfig.RECENTER_RADIUS, 200d);
                     sky.fly(id, sky.offset(0));
                 })
                 .thenWaitUntil(() -> sky.ready(id))
@@ -170,7 +169,7 @@ public final class FlightGameTests {
                     helper.assertTrue(standing[0].position().distanceTo(Sky.vec(sky.at(id))) < 8,
                             "the one standing on it was left at " + standing[0].position());
                     standing[0].discard();
-                    SpaceConfig.RECENTER_RADIUS.set(16d);
+                    Settings.hold(SpaceConfig.RECENTER_RADIUS, 16d);
                     sky.body(id).setMotion(new Vec3d(200, 0, 0), Vec3d.ZERO);
                 })
                 .thenIdle(10)
@@ -182,7 +181,7 @@ public final class FlightGameTests {
                     EriniumSpace.LOGGER.info("flight recentre: {} m in 80 ticks across recentrings", metres);
                     // Quatre secondes à 200 m/s un peu freinés, et au plus un tick perdu par recentrage.
                     helper.assertTrue(metres > 550 && metres < 850, "80 ticks at 200 m/s made " + metres + " m");
-                    SpaceConfig.RECENTER_RADIUS.set(radius);
+                    Settings.release(SpaceConfig.RECENTER_RADIUS);
                     sky.close();
                 })
                 .thenSucceed();
@@ -196,12 +195,11 @@ public final class FlightGameTests {
         }
         Sky sky = new Sky(helper, 3);
         UUID id = sky.craft(TestDeclarations.CRAFT);
-        double height = SpaceConfig.RECENTER_HEIGHT.get();
         ServerPlayer[] pilot = new ServerPlayer[1];
         double[] y = new double[1];
         helper.startSequence()
                 .thenExecute(() -> {
-                    SpaceConfig.RECENTER_HEIGHT.set(16d);
+                    Settings.hold(SpaceConfig.RECENTER_HEIGHT, 16d);
                     sky.fly(id, sky.offset(0));
                 })
                 .thenWaitUntil(() -> sky.ready(id))
@@ -222,7 +220,7 @@ public final class FlightGameTests {
                     helper.assertTrue(pilot[0].getHealth() == pilot[0].getMaxHealth(), "the pilot was hurt");
                     helper.assertTrue(pilot[0].getVehicle() != null && pilot[0].level() == sky.level,
                             "the pilot got off");
-                    SpaceConfig.RECENTER_HEIGHT.set(height);
+                    Settings.release(SpaceConfig.RECENTER_HEIGHT);
                     sky.close();
                 })
                 .thenSucceed();
@@ -259,7 +257,11 @@ public final class FlightGameTests {
                 .thenWaitUntil(() -> sky.expectTogether(first, second, 500))
                 .thenIdle(5)
                 .thenExecute(() -> {
-                    helper.assertTrue(sky.body(second).velocity().x() > 15, "lost its motion joining");
+                    // Les deux freinent de la même façon : celui qui a rejoint garde sa vitesse, quel que soit le temps pris.
+                    double kept = sky.body(second).velocity().x();
+                    double other = sky.body(first).velocity().x();
+                    helper.assertTrue(other < 1 || kept > 0.5 * other, "lost its motion joining: " + kept + " m/s for "
+                            + other + " m/s of the other");
                     sky.fly(second, sky.relative(first, new Vec3d(1300, 0, 0)));
                 })
                 // Entre les deux distances, ils restent ensemble.
@@ -307,13 +309,14 @@ public final class FlightGameTests {
                     helper.assertTrue(kept > 150, "its velocity was forgotten: " + kept);
                     sky.back(player[0], id, -10);
                 })
-                .thenIdle(20)
-                .thenExecute(() -> {
+                // Il repart quand ses chunks tournent de nouveau, ce que le serveur d'essais ne fait pas en un nombre de ticks.
+                .thenWaitUntil(() -> {
                     helper.assertTrue(sky.body(id).velocity().x() > 150, "it did not get its velocity back: "
                             + sky.body(id).velocity());
-                    helper.assertTrue(sky.space(id).x() - mark[1].x() > 50, "it did not fly again");
-                    sky.close();
+                    helper.assertTrue(sky.space(id).x() - mark[1].x() > 50, "it did not fly again: "
+                            + (sky.space(id).x() - mark[1].x()) + " m, " + sky.seen(id));
                 })
+                .thenExecute(sky::close)
                 .thenSucceed();
     }
 
@@ -343,10 +346,11 @@ public final class FlightGameTests {
                     pilot[0] = sky.rejoin(pilot[0].getUUID());
                 })
                 .thenWaitUntil(() -> helper.assertTrue(pilot[0].getVehicle() != null, "not seated again"))
-                .thenIdle(20)
+                // L'engin repart quand ses chunks tournent de nouveau, sans qu'on puisse dire en combien de ticks.
+                .thenWaitUntil(() -> helper.assertTrue(sky.body(id).velocity().x() > 150,
+                        "velocity " + sky.body(id).velocity() + ", " + sky.seen(id)))
                 .thenExecute(() -> {
                     helper.assertTrue(pilot[0].level() == sky.level, "sent away: " + pilot[0].level().dimension());
-                    helper.assertTrue(sky.body(id).velocity().x() > 150, "velocity " + sky.body(id).velocity());
                     helper.assertTrue(sky.vessels.vesselOf(pilot[0].getUUID()).isPresent(), "out of the crew");
                     sky.close();
                 })
@@ -440,7 +444,6 @@ public final class FlightGameTests {
         UUID other = sky.craft(TestDrone.TYPE);
         ServerPlayer[] player = new ServerPlayer[1];
         Vec3d[] mark = new Vec3d[2];
-        double radius = SpaceConfig.RECENTER_RADIUS.get();
         helper.startSequence()
                 .thenExecute(() -> {
                     sky.fly(id, sky.offset(0));
@@ -463,7 +466,7 @@ public final class FlightGameTests {
                     double made = sky.space(id).x() - mark[0].x();
                     helper.assertTrue(Math.abs(made - 200) < 15, "40 steps at 100 m/s made " + made + " m");
                     helper.assertTrue(Math.abs(sky.state(id).velocity().x() - 100) < 1e-6, "velocity not followed");
-                    SpaceConfig.RECENTER_RADIUS.set(16d);
+                    Settings.hold(SpaceConfig.RECENTER_RADIUS, 16d);
                     mark[0] = sky.space(id);
                 })
                 .thenExecuteFor(60, () -> sky.drone(id).step())
@@ -471,7 +474,7 @@ public final class FlightGameTests {
                     double made = sky.space(id).x() - mark[0].x();
                     helper.assertTrue(Math.abs(made - 300) < 15, "across recentrings 60 steps made " + made + " m");
                     helper.assertTrue(sky.at(id).minus(sky.origin(id)).length() < 25, "not recentred " + sky.at(id));
-                    SpaceConfig.RECENTER_RADIUS.set(radius);
+                    Settings.release(SpaceConfig.RECENTER_RADIUS);
                     sky.away(player[0]);
                 })
                 .thenIdle(10)
@@ -584,8 +587,7 @@ public final class FlightGameTests {
             this.vessels = space.vessels();
             this.altitude = 20_000 + slot * 4000;
             // Un essai tombé ne laisse pas non plus ses réglages au suivant.
-            SpaceConfig.RECENTER_RADIUS.set(SpaceConfig.RECENTER_RADIUS.getDefault());
-            SpaceConfig.RECENTER_HEIGHT.set(SpaceConfig.RECENTER_HEIGHT.getDefault());
+            Settings.reset();
             clear();
         }
 

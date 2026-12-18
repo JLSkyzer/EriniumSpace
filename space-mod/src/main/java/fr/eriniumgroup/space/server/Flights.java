@@ -140,6 +140,10 @@ final class Flights {
 
     // Zones
 
+    boolean isZone(Id dimension) {
+        return zones.containsKey(dimension);
+    }
+
     Optional<FlightZone> zoneOf(Id system) {
         refresh();
         return zones.values().stream().filter(zone -> zone.system().equals(system)).findFirst();
@@ -218,15 +222,17 @@ final class Flights {
         });
     }
 
-    /** Une case de la zone qu'aucun véhicule en vol n'occupe. */
+    /** Une case de la zone qu'aucun véhicule n'occupe ni ne va occuper. */
     FlightGrid.Cell freeCell(FlightZone zone) {
         Set<FlightGrid.Cell> used = new HashSet<>();
-        for (FleetVessel vessel : space.vessels().flying()) {
-            VesselState.Flying state = (VesselState.Flying) vessel.state();
-            if (state.at().dimension().equals(zone.dimension())) {
-                used.add(FlightGrid.at(zone, state.at().position()));
+        for (FleetVessel vessel : space.vessels().records()) {
+            WorldPos at = vessel.state() instanceof VesselState.Flying state ? state.at()
+                    : vessel.bodyLink().map(link -> link.at()).orElse(null);
+            if (at != null && at.dimension().equals(zone.dimension())) {
+                used.add(FlightGrid.at(zone, at.position()));
             }
         }
+        space.passages().heading(zone.dimension()).forEach(at -> used.add(FlightGrid.at(zone, at)));
         return FlightGrid.free(used);
     }
 
@@ -259,7 +265,7 @@ final class Flights {
     }
 
     /** Ce depuis quoi compter une place : l'astre dans la sphère duquel elle est, sinon le système. */
-    private Ref frame(SpacePos position, FlightZone zone, double time) {
+    Ref frame(SpacePos position, FlightZone zone, double time) {
         return space.universe().universe().dominantBodyAt(position, time).map(body -> Ref.body(body.id()))
                 .orElseGet(() -> Ref.system(zone.system()));
     }
@@ -303,7 +309,7 @@ final class Flights {
         for (FleetVessel vessel : space.vessels().flying()) {
             VesselState.Flying state = (VesselState.Flying) vessel.state();
             FlightZone zone = zones.get(state.at().dimension());
-            if (zone == null) {
+            if (zone == null || space.passages().passing(vessel.id())) {
                 continue;
             }
             PilotableBody body = space.vessels().pilotable(vessel.id()).orElse(null);
@@ -576,9 +582,7 @@ final class Flights {
                 ServerLevel level = player.serverLevel();
                 if (!zones.containsKey(Convert.dimension(level)) || player.isCreative() || player.isSpectator()
                         || player.isPassenger() || !player.isAlive() || space.vessels().reseating(player.getUUID())
-                        || crafts.values().stream().anyMatch(craft -> craft.body != null
-                                && ModCalls.ask("riders of vessel " + craft.id(), false,
-                                        () -> craft.body.carried().contains(player)))) {
+                        || aboard(player)) {
                     continue;
                 }
                 UUID id = player.getUUID();
@@ -593,20 +597,34 @@ final class Flights {
         strays.keySet().retainAll(straying);
     }
 
+    /** Debout sur un engin, quel que soit l'état de son véhicule, ou en train de changer de monde avec lui. */
+    private boolean aboard(ServerPlayer player) {
+        return space.vessels().records().stream().anyMatch(vessel -> space.vessels().pilotable(vessel.id())
+                .map(body -> ModCalls.ask("riders of vessel " + vessel.id(), false,
+                        () -> body.carried().contains(player)))
+                .orElse(false))
+                || space.vessels().vesselOf(player.getUUID())
+                        .map(vessel -> space.passages().passing(vessel.id())).orElse(false);
+    }
+
     private void recall(ServerPlayer player) {
-        FleetVessel vessel = space.vessels().flyingWith(player.getUUID()).orElse(null);
+        FleetVessel vessel = space.vessels().vesselOf(player.getUUID())
+                .flatMap(found -> space.vessels().record(found.id())).orElse(null);
         if (MinecraftForge.EVENT_BUS.post(new FlightStrayEvent(player,
                 vessel == null ? null : space.vessels().view(vessel)))) {
             return;
         }
-        VesselState.Flying state = vessel == null ? null : (VesselState.Flying) vessel.state();
-        ServerLevel level = state == null ? null : Convert.level(space.server(), state.at().dimension());
+        WorldPos craft = vessel == null ? null
+                : vessel.state() instanceof VesselState.Flying state ? state.at()
+                : vessel.bodyLink().map(link -> link.at()).orElse(null);
+        ServerLevel level = craft == null || !zones.containsKey(craft.dimension()) ? null
+                : Convert.level(space.server(), craft.dimension());
         if (level == null || space.vessels().get(vessel.id()).orElseThrow().bodyMissing()) {
             Transits.toRespawn(player);
             return;
         }
         Vec3d at = space.vessels().location(space.vessels().view(vessel)).map(WorldPos::position)
-                .orElse(state.at().position());
+                .orElse(craft.position());
         Transits.unbound(player);
         player.stopRiding();
         player.teleportTo(level, at.x(), at.y() + 1.5, at.z(), player.getYRot(), player.getXRot());

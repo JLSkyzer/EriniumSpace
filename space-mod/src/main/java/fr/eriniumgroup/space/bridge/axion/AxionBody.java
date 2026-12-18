@@ -23,12 +23,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraftforge.common.ForgeHooks;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
@@ -199,10 +201,28 @@ final class AxionBody implements PilotableBody {
                 entity.getZ() + by.z));
     }
 
+    /**
+     * Minecraft recopie l'engin dans l'autre monde : même identifiant, données, énergie et variables. Les passagers en
+     * descendent et les attaches se perdent ; le moteur les fait descendre avant et les remet après.
+     */
     @Override
-    @Temporary(until = "AxionEngine M11", reason = "a craft cannot change world with its occupants yet")
+    @Temporary(until = "AxionEngine M11",
+            reason = "the assembly is copied by Minecraft; seats, attachments and velocities are restored by the engine")
     public Optional<PilotableBody> changeWorld(ServerLevel to, WorldPos at) {
-        return Optional.empty();
+        Entity entity = assembly.entity();
+        // Les mods peuvent refuser, comme pour tout changement de monde.
+        if (!ForgeHooks.onTravelToDimension(entity, to.dimension())) {
+            return Optional.empty();
+        }
+        Vec3 place = vec(at.position());
+        if (!entity.teleportTo(to, place.x, place.y, place.z, Set.of(), entity.getYRot(), entity.getXRot())) {
+            return Optional.empty();
+        }
+        Entity copy = to.getEntity(entity.getUUID());
+        return Optional.ofNullable(copy).flatMap(found -> AxionApi.get().assemblies().byEntity(found)).map(found -> {
+            found.teleport(new Transform(place, rotation(at.orientation()), found.transform().scale()), true);
+            return new AxionBody(found, pose, relocate);
+        });
     }
 
     @Override
@@ -272,9 +292,8 @@ final class AxionBody implements PilotableBody {
     }
 
     @Override
-    @Temporary(until = "Erinium Space lot 2, tâche 8", reason = "docking by AxionEngine attachments is not written yet")
     public boolean undock(String socket) {
-        return false;
+        return assembly.attachments().detach(socket);
     }
 
     @Override

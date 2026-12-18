@@ -13,6 +13,7 @@ import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselService;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
+import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Surface;
@@ -113,28 +114,57 @@ public final class AxionBodyGameTests {
             return;
         }
         Site site = new Site(helper, 2);
+        UUID[] key = new UUID[1];
         helper.startSequence()
                 .thenWaitUntil(site::loaded)
                 .thenExecute(() -> site.land(TestDeclarations.CRAFT))
                 .thenWaitUntil(site::embodied)
                 .thenIdle(20)
                 .thenExecute(() -> {
-                    UUID key = site.body().key().orElseThrow();
+                    key[0] = site.body().key().orElseThrow();
                     Destination moon = Destination.orbit(Id.parse("eriniumspace:moon"));
-                    helper.assertTrue(site.vessels.estimate(site.id, moon).isEmpty(), "an estimate to leave");
-                    refused(helper, "travel", () -> site.vessels.travel(site.id, moon));
-                    refused(helper, "park", () -> site.vessels.park(site.id, moon));
-                    refused(helper, "release", () -> site.vessels.release(site.id,
-                            new Anchor(Ref.system(StarSystem.DEFAULT), Motion.fixed(0, 0, 0))));
-                    helper.assertTrue(site.body().key().orElseThrow().equals(key), "the body changed");
+                    // Des réglages qui écartent la zone de vol des essais : le véhicule ne peut plus quitter son monde.
+                    Settings.hold(SpaceConfig.JOIN_DISTANCE, SpaceConfig.SPLIT_DISTANCE.get() + 1);
+                    try {
+                        helper.assertTrue(site.vessels.estimate(site.id, moon).isEmpty(), "an estimate to leave");
+                        refused(helper, "travel", () -> site.vessels.travel(site.id, moon));
+                        refused(helper, "park", () -> site.vessels.park(site.id, moon));
+                        refused(helper, "release", () -> site.vessels.release(site.id,
+                                new Anchor(Ref.system(StarSystem.DEFAULT), Motion.fixed(0, 0, 0))));
+                    } finally {
+                        Settings.release(SpaceConfig.JOIN_DISTANCE);
+                    }
+                    helper.assertTrue(site.body().key().orElseThrow().equals(key[0]), "the body changed");
 
                     WorldPos next = site.at(8);
                     site.vessels.land(site.id, HOME, Surface.MAIN, next);
                     PilotableBody moved = site.body();
-                    helper.assertTrue(moved.key().orElseThrow().equals(key), "moved by making another body");
+                    helper.assertTrue(moved.key().orElseThrow().equals(key[0]), "moved by making another body");
                     double off = moved.location().position().minus(next.position()).length();
                     helper.assertTrue(off < 1, "the body is " + off + " blocks from where the vessel was put");
                     helper.assertTrue(site.crafts().size() == 1, "crafts of the vessel: " + site.crafts().size());
+                })
+                .thenIdle(5)
+                // Avec la zone, le même corps part dans l'espace avec son véhicule, et en revient.
+                .thenExecute(() -> {
+                    try {
+                        site.vessels.park(site.id, Destination.orbit(Id.parse("eriniumspace:moon")));
+                    } catch (SpaceRefusedException e) {
+                        helper.fail("park was refused: " + e.getMessage());
+                    }
+                })
+                .thenWaitUntil(() -> helper.assertTrue(
+                        site.body().location().dimension().equals(Id.parse("eriniumspace:test_zone")),
+                        "still in " + site.body().location().dimension()))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    helper.assertTrue(site.body().key().orElseThrow().equals(key[0]), "another body in space");
+                    site.vessels.land(site.id, HOME, Surface.MAIN, site.at(0));
+                })
+                .thenWaitUntil(() -> helper.assertTrue(site.body().location().dimension().equals(OVERWORLD),
+                        "still in " + site.body().location().dimension()))
+                .thenExecute(() -> {
+                    helper.assertTrue(site.body().key().orElseThrow().equals(key[0]), "another body back");
                     site.close();
                 })
                 .thenSucceed();
@@ -405,6 +435,7 @@ public final class AxionBodyGameTests {
             this.level = helper.getLevel();
             this.vessels = SpaceApi.require(level.getServer()).vessels();
             this.centre = new BlockPos(6008 + number * 400, 200, -5992);
+            Settings.reset();
             force();
         }
 

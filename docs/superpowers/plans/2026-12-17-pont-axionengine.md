@@ -385,3 +385,26 @@ Neuf défauts signalés : huit reproduits par un essai tombé avant correction, 
   Sans cela un engin déplacé s'arrêtait net ou laissait son monde sur place (vu en essai).
 - L'échelle vaut 1 dès qu'un joueur debout, qui n'est pas de l'engin, est à moins de `near` (2 000 blocs) : c'est la
   règle d'AxionEngine. Le calcul suit le `distanceFactor()` lu, la position reste donc juste.
+
+### Tâche 7 : passages, décollage, atterrissage (18/12)
+
+- Ordre d'un passage : arrivée chargée, note écrite sur le disque, attaches défaites, engin immobilisé, sièges quittés,
+  `changeWorld`, **puis** les occupants sont emmenés (le plan les éjectait avant de savoir si l'engin partirait : un
+  refus n'a ainsi rien à ramener d'un autre monde).
+- La note est lue « par l'endroit où est l'engin » au redémarrage, sans dépendre du moment de l'arrêt.
+- `travel`, `park`, `release`, `land`, `fly` et `abort` refusent (`BUSY`) un véhicule dont l'engin est entre deux mondes.
+  `travel` donne l'état `Travelling` avant que l'engin ne soit parti, et le reprend si le passage échoue.
+- `AxionBody.undock` est écrit dès cette tâche (un passage défait les attaches) ; `dock` reste à la tâche 8.
+- Réglages ajoutés : `flight.levelOnEntry`, `takeoffTicks`, `takeoffHeight`, `landingTicks` en plus de `entryFactor` et
+  `entrySpeed`.
+- Une sortie ou une entrée qui échoue est retentée après 100 ticks.
+- Le corps d'un mod qui ne sait pas changer de monde (`changeWorld` vide) et ne dure pas est retiré puis redemandé à son
+  fournisseur dans le monde d'arrivée ; personne n'est emmené si le véhicule arrive sans corps possible.
+- Une créature n'est emmenée que si elle est assise (ou debout sur l'engin) au moment du passage : son siège
+  se prend au tick qui suit `board`. L'essai de l'équipage créature utilise donc la définition à deux sièges.
+- `takeoffTicks` et `landingTicks` se comptent en ticks du jeu : la surveillance du sol tourne tous les dix ticks et
+  ajoute le temps écoulé depuis son dernier passage (elle comptait ses appels, cent ticks pour dix).
+- Au-dessus du ciel, un engin sans personne à bord passe aussi dans l'espace avec son véhicule ; l'essai « l'engin n'est
+  pas une entité seule » le vérifie maintenant (il attendait avant que l'engin reste en l'air).
+- Les essais qui changent un réglage passent par `Settings.hold` et `Settings.release` : Forge relit le fichier de
+  réglages après chaque `set` et la relecture d'une écriture intermédiaire rendait l'ancienne valeur (voir `tasks/lessons.md`).

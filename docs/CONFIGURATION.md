@@ -37,6 +37,12 @@ only matter once it is awake.
 | `flight.nearbyRadius` | `256` | Blocks around a craft within which a player keeps it flying |
 | `flight.preloadSeconds` | `2` | Seconds of its way ahead of a flying craft whose chunks are asked for in advance (512 blocks at most); `0` asks for none. A craft that enters chunks not ready yet stops until they are, then takes its velocity back |
 | `flight.recallSeconds` | `2` | Seconds a player may stay in a flight zone without being seated or carried by a craft before being put back aboard, or sent to their respawn point; `0` never does it. Creative and spectator players are left alone, and a mod may cancel `FlightStrayEvent` |
+| `flight.entryFactor` | `1.2` | A flying craft closer to the centre of a body with a surface than this many radii enters its atmosphere (`AtmosphereEntryEvent`) |
+| `flight.entrySpeed` | `20` | Fastest downward speed, in m/s, a craft keeps on arriving on a surface |
+| `flight.levelOnEntry` | `true` | Put a craft level, keeping its heading, as it arrives on a surface |
+| `flight.takeoffTicks` | `10` | Ticks without ground contact before a craft can be said to take off (`TakeoffEvent`) |
+| `flight.takeoffHeight` | `2` | Blocks a craft must gain over its last place on the ground to take off |
+| `flight.landingTicks` | `10` | Ticks of ground contact after a flight before a craft has landed (`LandingEvent`) |
 | `clock.maxRate` | `100000` | Highest number of universe seconds per real second that can be asked for |
 | `clock.policy` | `eriniumspace:elapsed` | What happens to universe time while the server is stopped: `eriniumspace:elapsed` (as if it had kept running), `eriniumspace:paused` (resumes where it was), or a policy a mod registers |
 | `protection.enabled` | `true` | Keep closed parcel spaces to operators outside regions |

@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.gametest;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.vessels.BodyLink;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselBody;
@@ -12,7 +13,9 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
@@ -34,6 +37,8 @@ final class TestDrone implements PilotableBody {
     Vec3d velocity = Vec3d.ZERO;
     final Set<Id> holds = new LinkedHashSet<>();
     private boolean released;
+    boolean grounded;
+    final List<BodyLink> links = new ArrayList<>();
 
     private TestDrone(WorldPos at) {
         location = at;
@@ -70,7 +75,7 @@ final class TestDrone implements PilotableBody {
 
             @Override
             public Optional<VesselBody> embody(Vessel vessel, ServerLevel level, WorldPos at) {
-                return Optional.empty();
+                return embodyInFlight(vessel, level, at).map(VesselBody.class::cast);
             }
 
             @Override
@@ -83,6 +88,34 @@ final class TestDrone implements PilotableBody {
                 return Optional.of(craft);
             }
         };
+    }
+
+    /** Quitte le sol en montant d'autant, ou redescend. */
+    void lift(double up) {
+        grounded = false;
+        location = new WorldPos(location.dimension(), location.position().plus(new Vec3d(0, up, 0)),
+                location.orientation());
+    }
+
+    @Override
+    public boolean grounded() {
+        return grounded;
+    }
+
+    @Override
+    public List<BodyLink> links() {
+        return List.copyOf(links);
+    }
+
+    @Override
+    public boolean undock(String socket) {
+        return links.removeIf(link -> link.socket().equals(socket));
+    }
+
+    @Override
+    public Optional<PilotableBody> changeWorld(ServerLevel to, WorldPos at) {
+        location = at;
+        return Optional.of(this);
     }
 
     @Override

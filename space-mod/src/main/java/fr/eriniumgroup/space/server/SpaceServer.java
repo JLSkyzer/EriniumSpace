@@ -1,5 +1,8 @@
 package fr.eriniumgroup.space.server;
 
+import java.util.Map;
+import fr.eriniumgroup.space.core.vessels.VesselState;
+import fr.eriniumgroup.space.core.fleet.Passage;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
@@ -90,6 +93,8 @@ public final class SpaceServer {
     private long tickNanos;
     private double averageTickMillis;
     private Flights flights;
+    private Passages passages;
+    private final GroundWatch ground = new GroundWatch(this);
     private long flightNanos;
     private double averageFlightMillis;
 
@@ -118,6 +123,7 @@ public final class SpaceServer {
         this.viewpoints = new Viewpoints(this);
         this.visibility = new Visibility(this);
         this.requests = new ClientRequests(this);
+        this.passages = new Passages(this);
         this.flights = new Flights(this);
     }
 
@@ -184,6 +190,25 @@ public final class SpaceServer {
     /** Le temps moyen d'un tick des véhicules en vol, sur la dernière seconde. */
     public double flightTickMillis() {
         return averageFlightMillis;
+    }
+
+    Passages passages() {
+        return passages;
+    }
+
+    /** {@return ce que la note de passage de ce véhicule lui promet, pour les essais} */
+    public Optional<VesselState> passagePending(UUID vessel) {
+        return vessels.passageNote(vessel).map(Passage::arrival);
+    }
+
+    /** Écrit la note d'un passage comme si le serveur s'était arrêté au milieu, pour les essais. */
+    public void forcePassageNote(UUID vessel, VesselState.Flying arrival) {
+        vessels.notePassage(vessel, new Passage(arrival, arrival.at(), Map.of()));
+    }
+
+    /** Oublie les passages en cours, comme un redémarrage : ne restent que les notes. */
+    public void restartPassages() {
+        passages = new Passages(this);
     }
 
     Flights flights() {
@@ -320,6 +345,8 @@ public final class SpaceServer {
         }
         if (ticks % 10 == 0) {
             guard("vessel bodies", vessels::tickBodies);
+            guard("passages", () -> passages.tick());
+            guard("ground watch", ground::tick);
             guard("atmospheres", atmospheres::tick);
             guard("objects", objects::tick);
             guard("regions", regions::tick);
