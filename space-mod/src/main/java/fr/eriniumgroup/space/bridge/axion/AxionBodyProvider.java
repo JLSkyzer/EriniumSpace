@@ -4,6 +4,7 @@ import dev.axion.api.AxionApi;
 import dev.axion.api.assembly.Assembly;
 import dev.axion.api.content.DefinitionRef;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
@@ -15,6 +16,7 @@ import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -30,9 +32,19 @@ final class AxionBodyProvider implements VesselBodyProvider {
     /** Les véhicules dont le refus est déjà au journal : on réessaie sans le redire. */
     private final Set<UUID> told = new HashSet<>();
 
-    AxionBodyProvider(Function<Vessel, Optional<Id>> definitions, Function<UUID, Pose> poses) {
+    private final BiConsumer<UUID, Pose> relocate;
+
+    AxionBodyProvider(Function<Vessel, Optional<Id>> definitions, Function<UUID, Pose> poses,
+            BiConsumer<UUID, Pose> relocate) {
         this.definitions = definitions;
         this.poses = poses;
+        this.relocate = relocate;
+    }
+
+    /** Le même engin en vol : la zone n'a ni sol ni pesanteur, il n'y a rien d'autre à faire. */
+    @Override
+    public Optional<PilotableBody> embodyInFlight(Vessel vessel, ServerLevel level, WorldPos at) {
+        return embody(vessel, level, at).map(PilotableBody.class::cast);
     }
 
     @Override
@@ -83,6 +95,6 @@ final class AxionBodyProvider implements VesselBodyProvider {
     }
 
     private VesselBody body(Assembly craft, UUID vessel) {
-        return new AxionBody(craft, () -> poses.apply(vessel));
+        return new AxionBody(craft, () -> poses.apply(vessel), pose -> relocate.accept(vessel, pose));
     }
 }

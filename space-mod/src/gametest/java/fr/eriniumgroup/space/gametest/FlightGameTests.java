@@ -1,0 +1,787 @@
+package fr.eriniumgroup.space.gametest;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.SpaceApi;
+import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.event.FlightStrayEvent;
+import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.api.vessels.VesselService;
+import fr.eriniumgroup.space.bridge.axion.AxionBridge;
+import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.vessels.CrewMember;
+import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.core.vessels.VesselState;
+import fr.eriniumgroup.space.server.SpaceServer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestAssertException;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+/**
+ * La zone de vol : échelle, recentrage, rapprochement des véhicules, attente sans personne, repêchage. Par l'API des
+ * mods ; chaque essai vole à sa propre altitude au-dessus de Terra, loin des autres.
+ */
+@GameTestHolder(EriniumSpace.ID)
+@PrefixGameTestTemplate(false)
+public final class FlightGameTests {
+    private static final Id HOME = Id.parse("eriniumspace:home");
+    private static final ResourceKey<Level> ZONE = ResourceKey.create(Registries.DIMENSION,
+            ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "test_zone"));
+    private static final String DRIVER = "conducteur";
+
+    @GameTest(template = "empty", batch = "flightDistance", timeoutTicks = 600)
+    public static void aFlyingCraftMovesFartherThanItsBlocks(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Sky sky = new Sky(helper, 0);
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        Vec3d[] start = new Vec3d[2];
+        helper.startSequence()
+                .thenExecute(() -> sky.fly(id, sky.offset(0)))
+                .thenWaitUntil(() -> sky.ready(id))
+                .thenExecute(() -> sky.pilot(id, GameType.CREATIVE))
+                .thenIdle(10)
+                .thenExecute(() -> sky.body(id).setMotion(new Vec3d(200, 0, 0), Vec3d.ZERO))
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    start[0] = sky.at(id);
+                    start[1] = sky.space(id);
+                })
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    double blocks = sky.at(id).x() - start[0].x();
+                    double metres = sky.space(id).x() - start[1].x();
+                    double velocity = sky.body(id).velocity().x();
+                    double factor = sky.body(id).distanceFactor();
+                    EriniumSpace.LOGGER.info("flight distance: {} blocks, {} metres, factor {}, velocity {}", blocks,
+                            metres, factor, velocity);
+                    helper.assertTrue(Math.abs(factor - 20) < 0.5, "factor " + factor);
+                    // La vitesse est la vraie : deux secondes à 200 m/s font 400 m, en une vingtaine de blocs.
+                    helper.assertTrue(metres > 320 && metres < 420, "two seconds at 200 m/s made " + metres + " m");
+                    helper.assertTrue(Math.abs(metres - blocks * factor) < metres * 0.1,
+                            metres + " m for " + blocks + " blocks of " + factor + " m");
+                    double known = sky.state(id).velocity().x();
+                    helper.assertTrue(Math.abs(known - velocity) < 5, "state velocity " + known + " for " + velocity);
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "flightWeightless", timeoutTicks = 600)
+    public static void itDoesNotFall(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Sky sky = new Sky(helper, 1);
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        double[] y = new double[2];
+        helper.startSequence()
+                .thenExecute(() -> sky.fly(id, sky.offset(0)))
+                .thenWaitUntil(() -> sky.ready(id))
+                .thenExecute(() -> sky.pilot(id, GameType.CREATIVE))
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    y[0] = sky.at(id).y();
+                    y[1] = sky.space(id).y();
+                })
+                .thenIdle(60)
+                .thenExecute(() -> {
+                    helper.assertTrue(Math.abs(sky.at(id).y() - y[0]) < 0.5, "fell from " + y[0] + " to " + sky.at(id));
+                    helper.assertTrue(Math.abs(sky.space(id).y() - y[1]) < 1, "space " + sky.space(id));
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Le recentrage, et le saut qu'un mod fait dans la zone, ne comptent pas comme du chemin. */
+    @GameTest(template = "empty", batch = "flightRecentre", timeoutTicks = 800)
+    public static void recentringKeepsTheUniversePosition(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Sky sky = new Sky(helper, 2);
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        double radius = SpaceConfig.RECENTER_RADIUS.get();
+        ArmorStand[] standing = new ArmorStand[1];
+        ServerPlayer[] pilot = new ServerPlayer[1];
+        Vec3d[] mark = new Vec3d[2];
+        helper.startSequence()
+                .thenExecute(() -> {
+                    SpaceConfig.RECENTER_RADIUS.set(200d);
+                    sky.fly(id, sky.offset(0));
+                })
+                .thenWaitUntil(() -> sky.ready(id))
+                .thenExecute(() -> pilot[0] = sky.pilot(id, GameType.CREATIVE))
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    Vec3d at = sky.at(id);
+                    ArmorStand stand = EntityType.ARMOR_STAND.create(sky.level);
+                    stand.setPos(at.x(), at.y() + 2, at.z());
+                    sky.level.addFreshEntity(stand);
+                    standing[0] = stand;
+                })
+                .thenWaitUntil(() -> helper.assertTrue(sky.body(id).carried().contains(standing[0]),
+                        "nothing stands on the craft: " + standing[0].position() + " over " + sky.at(id)))
+                .thenExecute(() -> {
+                    mark[0] = sky.space(id);
+                    WorldPos now = sky.body(id).location();
+                    sky.body(id).moveTo(new WorldPos(now.dimension(), now.position().plus(new Vec3d(300, 0, 0)),
+                            now.orientation()), false);
+                })
+                // Jeté dans des chunks qui ne tournent pas encore, il n'est déplacé qu'une fois ceux-ci chargés.
+                .thenWaitUntil(() -> {
+                    double from = sky.at(id).minus(sky.origin(id)).length();
+                    helper.assertTrue(from < 200, "still " + from + " blocks from the origin of its cell");
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    double moved = sky.space(id).minus(mark[0]).length();
+                    helper.assertTrue(moved < 1, "recentring moved the craft " + moved + " m in space");
+                    helper.assertTrue(pilot[0].getVehicle() != null, "the pilot got off");
+                    helper.assertTrue(pilot[0].position().distanceTo(Sky.vec(sky.at(id))) < 8, "the pilot was left");
+                    helper.assertTrue(standing[0].position().distanceTo(Sky.vec(sky.at(id))) < 8,
+                            "the one standing on it was left at " + standing[0].position());
+                    standing[0].discard();
+                    SpaceConfig.RECENTER_RADIUS.set(16d);
+                    sky.body(id).setMotion(new Vec3d(200, 0, 0), Vec3d.ZERO);
+                })
+                .thenIdle(10)
+                .thenExecute(() -> mark[1] = sky.space(id))
+                .thenExecuteFor(80, () -> helper.assertTrue(sky.at(id).minus(sky.origin(id)).length() < 30,
+                        "never recentred: " + sky.at(id)))
+                .thenExecute(() -> {
+                    double metres = sky.space(id).x() - mark[1].x();
+                    EriniumSpace.LOGGER.info("flight recentre: {} m in 80 ticks across recentrings", metres);
+                    // Quatre secondes à 200 m/s un peu freinés, et au plus un tick perdu par recentrage.
+                    helper.assertTrue(metres > 550 && metres < 850, "80 ticks at 200 m/s made " + metres + " m");
+                    SpaceConfig.RECENTER_RADIUS.set(radius);
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Un engin qui plonge longtemps est remonté bien avant le vide de la dimension. */
+    @GameTest(template = "empty", batch = "flightDive", timeoutTicks = 800)
+    public static void aCraftDivingForALongTimeTakesNoVoidDamage(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Sky sky = new Sky(helper, 3);
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        double height = SpaceConfig.RECENTER_HEIGHT.get();
+        ServerPlayer[] pilot = new ServerPlayer[1];
+        double[] y = new double[1];
+        helper.startSequence()
+                .thenExecute(() -> {
+                    SpaceConfig.RECENTER_HEIGHT.set(16d);
+                    sky.fly(id, sky.offset(0));
+                })
+                .thenWaitUntil(() -> sky.ready(id))
+                .thenExecute(() -> pilot[0] = sky.pilot(id, GameType.SURVIVAL))
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    y[0] = sky.space(id).y();
+                    sky.body(id).setMotion(new Vec3d(0, -200, 0), Vec3d.ZERO);
+                })
+                // Le vide est sous le plancher de la dimension : tant que l'engin en reste loin, rien ne le blesse. Sa
+                // vitesse par bloc dépend de l'échelle que lui donne AxionEngine, et un recentrage attend quelques ticks.
+                .thenExecuteFor(200, () -> helper.assertTrue(sky.at(id).y() > sky.level.getMinBuildHeight() + 16,
+                        "the craft keeps diving: " + sky.at(id)))
+                .thenExecute(() -> {
+                    double fallen = y[0] - sky.space(id).y();
+                    EriniumSpace.LOGGER.info("flight dive: {} m down, craft at y {}", fallen, sky.at(id).y());
+                    helper.assertTrue(fallen > 1300 && fallen < 2100, "200 ticks at 200 m/s went down " + fallen);
+                    helper.assertTrue(pilot[0].getHealth() == pilot[0].getMaxHealth(), "the pilot was hurt");
+                    helper.assertTrue(pilot[0].getVehicle() != null && pilot[0].level() == sky.level,
+                            "the pilot got off");
+                    SpaceConfig.RECENTER_HEIGHT.set(height);
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "flightJoin", timeoutTicks = 800)
+    public static void twoCraftShareACellWhenCloseAndSplitWhenTheyLeave(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Sky sky = new Sky(helper, 4);
+        UUID first = sky.craft(TestDeclarations.CRAFT);
+        UUID second = sky.craft(TestDeclarations.CRAFT);
+        helper.startSequence()
+                .thenExecute(() -> {
+                    sky.fly(first, sky.offset(0));
+                    sky.fly(second, sky.offset(20_000));
+                })
+                .thenWaitUntil(() -> {
+                    sky.ready(first);
+                    sky.ready(second);
+                })
+                .thenExecute(() -> {
+                    sky.pilot(first, GameType.CREATIVE);
+                    sky.pilot(second, GameType.CREATIVE);
+                    sky.body(first).setMotion(new Vec3d(20, 0, 0), Vec3d.ZERO);
+                    sky.body(second).setMotion(new Vec3d(20, 0, 0), Vec3d.ZERO);
+                })
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    sky.expectApart(first, second, true);
+                    sky.fly(second, sky.relative(first, new Vec3d(500, 0, 0)));
+                })
+                .thenWaitUntil(() -> sky.expectTogether(first, second, 500))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    helper.assertTrue(sky.body(second).velocity().x() > 15, "lost its motion joining");
+                    sky.fly(second, sky.relative(first, new Vec3d(1300, 0, 0)));
+                })
+                // Entre les deux distances, ils restent ensemble.
+                .thenWaitUntil(() -> sky.expectTogether(first, second, 1300))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    sky.fly(second, sky.relative(first, new Vec3d(3000, 0, 0)));
+                })
+                .thenWaitUntil(() -> sky.expectApart(first, second, true))
+                .thenExecute(() -> {
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Sans personne à bord ni près de lui, un engin attend ; il repart avec sa vitesse au retour de quelqu'un. */
+    @GameTest(template = "empty", batch = "flightUnmanned", timeoutTicks = 800)
+    public static void anUnmannedCraftWaits(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Sky sky = new Sky(helper, 5);
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        ServerPlayer[] player = new ServerPlayer[1];
+        Vec3d[] mark = new Vec3d[2];
+        helper.startSequence()
+                .thenExecute(() -> sky.fly(id, sky.offset(0)))
+                .thenWaitUntil(() -> sky.ready(id))
+                // Derrière lui : devant, l'engin le percuterait.
+                .thenExecute(() -> player[0] = sky.near(id, GameType.CREATIVE, -10))
+                .thenIdle(5)
+                .thenExecute(() -> sky.body(id).setMotion(new Vec3d(200, 0, 0), Vec3d.ZERO))
+                .thenIdle(10)
+                .thenExecute(() -> sky.away(player[0]))
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    mark[0] = sky.at(id);
+                    mark[1] = sky.space(id);
+                })
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    helper.assertTrue(sky.at(id).minus(mark[0]).length() < 0.1, "it moved with nobody: " + sky.at(id));
+                    helper.assertTrue(sky.space(id).minus(mark[1]).length() < 1, "it drifted in space");
+                    double kept = sky.state(id).velocity().x();
+                    helper.assertTrue(kept > 150, "its velocity was forgotten: " + kept);
+                    sky.back(player[0], id, -10);
+                })
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    helper.assertTrue(sky.body(id).velocity().x() > 150, "it did not get its velocity back: "
+                            + sky.body(id).velocity());
+                    helper.assertTrue(sky.space(id).x() - mark[1].x() > 50, "it did not fly again");
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /** L'équipage qui se déconnecte en vol retrouve son engin où il l'a laissé, et son siège. */
+    @GameTest(template = "empty", batch = "flightRelog", timeoutTicks = 800)
+    public static void aDisconnectedCrewFindsItsCraftWaiting(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Sky sky = new Sky(helper, 6);
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        ServerPlayer[] pilot = new ServerPlayer[1];
+        Vec3d[] mark = new Vec3d[1];
+        helper.startSequence()
+                .thenExecute(() -> sky.fly(id, sky.offset(0)))
+                .thenWaitUntil(() -> sky.ready(id))
+                .thenExecute(() -> pilot[0] = sky.pilot(id, GameType.SURVIVAL))
+                .thenIdle(5)
+                .thenExecute(() -> sky.body(id).setMotion(new Vec3d(200, 0, 0), Vec3d.ZERO))
+                .thenIdle(10)
+                .thenExecute(() -> pilot[0].server.getPlayerList().remove(pilot[0]))
+                .thenIdle(5)
+                .thenExecute(() -> mark[0] = sky.space(id))
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    helper.assertTrue(sky.space(id).minus(mark[0]).length() < 1, "it flew on without its crew");
+                    pilot[0] = sky.rejoin(pilot[0].getUUID());
+                })
+                .thenWaitUntil(() -> helper.assertTrue(pilot[0].getVehicle() != null, "not seated again"))
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    helper.assertTrue(pilot[0].level() == sky.level, "sent away: " + pilot[0].level().dimension());
+                    helper.assertTrue(sky.body(id).velocity().x() > 150, "velocity " + sky.body(id).velocity());
+                    helper.assertTrue(sky.vessels.vesselOf(pilot[0].getUUID()).isPresent(), "out of the crew");
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Resté dans la zone sans siège : rassis s'il est de l'équipage, renvoyé sinon, laissé si un mod le dit. */
+    @GameTest(template = "empty", batch = "flightStray", timeoutTicks = 800)
+    public static void aStrayPlayerIsBroughtBack(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Sky sky = new Sky(helper, 7);
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        ServerPlayer[] players = new ServerPlayer[3];
+        int[] asked = new int[1];
+        Consumer<FlightStrayEvent> keep = event -> {
+            if (event.player() == players[2]) {
+                asked[0]++;
+                event.setCanceled(true);
+            }
+        };
+        helper.startSequence()
+                .thenExecute(() -> sky.fly(id, sky.offset(0)))
+                .thenWaitUntil(() -> sky.ready(id))
+                .thenExecute(() -> {
+                    sky.near(id, GameType.CREATIVE, 10);
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, FlightStrayEvent.class, keep);
+                    players[0] = TestPlayers.connected(helper);
+                    players[0].setGameMode(GameType.SURVIVAL);
+                    helper.assertTrue(sky.vessels.board(id, players[0], CrewMember.PILOT), "not aboard");
+                    sky.into(players[0], sky.at(id).plus(new Vec3d(30, 0, 0)));
+                    players[1] = sky.near(id, GameType.SURVIVAL, -30);
+                    players[2] = sky.near(id, GameType.SURVIVAL, -40);
+                })
+                .thenIdle(100)
+                .thenExecute(() -> {
+                    helper.assertTrue(players[0].level() == sky.level && players[0].getVehicle() != null,
+                            "the crew member was not put back aboard: " + players[0].position());
+                    helper.assertTrue(players[1].level() != sky.level, "the stranger stayed in the zone");
+                    helper.assertTrue(players[2].level() == sky.level, "a cancelled recall moved the player");
+                    helper.assertTrue(asked[0] >= 2, "asked " + asked[0] + " times in five seconds");
+                    MinecraftForge.EVENT_BUS.unregister(keep);
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Reparti de zéro, le moteur retrouve la zone et l'état, sans compter de chemin ni perdre la vitesse. */
+    @GameTest(template = "empty", batch = "flightRestart", timeoutTicks = 800)
+    public static void aSecondStartFindsTheSameZoneAndState(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Sky sky = new Sky(helper, 8);
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        VesselState.Flying[] before = new VesselState.Flying[1];
+        Vec3d[] mark = new Vec3d[1];
+        helper.startSequence()
+                .thenExecute(() -> sky.fly(id, sky.offset(0)))
+                .thenWaitUntil(() -> sky.ready(id))
+                .thenExecute(() -> sky.pilot(id, GameType.CREATIVE))
+                // Le serveur d'essai enchaîne les ticks : les chunks du trajet sont chargés avant le départ.
+                .thenExecute(() -> sky.runway(id, 300))
+                .thenWaitUntil(() -> sky.ready(id))
+                .thenExecute(() -> sky.body(id).setMotion(new Vec3d(200, 0, 0), Vec3d.ZERO))
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    before[0] = sky.state(id);
+                    mark[0] = sky.space(id);
+                    SpaceServer.get().restartFlights();
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    VesselState.Flying after = sky.state(id);
+                    helper.assertTrue(after.around().equals(before[0].around()), "around " + after.around());
+                    double made = sky.space(id).x() - mark[0].x();
+                    helper.assertTrue(made > 50 && made < 110, "ten ticks at 200 m/s after a restart made " + made);
+                    helper.assertTrue(sky.body(id).velocity().x() > 150, "velocity " + sky.body(id).velocity());
+                    helper.assertTrue(Math.abs(sky.body(id).distanceFactor() - 20) < 0.5, "the zone lost its scale");
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Le corps d'un mod passe par la même logique que ceux d'AxionEngine : avec ou sans lui. */
+    @GameTest(template = "empty", batch = "flightModBody", timeoutTicks = 800)
+    public static void aModBodyFliesLikeOurs(GameTestHelper helper) {
+        Sky sky = new Sky(helper, 9);
+        UUID id = sky.craft(TestDrone.TYPE);
+        UUID other = sky.craft(TestDrone.TYPE);
+        ServerPlayer[] player = new ServerPlayer[1];
+        Vec3d[] mark = new Vec3d[2];
+        double radius = SpaceConfig.RECENTER_RADIUS.get();
+        helper.startSequence()
+                .thenExecute(() -> {
+                    sky.fly(id, sky.offset(0));
+                    sky.fly(other, sky.offset(20_000));
+                })
+                .thenWaitUntil(() -> {
+                    sky.force(id);
+                    sky.force(other);
+                    helper.assertTrue(sky.vessels.bodyOf(id).isPresent() && sky.vessels.bodyOf(other).isPresent(),
+                            "no drone yet");
+                })
+                .thenExecute(() -> player[0] = sky.near(id, GameType.CREATIVE, 10))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    sky.drone(id).velocity = new Vec3d(100, 0, 0);
+                    mark[0] = sky.space(id);
+                })
+                .thenExecuteFor(40, () -> sky.drone(id).step())
+                .thenExecute(() -> {
+                    double made = sky.space(id).x() - mark[0].x();
+                    helper.assertTrue(Math.abs(made - 200) < 15, "40 steps at 100 m/s made " + made + " m");
+                    helper.assertTrue(Math.abs(sky.state(id).velocity().x() - 100) < 1e-6, "velocity not followed");
+                    SpaceConfig.RECENTER_RADIUS.set(16d);
+                    mark[0] = sky.space(id);
+                })
+                .thenExecuteFor(60, () -> sky.drone(id).step())
+                .thenExecute(() -> {
+                    double made = sky.space(id).x() - mark[0].x();
+                    helper.assertTrue(Math.abs(made - 300) < 15, "across recentrings 60 steps made " + made + " m");
+                    helper.assertTrue(sky.at(id).minus(sky.origin(id)).length() < 25, "not recentred " + sky.at(id));
+                    SpaceConfig.RECENTER_RADIUS.set(radius);
+                    sky.away(player[0]);
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    helper.assertTrue(!sky.drone(id).holds.isEmpty(), "not held with nobody near");
+                    // Un engin à l'arrêt ne sait plus sa vitesse : le moteur la lui rend.
+                    sky.drone(id).velocity = Vec3d.ZERO;
+                    sky.back(player[0], id, 10);
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    helper.assertTrue(sky.drone(id).holds.isEmpty(), "still held: " + sky.drone(id).holds);
+                    helper.assertTrue(Math.abs(sky.drone(id).velocity.x() - 100) < 1e-6,
+                            "velocity not given back: " + sky.drone(id).velocity);
+                    sky.fly(other, sky.relative(id, new Vec3d(500, 0, 0)));
+                })
+                // Le moteur attend les chunks de l'arrivée avant d'y déplacer l'engin.
+                .thenWaitUntil(() -> {
+                    double apart = sky.at(other).x() - sky.at(id).x();
+                    helper.assertTrue(Math.abs(apart - 500) < 12, "in the same cell " + apart + " blocks apart");
+                })
+                .thenExecute(() -> {
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Sans AxionEngine, un véhicule en vol n'a pas de corps et garde sa place : rien ne se perd. */
+    @GameTest(template = "empty", batch = "flightWithout", timeoutTicks = 200)
+    public static void aFlyingVesselKeepsItsPoseWithoutAxion(GameTestHelper helper) {
+        if (AxionBridge.ready()) {
+            helper.succeed();
+            return;
+        }
+        Sky sky = new Sky(helper, 10);
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        helper.startSequence()
+                .thenExecute(() -> {
+                    sky.fly(id, sky.offset(7));
+                    sky.force(id);
+                })
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    helper.assertTrue(sky.vessels.bodyOf(id).isEmpty(), "a body without AxionEngine");
+                    helper.assertTrue(sky.space(id).minus(sky.offset(7)).length() < 1e-6, "moved: " + sky.space(id));
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Une valeur au journal, pas un objectif : ce que coûtent dix engins dans une case. */
+    @GameTest(template = "empty", batch = "flightCost", timeoutTicks = 1200)
+    public static void tenCraftTogether(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Sky sky = new Sky(helper, 11);
+        List<UUID> crafts = new ArrayList<>();
+        ServerPlayer[] player = new ServerPlayer[1];
+        float[] before = new float[1];
+        helper.startSequence()
+                .thenIdle(100)
+                .thenExecute(() -> {
+                    before[0] = sky.server.getAverageTickTime();
+                    for (int i = 0; i < 10; i++) {
+                        UUID id = sky.craft(TestDeclarations.CRAFT);
+                        crafts.add(id);
+                        sky.fly(id, sky.offset(i * 60));
+                    }
+                })
+                .thenWaitUntil(() -> {
+                    crafts.forEach(sky::force);
+                    crafts.forEach(sky::ready);
+                })
+                .thenExecute(() -> {
+                    player[0] = sky.near(crafts.get(0), GameType.CREATIVE, 10);
+                    crafts.forEach(id -> sky.body(id).setMotion(new Vec3d(0, 0, 50), Vec3d.ZERO));
+                })
+                .thenIdle(120)
+                .thenExecute(() -> {
+                    long cells = crafts.stream().map(id -> sky.origin(id)).distinct().count();
+                    EriniumSpace.LOGGER.info("flight cost: ten craft in {} cell(s), server tick {} ms (before {} ms), "
+                            + "flight service {} ms", cells, sky.server.getAverageTickTime(), before[0],
+                            SpaceServer.get().flightTickMillis());
+                    helper.assertTrue(cells == 1, "in " + cells + " cells");
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Ce qu'un essai pose dans la zone, et comment il le lit. */
+    static final class Sky {
+        private final GameTestHelper helper;
+        final MinecraftServer server;
+        final ServerLevel level;
+        final SpaceService space;
+        final VesselService vessels;
+        /** L'altitude au-dessus de Terra où cet essai vole. */
+        private final double altitude;
+        private final List<UUID> ids = new ArrayList<>();
+        private final List<ServerPlayer> players = new ArrayList<>();
+        private final List<ChunkPos> forced = new ArrayList<>();
+
+        Sky(GameTestHelper helper, int slot) {
+            this.helper = helper;
+            this.server = helper.getLevel().getServer();
+            this.level = server.getLevel(ZONE);
+            helper.assertTrue(level != null, "no test_zone dimension");
+            this.space = SpaceApi.require(server);
+            this.vessels = space.vessels();
+            this.altitude = 20_000 + slot * 4000;
+            // Un essai tombé ne laisse pas non plus ses réglages au suivant.
+            SpaceConfig.RECENTER_RADIUS.set(SpaceConfig.RECENTER_RADIUS.getDefault());
+            SpaceConfig.RECENTER_HEIGHT.set(SpaceConfig.RECENTER_HEIGHT.getDefault());
+            clear();
+        }
+
+        /** Un essai tombé ne laisse rien au suivant : ni véhicule en vol, ni joueur, ni entité dans la zone. */
+        private void clear() {
+            vessels.all().stream().filter(vessel -> vessel.state() instanceof VesselState.Flying)
+                    .map(Vessel::id).toList().forEach(vessels::remove);
+            TestDrone.CRAFTS.clear();
+            List.copyOf(level.players()).forEach(player -> {
+                player.stopRiding();
+                server.getPlayerList().remove(player);
+            });
+            List<Entity> left = new ArrayList<>();
+            level.getAllEntities().forEach(left::add);
+            left.forEach(Entity::discard);
+        }
+
+        UUID craft(Id type) {
+            UUID id = vessels.request(type).at(Destination.orbit(HOME)).create().id();
+            ids.add(id);
+            return id;
+        }
+
+        Vec3d offset(double east) {
+            return new Vec3d(east, altitude, 0);
+        }
+
+        void fly(UUID id, Vec3d offset) {
+            vessels.fly(id, Ref.body(HOME), offset);
+            force(id);
+        }
+
+        VesselState.Flying state(UUID id) {
+            VesselState state = vessels.get(id).orElseThrow().state();
+            helper.assertTrue(state instanceof VesselState.Flying, "not flying: " + state);
+            return (VesselState.Flying) state;
+        }
+
+        /** Sa place en mètres depuis le centre de Terra. */
+        Vec3d space(UUID id) {
+            return space.poseOf(Ref.vessel(id))
+                    .orElseThrow(() -> new GameTestAssertException("no pose for " + id)).position()
+                    .relativeTo(space.poseOf(Ref.body(HOME)).orElseThrow().position());
+        }
+
+        /** La place à donner à {@link #fly} pour être à {@code aside} mètres de ce véhicule. */
+        Vec3d relative(UUID id, Vec3d aside) {
+            return space(id).plus(aside);
+        }
+
+        void force(UUID id) {
+            BlockPos at = block(state(id).at().position());
+            ChunkPos middle = new ChunkPos(at);
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    ChunkPos chunk = new ChunkPos(middle.x + x, middle.z + z);
+                    if (level.setChunkForced(chunk.x, chunk.z, true)) {
+                        forced.add(chunk);
+                    }
+                }
+            }
+        }
+
+        /** Force les chunks devant ce véhicule, vers l'est, sur autant de blocs. */
+        void runway(UUID id, int blocks) {
+            ChunkPos from = new ChunkPos(block(state(id).at().position()));
+            for (int x = 0; x <= blocks >> 4; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    ChunkPos chunk = new ChunkPos(from.x + x, from.z + z);
+                    if (level.setChunkForced(chunk.x, chunk.z, true)) {
+                        forced.add(chunk);
+                    }
+                }
+            }
+        }
+
+        private static BlockPos block(Vec3d at) {
+            return BlockPos.containing(at.x(), at.y(), at.z());
+        }
+
+        static Vec3 vec(Vec3d v) {
+            return new Vec3(v.x(), v.y(), v.z());
+        }
+
+        PilotableBody body(UUID id) {
+            return (PilotableBody) vessels.bodyOf(id)
+                    .orElseThrow(() -> new GameTestAssertException("no body for " + id));
+        }
+
+        TestDrone drone(UUID id) {
+            return TestDrone.CRAFTS.get(id);
+        }
+
+        /** Le corps est là, avec ses sièges. */
+        void ready(UUID id) {
+            force(id);
+            PilotableBody body = vessels.bodyOf(id).filter(PilotableBody.class::isInstance)
+                    .map(PilotableBody.class::cast).orElse(null);
+            helper.assertTrue(body != null && !body.seats().isEmpty(), "no craft yet: " + body);
+            // Le serveur d'essai ne s'endort pas entre deux ticks : les chunks arrivent bien après leur demande.
+            for (ChunkPos chunk : forced) {
+                helper.assertTrue(level.isPositionEntityTicking(chunk.getWorldPosition().above(128)),
+                        "chunk " + chunk + " is not ticking yet");
+            }
+        }
+
+        Vec3d at(UUID id) {
+            return body(id).location().position();
+        }
+
+        /** L'origine de la case où est ce véhicule. */
+        Vec3d origin(UUID id) {
+            Vec3d at = state(id).at().position();
+            return new Vec3d(Math.round(at.x() / 16384) * 16384.0, 128, Math.round(at.z() / 16384) * 16384.0);
+        }
+
+        void into(ServerPlayer player, Vec3d at) {
+            player.teleportTo(level, at.x(), at.y(), at.z(), 0, 0);
+        }
+
+        /** Un joueur à {@code aside} blocs à l'est de l'engin, qui le tient éveillé s'il est en créatif. */
+        ServerPlayer near(UUID id, GameType mode, double aside) {
+            ServerPlayer player = TestPlayers.connected(helper);
+            players.add(player);
+            player.setGameMode(mode);
+            into(player, state(id).at().position().plus(new Vec3d(aside, 0, 0)));
+            return player;
+        }
+
+        /** Un joueur assis aux commandes d'un véhicule qui lui est donné. */
+        ServerPlayer pilot(UUID id, GameType mode) {
+            vessels.get(id).orElseThrow();
+            ServerPlayer player = near(id, mode, 2);
+            vessels.transfer(id, Owner.player(player.getUUID()));
+            helper.assertTrue(body(id).sit(DRIVER, player), "the pilot is not seated");
+            return player;
+        }
+
+        ServerPlayer rejoin(UUID player) {
+            ServerPlayer back = TestPlayers.connected(helper, player);
+            players.add(back);
+            return back;
+        }
+
+        void away(ServerPlayer player) {
+            BlockPos spawn = server.overworld().getSharedSpawnPos();
+            player.teleportTo(server.overworld(), spawn.getX(), 200, spawn.getZ(), 0, 0);
+        }
+
+        void back(ServerPlayer player, UUID id, double aside) {
+            into(player, state(id).at().position().plus(new Vec3d(aside, 0, 0)));
+        }
+
+        void expectTogether(UUID first, UUID second, double apart) {
+            Vec3d blocks = at(second).minus(at(first));
+            Vec3d metres = space(second).minus(space(first));
+            helper.assertTrue(origin(first).equals(origin(second)), "not in the same cell: " + at(second));
+            // Les deux engins freinent à leur façon et l'un peut attendre ses chunks quelques ticks : au plus 40 m d'écart.
+            helper.assertTrue(Math.abs(blocks.length() - apart) < 40 && blocks.minus(metres).length() < 2,
+                    blocks + " blocks apart for " + metres + " m; " + seen(first) + "; " + seen(second));
+            double one = body(first).distanceFactor();
+            double other = body(second).distanceFactor();
+            helper.assertTrue(one < 1.5 && other < 1.5, "scales " + one + " and " + other);
+        }
+
+        /** Ce qu'il faut pour comprendre un engin qui n'est pas où on l'attend. */
+        String seen(UUID id) {
+            return "craft at " + at(id) + " speed " + body(id).velocity().length() + " scale "
+                    + body(id).distanceFactor() + " ticking " + level.isPositionEntityTicking(block(at(id)))
+                    + " state speed " + state(id).velocity().length();
+        }
+
+        void expectApart(UUID first, UUID second, boolean scaled) {
+            helper.assertTrue(!origin(first).equals(origin(second)), "still in the same cell: " + at(second));
+            if (scaled) {
+                double one = body(first).distanceFactor();
+                double other = body(second).distanceFactor();
+                helper.assertTrue(one > 19 && other > 19, "scales " + one + " and " + other);
+            }
+        }
+
+        void close() {
+            ids.forEach(id -> {
+                if (vessels.get(id).isPresent()) {
+                    vessels.remove(id);
+                }
+                TestDrone.CRAFTS.remove(id);
+            });
+            players.forEach(player -> {
+                if (server.getPlayerList().getPlayer(player.getUUID()) == player) {
+                    player.stopRiding();
+                    server.getPlayerList().remove(player);
+                }
+            });
+            forced.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
+            forced.clear();
+        }
+    }
+}

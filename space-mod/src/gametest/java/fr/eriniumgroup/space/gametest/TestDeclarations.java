@@ -103,6 +103,8 @@ public final class TestDeclarations {
         event.vesselType(ship(LASTING));
         event.vesselBodyProvider(hulls());
         event.vesselBodyProvider(lasting());
+        event.vesselType(TestDrone.type());
+        event.vesselBodyProvider(TestDrone.provider());
         event.ownershipProvider(broken());
         event.objectType(probe());
         event.eventType(EventGameTests.type(EventGameTests.STORM, 0));

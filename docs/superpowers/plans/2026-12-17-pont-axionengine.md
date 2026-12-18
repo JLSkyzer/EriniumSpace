@@ -354,3 +354,34 @@ Neuf défauts signalés : huit reproduits par un essai tombé avant correction, 
   rassis de mémoire sont jugés au tick suivant) ; la sonde à 500 blocs est obligatoire et verte. La replanification
   ci-dessous ne tient plus : 1 000 m pour se rejoindre, 1 500 m pour se séparer, pas de `flight.clusterReach`.
 - **Nouvelle demande D4** (`docs/BESOINS-AXIONENGINE.md`) : AxionEngine ne dit pas le déchargement ordinaire.
+
+### Tâche 6 : la zone de vol (18/12)
+
+**Sondes faites avant tout code** (la prémisse tient) :
+
+| Sonde | Résultat |
+|---|---|
+| Deux engins venus de cases distantes de 16 384 blocs | échelle 20 tous les deux |
+| Téléportés à 300 blocs l'un de l'autre | celui qui arrive lit 1,0 aussitôt, celui au repos garde 20 jusqu'à ce qu'il bouge ; 1,0 pour les deux au 2e tick |
+| Renvoyés dans leurs cases | 20 tous les deux |
+| Engin figé et sans observateur | compte comme voisin (1,0 à 600 blocs) |
+| Engin téléporté en vol | garde sa vitesse (190 puis 181 m/s), le joueur assis reste assis |
+
+**Ce qui diffère du texte de la tâche :**
+
+- La vitesse d'univers est la vitesse réelle du corps (m/s), pas « vitesse × facteur » : AxionEngine donne déjà des
+  mètres par seconde ; le facteur ne sert qu'à convertir le chemin en blocs.
+- `flight.recenterHeight` (128) est la limite verticale, comptée sur l'engin le plus bas du groupe.
+- Réglages ajoutés : `flight.nearbyRadius` (256), qui dit ce que « à proximité » veut dire, et `flight.preloadSeconds`
+  (2) : les chunks devant un engin rapide sont demandés d'avance.
+- API ajoutée : `VesselService.fly`, `VesselType.holdWhenUnattended`, `FlightStrayEvent`. En vol, `body.pose()` n'est
+  pas lu : la place dans l'espace est l'état `Flying`. `VesselBody.teleport` la change.
+- La logique de groupes (rapprocher, séparer, recentrer) est en Java pur dans `space-core/.../flight/FlightGroups`.
+- Dans une case, un engin dont la place en blocs ne correspond plus à sa place en mètres (déplacé dans l'espace par un
+  mod, `fly` ou `teleport`) y est remis, à 2 blocs près : le plan ne prévoyait pas ce cas.
+- `AxionBody.links()` est écrit dès cette tâche : ce qui est attaché se déplace ensemble.
+- Un engin n'est pas déplacé tant que ses chunks ne tournent pas, ni avant 5 ticks après un saut (ce qui est debout
+  dessus n'est de nouveau « porté » qu'après s'y être reposé), ni avant que les chunks d'arrivée tournent (5 s au plus).
+  Sans cela un engin déplacé s'arrêtait net ou laissait son monde sur place (vu en essai).
+- L'échelle vaut 1 dès qu'un joueur debout, qui n'est pas de l'engin, est à moins de `near` (2 000 blocs) : c'est la
+  règle d'AxionEngine. Le calcul suit le `distanceFactor()` lu, la position reste donc juste.

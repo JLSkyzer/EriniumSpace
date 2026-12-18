@@ -3,6 +3,9 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 import fr.eriniumgroup.space.core.internal.Refused;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -102,6 +105,14 @@ final class Convert {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    static Vec3 position(Vec3d at) {
+        return new Vec3(at.x(), at.y(), at.z());
+    }
+
+    static BlockPos block(Vec3d at) {
+        return BlockPos.containing(at.x(), at.y(), at.z());
     }
 
     static SpaceRefusedException refused(Refused.Reason reason, String message) {

@@ -5,8 +5,10 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import java.util.Collection;
 import java.util.List;
@@ -32,7 +34,7 @@ import net.minecraft.world.entity.Entity;
  * pas, et {@link SpaceRefusedException} si un mod annule l'événement correspondant.
  *
  * <p><strong>Événements.</strong> Création : {@code VesselCreateEvent} ; {@link #travel}, {@link #redirect} :
- * {@code VesselDepartEvent} ; {@link #abort}, {@link #park}, {@link #release}, {@link #land} : {@code VesselPlaceEvent} ;
+ * {@code VesselDepartEvent} ; {@link #abort}, {@link #park}, {@link #release}, {@link #land}, {@link #fly} : {@code VesselPlaceEvent} ;
  * {@link #transfer}, {@link #board}, {@link #leave}, {@link #remove} : l'événement du même nom ; {@code dock} :
  * {@code VesselDockEvent} ; {@code undock} : {@code VesselUndockEvent} ; {@link #wreck} : {@code VesselBodyLostEvent}.
  * {@link #drive}, {@link #rename}, {@link #setData}, {@link #attach}, {@link #detach} et {@link #repair} n'en publient
@@ -148,6 +150,25 @@ public interface VesselService {
      * @throws IllegalArgumentException si l'astre ou la surface est inconnu, ou la place hors de la surface
      */
     Vessel land(UUID id, Id body, Id surface, WorldPos at);
+
+    /**
+     * {@return le véhicule, en vol à cette place de l'espace avec un corps dans la zone de vol du système} La place se
+     * compte depuis {@code around} et le suit. Un véhicule à l'arrêt, libre, piloté ou posé sans corps qui dure reçoit
+     * un corps quand sa case est chargée ({@link VesselBodyProvider#embodyInFlight}) ; un véhicule déjà en vol est
+     * seulement déplacé dans l'espace, sans rien bouger dans la zone. Le moteur tient ensuite son état d'après le corps.
+     * Publie {@code VesselPlaceEvent}.
+     *
+     * @param id     le véhicule
+     * @param around ce depuis quoi {@code offset} est compté : un astre, un système, ou tout ce qui a une pose
+     * @param offset mètres d'espace depuis {@code around}
+     * @throws IllegalArgumentException si le véhicule n'existe pas
+     * @throws SpaceRefusedException    ({@link SpaceRefusedException#BUSY}) s'il est en route,
+     *                                  ({@link SpaceRefusedException#WRECKED}) si c'est une épave,
+     *                                  ({@link SpaceRefusedException#UNREACHABLE}) si {@code around} n'a pas de pose,
+     *                                  si son système n'a pas de zone de vol, ou si son corps qui dure est dans un autre
+     *                                  monde
+     */
+    Vessel fly(UUID id, Ref around, Vec3d offset);
 
     /**
      * Donne la pose d'un véhicule piloté par un mod dans l'espace. Appelable à chaque tick : rien n'est écrit sur disque à

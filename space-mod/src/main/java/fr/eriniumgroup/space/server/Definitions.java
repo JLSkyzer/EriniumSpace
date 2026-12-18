@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.events.EventOverride;
+import fr.eriniumgroup.space.core.flight.FlightZone;
 import fr.eriniumgroup.space.core.universe.BodyLayers;
 import fr.eriniumgroup.space.core.universe.Universes;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
@@ -34,7 +35,7 @@ import net.minecraft.util.profiling.ProfilerFiller;
 public final class Definitions extends SimplePreparableReloadListener<Definitions.Raw> {
     /** Le texte des fichiers, par genre. */
     record Raw(Map<Id, String> systems, Map<Id, String> bodies, Map<Id, String> spaces, Map<Id, String> events,
-            boolean declared) {
+            Map<Id, String> flights, boolean declared) {
     }
 
     /** Ce que les data packs disent des systèmes et des astres. */
@@ -44,6 +45,8 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     private static final String FOLDER = "eriniumspace/bodies";
 
     private static volatile Map<Id, CellSpace> spaces = Map.of();
+    private static volatile Map<Id, FlightZone> flightZones = Map.of();
+    private static volatile List<String> flightProblems = List.of();
     private static volatile Map<Id, EventOverride> eventOverrides = Map.of();
     private static volatile List<String> problems = List.of();
     private static volatile List<String> fileProblems = List.of();
@@ -54,6 +57,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     protected Raw prepare(ResourceManager resources, ProfilerFiller profiler) {
         return new Raw(read(resources, "eriniumspace/systems"), read(resources, FOLDER),
                 read(resources, "eriniumspace/spaces"), read(resources, "eriniumspace/events"),
+                read(resources, "eriniumspace/flight"),
                 !resources.listResources("eriniumspace", path -> true).isEmpty());
     }
 
@@ -90,6 +94,15 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
             }
         });
         spaces = loadedSpaces;
+        Map<Id, FlightZone> loadedFlights = new TreeMap<>();
+        found.flights().forEach((id, json) -> {
+            try {
+                loadedFlights.put(id, FlightZone.parse(json));
+            } catch (IllegalArgumentException e) {
+                spaceProblems.add("flight zone " + id + ": " + e.getMessage());
+            }
+        });
+        flightZones = loadedFlights;
         DefinitionLoader.Loaded<EventOverride> loadedEvents = DefinitionLoader.loadEvents(found.events());
         eventOverrides = loadedEvents.items().stream()
                 .collect(Collectors.toUnmodifiableMap(EventOverride::type, Function.identity()));
@@ -129,6 +142,16 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
         return declared;
     }
 
+    /** Les zones de vol des data packs, dans l'ordre de leurs noms. */
+    static Map<Id, FlightZone> flightZones() {
+        return flightZones;
+    }
+
+    /** Les zones que les réglages ou le serveur refusent en ce moment. */
+    static void flightProblems(List<String> refused) {
+        flightProblems = List.copyOf(refused);
+    }
+
     /** Les espaces à parcelles des data packs. */
     static Map<Id, CellSpace> spaces() {
         return spaces;
@@ -141,6 +164,6 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
 
     /** Les fichiers écartés au dernier chargement, et pourquoi. */
     public static List<String> problems() {
-        return problems;
+        return Stream.of(problems, flightProblems).flatMap(List::stream).toList();
     }
 }

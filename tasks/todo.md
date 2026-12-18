@@ -86,7 +86,8 @@ Restent :
 | 4 | Corps AxionEngine d'un véhicule posé | fait |
 | 5 | Sièges et équipage | fait |
 | Relecture de 1, 2, 4, 5 | Neuf défauts signalés et la forme de l'API (voir « Écarts à l'exécution » du plan) | fait |
-| 6 et suivantes | Zone de vol, passages, énergie et amarrage | à faire |
+| 6 | Zone de vol | fait (essais serveur ; à voir sur un vrai client) |
+| 7 et suivantes | Passages, énergie et amarrage | à faire |
 
 **D1 et D3 livrées** (épingle `203940`, 17/12 au soir) : sièges suivis par `allowSwitch`/`switched` sans
 surveillance à chaque tick ; sonde à 500 blocs obligatoire et verte ; rapprochement revenu à 1 000 / 1 500 m.

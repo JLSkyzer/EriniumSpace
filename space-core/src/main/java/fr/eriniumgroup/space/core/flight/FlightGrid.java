@@ -21,6 +21,17 @@ public final class FlightGrid {
     }
 
     /**
+     * {@return la case de cette place de la zone : celle dont l'origine est la plus proche}
+     *
+     * @param zone     la zone de vol
+     * @param position la place, en blocs
+     */
+    public static Cell at(FlightZone zone, Vec3d position) {
+        double spacing = zone.cellSpacing();
+        return new Cell((int) Math.round(position.x() / spacing), (int) Math.round(position.z() / spacing));
+    }
+
+    /**
      * {@return la première case libre en tournant en spirale depuis l'origine} Rien n'est réservé : c'est à
      * l'appelant de tenir la case pour prise.
      *

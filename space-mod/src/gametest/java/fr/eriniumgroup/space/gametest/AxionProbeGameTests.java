@@ -4,6 +4,7 @@ import dev.axion.api.AxionApi;
 import dev.axion.api.assembly.Assembly;
 import dev.axion.api.assembly.EnergyStore;
 import dev.axion.api.assembly.SeatResult;
+import dev.axion.api.assembly.Transform;
 import dev.axion.api.content.DefinitionRef;
 import dev.axion.api.physics.DimensionEnvironment;
 import dev.axion.api.physics.DistanceScale;
@@ -190,6 +191,226 @@ public final class AxionProbeGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * Deux engins venus de cases éloignées et posés côte à côte par téléportation passent à l'échelle 1 entre eux, celui
+     * qui était à l'arrêt dès qu'il bouge, et retrouvent la leur séparés de nouveau : le rapprochement des véhicules
+     * repose là-dessus.
+     */
+    @GameTest(template = "empty", batch = "axionTeleportScale", timeoutTicks = 1200)
+    public static void probeScaleAfterTeleport(GameTestHelper helper) {
+        if (skipped(helper)) {
+            return;
+        }
+        PhysicsService physics = AxionApi.get().physics();
+        ServerLevel level = flight(helper);
+        weightless(physics);
+        physics.setDistanceScale(FLIGHT, new DistanceScale(20, DistanceScale.Axes.ALL, 2000, 4000));
+        Probe first = new Probe(helper, level, new Vec3(50000.5, 150, 0.5), 8);
+        Probe second = new Probe(helper, level, new Vec3(50000.5 + 16384, 150, 0.5), 8);
+        Track one = new Track("resting craft once moving", first);
+        Track two = new Track("arriving craft", second);
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    first.loaded();
+                    second.loaded();
+                })
+                .thenExecute(() -> {
+                    first.spawn();
+                    second.spawn();
+                })
+                .thenWaitUntil(() -> {
+                    first.ready();
+                    second.ready();
+                })
+                .thenExecute(() -> {
+                    first.seat();
+                    second.seat();
+                })
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    scales(helper, "far apart", first, second, 20);
+                    move(second, new Vec3(50000.5, 150, 300.5));
+                })
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    EriniumSpace.LOGGER.info("probe teleport scale, both at rest 300 blocks apart: {} and {}",
+                            first.craft.distanceScale(), second.craft.distanceScale());
+                    first.craft.setLinearVelocity(new Vec3(100, 0, 0));
+                    second.craft.setLinearVelocity(new Vec3(100, 0, 0));
+                    one.start();
+                    two.start();
+                })
+                .thenExecuteFor(20, () -> {
+                    one.log();
+                    two.log();
+                })
+                .thenExecute(() -> {
+                    scales(helper, "moving 300 blocks apart", first, second, 1);
+                    helper.assertTrue(one.blocks() > 80 && two.blocks() > 80,
+                            "20 ticks at 100 m/s moved " + one.blocks() + " and " + two.blocks() + " blocks");
+                    first.craft.setLinearVelocity(Vec3.ZERO);
+                    second.craft.setLinearVelocity(Vec3.ZERO);
+                    move(second, new Vec3(50000.5 + 16384, 150, 0.5));
+                    first.craft.setLinearVelocity(new Vec3(20, 0, 0));
+                    second.craft.setLinearVelocity(new Vec3(20, 0, 0));
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    scales(helper, "sent back", first, second, 20);
+                    physics.setDistanceScale(FLIGHT, DistanceScale.NONE);
+                    physics.setEnvironment(FLIGHT, DimensionEnvironment.NONE);
+                    first.close();
+                    second.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Un engin sans personne, figé, compte comme voisin : qui s'en approche passe à l'échelle 1. */
+    @GameTest(template = "empty", batch = "axionHeldScale", timeoutTicks = 1200)
+    public static void probeScaleNearAHeldCraft(GameTestHelper helper) {
+        if (skipped(helper)) {
+            return;
+        }
+        PhysicsService physics = AxionApi.get().physics();
+        ServerLevel level = flight(helper);
+        weightless(physics);
+        physics.setDistanceScale(FLIGHT, new DistanceScale(20, DistanceScale.Axes.ALL, 2000, 4000));
+        Probe manned = new Probe(helper, level, new Vec3(70000.5, 150, 0.5), 8);
+        Probe empty = new Probe(helper, level, new Vec3(70000.5 + 16384, 150, 0.5), 1);
+        Track track = new Track("craft near a held one", manned);
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    manned.loaded();
+                    empty.loaded();
+                })
+                .thenExecute(() -> {
+                    manned.spawn();
+                    empty.spawn();
+                })
+                .thenWaitUntil(() -> {
+                    manned.ready();
+                    empty.ready();
+                })
+                .thenExecute(() -> {
+                    manned.seat();
+                    empty.craft.freeze("eriniumspace:unmanned");
+                    disconnect(empty.player);
+                    empty.player = null;
+                })
+                .thenIdle(40)
+                .thenExecute(() -> move(manned, new Vec3(70000.5 + 16384, 150, 600.5)))
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    manned.craft.setLinearVelocity(new Vec3(100, 0, 0));
+                    track.start();
+                })
+                .thenExecuteFor(20, track::log)
+                .thenExecute(() -> {
+                    double scale = manned.craft.distanceScale();
+                    EriniumSpace.LOGGER.info("probe held: 600 blocks from a frozen unobserved craft, scale={}, held "
+                            + "craft frozen={}", scale, empty.craft.freezeCauses());
+                    physics.setDistanceScale(FLIGHT, DistanceScale.NONE);
+                    physics.setEnvironment(FLIGHT, DimensionEnvironment.NONE);
+                    manned.close();
+                    empty.close();
+                    helper.assertTrue(Math.abs(scale - 1) <= 0.5, "near a held craft, scale " + scale);
+                })
+                .thenSucceed();
+    }
+
+    /** Téléporté en gardant son mouvement, un engin continue de voler : la vitesse lui reste, sans qu'on la redise. */
+    @GameTest(template = "empty", batch = "axionTeleportFlight", timeoutTicks = 800)
+    public static void probeFlightAfterTeleport(GameTestHelper helper) {
+        if (skipped(helper)) {
+            return;
+        }
+        PhysicsService physics = AxionApi.get().physics();
+        ServerLevel level = flight(helper);
+        weightless(physics);
+        physics.setDistanceScale(FLIGHT, new DistanceScale(20, DistanceScale.Axes.ALL, 2000, 4000));
+        Probe probe = new Probe(helper, level, new Vec3(90000.5, 150, 0.5), 8);
+        Track track = new Track("craft teleported while flying", probe);
+        helper.startSequence()
+                .thenWaitUntil(probe::loaded)
+                .thenExecute(probe::spawn)
+                .thenWaitUntil(probe::ready)
+                .thenExecute(probe::seat)
+                .thenIdle(40)
+                .thenExecute(() -> probe.craft.setLinearVelocity(new Vec3(200, 0, 0)))
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    probe.hold(new Vec3(90000.5, 150, 8000.5));
+                    Transform now = probe.craft.transform();
+                    probe.craft.teleport(new Transform(new Vec3(90000.5, 150, 8000.5), now.rotation(), now.scale()),
+                            false);
+                    track.start();
+                })
+                .thenExecuteFor(20, track::log)
+                .thenExecute(() -> {
+                    Vec3 velocity = probe.craft.linearVelocity();
+                    helper.assertTrue(velocity.x > 150 && track.blocks() > 8, "after the jump: velocity " + velocity
+                            + ", " + track.blocks() + " blocks in 20 ticks");
+                    helper.assertTrue(probe.player.isPassenger(), "the player got off");
+                    physics.setDistanceScale(FLIGHT, DistanceScale.NONE);
+                    physics.setEnvironment(FLIGHT, DimensionEnvironment.NONE);
+                    probe.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Ce qu'un engin parcourt tick après tick, à côté de ce qu'il dit de son échelle. */
+    private static final class Track {
+        private final String name;
+        private final Probe probe;
+        private Vec3 from;
+        private Vec3 last;
+        private int tick;
+
+        private Track(String name, Probe probe) {
+            this.name = name;
+            this.probe = probe;
+        }
+
+        private void start() {
+            from = probe.craft.transform().position();
+            last = from;
+            tick = 0;
+        }
+
+        private void log() {
+            Vec3 now = probe.craft.transform().position();
+            EriniumSpace.LOGGER.info("probe {}, tick {}: {} blocks, distanceScale={}, speed={}", name, ++tick,
+                    now.distanceTo(last), probe.craft.distanceScale(), probe.craft.linearVelocity().length());
+            last = now;
+        }
+
+        private double blocks() {
+            return probe.craft.transform().position().distanceTo(from);
+        }
+    }
+
+    private static void weightless(PhysicsService physics) {
+        physics.setEnvironment(FLIGHT, new DimensionEnvironment(DimensionEnvironment.Vector.ZERO,
+                DimensionEnvironment.Vector.ZERO, new DimensionEnvironment.Air(0, 63, 8500, 288.15)));
+    }
+
+    private static void scales(GameTestHelper helper, String when, Probe first, Probe second, double expected) {
+        double one = first.craft.distanceScale();
+        double other = second.craft.distanceScale();
+        double apart = first.craft.transform().position().distanceTo(second.craft.transform().position());
+        EriniumSpace.LOGGER.info("probe teleport scale, {}: {} blocks apart, distanceScale={} and {}", when, apart,
+                one, other);
+        helper.assertTrue(Math.abs(one - expected) <= 0.5 && Math.abs(other - expected) <= 0.5,
+                when + ": scales " + one + " and " + other + ", expected " + expected);
+    }
+
+    /** Tient les chunks de l'arrivée puis y saute. */
+    private static void move(Probe probe, Vec3 to) {
+        probe.hold(to);
+        Transform now = probe.craft.transform();
+        probe.craft.teleport(new Transform(to, now.rotation(), now.scale()), true);
+    }
+
     /** Recopié dans un autre monde, un engin garde son identité, ses données, son énergie et ses variables. */
     @GameTest(template = "empty", batch = "axionWorldCopy", timeoutTicks = 800)
     public static void probeWorldCopy(GameTestHelper helper) {
@@ -347,7 +568,11 @@ public final class AxionProbeGameTests {
         }
 
         private void load() {
-            ChunkPos centre = new ChunkPos(BlockPos.containing(at));
+            hold(at);
+        }
+
+        private void hold(Vec3 around) {
+            ChunkPos centre = new ChunkPos(BlockPos.containing(around));
             for (int x = -1; x <= ahead; x++) {
                 for (int z = -1; z <= 1; z++) {
                     ChunkPos chunk = new ChunkPos(centre.x + x, centre.z + z);

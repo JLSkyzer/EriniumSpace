@@ -33,6 +33,22 @@ public final class FlightMath {
     }
 
     /**
+     * {@return la place à montrer entre deux états reçus} On va de l'avant-dernier au dernier le temps qu'ils ont mis
+     * à se suivre, puis on attend : jamais au-delà du dernier reçu.
+     *
+     * @param before   la place de l'avant-dernier état
+     * @param last     la place du dernier
+     * @param since    le temps écoulé depuis la réception du dernier
+     * @param interval le temps entre les deux réceptions, dans la même unité
+     */
+    public static Vec3d between(Vec3d before, Vec3d last, double since, double interval) {
+        if (!(interval > 0) || since >= interval) {
+            return last;
+        }
+        return before.plus(last.minus(before).scale(Math.max(0, since) / interval));
+    }
+
+    /**
      * {@return le déplacement à appliquer à tout le groupe d'une case pour le ramener à son origine, vide tant qu'il
      * n'en est pas à plus de {@code radius}}
      *

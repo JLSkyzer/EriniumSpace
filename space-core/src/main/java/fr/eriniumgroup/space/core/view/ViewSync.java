@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Ce qu'un joueur a déjà reçu : on ne lui envoie que les différences, en paquets bornés. Une chose qui n'est plus
@@ -79,6 +80,19 @@ public final class ViewSync {
             packets.add(packet);
         }
         return new Update(packets, oversized);
+    }
+
+    /**
+     * {@return ce qu'il faut envoyer d'une seule chose, vide si le joueur la connaît déjà telle qu'elle est ou si elle
+     * ne tient dans aucun paquet}
+     */
+    public Optional<Change> update(Entry entry, byte[] value, int maxBytes) {
+        Change change = new Change(entry, value);
+        if (size(change) > maxBytes - ViewCodec.PACKET_HEADER || Arrays.equals(value, sent.get(entry))) {
+            return Optional.empty();
+        }
+        sent.put(entry, value);
+        return Optional.of(change);
     }
 
     /** Oublie ce qui a été envoyé : tout le sera de nouveau. */

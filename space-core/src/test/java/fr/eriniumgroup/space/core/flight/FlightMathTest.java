@@ -71,4 +71,17 @@ class FlightMathTest {
         assertEquals(new Vec3d(-399_999.75, -1_012.5, 500_008), moved);
         assertEquals(oldCentre.plus(offset), newCentre.plus(moved));
     }
+
+    @Test
+    void whatIsShownBetweenTwoStatesNeverGoesPastTheLastOne() {
+        Vec3d before = new Vec3d(0, 0, 0);
+        Vec3d last = new Vec3d(10, -20, 30);
+        assertEquals(before, FlightMath.between(before, last, 0, 2));
+        assertEquals(new Vec3d(5, -10, 15), FlightMath.between(before, last, 1, 2));
+        assertEquals(last, FlightMath.between(before, last, 2, 2));
+        assertEquals(last, FlightMath.between(before, last, 500, 2));
+        // Ni en deçà du précédent, quand l'horloge recule, ni de partage quand les deux sont du même instant.
+        assertEquals(before, FlightMath.between(before, last, -3, 2));
+        assertEquals(last, FlightMath.between(before, last, 1, 0));
+    }
 }

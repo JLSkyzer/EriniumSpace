@@ -1,0 +1,617 @@
+package fr.eriniumgroup.space.server;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.event.FlightStrayEvent;
+import fr.eriniumgroup.space.api.vessels.BodyLink;
+import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.api.vessels.VesselType;
+import fr.eriniumgroup.space.bridge.axion.AxionBridge;
+import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.fleet.FleetVessel;
+import fr.eriniumgroup.space.core.flight.FlightGrid;
+import fr.eriniumgroup.space.core.flight.FlightGroups;
+import fr.eriniumgroup.space.core.flight.FlightMath;
+import fr.eriniumgroup.space.core.flight.FlightZone;
+import fr.eriniumgroup.space.core.motion.MotionContext;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.vessels.CrewMember;
+import fr.eriniumgroup.space.core.vessels.VesselState;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import javax.annotation.Nullable;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraftforge.common.MinecraftForge;
+
+/**
+ * Les véhicules en vol. AxionEngine (ou le mod du corps) les fait voler dans la zone de vol de leur système ; d'après
+ * ce chemin, le moteur tient leur place dans l'espace, met les voisins dans une même case, ramène chaque groupe près de
+ * l'origine de sa case, immobilise ceux que personne ne regarde et repêche les joueurs restés sans siège. Fil du serveur.
+ */
+final class Flights {
+    private static final Id UNMANNED = new Id(EriniumSpace.ID, "unmanned");
+    /** Tient les chunks d'un engin que le moteur doit déplacer ou faire apparaître ; expire seul. */
+    private static final TicketType<ChunkPos> TICKET =
+            TicketType.create("eriniumspace_flight", Comparator.comparingLong(ChunkPos::toLong), 40);
+    /** Le temps qu'un véhicule parti en vol sans corps tient ses chunks pour en recevoir un. */
+    private static final int EMBODY_TICKS = 600;
+    private static final double AT_REST = 0.01;
+    /**
+     * Les ticks laissés à un engin qui vient de sauter avant de le déplacer encore : ce qui est debout dessus n'est
+     * de nouveau compté comme porté qu'après s'y être reposé.
+     */
+    private static final int SETTLE_TICKS = 5;
+    /** Le rayon du billet d'un engin : les entités tournent sur les 3 x 3 chunks autour de lui. */
+    private static final int KEPT_RADIUS = 3;
+    /** Les chunks tenus devant un engin le sont tous les tant de blocs, et pas plus loin que cela. */
+    private static final double AHEAD_STEP = 32;
+    private static final double AHEAD_MOST = 512;
+    /** Le temps au plus qu'on attend les chunks d'une arrivée avant d'y déplacer un engin quand même. */
+    private static final int PRELOAD_TICKS = 100;
+
+    private final SpaceServer space;
+    /** Ce que le moteur sait d'un corps en vol depuis qu'il le voit ; rien après un redémarrage. */
+    private final Map<UUID, Seen> seen = new HashMap<>();
+    /** Depuis quel tick un véhicule en vol attend son premier corps. */
+    private final Map<UUID, Integer> wanted = new HashMap<>();
+    private final Map<UUID, Integer> strays = new HashMap<>();
+    /** Les zones dont l'environnement et l'échelle sont posés, par dimension. */
+    private final Map<Id, FlightZone> applied = new HashMap<>();
+    private final Set<String> told = new HashSet<>();
+    private Map<Id, FlightZone> zones = Map.of();
+    private int ticks;
+
+    private static final class Seen {
+        /** Sa place dans la zone au tick précédent. */
+        private Vec3d last;
+        /** Arrêté, par nous ou parce que ses chunks ne tournaient pas ; inconnu à la première vue. */
+        @Nullable
+        private Boolean held;
+        /** Le tick de son dernier saut, 0 pour aucun. */
+        private int jumped;
+        /** Ses chunks ne tournaient pas : revenu à l'arrêt, sa vitesse lui est rendue. */
+        private boolean stalled;
+        /** Le tick depuis lequel on attend les chunks où le déplacer, 0 pour aucun. */
+        private int waiting;
+
+        private Seen(Vec3d at) {
+            last = at;
+        }
+    }
+
+    /** Un véhicule en vol le temps d'un tick. */
+    private static final class Craft {
+        private final FleetVessel record;
+        private final VesselState.Flying before;
+        @Nullable
+        private final PilotableBody body;
+        private final FlightZone zone;
+        /** Faux tant que les chunks où il est ne tournent pas : il est alors arrêté et sa vitesse ne veut rien dire. */
+        private boolean ticking;
+        private Ref around;
+        private Vec3d offset;
+        private Vec3d velocity;
+        private WorldPos at;
+        private SpacePos position;
+
+        private Craft(FleetVessel record, VesselState.Flying state, @Nullable PilotableBody body, FlightZone zone) {
+            this.record = record;
+            this.before = state;
+            this.body = body;
+            this.zone = zone;
+            this.around = state.around();
+            this.offset = state.offset();
+            this.velocity = state.velocity();
+            this.at = state.at();
+        }
+
+        private UUID id() {
+            return record.id();
+        }
+
+        private VesselState.Flying state() {
+            return new VesselState.Flying(around, offset,
+                    body == null ? before.orientation() : at.orientation(), velocity, at);
+        }
+    }
+
+    Flights(SpaceServer space) {
+        this.space = space;
+        refresh();
+    }
+
+    // Zones
+
+    Optional<FlightZone> zoneOf(Id system) {
+        refresh();
+        return zones.values().stream().filter(zone -> zone.system().equals(system)).findFirst();
+    }
+
+    /** Les zones des data packs que les réglages et ce serveur permettent ; leur environnement est posé. */
+    private void refresh() {
+        Universe universe = space.universe().universe();
+        Map<Id, FlightZone> usable = new LinkedHashMap<>();
+        Set<Id> systems = new HashSet<>();
+        List<String> problems = new ArrayList<>();
+        Definitions.flightZones().forEach((file, zone) -> {
+            Optional<String> problem = problem(zone, universe, usable.keySet(), systems);
+            if (problem.isPresent()) {
+                problems.add("flight zone " + file + ": " + problem.get());
+            } else {
+                usable.put(zone.dimension(), zone);
+                systems.add(zone.system());
+            }
+        });
+        for (String problem : problems) {
+            if (told.add(problem)) {
+                EriniumSpace.LOGGER.error("Refused {}", problem);
+            }
+        }
+        Definitions.flightProblems(problems);
+        zones = usable;
+        apply();
+    }
+
+    private Optional<String> problem(FlightZone zone, Universe universe, Set<Id> dimensions, Set<Id> systems) {
+        double join = SpaceConfig.JOIN_DISTANCE.get();
+        double split = SpaceConfig.SPLIT_DISTANCE.get();
+        double radius = SpaceConfig.RECENTER_RADIUS.get();
+        ServerLevel level = Convert.level(space.server(), zone.dimension());
+        String said = null;
+        if (level == null) {
+            said = "this server has no dimension " + zone.dimension();
+        } else if (dimensions.contains(zone.dimension()) || systems.contains(zone.system())) {
+            said = "another zone already takes its dimension or its system";
+        } else if (universe.bodies().stream().anyMatch(body -> body.surfaces().stream()
+                .anyMatch(surface -> surface.dimension().equals(zone.dimension())))) {
+            said = zone.dimension() + " is the world of a surface";
+        } else if (!(join < split && split < zone.near())) {
+            said = "flight.joinDistance < flight.splitDistance < near is required: " + join + ", " + split + ", "
+                    + zone.near();
+        } else if (!(zone.cellSpacing() - 2 * radius - 2 * split > zone.far())) {
+            said = "cell_spacing - 2 * flight.recenterRadius - 2 * flight.splitDistance must be over 'far': "
+                    + zone.cellSpacing() + " - " + 2 * radius + " - " + 2 * split + " is not over " + zone.far();
+        } else if (zone.height() - SpaceConfig.RECENTER_HEIGHT.get() < level.getMinBuildHeight()
+                || zone.height() >= level.getMaxBuildHeight()) {
+            said = "height " + zone.height() + " must stay " + SpaceConfig.RECENTER_HEIGHT.get()
+                    + " (flight.recenterHeight) over the floor " + level.getMinBuildHeight() + " and under the roof "
+                    + level.getMaxBuildHeight() + " of the dimension";
+        }
+        return Optional.ofNullable(said);
+    }
+
+    private void apply() {
+        if (!AxionBridge.ready()) {
+            return;
+        }
+        for (Id dimension : List.copyOf(applied.keySet())) {
+            if (!zones.containsKey(dimension)) {
+                SpaceServer.guard("flight zone " + dimension, () -> AxionBridge.clearZone(dimension));
+                applied.remove(dimension);
+            }
+        }
+        zones.forEach((dimension, zone) -> {
+            if (!zone.equals(applied.get(dimension))) {
+                SpaceServer.guard("flight zone " + dimension, () -> {
+                    AxionBridge.zone(dimension, zone.scale(), zone.near(), zone.far());
+                    applied.put(dimension, zone);
+                });
+            }
+        });
+    }
+
+    /** Une case de la zone qu'aucun véhicule en vol n'occupe. */
+    FlightGrid.Cell freeCell(FlightZone zone) {
+        Set<FlightGrid.Cell> used = new HashSet<>();
+        for (FleetVessel vessel : space.vessels().flying()) {
+            VesselState.Flying state = (VesselState.Flying) vessel.state();
+            if (state.at().dimension().equals(zone.dimension())) {
+                used.add(FlightGrid.at(zone, state.at().position()));
+            }
+        }
+        return FlightGrid.free(used);
+    }
+
+    /** Ce véhicule vient de partir en vol : ses chunks sont tenus le temps qu'il reçoive un corps. */
+    void expect(UUID vessel) {
+        wanted.put(vessel, space.server().getTickCount());
+    }
+
+    /**
+     * Met dans l'espace, à cette pose, un véhicule en vol : sa place dans la zone ne change pas. Faux s'il ne vole pas
+     * dans le système de la pose.
+     */
+    boolean relocate(UUID id, Pose pose) {
+        Vessel vessel = space.vessels().get(id).orElse(null);
+        if (vessel == null || !(vessel.state() instanceof VesselState.Flying flying)) {
+            return false;
+        }
+        FlightZone zone = zones.get(flying.at().dimension());
+        if (zone == null || !zone.system().equals(pose.position().system())) {
+            return false;
+        }
+        double time = space.simulation().clock().time();
+        MotionContext context = space.places().context(time);
+        Ref around = frame(pose.position(), zone, time);
+        return context.poseOf(around).map(centre -> {
+            space.vessels().flightState(id, new VesselState.Flying(around,
+                    pose.position().relativeTo(centre.position()), pose.orientation(), flying.velocity(), flying.at()));
+            return true;
+        }).orElse(false);
+    }
+
+    /** Ce depuis quoi compter une place : l'astre dans la sphère duquel elle est, sinon le système. */
+    private Ref frame(SpacePos position, FlightZone zone, double time) {
+        return space.universe().universe().dominantBodyAt(position, time).map(body -> Ref.body(body.id()))
+                .orElseGet(() -> Ref.system(zone.system()));
+    }
+
+    // Tick
+
+    void tick() {
+        ticks++;
+        refresh();
+        if (zones.isEmpty()) {
+            return;
+        }
+        double time = space.simulation().clock().time();
+        MotionContext context = space.places().context(time);
+        Map<UUID, Craft> crafts = read(context);
+        seen.keySet().retainAll(crafts.keySet());
+        wanted.keySet().retainAll(crafts.keySet());
+        for (FlightZone zone : zones.values()) {
+            List<Craft> here = crafts.values().stream()
+                    .filter(craft -> craft.zone == zone && craft.position != null).toList();
+            arrange(zone, here);
+            for (List<Craft> group : cells(zone, here).values()) {
+                anchor(zone, group, context, time);
+                attend(zone, group);
+            }
+        }
+        for (Craft craft : crafts.values()) {
+            space.vessels().flightState(craft.id(), craft.state());
+        }
+        int sync = SpaceConfig.FLIGHT_SYNC_TICKS.get();
+        if (ticks % sync == 0) {
+            crafts.values().stream().filter(craft -> craft.body != null).forEach(this::show);
+        }
+        recall(crafts);
+    }
+
+    /** Ce que chaque corps a fait depuis le tick précédent. */
+    private Map<UUID, Craft> read(MotionContext context) {
+        Map<UUID, Craft> crafts = new LinkedHashMap<>();
+        double maxStep = SpaceConfig.MAX_STEP.get();
+        for (FleetVessel vessel : space.vessels().flying()) {
+            VesselState.Flying state = (VesselState.Flying) vessel.state();
+            FlightZone zone = zones.get(state.at().dimension());
+            if (zone == null) {
+                continue;
+            }
+            PilotableBody body = space.vessels().pilotable(vessel.id()).orElse(null);
+            WorldPos now = body == null ? null : ModCalls.ask("body of vessel " + vessel.id(), null, body::location);
+            if (now != null && !now.dimension().equals(zone.dimension())) {
+                now = null;
+            }
+            Craft craft = new Craft(vessel, state, now == null ? null : body, zone);
+            ServerLevel level = Convert.level(space.server(), zone.dimension());
+            craft.ticking = now != null && level != null
+                    && level.isPositionEntityTicking(Convert.block(now.position()));
+            if (now == null) {
+                seen.remove(vessel.id());
+            } else {
+                wanted.remove(vessel.id());
+                Seen known = seen.get(vessel.id());
+                if (known == null) {
+                    // Première vue : pas de chemin à compter, et sa vitesse est celle qu'on avait notée.
+                    seen.put(vessel.id(), new Seen(now.position()));
+                } else {
+                    if (!craft.ticking) {
+                        // Pas déplacé tant que ses chunks ne tournent pas, et ce qui est dessus se repose après.
+                        known.stalled = true;
+                        known.jumped = ticks;
+                    } else if (Boolean.FALSE.equals(known.held)) {
+                        double factor = ModCalls.ask("body of vessel " + vessel.id(), 1.0, body::distanceFactor);
+                        craft.offset = FlightMath.advance(state.offset(), known.last, now.position(), factor,
+                                maxStep);
+                        Vec3d velocity = ModCalls.ask("body of vessel " + vessel.id(), state.velocity(),
+                                body::velocity);
+                        // Au tick qui suit un saut, AxionEngine dit encore zéro.
+                        if (velocity.isFinite() && ticks - known.jumped > 1 && !known.stalled) {
+                            craft.velocity = velocity;
+                        }
+                    }
+                    if (now.position().minus(known.last).length() > maxStep) {
+                        known.jumped = ticks;
+                    }
+                    known.last = now.position();
+                }
+                craft.at = now;
+            }
+            craft.position = context.poseOf(craft.around)
+                    .map(centre -> centre.position().plus(craft.offset)).orElse(null);
+            crafts.put(vessel.id(), craft);
+        }
+        return crafts;
+    }
+
+    /** Rapproche, sépare et recentre ; ce qui est attaché ne fait qu'un. */
+    private void arrange(FlightZone zone, List<Craft> here) {
+        Map<UUID, Craft> byId = new HashMap<>();
+        here.forEach(craft -> byId.put(craft.id(), craft));
+        Map<UUID, List<Craft>> units = new LinkedHashMap<>();
+        Set<UUID> taken = new HashSet<>();
+        // Ceux qui ont un corps d'abord : c'est par l'un d'eux qu'on déplace le tout.
+        List<Craft> order = here.stream().sorted(Comparator.comparing((Craft craft) -> craft.body == null)
+                .thenComparing(craft -> -craft.record.crew().size()).thenComparing(Craft::id)).toList();
+        for (Craft first : order) {
+            if (!taken.add(first.id())) {
+                continue;
+            }
+            List<Craft> unit = new ArrayList<>(List.of(first));
+            for (int i = 0; i < unit.size(); i++) {
+                PilotableBody body = unit.get(i).body;
+                if (body == null) {
+                    continue;
+                }
+                for (BodyLink link : ModCalls.ask("links of vessel " + unit.get(i).id(), List.<BodyLink>of(),
+                        body::links)) {
+                    link.otherVessel().map(byId::get).filter(other -> taken.add(other.id())).ifPresent(unit::add);
+                }
+            }
+            units.put(first.id(), unit);
+        }
+        List<FlightGroups.Unit> arranged = new ArrayList<>();
+        SpacePos common = SpacePos.origin(zone.system());
+        units.forEach((id, unit) -> arranged.add(new FlightGroups.Unit(id, unit.get(0).at.position(),
+                unit.get(0).position.relativeTo(common), unit.stream().allMatch(this::settled) && unit.get(0).body != null,
+                unit.stream().mapToInt(craft -> craft.record.crew().size()).sum())));
+        Map<UUID, Vec3d> moves = FlightGroups.arrange(zone, arranged, new FlightGroups.Limits(
+                SpaceConfig.RECENTER_RADIUS.get(), SpaceConfig.RECENTER_HEIGHT.get(),
+                SpaceConfig.JOIN_DISTANCE.get(), SpaceConfig.SPLIT_DISTANCE.get()));
+        moves.forEach((id, to) -> {
+            List<Craft> unit = units.get(id);
+            Craft leader = unit.get(0);
+            Vec3d by = to.minus(leader.at.position());
+            SpaceServer.guard("moving vessel " + id, () -> {
+                if (!ready(zone, leader, to)) {
+                    return;
+                }
+                space.vessels().moveInZone(Objects.requireNonNull(leader.body),
+                        new WorldPos(zone.dimension(), to, leader.at.orientation()));
+                for (Craft craft : unit) {
+                    craft.at = new WorldPos(zone.dimension(), craft.at.position().plus(by), craft.at.orientation());
+                    Seen known = seen.get(craft.id());
+                    if (known != null) {
+                        // Ce saut n'est pas du chemin.
+                        known.last = craft.at.position();
+                        known.jumped = ticks;
+                    }
+                }
+            });
+        });
+    }
+
+    /**
+     * L'arrivée d'abord : déplacé dans des chunks qui ne tournent pas, un engin s'arrêterait net. Faux tant qu'on les
+     * attend.
+     */
+    private boolean ready(FlightZone zone, Craft leader, Vec3d to) {
+        ServerLevel level = Convert.level(space.server(), zone.dimension());
+        Seen known = seen.get(leader.id());
+        if (level == null || known == null) {
+            return false;
+        }
+        keep(level, new ChunkPos(Convert.block(to)));
+        if (known.waiting == 0) {
+            known.waiting = ticks;
+        }
+        if (!level.isPositionEntityTicking(Convert.block(to)) && ticks - known.waiting < PRELOAD_TICKS) {
+            return false;
+        }
+        known.waiting = 0;
+        return true;
+    }
+
+    /** Vrai s'il n'a pas sauté à l'instant ; un engin sans corps ne bouge pas. */
+    private boolean settled(Craft craft) {
+        Seen known = seen.get(craft.id());
+        return known == null || known.jumped == 0 || ticks - known.jumped >= SETTLE_TICKS;
+    }
+
+    private static void keep(ServerLevel level, ChunkPos chunk) {
+        level.getChunkSource().addRegionTicket(TICKET, chunk, KEPT_RADIUS, chunk);
+    }
+
+    private static Map<FlightGrid.Cell, List<Craft>> cells(FlightZone zone, List<Craft> here) {
+        Map<FlightGrid.Cell, List<Craft>> cells = new LinkedHashMap<>();
+        here.forEach(craft -> cells.computeIfAbsent(FlightGrid.at(zone, craft.at.position()),
+                cell -> new ArrayList<>()).add(craft));
+        return cells;
+    }
+
+    /** Un groupe compte depuis un même repère, celui de l'astre qui domine le plus peuplé de ses engins. */
+    private void anchor(FlightZone zone, List<Craft> group, MotionContext context, double time) {
+        Craft leader = group.stream().min(Comparator.comparing((Craft craft) -> craft.body == null)
+                .thenComparing(craft -> -craft.record.crew().size()).thenComparing(Craft::id)).orElseThrow();
+        if (!celestial(leader.around)) {
+            return;
+        }
+        Ref frame = frame(leader.position, zone, time);
+        context.poseOf(frame).ifPresent(centre -> group.stream()
+                .filter(craft -> celestial(craft.around) && !craft.around.equals(frame)).forEach(craft -> {
+                    craft.offset = craft.position.relativeTo(centre.position());
+                    craft.around = frame;
+                }));
+    }
+
+    /** Un repère qu'un mod a choisi (véhicule, objet) est laissé. */
+    private static boolean celestial(Ref ref) {
+        return ref.kind().equals(Ref.BODY) || ref.kind().equals(Ref.SYSTEM);
+    }
+
+    /** Quelqu'un à bord ou près : le groupe vole, et ses chunks sont tenus. Personne : il attend. */
+    private void attend(FlightZone zone, List<Craft> group) {
+        ServerLevel level = Convert.level(space.server(), zone.dimension());
+        if (level == null) {
+            return;
+        }
+        double nearby = SpaceConfig.NEARBY_RADIUS.get();
+        boolean attended = space.server().getPlayerList().getPlayers().stream()
+                .filter(player -> player.level() == level)
+                .anyMatch(player -> group.stream().anyMatch(craft ->
+                        craft.record.crew().stream().map(CrewMember::entity).anyMatch(player.getUUID()::equals)
+                                || player.position().distanceTo(Convert.position(craft.at.position())) <= nearby));
+        for (Craft craft : group) {
+            if (craft.body == null) {
+                Integer since = wanted.get(craft.id());
+                if (attended || since != null && space.server().getTickCount() - since < EMBODY_TICKS) {
+                    keep(level, new ChunkPos(Convert.block(craft.at.position())));
+                }
+                continue;
+            }
+            boolean held = !attended && SpaceConfig.HOLD_UNMANNED.get() && holds(craft.record);
+            if (!held) {
+                keep(level, new ChunkPos(Convert.block(craft.at.position())));
+                keepAhead(level, craft);
+            }
+            if (craft.ticking) {
+                hold(craft, held);
+                resume(craft);
+            }
+        }
+    }
+
+    /** Les chunks où sa vitesse le mène sont demandés d'avance : entré dans des chunks absents, il s'arrêterait. */
+    private void keepAhead(ServerLevel level, Craft craft) {
+        double factor = Math.max(1, ModCalls.ask("body of vessel " + craft.id(), 1.0,
+                Objects.requireNonNull(craft.body)::distanceFactor));
+        Vec3d way = craft.velocity.scale(SpaceConfig.PRELOAD_SECONDS.get() / factor);
+        double length = Math.min(way.length(), AHEAD_MOST);
+        for (double along = AHEAD_STEP; along < length + AHEAD_STEP; along += AHEAD_STEP) {
+            Vec3d at = craft.at.position().plus(way.scale(Math.min(along, length) / way.length()));
+            keep(level, new ChunkPos(Convert.block(at)));
+        }
+    }
+
+    /** Après des chunks arrêtés, un engin qui reste à l'arrêt reprend sa vitesse. */
+    private void resume(Craft craft) {
+        Seen known = seen.get(craft.id());
+        if (known == null || !known.stalled || Boolean.TRUE.equals(known.held)) {
+            return;
+        }
+        known.stalled = false;
+        PilotableBody body = Objects.requireNonNull(craft.body);
+        SpaceServer.guard("resuming vessel " + craft.id(), () -> {
+            if (craft.velocity.length() >= AT_REST && body.velocity().length() < AT_REST) {
+                body.setMotion(craft.velocity, Vec3d.ZERO);
+            }
+        });
+    }
+
+    private boolean holds(FleetVessel vessel) {
+        VesselType type = EriniumSpace.registrations().vesselTypes.get(vessel.type()).orElse(null);
+        return type == null || ModCalls.ask("unattended rule of " + vessel.type(), true,
+                () -> type.holdWhenUnattended(space.vessels().view(vessel)));
+    }
+
+    private void hold(Craft craft, boolean held) {
+        Seen known = seen.get(craft.id());
+        if (known == null || Boolean.valueOf(held).equals(known.held)) {
+            return;
+        }
+        PilotableBody body = Objects.requireNonNull(craft.body);
+        SpaceServer.guard("holding vessel " + craft.id(), () -> {
+            if (held) {
+                body.hold(UNMANNED);
+            } else {
+                body.unhold(UNMANNED);
+                // Rendu au mouvement, un engin repart à l'arrêt : sa vitesse lui est rendue. À la première vue, un
+                // engin qui bouge déjà est laissé tel quel.
+                if (craft.velocity.length() >= AT_REST
+                        && (known.held != null || body.velocity().length() < AT_REST)) {
+                    body.setMotion(craft.velocity, Vec3d.ZERO);
+                }
+            }
+            known.held = held;
+        });
+    }
+
+    /** L'équipage voit son véhicule à cette cadence, sans attendre le prochain envoi général. */
+    private void show(Craft craft) {
+        for (CrewMember member : craft.record.crew()) {
+            ServerPlayer player = space.server().getPlayerList().getPlayer(member.entity());
+            if (player != null) {
+                SpaceServer.guard("flight view of " + player.getScoreboardName(),
+                        () -> space.visibility().updateVessel(player, craft.id()));
+            }
+        }
+    }
+
+    // Repêchage
+
+    private void recall(Map<UUID, Craft> crafts) {
+        int wait = SpaceConfig.RECALL_SECONDS.get() * 20;
+        Set<UUID> straying = new HashSet<>();
+        if (wait > 0) {
+            for (ServerPlayer player : List.copyOf(space.server().getPlayerList().getPlayers())) {
+                ServerLevel level = player.serverLevel();
+                if (!zones.containsKey(Convert.dimension(level)) || player.isCreative() || player.isSpectator()
+                        || player.isPassenger() || !player.isAlive() || space.vessels().reseating(player.getUUID())
+                        || crafts.values().stream().anyMatch(craft -> craft.body != null
+                                && ModCalls.ask("riders of vessel " + craft.id(), false,
+                                        () -> craft.body.carried().contains(player)))) {
+                    continue;
+                }
+                UUID id = player.getUUID();
+                // Sous le monde, on n'attend pas.
+                if (strays.merge(id, 1, Integer::sum) < wait && player.getY() > level.getMinBuildHeight() - 32) {
+                    straying.add(id);
+                    continue;
+                }
+                SpaceServer.guard("recall of " + player.getScoreboardName(), () -> recall(player));
+            }
+        }
+        strays.keySet().retainAll(straying);
+    }
+
+    private void recall(ServerPlayer player) {
+        FleetVessel vessel = space.vessels().flyingWith(player.getUUID()).orElse(null);
+        if (MinecraftForge.EVENT_BUS.post(new FlightStrayEvent(player,
+                vessel == null ? null : space.vessels().view(vessel)))) {
+            return;
+        }
+        VesselState.Flying state = vessel == null ? null : (VesselState.Flying) vessel.state();
+        ServerLevel level = state == null ? null : Convert.level(space.server(), state.at().dimension());
+        if (level == null || space.vessels().get(vessel.id()).orElseThrow().bodyMissing()) {
+            Transits.toRespawn(player);
+            return;
+        }
+        Vec3d at = space.vessels().location(space.vessels().view(vessel)).map(WorldPos::position)
+                .orElse(state.at().position());
+        Transits.unbound(player);
+        player.stopRiding();
+        player.teleportTo(level, at.x(), at.y() + 1.5, at.z(), player.getYRot(), player.getXRot());
+        player.setDeltaMovement(0, 0, 0);
+        player.resetFallDistance();
+        space.vessels().seatAgain(vessel.id(), player.getUUID());
+    }
+}

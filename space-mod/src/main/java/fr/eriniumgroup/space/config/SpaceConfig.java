@@ -39,6 +39,18 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue SYNC_INTERVAL_TICKS;
     public static final ForgeConfigSpec.IntValue REQUESTS_PER_SECOND;
     public static final ForgeConfigSpec.IntValue DESTINATION_LISTS_PER_SECOND;
+    public static final ForgeConfigSpec.IntValue FLIGHT_SYNC_TICKS;
+
+    public static final ForgeConfigSpec.DoubleValue RECENTER_RADIUS;
+    public static final ForgeConfigSpec.DoubleValue RECENTER_HEIGHT;
+    public static final ForgeConfigSpec.DoubleValue JOIN_DISTANCE;
+    public static final ForgeConfigSpec.DoubleValue SPLIT_DISTANCE;
+    public static final ForgeConfigSpec.DoubleValue MAX_STEP;
+    public static final ForgeConfigSpec.BooleanValue HOLD_UNMANNED;
+    public static final ForgeConfigSpec.DoubleValue NEARBY_RADIUS;
+    public static final ForgeConfigSpec.DoubleValue PRELOAD_SECONDS;
+    /** 0 : personne n'est repris. */
+    public static final ForgeConfigSpec.IntValue RECALL_SECONDS;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -101,6 +113,33 @@ public final class SpaceConfig {
                 .defineInRange("requestsPerSecond", 20, 1, 1000);
         DESTINATION_LISTS_PER_SECOND = builder.comment("Destination lists computed per player and second.")
                 .defineInRange("destinationListsPerSecond", 4, 1, 1000);
+        FLIGHT_SYNC_TICKS = builder.comment("Ticks between two updates of the pose of a flying vessel sent to its crew.")
+                .defineInRange("flightSyncTicks", 2, 1, 200);
+        builder.pop();
+
+        builder.comment("Flight zones (data/<ns>/eriniumspace/flight/*.json). A zone these distances do not fit is",
+                "refused, with the reason in the log.").push("flight");
+        RECENTER_RADIUS = builder.comment("Blocks a group of craft may drift from the origin of its cell before it is",
+                "brought back.").defineInRange("recenterRadius", 4096d, 16, 1e7);
+        RECENTER_HEIGHT = builder.comment("Blocks the lowest craft of a group may be under or over the height of its",
+                "cell before the group is brought back, far above the void of the dimension.")
+                .defineInRange("recenterHeight", 128d, 8, 2000);
+        JOIN_DISTANCE = builder.comment("Metres of space under which two craft fly in the same cell, as far apart in",
+                "blocks as in metres. Must be under splitDistance.").defineInRange("joinDistance", 1000d, 1, 1e6);
+        SPLIT_DISTANCE = builder.comment("Metres over which two craft of a cell leave it for cells of their own.",
+                "Must be under the 'near' of the zone.").defineInRange("splitDistance", 1500d, 2, 1e6);
+        MAX_STEP = builder.comment("Longest path of one tick counted as flight, in blocks: a longer jump is a",
+                "teleport and moves nothing in space.").defineInRange("maxStep", 64d, 1, 10_000);
+        HOLD_UNMANNED = builder.comment("Hold still a craft nobody is aboard or near, in its flight zone.")
+                .define("holdUnmanned", true);
+        NEARBY_RADIUS = builder.comment("Blocks around a craft within which a player keeps it flying.")
+                .defineInRange("nearbyRadius", 256d, 0, 1e6);
+        PRELOAD_SECONDS = builder.comment("Seconds of its way ahead of a flying craft whose chunks are asked for in",
+                "advance; 0 asks for none. A craft that enters chunks not ready yet stops until they are.")
+                .defineInRange("preloadSeconds", 2d, 0, 30);
+        RECALL_SECONDS = builder.comment("Seconds a player may stay in a flight zone without being seated or carried",
+                "by a craft before being put back aboard, or sent to their respawn point. 0 never does it.")
+                .defineInRange("recallSeconds", 2, 0, 3600);
         builder.pop();
 
         builder.push("clock");

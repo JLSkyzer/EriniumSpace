@@ -27,6 +27,16 @@ only matter once it is awake.
 | `clients.syncIntervalTicks` | `20` | Ticks between two updates of what each player's client knows. Players are spread over the interval, so they are not all updated on the same tick |
 | `clients.requestsPerSecond` | `20` | Request packets read per player and second, departure orders included. Past it a few are answered `busy`, the rest are dropped unread |
 | `clients.destinationListsPerSecond` | `4` | Destination lists computed per player and second: each one costs an estimate per destination |
+| `clients.flightSyncTicks` | `2` | Ticks between two updates of the pose of a flying vessel sent to its crew. Their client interpolates between two |
+| `flight.recenterRadius` | `4096` | Blocks a group of craft may drift from the origin of its cell before it is brought back. The universe position does not change |
+| `flight.recenterHeight` | `128` | Blocks the lowest craft of a group may be under or over the height of its cell before the group is brought back, so that a diving craft never reaches the void of the dimension |
+| `flight.joinDistance` | `1000` | Metres of space under which two craft fly in the same cell, as far apart in blocks as in metres. Must be under `flight.splitDistance` |
+| `flight.splitDistance` | `1500` | Metres over which two craft of a cell leave it for cells of their own. Must be under the `near` of the zone |
+| `flight.maxStep` | `64` | Longest path of one tick counted as flight, in blocks: a longer jump is a teleport and moves nothing in space |
+| `flight.holdUnmanned` | `true` | Hold still, in its flight zone, a craft that no player is aboard or near. Its velocity is kept and given back. A vessel type may answer otherwise (`VesselType.holdWhenUnattended`) |
+| `flight.nearbyRadius` | `256` | Blocks around a craft within which a player keeps it flying |
+| `flight.preloadSeconds` | `2` | Seconds of its way ahead of a flying craft whose chunks are asked for in advance (512 blocks at most); `0` asks for none. A craft that enters chunks not ready yet stops until they are, then takes its velocity back |
+| `flight.recallSeconds` | `2` | Seconds a player may stay in a flight zone without being seated or carried by a craft before being put back aboard, or sent to their respawn point; `0` never does it. Creative and spectator players are left alone, and a mod may cancel `FlightStrayEvent` |
 | `clock.maxRate` | `100000` | Highest number of universe seconds per real second that can be asked for |
 | `clock.policy` | `eriniumspace:elapsed` | What happens to universe time while the server is stopped: `eriniumspace:elapsed` (as if it had kept running), `eriniumspace:paused` (resumes where it was), or a policy a mod registers |
 | `protection.enabled` | `true` | Keep closed parcel spaces to operators outside regions |
@@ -49,6 +59,30 @@ that replaces the vanilla code is not covered, nor are lightning or mods that wr
 A region made of parcels stays inside them (`setBoxes` cannot take it elsewhere) and keeps all of them until it is
 removed. No box is placed on a parcel that is still waiting to be emptied. Moving a player with the engine (a transit,
 an atmosphere crossing) is never undone by a confining region.
+
+## Flight zones
+
+A flight zone is the dimension craft fly in for one system: empty, without ground, gravity or air. The engine ships
+none; a data pack or a mod declares it in `data/<namespace>/eriniumspace/flight/<name>.json`, together with the
+dimension itself (ordinary Minecraft `dimension` and `dimension_type` files):
+
+`{"format":1,"dimension":"mymod:flight","system":"eriniumspace:default","cell_spacing":16384,"height":128,"scale":20,"near":2000,"far":4000}`
+
+| Field | Meaning |
+|---|---|
+| `dimension` | The dimension craft fly in. It must not be the world of a surface |
+| `system` | The star system it covers. One zone per system and per dimension |
+| `cell_spacing` | Blocks between the origins of two cells. Craft that are far apart in space fly in cells of their own |
+| `height` | Height of the origins. `height - flight.recenterHeight` must stay above the floor of the dimension |
+| `scale` | Metres of space covered by one block of flight when nothing is near (AxionEngine distance scale) |
+| `near`, `far` | Blocks: within `near` of anything a craft moves at scale 1, beyond `far` at the full scale |
+
+The file is refused, with the reason in the log and in `/space check`, unless
+`flight.joinDistance < flight.splitDistance < near` and
+`cell_spacing - 2 * flight.recenterRadius - 2 * flight.splitDistance > far`: two cells must never slow each other down.
+
+AxionEngine reads its own per-dimension settings file first: a server that sets a distance scale or gravity there for
+the same dimension keeps its values, and the engine follows the scale each craft reports.
 
 ## Permissions with Erinium Rank Renewed
 

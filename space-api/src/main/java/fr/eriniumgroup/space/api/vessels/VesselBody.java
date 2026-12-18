@@ -15,7 +15,10 @@ public interface VesselBody {
     /** {@return la place du corps dans son monde} */
     WorldPos location();
 
-    /** {@return la pose actuelle du corps, traduite dans le repère de l'espace} */
+    /**
+     * {@return la pose actuelle du corps, traduite dans le repère de l'espace} Elle n'est pas lue pour un véhicule en
+     * vol : le moteur tient alors sa place d'après le chemin que le corps fait dans la zone.
+     */
     Pose pose();
 
     /**

@@ -175,6 +175,24 @@ A `VesselType` names the AxionEngine definition of its body (`definition`), or a
 - **Coupling**: `dock` and `undock` take the acting player, both are cancelable, and `BodyLink` can describe another
   vehicle, a loose body (winch load, crate) or a block anchor. The engine body does not couple yet (lot 2, task 8).
 
+## Flight
+
+A vessel flies in the flight zone of its star system (format in `CONFIGURATION.md`): a `Flying` state says around which
+reference it is, at which offset in metres, its orientation and velocity, and where its body is in the zone. The engine
+reads the path its body makes there, multiplied by `PilotableBody.distanceFactor`, and moves it in space by that much.
+
+- `VesselService.fly(id, around, offset)` puts a vessel in flight at a place in space; on a vessel already flying it
+  only moves it there, without touching the world. A vessel without a body gets one from
+  `VesselBodyProvider.embodyInFlight`.
+- **Your own `PilotableBody` flies like the engine's**: move it as you like, and report `location`, `velocity` (real
+  metres per second), `distanceFactor` (metres of space per block), `hold` / `unhold`, `links` (linked craft are moved
+  once, together) and `carried`. `moveTo` must leave `location` at the new place as soon as it returns: recentring a cell
+  and bringing two craft together are calls to it, and are not counted as flight.
+- Craft closer than `flight.joinDistance` share a cell, where blocks and metres are the same between them.
+- A craft nobody is aboard or near is held (`VesselType.holdWhenUnattended` says otherwise).
+- A player left in the zone without a craft is brought back after `flight.recallSeconds`: cancel `FlightStrayEvent` to
+  leave them there (space walks).
+
 ## What the engine leaves to a mod
 
 Vehicles bodies and blocks, what a station is, maps and screens, the sky, what a player hears or reads when something

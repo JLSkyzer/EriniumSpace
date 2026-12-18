@@ -10,6 +10,7 @@ import java.util.ArrayDeque;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -24,7 +25,7 @@ final class AxionLifecycle implements AssemblyListener {
     /** Vrai tant qu'un serveur de l'espace lira la file : sinon rien n'est noté, elle grossirait sans fin. */
     private boolean followed;
 
-    private record Reader(BodyChanges changes, Function<UUID, Pose> poses) {
+    private record Reader(BodyChanges changes, Function<UUID, Pose> poses, BiConsumer<UUID, Pose> relocate) {
     }
 
     @Override
@@ -38,7 +39,8 @@ final class AxionLifecycle implements AssemblyListener {
                 if (assembly.isValid()) {
                     Optional<UUID> vessel = AxionBody.mark(assembly);
                     reader.changes().appeared(
-                            new AxionBody(assembly, () -> vessel.map(reader.poses()).orElse(null)), vessel);
+                            new AxionBody(assembly, () -> vessel.map(reader.poses()).orElse(null),
+                                    pose -> vessel.ifPresent(id -> reader.relocate().accept(id, pose))), vessel);
                 }
             });
         });
@@ -66,8 +68,8 @@ final class AxionLifecycle implements AssemblyListener {
         }
     }
 
-    void drain(BodyChanges changes, Function<UUID, Pose> poses) {
-        Reader reader = new Reader(changes, poses);
+    void drain(BodyChanges changes, Function<UUID, Pose> poses, BiConsumer<UUID, Pose> relocate) {
+        Reader reader = new Reader(changes, poses, relocate);
         for (Consumer<Reader> next = seen.poll(); next != null; next = seen.poll()) {
             try {
                 next.accept(reader);

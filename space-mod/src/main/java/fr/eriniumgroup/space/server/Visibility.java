@@ -241,6 +241,26 @@ final class Visibility {
         }
     }
 
+    /**
+     * Envoie un seul véhicule à un joueur qui a déjà sa vue, sans recalculer le reste : la pose d'un véhicule en vol,
+     * pour son équipage.
+     */
+    void updateVessel(ServerPlayer player, UUID id) {
+        ViewSync view = sent.get(player.getUUID());
+        Vessel vessel = space.vessels().get(id).orElse(null);
+        if (view == null || vessel == null) {
+            return;
+        }
+        Sight sight = sight(player);
+        if (!sight.sees(Ref.vessel(id))) {
+            return;
+        }
+        ToIntFunction<Id> laws = law -> types.motions().type(law).map(MotionType::version).orElse(-1);
+        view.update(entry(ViewSync.Kind.VESSEL, id), ViewCodec.encode(data(sight, vessel), laws), MAX_PACKET)
+                .ifPresent(change -> fr.eriniumgroup.space.network.SpaceNetwork.sendView(player,
+                        ViewCodec.packet(false, true, List.of(change))));
+    }
+
     /** Le prochain envoi repartira de zéro : nouvelle connexion, ou départ. */
     void forget(UUID player) {
         sent.remove(player);

@@ -17,6 +17,7 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import net.minecraftforge.fml.InterModComms;
 
@@ -79,16 +80,27 @@ public final class AxionBridge {
      *
      * @param definitions la definition du corps d'un véhicule, d'après son type
      * @param poses       la pose d'un véhicule dans l'espace
+     * @param relocate    met dans l'espace un véhicule en vol dont un mod déplace le corps
      */
     public static Optional<VesselBodyProvider> bodies(Function<Vessel, Optional<Id>> definitions,
-            Function<UUID, Pose> poses) {
-        return compatible() ? Optional.of(new AxionBodyProvider(definitions, poses)) : Optional.empty();
+            Function<UUID, Pose> poses, BiConsumer<UUID, Pose> relocate) {
+        return compatible() ? Optional.of(new AxionBodyProvider(definitions, poses, relocate)) : Optional.empty();
+    }
+
+    /** Pose sur une dimension ce qu'une zone de vol demande. À n'appeler que si {@link #ready}. */
+    public static void zone(Id dimension, double scale, double near, double far) {
+        AxionZones.apply(dimension, scale, near, far);
+    }
+
+    /** Rend une dimension à ses réglages. À n'appeler que si {@link #ready}. */
+    public static void clearZone(Id dimension) {
+        AxionZones.clear(dimension);
     }
 
     /** Dit ce qui est arrivé aux engins depuis le dernier appel. Fil du serveur. */
-    public static void drain(BodyChanges changes, Function<UUID, Pose> poses) {
+    public static void drain(BodyChanges changes, Function<UUID, Pose> poses, BiConsumer<UUID, Pose> relocate) {
         if (compatible()) {
-            AxionLifecycle.INSTANCE.drain(changes, poses);
+            AxionLifecycle.INSTANCE.drain(changes, poses, relocate);
         }
     }
 

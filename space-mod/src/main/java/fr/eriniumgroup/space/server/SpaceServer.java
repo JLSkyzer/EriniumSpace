@@ -89,6 +89,9 @@ public final class SpaceServer {
     private int ticks;
     private long tickNanos;
     private double averageTickMillis;
+    private Flights flights;
+    private long flightNanos;
+    private double averageFlightMillis;
 
     private SpaceServer(MinecraftServer server, SpaceSimulation simulation, ExecutorService background) {
         this.server = server;
@@ -115,6 +118,7 @@ public final class SpaceServer {
         this.viewpoints = new Viewpoints(this);
         this.visibility = new Visibility(this);
         this.requests = new ClientRequests(this);
+        this.flights = new Flights(this);
     }
 
     RegionMirrors mirrors() {
@@ -170,6 +174,20 @@ public final class SpaceServer {
 
     Atmospheres atmospheres() {
         return atmospheres;
+    }
+
+    /** Repart de zéro pour les véhicules en vol, comme après un redémarrage : ce qui est tenu en mémoire est oublié. */
+    public void restartFlights() {
+        flights = new Flights(this);
+    }
+
+    /** Le temps moyen d'un tick des véhicules en vol, sur la dernière seconde. */
+    public double flightTickMillis() {
+        return averageFlightMillis;
+    }
+
+    Flights flights() {
+        return flights;
     }
 
     /** Termine sans attendre le prochain tour les trajets dont l'heure est passée. */
@@ -306,6 +324,9 @@ public final class SpaceServer {
             guard("objects", objects::tick);
             guard("regions", regions::tick);
         }
+        long before = System.nanoTime();
+        guard("flights", () -> flights.tick());
+        flightNanos += System.nanoTime() - before;
         guard("vessel seats", vessels::tickSeats);
         if (ticks % 5 == 0) {
             guard("region confinement", regions::recall);
@@ -324,6 +345,8 @@ public final class SpaceServer {
         if (ticks % 20 == 0) {
             averageTickMillis = tickNanos / 20 / 1e6;
             tickNanos = 0;
+            averageFlightMillis = flightNanos / 20 / 1e6;
+            flightNanos = 0;
         }
         if (ticks % CLOCK_SYNC_TICKS == 0) {
             SpaceNetwork.broadcastClock(simulation.clock().time(), simulation.clock().rate());
@@ -535,23 +558,13 @@ public final class SpaceServer {
             }
         }
 
-        private static void toSpawn(ServerPlayer player) {
-            ServerLevel overworld = player.server.overworld();
-            BlockPos spawn = overworld.getSharedSpawnPos();
-            overworld.getChunkAt(spawn);
-            BlockPos top = overworld.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn);
-            Transits.unbound(player);
-            player.teleportTo(overworld, top.getX() + 0.5, top.getY(), top.getZ() + 0.5, 0, 0);
-            player.resetFallDistance();
-        }
-
         /** Personne ne reste dans le vide d'une dimension disparue, ni dans celle d'un espace coupé ou illisible. */
         @SubscribeEvent
         public void joined(PlayerEvent.PlayerLoggedInEvent event) {
             if (event.getEntity() instanceof ServerPlayer player && (displaced.remove(player.getUUID())
                     || current == null && !player.hasPermissions(2)
                             && RegionProtection.closed(Convert.dimension(player.level())))) {
-                toSpawn(player);
+                Transits.toSpawn(player);
             }
             if (current != null && event.getEntity() instanceof ServerPlayer player) {
                 current.vessels.returning(player);

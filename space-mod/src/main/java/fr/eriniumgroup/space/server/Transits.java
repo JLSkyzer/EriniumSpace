@@ -1,5 +1,9 @@
 package fr.eriniumgroup.space.server;
 
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.entity.player.Player;
+import java.util.Optional;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.transit.TransitRequest;
 import fr.eriniumgroup.space.api.transit.TransitService;
@@ -189,6 +193,33 @@ final class Transits implements TransitService {
     }
 
     /** Un déplacement du moteur n'est pas une sortie : la région quittée ne doit pas ramener le joueur. */
+    /** Au point d'apparition du monde : un lieu sûr, où personne ne reste dans le vide. */
+    static void toSpawn(ServerPlayer player) {
+        ServerLevel overworld = player.server.overworld();
+        BlockPos spawn = overworld.getSharedSpawnPos();
+        overworld.getChunkAt(spawn);
+        BlockPos top = overworld.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn);
+        unbound(player);
+        player.teleportTo(overworld, top.getX() + 0.5, top.getY(), top.getZ() + 0.5, 0, 0);
+        player.resetFallDistance();
+    }
+
+    /** À son point de réapparition s'il en a un d'utilisable, sinon à celui du monde. */
+    static void toRespawn(ServerPlayer player) {
+        BlockPos at = player.getRespawnPosition();
+        ServerLevel level = player.server.getLevel(player.getRespawnDimension());
+        Optional<Vec3> place = at == null || level == null ? Optional.empty() : Player.findRespawnPositionAndUseSpawnBlock(
+                level, at, player.getRespawnAngle(), player.isRespawnForced(), true);
+        if (place.isEmpty()) {
+            toSpawn(player);
+            return;
+        }
+        unbound(player);
+        player.stopRiding();
+        player.teleportTo(level, place.get().x, place.get().y, place.get().z, player.getRespawnAngle(), 0);
+        player.resetFallDistance();
+    }
+
     static void unbound(Entity entity) {
         SpaceServer space = SpaceServer.get();
         if (space != null && entity instanceof ServerPlayer) {

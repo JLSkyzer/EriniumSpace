@@ -72,3 +72,8 @@ Format : [date] | ce qui a mal tourné | cause | règle.
   `register_content`) : un message inconnu est ignoré sans un mot | les noms d'un moteur tiers se prennent à ses
   constantes (`AxionContent.MOD_ID`, `AxionContent.REGISTER`) ; devant un essai rouge, lire le message avant de le
   compter comme preuve.
+- [18/12] | Des essais de vol en jeu tombaient par intermittence, à des endroits différents d'un passage à l'autre | le
+  serveur d'essais enchaîne les ticks sans pause : les chunks demandés arrivent des dizaines de ticks plus tard, et un
+  engin dans un chunk qui ne tourne pas est figé | un essai attend une condition (`thenWaitUntil`), jamais un nombre de
+  ticks, dès qu'un chunk peut devoir se charger ; son message d'échec dit la vitesse, l'échelle et si le chunk tourne.
+

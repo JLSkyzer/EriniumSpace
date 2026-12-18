@@ -21,7 +21,11 @@ import net.minecraft.world.entity.Entity;
  */
 public interface PilotableBody extends VesselBody {
 
-    /** {@return sa vitesse dans son monde, en mètres par seconde réelle ; un bloc vaut un mètre hors échelle} */
+    /**
+     * {@return sa vitesse dans son monde, en mètres par seconde réelle ; un bloc vaut un mètre hors échelle} Sous une
+     * échelle, il ne parcourt que {@code velocity() / distanceFactor()} blocs par seconde : la vitesse, elle, reste la
+     * vraie, et c'est aussi celle dans l'espace.
+     */
     Vec3d velocity();
 
     /** {@return sa vitesse de rotation dans son monde : axe multiplié par les radians par seconde ; nulle par défaut} */
@@ -48,7 +52,8 @@ public interface PilotableBody extends VesselBody {
     void setMotion(Vec3d velocity, Vec3d angularVelocity);
 
     /**
-     * Le déplace dans son monde ; ceux qui sont dessus le suivent.
+     * Le déplace dans son monde avec ce qui lui est attaché ({@link #links}) ; ceux qui sont dessus le suivent. Sa
+     * place ({@link #location}) est la nouvelle dès le retour.
      *
      * @param at         la place voulue, dans le monde où il est
      * @param keepMotion s'il garde ses vitesses

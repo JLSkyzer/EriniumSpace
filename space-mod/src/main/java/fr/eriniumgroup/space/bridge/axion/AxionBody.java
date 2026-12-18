@@ -5,6 +5,7 @@ import dev.axion.api.assembly.Assembly;
 import dev.axion.api.assembly.EnergyStore;
 import dev.axion.api.assembly.Seat;
 import dev.axion.api.assembly.Transform;
+import dev.axion.api.attach.Attachments;
 import dev.axion.api.content.DefinitionDescription;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
 import fr.eriniumgroup.space.api.vessels.BodySeat;
@@ -23,7 +24,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -37,10 +40,12 @@ final class AxionBody implements PilotableBody {
 
     private final Assembly assembly;
     private final Supplier<Pose> pose;
+    private final Consumer<Pose> relocate;
 
-    AxionBody(Assembly assembly, Supplier<Pose> pose) {
+    AxionBody(Assembly assembly, Supplier<Pose> pose, Consumer<Pose> relocate) {
         this.assembly = assembly;
         this.pose = pose;
+        this.relocate = relocate;
     }
 
     /** Marque l'engin comme celui de ce véhicule. Faux si AxionEngine n'a plus de place pour ces données. */
@@ -103,12 +108,15 @@ final class AxionBody implements PilotableBody {
         return pose.get();
     }
 
+    /**
+     * En vol, sa place dans l'espace devient celle de la pose sans rien bouger dans la zone ; ailleurs, un monde a sa
+     * place fixe dans l'espace. Dans les deux cas il prend l'orientation de la pose.
+     */
     @Override
-    @Temporary(until = "Erinium Space lot 2, tâche 6",
-            reason = "a pose in space has no place in a world until flight zones exist: only its orientation is used")
     public void teleport(Pose to) {
         Transform now = assembly.transform();
         assembly.teleport(new Transform(now.position(), rotation(to.orientation()), now.scale()), false);
+        relocate.accept(to);
     }
 
     @Override
@@ -276,8 +284,18 @@ final class AxionBody implements PilotableBody {
     }
 
     @Override
-    @Temporary(until = "Erinium Space lot 2, tâche 8", reason = "docking by AxionEngine attachments is not written yet")
     public List<BodyLink> links() {
-        return List.of();
+        return assembly.attachments().list().stream().map(AxionBody::link).toList();
+    }
+
+    private static BodyLink link(Attachments.Attachment attached) {
+        BodyLink.Builder link = BodyLink.builder(attached.socket()).otherBody(attached.other().orElse(null))
+                .otherVessel(attached.other().flatMap(id -> AxionApi.get().assemblies().byId(id))
+                        .flatMap(AxionBody::mark).orElse(null))
+                .anchor(attached.anchor().map(at -> new BlockPos(at[0], at[1], at[2])).orElse(null));
+        if (attached.otherSocket() != null) {
+            link.otherSocket(attached.otherSocket());
+        }
+        return link.build();
     }
 }

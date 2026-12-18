@@ -19,6 +19,8 @@ import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.flight.FlightMath;
 import fr.eriniumgroup.space.core.fleet.FleetVessel;
 import fr.eriniumgroup.space.core.fleet.Flight;
 import fr.eriniumgroup.space.core.internal.Blob;
@@ -101,8 +103,11 @@ public final class ClientView implements ClientSpace {
         return Universes.of(List.of(), List.of(), EriniumSpace.registrations().motions()).universe();
     }
 
-    /** Un véhicule et l'instant où il a été reçu, pour prolonger une pose conduite. */
-    private record Vessel(ViewData.VesselData data, double received) {
+    /**
+     * Un véhicule et l'instant où il a été reçu, pour prolonger une pose conduite ; pour un véhicule en vol, ce qu'on en
+     * avait juste avant, pour aller de l'un à l'autre.
+     */
+    private record Vessel(ViewData.VesselData data, double received, ViewData.VesselData before, double beforeAt) {
     }
 
     /** Vrai dès que le serveur a donné sa vue : l'espace tourne chez lui. */
@@ -170,8 +175,10 @@ public final class ClientView implements ClientSpace {
                     UUID id = UUID.fromString(change.entry().id());
                     byte[] value = change.value();
                     if (kind == ViewSync.Kind.VESSEL) {
-                        put(vessels, id, value == null ? null
-                                : new Vessel(ViewCodec.vessel(value), clock.getAsDouble()));
+                        Vessel old = vessels.get(id);
+                        put(vessels, id, value == null ? null : new Vessel(ViewCodec.vessel(value),
+                                clock.getAsDouble(), old == null ? null : old.data(),
+                                old == null ? 0 : old.received()));
                     } else if (kind == ViewSync.Kind.OBJECT) {
                         put(objects, id, value == null ? null : ViewCodec.object(value));
                     } else if (kind == ViewSync.Kind.REGION) {
@@ -431,10 +438,24 @@ public final class ClientView implements ClientSpace {
         if (state instanceof VesselState.Driven driven) {
             return Optional.of(later(driven.pose(), context.time() - vessel.received()));
         }
+        if (state instanceof VesselState.Flying flying) {
+            state = between(vessel, flying, context.time());
+        }
         FleetVessel record = new FleetVessel(vessel.data().id(), vessel.data().type(), null,
                 vessel.data().name().orElseGet(() -> Label.literal("")), state, List.of(), new Blob(0, new byte[0]),
                 Map.of(), Map.of(), null);
         return Flight.pose(record, context, EriniumSpace.registrations().motions(), this::leg);
+    }
+
+    /** La place d'un véhicule en vol entre les deux derniers états reçus, jamais au-delà du dernier. */
+    private static VesselState between(Vessel vessel, VesselState.Flying last, double time) {
+        if (vessel.before() == null || !(vessel.before().state().orElse(null) instanceof VesselState.Flying before)
+                || !before.around().equals(last.around())) {
+            return last;
+        }
+        Vec3d offset = FlightMath.between(before.offset(), last.offset(), time - vessel.received(),
+                vessel.received() - vessel.beforeAt());
+        return new VesselState.Flying(last.around(), offset, last.orientation(), last.velocity(), last.at());
     }
 
     private Optional<Pose> leg(VesselState.Travelling leg, double time, MotionContext context) {

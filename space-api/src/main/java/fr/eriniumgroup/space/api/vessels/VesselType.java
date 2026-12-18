@@ -127,6 +127,17 @@ public interface VesselType extends DataType {
     }
 
     /**
+     * {@return {@code true} si le moteur immobilise son corps, dans une zone de vol, quand personne n'est à bord ni près
+     * de lui} {@code true} par défaut ; sans effet si {@code flight.holdUnmanned} est à {@code false}. Un engin qu'un mod
+     * mène sans joueur (drone, sonde) répond {@code false} et tient lui-même ses chunks chargés.
+     *
+     * @param vessel le véhicule
+     */
+    default boolean holdWhenUnattended(Vessel vessel) {
+        return true;
+    }
+
+    /**
      * Appelé quand un corps est attaché au véhicule et prêt : là qu'un mod lui rend carburant, chargement ou commandes.
      * Même moment que {@code VesselBodyAttachedEvent}.
      *
