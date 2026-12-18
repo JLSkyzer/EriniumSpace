@@ -41,6 +41,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.animal.Pig;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.gametest.GameTestHolder;
@@ -128,6 +129,63 @@ public final class AxionDefectGameTests {
                         "the craft was not followed"))
                 .thenExecute(() -> {
                     helper.assertTrue(!site.vessel().wrecked(), "a wreck after coming back");
+                    site.close();
+                    away.setChunkForced(50, 50, false);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Un monde qui se ferme (une dimension qu'un mod décharge, l'arrêt du serveur) ne retire pas ses engins : AxionEngine
+     * les dit déchargés (D4). Le véhicule lâche ce corps, garde son lien et son état, n'est ni épave ni introuvable, et
+     * reprend l'engin quand il le retrouve.
+     */
+    @GameTest(template = "empty", batch = "defects_closed", timeoutTicks = 1600)
+    public static void aClosedWorldIsNotAWreck(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        AxionBodyGameTests.Site site = new AxionBodyGameTests.Site(helper, 25);
+        ServerLevel away = helper.getLevel().getServer().getLevel(ResourceKey.create(Registries.DIMENSION,
+                ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "test_flight")));
+        List<UUID> attached = new ArrayList<>();
+        Consumer<VesselBodyAttachedEvent> listener = event -> attached.add(event.vessel().id());
+        UUID[] key = new UUID[1];
+        int[] before = new int[1];
+        away.setChunkForced(50, 50, true);
+        helper.startSequence()
+                .thenWaitUntil(site::loaded)
+                .thenExecute(() -> site.land(TestDeclarations.CRAFT))
+                .thenWaitUntil(site::embodied)
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    key[0] = site.body().key().orElseThrow();
+                    Entity craft = site.level.getEntity(key[0]);
+                    helper.assertTrue(craft.teleportTo(away, 808, 100, 808, java.util.Set.of(), 0, 0), "not moved");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(site.vessels.bodyOf(site.id)
+                        .map(body -> body.location().dimension().path().equals("test_flight")).orElse(false),
+                        "the craft was not followed"))
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselBodyAttachedEvent.class,
+                            listener);
+                    before[0] = (int) attached.stream().filter(site.id::equals).count();
+                    MinecraftForge.EVENT_BUS.post(new LevelEvent.Unload(away));
+                })
+                // Lâché au tick suivant, puis repris : le corps se reconnaît à l'événement d'un corps attaché.
+                .thenWaitUntil(() -> helper.assertTrue(
+                        attached.stream().filter(site.id::equals).count() > before[0],
+                        "the closed world's craft was never let go of: " + attached.size()))
+                .thenExecute(() -> {
+                    helper.assertTrue(!site.vessel().wrecked(), "a closed world made a wreck");
+                    helper.assertTrue(!site.vessel().bodyMissing(), "a closed world made a missing body");
+                    helper.assertTrue(site.vessel().bodyKey().equals(Optional.of(key[0])), "the link changed: "
+                            + site.vessel().bodyKey());
+                    helper.assertTrue(site.vessels.bodyOf(site.id).isPresent(), "the craft was not taken back");
+                })
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(listener);
                     site.close();
                     away.setChunkForced(50, 50, false);
                 })

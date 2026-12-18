@@ -13,6 +13,7 @@ import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import net.minecraft.world.entity.Entity;
 
 /**
  * La vie des engins. AxionEngine appelle au milieu d'un chargement ou d'un retrait, et retire un écouteur qui lève :
@@ -50,11 +51,13 @@ final class AxionLifecycle implements AssemblyListener {
     public void removed(Assembly assembly, Cause cause) {
         note(assembly, () -> {
             UUID key = assembly.id();
+            Entity leaving = assembly.entity();
+            // Dite avant que l'engin soit rendu : sa place se lit encore, déchargement compris.
             WorldPos last = AxionBody.locate(assembly);
-            boolean destroyed = cause == Cause.DESTROYED;
             // Passé dans un autre monde, il y est peut-être déjà : c'est cette place-là qui compte.
-            seen.add(reader -> reader.changes().gone(key, destroyed ? last : AxionApi.get().assemblies().byId(key)
-                    .map(AxionBody::locate).orElse(last), destroyed));
+            boolean elsewhere = cause == Cause.LEFT_DIMENSION;
+            seen.add(reader -> reader.changes().gone(key, leaving, elsewhere ? AxionApi.get().assemblies().byId(key)
+                    .map(AxionBody::locate).orElse(last) : last, cause == Cause.DESTROYED));
         });
     }
 

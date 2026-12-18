@@ -28,6 +28,7 @@ import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
@@ -95,6 +96,11 @@ public final class AxionBodyGameTests {
                 .thenIdle(150)
                 .thenExecute(() -> {
                     helper.assertTrue(!site.vessel().wrecked(), "an unloaded craft was taken for destroyed");
+                    helper.assertTrue(!site.vessel().bodyMissing(), "an unloaded craft was taken for missing");
+                    helper.assertTrue(site.vessel().bodyKey().equals(Optional.of(key[0])),
+                            "the unload broke the link: " + site.vessel().bodyKey());
+                    helper.assertTrue(site.vessel().state() instanceof VesselState.Landed,
+                            "state " + site.vessel().state());
                     helper.assertTrue(site.vessels.bodyOf(site.id).isEmpty(), "a body without its craft");
                     site.force();
                 })

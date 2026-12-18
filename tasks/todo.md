@@ -93,6 +93,11 @@ Restent :
 **D1 et D3 livrées** (épingle `203940`, 17/12 au soir) : sièges suivis par `allowSwitch`/`switched` sans
 surveillance à chaque tick ; sonde à 500 blocs obligatoire et verte ; rapprochement revenu à 1 000 / 1 500 m.
 
+**D4 livrée** (`eee84441` d'AxionEngine, épingle `051325`, 18/12) : `removed` dit chaque sortie d'un engin, déchargement
+ordinaire, fermeture d'un monde et arrêt du serveur compris. Un monde fermé dont l'engin n'est pas retiré fait lâcher le
+corps sans épave ni « introuvable » ; la relecture de la place avant de lâcher un corps reste pour les fournisseurs qui ne
+disent rien. Plus aucune demande D ouverte.
+
 `RegionService.release(joueur)` ajouté ; le contournement `SENT` de l'exemple est retiré.
 
 À vérifier sur un vrai client : monter et descendre au clic et au sneak, refus affichés, reconnexion assis ; arrêt

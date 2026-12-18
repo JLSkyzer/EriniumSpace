@@ -86,3 +86,9 @@ Format : [date] | ce qui a mal tourné | cause | règle.
 - [18/12] | Un décollage mettait cent ticks à être vu au lieu de dix | la surveillance du sol tourne tous les dix ticks et
   comptait ses appels comme des ticks | un délai réglé en ticks se compte avec `getTickCount()`, pas avec le nombre
   de passages d'une boucle qui ne tourne pas à chaque tick.
+
+- [18/12] | Un monde fermé (dimension déchargée par un mod, arrêt du serveur) laissait au véhicule un corps mort : AxionEngine
+  ne retire pas ses entités à la fermeture, donc « corps valide » (ni retiré ni invalide) restait vrai | « sorti du monde »
+  pris pour « entité retirée » ; le signal `removed(UNLOADED)` arrivait mais `gone` l'ignorait tant que l'entité n'était pas
+  retirée | un signal de sortie d'un moteur tiers se juge par l'entité qui sort (`holds`), pas par l'état de retrait de
+  l'entité ; l'essai du signal part d'un événement réel (`LevelEvent.Unload`), tombé avant la correction.

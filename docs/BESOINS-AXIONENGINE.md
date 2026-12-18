@@ -5,7 +5,8 @@ génériques : elles ne nomment ni planète ni navette, et serviraient à tout m
 gravité ou de monde. AxionEngine n'est jamais modifié depuis ce dépôt.
 
 **Relevé du 17/12/2026**, dépôt au commit `6db09de6`, puis épingle déplacée le soir aux instantanés `axion-api`
-`1.0.0-20261217.203940-238` et mod `1.0.0-20261217.203940-231` (`maven.eriniumlab.com`, pas en version). Le tableau des demandes ouvertes garde l'état du
+`1.0.0-20261217.203940-238` et mod `1.0.0-20261217.203940-231`, et le 18/12 à `axion-api` `1.0.0-20261218.051325-242`, mod
+`-235` (D4 livrée ; `maven.eriniumlab.com`, pas en version). Le tableau des demandes ouvertes garde l'état du
 premier relevé (`6f59601c`) pour mémoire ; ce qui a été **essayé en jeu** depuis est dit ci-dessous.
 
 ## Déjà couvert par `axion-api`
@@ -43,14 +44,21 @@ Les engins d'exemple ne sont chargés que si la propriété `axion.content.examp
 | **D1** | L'échelle de distance doit voir tout voisin à moins de `near`, quelle que soit la grappe de simulation | le jugement de `near`/`far` sur toute la dimension | **livrée** (`dbbff3ae`) |
 | **D2** | Une échelle de distance par assembly (ou par ensemble attaché), en plus de celle de la dimension | `Assembly.setDistanceScale(scale, cause)` | par dimension seulement : deux engins éloignés doivent se tenir dans des cases distinctes d'un même monde de vol |
 | **D3** | Un changement de siège dans la même assembly passe par les écouteurs des sièges | `allowSwitch`, `switched` | **livrée** (`dbbff3ae`) |
-| **D4** | Toute sortie d'une assembly d'un monde est signalée, déchargement ordinaire compris | `AssemblyListener.removed(UNLOADED)` au déchargement d'un chunk ; pour `LEFT_DIMENSION`, le monde et la place d'arrivée | lu dans le code, non essayé en jeu : au déchargement ordinaire le suivi cesse avant que la raison de retrait soit posée, et `removed` n'est pas appelé ; `LEFT_DIMENSION` ne dit pas où l'engin arrive |
+| **D4** | Toute sortie d'une assembly d'un monde est signalée, déchargement ordinaire compris | `AssemblyListener.removed(UNLOADED)` au déchargement d'un chunk, à la fermeture d'un monde et à l'arrêt du serveur | **livrée** (`eee84441`, ADR-187 A180) : `removed` dit chaque sortie, une fois ; `DESTROYED`, `UNLOADED` ou `LEFT_DIMENSION`. Reste non dit : le monde d'arrivée d'un `LEFT_DIMENSION`, que le pont relit par `byId` |
 
 **D1 et D3 : livrées.** Commit `dbbff3ae` d'AxionEngine, dans les instantanés publiés le 17/12 à 21 h 39 (`axion-api`
 `1.0.0-20261217.203940-238`, mod `-231`), épinglés ici. Essayées en jeu : deux engins à 500 blocs sont à l'échelle 1
 (`probeDistanceScaleBeyondACluster`, devenue obligatoire) ; un changement de siège est jugé par `allowSwitch` et dit par
 `switched`.
 
-En attendant D4, Erinium Space relit la place d'un corps avant de le lâcher.
+**D4 : livrée.** Commit `eee84441` d'AxionEngine, dans les instantanés du 18/12 à 06 h 13 (`axion-api`
+`1.0.0-20261218.051325-242`, mod `-235`), épinglés ici. Lu dans son code : `removed` se dit au rappel de retrait de
+l'entité (donc au déchargement d'un tronçon, `UNLOADED`), à la fermeture d'un monde (`LevelEvent.Unload`, `UNLOADED`) et
+à l'arrêt du serveur (avant la dernière sauvegarde, `UNLOADED`) ; tuée ou retirée, c'est `DESTROYED` ; par un changement
+de monde, `LEFT_DIMENSION` vient avant le `CREATED` de l'autre monde. Aucune signature n'a changé : la garde de version
+ne peut pas la distinguer, et un AxionEngine plus ancien se contente de ne rien dire (le pont relit alors la place d'un
+corps avant de le lâcher, ce qu'il garde pour tout fournisseur de corps). Avec D4, un monde fermé dont l'engin n'est pas
+retiré fait lâcher le corps (`aClosedWorldIsNotAWreck`) ; le lien et l'état restent.
 
 ## Demandes ouvertes, par priorité
 

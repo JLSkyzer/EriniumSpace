@@ -353,7 +353,7 @@ Neuf défauts signalés : huit reproduits par un essai tombé avant correction, 
   exige `allowSwitch` ; les changements de siège passent par les écouteurs (plus de surveillance à chaque tick, seuls les
   rassis de mémoire sont jugés au tick suivant) ; la sonde à 500 blocs est obligatoire et verte. La replanification
   ci-dessous ne tient plus : 1 000 m pour se rejoindre, 1 500 m pour se séparer, pas de `flight.clusterReach`.
-- **Nouvelle demande D4** (`docs/BESOINS-AXIONENGINE.md`) : AxionEngine ne dit pas le déchargement ordinaire.
+- **Nouvelle demande D4** (`docs/BESOINS-AXIONENGINE.md`) : AxionEngine ne dit pas le déchargement ordinaire. **Livrée le 18/12** (`eee84441`, épingle `051325`).
 
 ### Tâche 6 : la zone de vol (18/12)
 

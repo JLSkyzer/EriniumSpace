@@ -1830,7 +1830,8 @@ final class VesselServiceImpl implements VesselService {
         for (UUID id : List.copyOf(bodies.keySet())) {
             VesselBody body = bodies.get(id);
             if (!valid(body)) {
-                // Sa dernière place d'abord : c'est là qu'il faudra le chercher.
+                // Un fournisseur qui ne dit pas ses sorties (AxionEngine les dit depuis D4) : sa dernière place
+                // d'abord, c'est là qu'il faudra le chercher.
                 fleet.get(id).ifPresent(vessel -> ModCalls.tell("body of vessel " + id,
                         () -> follow(vessel, body.location())));
                 bodies.remove(id);
@@ -1972,7 +1973,7 @@ final class VesselServiceImpl implements VesselService {
         }
 
         @Override
-        public void gone(UUID key, WorldPos last, boolean destroyed) {
+        public void gone(UUID key, Entity leaving, WorldPos last, boolean destroyed) {
             FleetVessel vessel = linked(key).orElse(null);
             if (vessel == null) {
                 return;
@@ -1982,8 +1983,9 @@ final class VesselServiceImpl implements VesselService {
                 return;
             }
             VesselBody noted = bodies.get(vessel.id());
-            // Un autre objet pour le même engin est déjà là : il a changé de monde, il n'est pas parti.
-            if (noted == null || !valid(noted)) {
+            // Un autre objet pour le même engin est déjà là : il a changé de monde, il n'est pas parti. Le corps de
+            // l'entité qui part est lâché même si elle n'est pas retirée : un monde qui se ferme garde ses entités.
+            if (noted == null || !valid(noted) || noted.holds(leaving)) {
                 bodies.remove(vessel.id());
                 missing.remove(vessel.id());
                 // Déchargé loin de sa dernière place notée : c'est là qu'il faudra le chercher.
