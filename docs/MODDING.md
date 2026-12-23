@@ -257,6 +257,84 @@ A pilotable craft goes from a surface to the flight zone and back with its crew,
   A body that does not last is released and asked again from its provider in the arrival world, only when the vessel
   keeps a body there (flying or landed): a trip does not carry a body that does not last, nor its crew.
 
+## Your first flying vessel
+
+This walks through the example's skiff: a two-seat craft with a fuel tank, a battery, a rope socket and a controller,
+that lifts off a planet, crosses the flight zone and lands on the Moon. Every file named below is in
+`space-example/`; copy them and change the names. You need Erinium Space and AxionEngine (which draws, simulates and
+seats the craft; Erinium Space carries it from world to world). Without AxionEngine your vessel still exists, travels
+by its trajectory and can be saved, but has no craft: nothing below throws, it just finds nothing to move.
+
+**1. A model.** A glTF binary (`.glb`) whose root node is the craft. AxionEngine reads what a node is from its
+`extras.axion.role`; its front is `-Z`, its right `+X`, its top `+Y`. You need: meshes to draw, one box with the role
+`collider` (what the craft bumps into), one empty node per seat, one for the thruster (it pushes along its own `-Z`)
+and one with the role `socket` for each rope or hitch. The example writes its model from a short script,
+`tools/skiff-model.py` (standard library only), into `src/main/resources/axion/models/skiff.glb`; Blender works as well
+(AxionEngine's own guides say how to name and orient nodes).
+
+**2. A definition.** `src/main/resources/axion/definitions/skiff.json`, read by AxionEngine. The parts that matter:
+
+```json
+"energy": { "stores": [
+  { "name": "fuel", "carrier": "eriniumspace_example:fuel", "capacity": 20.0, "unit_mass": 0.75 },
+  { "name": "battery", "carrier": "axion:electricity", "capacity": 1.0 } ] },
+"propulsion": { "thrusters": [
+  { "name": "nozzle", "node": "tuyere", "drive": "direct", "axis": [0, 0, -1], "max_thrust": 4000.0,
+    "store": "fuel", "consumption": [[0.0, 0.0], [1.0, 120.0]] } ] },
+"seats": [
+  { "name": "pilot", "node": "siege_pilote", "role": "driver",
+    "controls": ["throttle", "brake", "steer", "pitch", "roll", "yaw"] },
+  { "name": "passenger", "node": "siege_passager", "role": "passenger" } ],
+"sockets": [ { "name": "anchor", "node": "ancre", "accepts": ["rope"], "max_force": 30000.0, "rope": { "length": 8.0 } } ],
+"vehicle": { "controllers": ["eriniumspace_example:skiff"] }
+```
+
+The thruster burns the fuel while it pushes; seats, sockets and stores are what `PilotableBody` (`seats()`, `energy()`,
+`dock`) shows to Java. Pitch, roll and yaw need schema 14 or later (the example uses 18). AxionEngine checks the file
+against its schema when it loads and says what is wrong in its log; a definition it refuses leaves your vessel without a
+craft.
+
+**3. A controller.** AxionEngine moves nothing by pitch, roll and yaw by itself: a controller turns what the pilot asks
+into forces and torques every physics tick. The example splits it in two so that the rules are tested without a game:
+`skiff/SkiffFlight` is plain arithmetic (turn rates follow the stick, the weight is carried in the air, the brake
+settles the craft on a gentle descent, a governor caps the speed) and `skiff/SkiffController` only copies numbers
+between AxionEngine's `VehicleView` and `ControllerOutput`. Gravity is read, never assumed: in the flight zone it is
+zero and the same controller flies in space.
+
+**4. Hand both to AxionEngine.** Once, at `InterModEnqueueEvent`, in a class that is only used when AxionEngine is
+loaded (`skiff/SkiffContent`):
+
+```java
+InterModComms.sendTo(AxionContent.MOD_ID, AxionContent.REGISTER, () -> (ContentProvider) registrar -> {
+    registrar.registerFolder("axion/");                       // definitions and models of your jar
+    registrar.registerController("skiff", new SkiffController());
+});
+```
+
+**5. A vessel type.** What Erinium Space needs to know (`skiff/Skiffs.type()`, declared in `RegisterSpaceEvent`):
+the definition to make the craft from (`definition`), how many people it holds, and what to do once the craft exists
+(`bodyAttached`: fill the tanks of a new craft; a loaded one keeps what it had). `clientData` is what your own screen
+may read on the client. Then `vessels().request(type).landed(body, surface, at).create()` puts one on the ground; the
+engine embodies it as soon as the chunk is there.
+
+**6. A flight zone.** Craft that climb past a surface's `exit_y` need somewhere to fly: a dimension of your own and a file
+that names it as the flight zone of a star system, `data/<ns>/eriniumspace/flight/<name>.json` (format in
+[`CONFIGURATION.md`](CONFIGURATION.md); the example's is `sol.json` over `dimension/flight.json`, a flat void). The
+engine sets that dimension's gravity and air to nothing. A craft entering an atmosphere again arrives at the surface's
+`entry_y`, falling at 20 m/s at most, nose level.
+
+**7. Try it.** In the example, as an operator: `/space skiff spawn` (on the nearest launch pad, else a few blocks ahead),
+`/space skiff board` (pilot) or `/space skiff board passenger`, then drive with the movement keys and the numeric keypad
+(pitch, roll, yaw), or let the autopilot fly: `/space skiff goto eriniumspace_example:moon`. `/space skiff dock` ties
+the rope of the nearest other skiff to yours, `/space skiff undock` unties it. The autopilot (`skiff/Autopilot`,
+`skiff/Guidance`) uses only what a pilot has: the levers (`VehicleControl.drive`) and `SpaceService.poseOf` for where
+the target is.
+
+**8. Test it.** `SkiffFlightTest` and `GuidanceTest` check the arithmetic without a game. `SkiffGameTests` (run with
+`:space-example:runGameTestServer`) loads the definition, takes off, flies a whole trip to the Moon with a player aboard
+as the one who keeps the chunks loaded, and ties a second skiff by its rope. With `-PaxionOff` it checks that a skiff is
+a vessel without a craft and that nothing throws.
+
 ## What the engine leaves to a mod
 
 Vehicles bodies and blocks, what a station is, maps and screens, the sky, what a player hears or reads when something

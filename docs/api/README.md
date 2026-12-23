@@ -21,9 +21,9 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 
 | Package | What it is for | Used by the example in |
 |---|---|---|
-| `api` | Entry points, registration, `SpaceService` | `common.Declarations`, `server.Game` |
+| `api` | Entry points, registration, `SpaceService` | `common.Declarations`, `server.Game`, `skiff.Skiffs` |
 | `api.bodies` | Add, change and remove bodies and systems, typed components on them | `common.AsteroidField`, `common.Looks`, `server.Commands` (moonlets) |
-| `api.client` | What this client knows, travel requests, passage veils | `client.ExampleSky`, `client.MapScreen`, `client.AtmosphereVeil` |
+| `api.client` | What this client knows, travel requests, passage veils | `client.ExampleSky`, `client.MapScreen`, `client.AtmosphereVeil`, `client.SkiffHud` |
 | `api.clock` | The rule for universe time when a server resumes | `ShapeCheck` (compile check only) |
 | `api.dimensions` | Worlds created during play. Declared, not provided yet (lot 3) | `ShapeCheck` |
 | `api.environment` | Gravity, air, temperature at a point. Declared, no service yet (lot 4) | `ShapeCheck` |
@@ -36,7 +36,7 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 | `api.spatial` | Searching space. Declared, not provided yet (lot 5) | none |
 | `api.storage` | Tables for a mod's data, saved with the engine's guarantees | gametests (`ApiGameTests`), `ShapeCheck` |
 | `api.transit` | Changing world without a visible jump, and where a player looks at space from | `server.Shuttles`, `server.Deck` |
-| `api.vessels` | Vehicles: data that exists and travels without any loaded chunk, and their bodies, seats and crews in a world | `server.Shuttles`, `server.Places` |
+| `api.vessels` | Vehicles: data that exists and travels without any loaded chunk, and their bodies, seats and crews in a world | `server.Shuttles`, `server.Places`, `skiff.Skiffs` (type, energy, dock), `skiff.Autopilot` |
 | `api.zones` | Volumes of space with an effect. Declared, not provided yet (lot 4) | `ShapeCheck` |
 
 The values these services exchange live in `core.bodies`, `core.coordinates`, `core.motion`, `core.orbits`,

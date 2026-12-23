@@ -510,3 +510,35 @@ Neuf défauts signalés : huit reproduits par un essai tombé avant correction, 
   l'échec « naturel » n'a pas été reproduit sur une machine au repos, la preuve est l'essai de régression `ChunkWaitGameTests`
   (trois échecs sur trois avec une attente en ticks) et cinq lancements à froid verts.
 
+
+### Tâche 9 : l'exemple vole (23/12, sans le film)
+
+Faite : le skiff (deux sièges, carburant, batterie, une prise), son contrôleur, sa zone de vol, ses commandes, son affichage,
+ses essais et le pas-à-pas de `docs/MODDING.md`. Pas de film : `Scenarios.java` et `tools/film-pilotage.cmd` restent à faire.
+Rien n'a changé dans `space-api`, `space-core` ni `space-mod/src/main` : l'exemple tient sur l'API publique
+(`checkPublicApiOnly` vert), plus l'API d'AxionEngine pour son propre contenu.
+
+- **Modèle :** `tools/skiff-model.py` (Python, bibliothèque standard) écrit `axion/models/skiff.glb` ; le `jet_sled` d'AxionEngine
+  n'a qu'un siège et aucune prise, et aucun fichier d'AxionEngine n'est copié. La fiche (`axion/definitions/skiff.json`, schéma
+  18) a été validée contre `definition-18.json` : 0 erreur.
+- **Énergie :** `energy.stores` (carburant `eriniumspace_example:fuel` 20, batterie `axion:electricity` 1), et non `energy.fuel` :
+  les deux ne se mêlent pas. La poussée est une tuyère déclarée qui brûle le carburant ; le contrôleur n'en brûle pas (ses
+  forces sont gratuites) et la batterie, passive, ne fait que couper ses assistances quand elle est vide. Le pas-à-pas le dit.
+- **Vitesse :** la dimension de vol plafonne à 680 m/s tant qu'aucun plafond n'est posé (`physics.max_speed` de la fiche
+  la borne aussi) : le régulateur du contrôleur tient 650 m/s et le pilote automatique ferme la Lune à 350 m/s relative
+  (elle va à 314 m/s).
+- **Décollage :** un couple seul ne cabre pas un skiff posé (sa queue s'enfonce, 1 008 N·m contre ~2 350) : dès que le pilote
+  demande poussée ou tangage, le contrôleur porte le poids, au sol comme en l'air (`SkiffFlight`, essai JUnit).
+- **Pilote automatique :** `/space skiff goto <astre>` ; il conduit par l'entrée du conducteur (`Assembly.vehicle().drive`),
+  jamais contre un joueur au volant. Il suppose que les axes d'une cellule de vol sont ceux de l'univers : vrai à l'essai
+  (le skiff atteint la Lune).
+- **Budget d'un contrôleur :** AxionEngine coupe pour la session un contrôleur qui dépasse 50 µs vingt fois de suite
+  (`E-1011`) ; sur la machine d'essai il a coupé le nôtre. `space-example/build.gradle` lève ce budget pour ses essais, comme
+  le fait AxionEngine pour les siens.
+- **Essais (`SkiffGameTests`, `Chunks`, `TestFilter` copiés dans l'exemple) :** `theSkiffDefinitionLoads`,
+  `theSkiffTakesOffOnCommand`, `theSkiffReachesSpaceAndComesDownOnTheMoon` (un seul engin, passager observateur sur un vrai
+  canal, carburant jugé sur son niveau le plus bas lu), `aSecondSkiffTiedToTheFirstFliesWithIt` (le bonus) et
+  `withoutAxionEngineASkiffIsAVesselWithoutACraft` (branche sans AxionEngine). Les essais de la navette sont inchangés.
+- **Constaté, non élucidé :** lors d'un trajet raté (la poursuite qui s'éloignait), le carburant lu remontait de temps en temps,
+  à peu près aux recentrages de cellule ; sur le trajet réussi, qui n'en a pas eu, il décroît d'un bout à l'autre. Le pont ne
+  remet aucune énergie : à regarder si un vol plus long le montre encore.

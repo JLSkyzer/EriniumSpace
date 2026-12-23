@@ -90,7 +90,8 @@ Restent :
 | 7 | Passages entre mondes, décollage, atterrissage | fait (essais serveur ; à voir sur un vrai client) |
 | Relecture de 6 et 7 | Dix défauts (voile resté, note de passage, corps de mod, attaches, orientation, `grounded`, sortie retentée, `maxStep`, coût, qualité des essais) | fait le 18/12 (voir « Écarts à l'exécution » du plan) |
 | 8 | Énergie et amarrage (service, événements, commandes, recentrage de groupe) | fait le 18/12 (essais serveur ; `Restored` relu par sondage `@Temporary` D6 ; gestes à voir sur un vrai client) |
-| 9 et suivantes | Exemple qui vole | à faire |
+| 9 | Exemple qui vole (skiff, pilote automatique, zone de vol, doc `MODDING.md`) | fait le 23/12 sans le film (essais serveur ; voir « À voir à la main : le skiff ») |
+| 10 | Film du lot 2 | à faire, après les correctifs de la tâche 8 |
 
 **D1 et D3 livrées** (épingle `203940`, 17/12 au soir) : sièges suivis par `allowSwitch`/`switched` sans
 surveillance à chaque tick ; sonde à 500 blocs obligatoire et verte ; rapprochement revenu à 1 000 / 1 500 m.
@@ -104,6 +105,19 @@ disent rien. Plus aucune demande D ouverte.
 
 À vérifier sur un vrai client : monter et descendre au clic et au sneak, refus affichés, reconnexion assis ; arrêt
 brutal du serveur avec un engin (journal d'AxionEngine) ; véhicule emporté par un joueur déconnecté.
+
+## À voir à la main : le skiff (tâche 9, 23/12)
+
+Les essais serveur passent (décollage, trajet Terre vers Lune en un seul engin, remorquage, branche sans AxionEngine) ; ils ne
+jouent ni le clavier ni l'écran :
+
+- pilotage au clavier (W/S/A/D, pavé numérique pour tangage, roulis, lacet) d'un skiff où l'on est monté ;
+- monter au clic sur la coque (siège pilote) et sur les ailes (siège passager) ;
+- affichage (`SkiffHud`) : carburant, batterie, distance à l'astre visé ;
+- ciel de la dimension de vol (effets `space` réutilisés) et traversée visuelle de la limite d'atmosphère ;
+- geste d'amarrage (`/space skiff dock`) et corde vus par un vrai client ; deuxième skiff remorqué ;
+- `/space skiff goto` vu de dehors (l'orientation du pilote automatique) ;
+- le carburant lu remontait en plein vol dans un trajet raté (voir `tasks/lessons.md`, 23/12), non élucidé.
 
 ## Relecture des tâches 6 et 7 : mesures et restes (18/12)
 
