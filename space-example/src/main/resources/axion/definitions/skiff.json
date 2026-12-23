@@ -1,0 +1,109 @@
+{
+  "schema": 18,
+  "asset": "eriniumspace_example:models/skiff.glb",
+  "kind": "vehicle",
+  "category": { "type": "space", "subtype": "skiff" },
+  "physics": {
+    "mass": 160.0,
+    "center_of_mass": [0.0, 0.35, 0.1],
+    "linear_damping": 0.02,
+    "angular_damping": 0.5,
+    "max_speed": 680.0,
+    "ccd": true,
+    "collision_group": "assembly",
+    "collides_with": ["world", "assembly", "entity_proxy", "debris"]
+  },
+  "bodies": [
+    { "name": "skiff", "root_node": "chassis" }
+  ],
+  "parts": [
+    {
+      "name": "hull",
+      "root_node": "chassis",
+      "material": "axion:aluminium",
+      "health": 400.0,
+      "structural_capacity": 30000.0,
+      "mass": 160.0,
+      "flags": ["structural"]
+    }
+  ],
+  "energy": {
+    "stores": [
+      { "name": "fuel", "carrier": "eriniumspace_example:fuel", "capacity": 20.0, "unit_mass": 0.75 },
+      { "name": "battery", "carrier": "axion:electricity", "capacity": 1.0 }
+    ]
+  },
+  "propulsion": {
+    "thrusters": [
+      {
+        "name": "nozzle",
+        "node": "tuyere",
+        "drive": "direct",
+        "axis": [0, 0, -1],
+        "max_thrust": 4000.0,
+        "reverse": 0.0,
+        "response": 0.3,
+        "store": "fuel",
+        "consumption": [[0.0, 0.0], [1.0, 120.0]]
+      }
+    ]
+  },
+  "seats": [
+    {
+      "name": "pilot",
+      "node": "siege_pilote",
+      "role": "driver",
+      "exit_offsets": [[1.2, 0.3, 0.0], [-1.2, 0.3, 0.0]],
+      "controls": ["throttle", "brake", "steer", "pitch", "roll", "yaw"]
+    },
+    {
+      "name": "passenger",
+      "node": "siege_passager",
+      "role": "passenger",
+      "exit_offsets": [[1.2, 0.3, 0.6], [-1.2, 0.3, 0.6]]
+    }
+  ],
+  "sockets": [
+    {
+      "name": "anchor",
+      "node": "ancre",
+      "accepts": ["rope"],
+      "max_force": 30000.0,
+      "rope": { "length": 8.0 }
+    }
+  ],
+  "interaction": [
+    { "node": "hull", "action": "sit", "seat": "pilot" },
+    { "node": "wings", "action": "sit", "seat": "passenger" }
+  ],
+  "vehicle": {
+    "controllers": ["eriniumspace_example:skiff"]
+  },
+  "cameras": [
+    { "name": "pilot", "kind": "cockpit" },
+    { "name": "outside", "kind": "follow", "distance": 7.0, "height": 2.5 }
+  ],
+  "dashboard": {
+    "default": true,
+    "gauges": [
+      {
+        "name": "fuel",
+        "kind": "bar",
+        "source": "energy.fuel.ratio",
+        "min": 0,
+        "max": 1,
+        "label": "eriniumspace_example.skiff.fuel",
+        "anchor": "bottom_right"
+      },
+      {
+        "name": "battery",
+        "kind": "bar",
+        "source": "energy.battery.ratio",
+        "min": 0,
+        "max": 1,
+        "label": "eriniumspace_example.skiff.battery",
+        "anchor": "bottom_left"
+      }
+    ]
+  }
+}

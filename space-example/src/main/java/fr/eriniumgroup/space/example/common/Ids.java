@@ -19,6 +19,8 @@ public final class Ids {
     public static final int CELL_SIZE = 512;
 
     public static final Id SHUTTLE = id("shuttle");
+    /** The skiff: a two-seat craft flown through AxionEngine (its definition has the same name). */
+    public static final Id SKIFF = id("skiff");
 
     public static final Id STATION = id("station");
     public static final Id SITE = id("site");

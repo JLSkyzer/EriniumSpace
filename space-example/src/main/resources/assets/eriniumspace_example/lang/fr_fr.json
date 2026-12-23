@@ -43,5 +43,7 @@
   "eriniumspace.seat.not_allowed": "Vous n'avez pas le droit de monter à ce poste",
   "eriniumspace.seat.cancelled": "La montée a été refusée",
   "eriniumspace.seat.in_flight": "On ne quitte pas son siège en vol",
-  "eriniumspace.dock.not_allowed": "Vous ne commandez pas ce véhicule : vous ne pouvez ni l'amarrer ni le détacher"
+  "eriniumspace.dock.not_allowed": "Vous ne commandez pas ce véhicule : vous ne pouvez ni l'amarrer ni le détacher",
+  "eriniumspace_example.skiff.fuel": "Carburant",
+  "eriniumspace_example.skiff.battery": "Batterie"
 }

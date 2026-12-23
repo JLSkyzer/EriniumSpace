@@ -77,6 +77,15 @@ minecraft {
             if (project.hasProperty('axionOff')) {
                 property 'axion.general.enabled', 'false'
             }
+            // AxionEngine juge un appel de contrôleur au temps mural (50 µs par défaut) et coupe pour la session celui qui
+            // dépasse vingt fois de suite : sur la machine chargée des essais, un contrôleur sain (le nôtre, à froid) l'a
+            // été, et l'engin est resté cloué au sol. Ses propres essais lèvent ce budget de la même façon, ici seulement.
+            property 'axion.vehicle.controller_budget_ns', '50000000'
+            // -Ptests=<regex>[,<regex>...] : seuls les essais dont le nom Classe.méthode correspond (voir TestFilter), pour rejouer
+            // un essai sans refaire la passe.
+            if (project.hasProperty('tests')) {
+                property 'eriniumspace.tests', project.property('tests')
+            }
             mods {
                 "${exampleId}" { source sourceSets.gametest }
             }

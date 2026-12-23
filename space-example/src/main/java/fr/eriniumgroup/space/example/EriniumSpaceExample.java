@@ -9,6 +9,7 @@ import fr.eriniumgroup.space.example.server.Commands;
 import fr.eriniumgroup.space.example.server.Events;
 import fr.eriniumgroup.space.example.server.Shuttles;
 import fr.eriniumgroup.space.example.server.Ticks;
+import fr.eriniumgroup.space.example.skiff.Autopilot;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
@@ -34,5 +35,6 @@ public final class EriniumSpaceExample {
         MinecraftForge.EVENT_BUS.register(new Events());
         MinecraftForge.EVENT_BUS.register(new Commands());
         MinecraftForge.EVENT_BUS.register(new Ticks());
+        MinecraftForge.EVENT_BUS.register(new Autopilot());
     }
 }

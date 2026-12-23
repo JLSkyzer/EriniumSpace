@@ -13,6 +13,7 @@ import fr.eriniumgroup.space.example.server.Areas;
 import fr.eriniumgroup.space.example.server.Events;
 import fr.eriniumgroup.space.example.server.Places;
 import fr.eriniumgroup.space.example.server.Shuttles;
+import fr.eriniumgroup.space.example.skiff.Skiffs;
 import java.util.List;
 import java.util.Optional;
 import net.minecraft.server.level.ServerPlayer;
@@ -28,6 +29,7 @@ public final class Declarations {
         event.component(Looks.RADIATION);
         event.component(AsteroidField.KEY);
         event.vesselType(Shuttles.type());
+        event.vesselType(Skiffs.type());
         event.destinationType(place());
         event.destinationType(chart());
         Areas.types().forEach(event::regionType);

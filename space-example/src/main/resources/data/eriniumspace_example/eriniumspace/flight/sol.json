@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "dimension": "eriniumspace_example:flight",
+  "system": "eriniumspace:default",
+  "cell_spacing": 16384,
+  "height": 128,
+  "scale": 20,
+  "near": 2000,
+  "far": 4000
+}

@@ -21,6 +21,7 @@ import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.example.common.Ids;
 import fr.eriniumgroup.space.example.common.Looks;
+import fr.eriniumgroup.space.example.skiff.Skiffs;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -48,6 +49,7 @@ public final class Commands {
     public void register(RegisterCommandsEvent event) {
         event.getDispatcher().register(literal("space")
                 .then(stations())
+                .then(Skiffs.commands())
                 .then(literal("goto").requires(source -> source.hasPermission(2))
                         .then(net.minecraft.commands.Commands.argument("id", ResourceLocationArgument.id())
                                 .suggests((context, builder) -> {
