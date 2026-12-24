@@ -40,7 +40,8 @@ Exécution en autonomie, lot par lot.
 |---|---|---|
 | 1 | Accès à Minecraft (transformateurs d'accès, mixin `getSeed`) et sondes | fait le 24/12 : les dix sondes passent (valeurs dans « Écarts à l'exécution » du plan) |
 | 2 | Cœur : `Seeds`, `DayLaws`, `WeatherLaws`, `DimensionRecord`, `DimensionRegistry` (`space-core/.../dimensions`) | fait le 24/12 : 40 essais JUnit (rouges avec des coquilles, verts avec le code), `build listTemporary` vert |
-| 3 à 11 | Jour et météo des mondes existants, mondes créés, chunks tenus, protection des machines, constructions, univers procédural, surfaces, exemple et film | à faire |
+| 3 | Jour, météo et graine propres aux mondes existants : `Levels`, `EngineLevelData`, lois du moteur, `/space dimension` | fait le 24/12 : 14 essais `LevelLawGameTests` (rouges avec une coquille, verts), passe complète 182 / `-PaxionOff` 182 / exemple 15 / moteur seul 3 ; non vérifié chez un vrai client (saccades, ciel, pluie) |
+| 4 à 11 | Mondes créés, chunks tenus, protection des machines, constructions, univers procédural, surfaces, exemple et film | à faire |
 
 ## Constaté
 

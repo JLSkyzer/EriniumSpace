@@ -5,6 +5,8 @@ import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import fr.eriniumgroup.space.api.dimensions.DimensionInfo;
+import fr.eriniumgroup.space.core.dimensions.Seeds;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
@@ -30,11 +32,16 @@ import java.util.UUID;
 import java.util.function.ToIntBiFunction;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.CompoundTagArgument;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.commands.arguments.UuidArgument;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
@@ -73,6 +80,22 @@ public final class SpaceCommands {
                         .then(Commands.literal("rate").requires(Permissions.command("time", 0))
                                 .then(Commands.argument("rate", DoubleArgumentType.doubleArg(0))
                                         .executes(context -> run(context, SpaceCommands::rate)))))
+                .then(Commands.literal("dimension").requires(Permissions.command("dimension", 3))
+                        .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::dimensions)))
+                        .then(Commands.literal("info").then(world("key")
+                                .executes(context -> run(context, SpaceCommands::dimensionInfo))))
+                        .then(Commands.literal("clock").then(world("key")
+                                .then(Commands.literal("clear").executes(context -> run(context, SpaceCommands::clearClock)))
+                                .then(law("law", true).executes(context -> run(context, SpaceCommands::setClock))
+                                        .then(Commands.argument("params", CompoundTagArgument.compoundTag())
+                                                .executes(context -> run(context, SpaceCommands::setClock))))))
+                        .then(Commands.literal("weather").then(world("key")
+                                .then(Commands.literal("clear").executes(context -> run(context, SpaceCommands::clearWeather)))
+                                .then(law("law", false).executes(context -> run(context, SpaceCommands::setWeather))
+                                        .then(Commands.argument("params", CompoundTagArgument.compoundTag())
+                                                .executes(context -> run(context, SpaceCommands::setWeather))))))
+                        .then(Commands.literal("seed").then(world("key").then(Commands.argument("seed",
+                                StringArgumentType.word()).executes(context -> run(context, SpaceCommands::setSeed))))))
                 .then(Commands.literal("stats").requires(Permissions.command("stats", 0))
                         .executes(context -> run(context, SpaceCommands::stats)))
                 .then(Commands.literal("check").requires(Permissions.command("check", 0))
@@ -90,6 +113,29 @@ public final class SpaceCommands {
                         .then(vessel("vessel").executes(context -> run(context, SpaceCommands::links))))
                 .then(Commands.literal("energy").requires(Permissions.command("energy", 0))
                         .then(vessel("vessel").executes(context -> run(context, SpaceCommands::energy)))));
+    }
+
+    /** Un monde par sa clé, proposés ceux qui sont chargés. */
+    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, ResourceLocation> world(
+            String name) {
+        return Commands.argument(name, ResourceLocationArgument.id()).suggests((context, builder) -> {
+            context.getSource().getServer().getAllLevels()
+                    .forEach(level -> builder.suggest(level.dimension().location().toString()));
+            return builder.buildFuture();
+        });
+    }
+
+    /** Une loi du jour ou du temps, proposées celles qui sont déclarées. */
+    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, ResourceLocation> law(
+            String name, boolean clock) {
+        return Commands.argument(name, ResourceLocationArgument.id()).suggests((context, builder) -> {
+            if (clock) {
+                EriniumSpace.registrations().levelClocks.all().forEach(law -> builder.suggest(law.id().toString()));
+            } else {
+                EriniumSpace.registrations().levelWeathers.all().forEach(law -> builder.suggest(law.id().toString()));
+            }
+            return builder.buildFuture();
+        });
     }
 
     /** Un véhicule par son identifiant, proposés ceux de la flotte. */
@@ -221,6 +267,86 @@ public final class SpaceCommands {
         }
         context.getSource().sendSuccess(() -> Component.literal("Started " + id), true);
         return 1;
+    }
+
+    // Mondes : jour, météo, graine
+
+    private static ResourceKey<Level> worldKey(CommandContext<CommandSourceStack> context) {
+        return ResourceKey.create(Registries.DIMENSION, ResourceLocationArgument.getId(context, "key"));
+    }
+
+    private static String describe(DimensionInfo info) {
+        return info.key().location() + ": " + info.origin().name().toLowerCase(Locale.ROOT) + ", "
+                + info.phase().name().toLowerCase(Locale.ROOT) + ", seed " + info.seed()
+                + ", clock " + info.clock().map(Id::toString).orElse("minecraft")
+                + ", weather " + info.weather().map(Id::toString).orElse("minecraft");
+    }
+
+    private static int dimensions(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        List<DimensionInfo> all = space.levels().all();
+        all.forEach(info -> reply(context, describe(info)));
+        return all.size();
+    }
+
+    private static int dimensionInfo(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        ResourceKey<Level> key = worldKey(context);
+        Optional<DimensionInfo> info = space.levels().info(key);
+        if (info.isEmpty()) {
+            context.getSource().sendFailure(Component.literal("Unknown world " + key.location()));
+            return 0;
+        }
+        reply(context, describe(info.get()));
+        return 1;
+    }
+
+    private static CompoundTag paramsOf(CommandContext<CommandSourceStack> context) {
+        try {
+            return CompoundTagArgument.getCompoundTag(context, "params");
+        } catch (IllegalArgumentException e) {
+            return new CompoundTag();
+        }
+    }
+
+    private static Id lawOf(CommandContext<CommandSourceStack> context) {
+        ResourceLocation law = ResourceLocationArgument.getId(context, "law");
+        return new Id(law.getNamespace(), law.getPath());
+    }
+
+    private static int setting(CommandContext<CommandSourceStack> context, SpaceServer space, Runnable change) {
+        try {
+            change.run();
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            context.getSource().sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+        return dimensionInfo(context, space);
+    }
+
+    private static int setClock(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return setting(context, space,
+                () -> space.levels().setClock(worldKey(context), lawOf(context), paramsOf(context)));
+    }
+
+    private static int clearClock(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return setting(context, space, () -> space.levels().setClock(worldKey(context), null, new CompoundTag()));
+    }
+
+    private static int setWeather(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return setting(context, space,
+                () -> space.levels().setWeather(worldKey(context), lawOf(context), paramsOf(context)));
+    }
+
+    private static int clearWeather(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return setting(context, space, () -> space.levels().setWeather(worldKey(context), null, new CompoundTag()));
+    }
+
+    private static int setSeed(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        int done = setting(context, space, () -> space.levels().setSeed(worldKey(context),
+                Seeds.parse(StringArgumentType.getString(context, "seed"))));
+        if (done > 0) {
+            reply(context, "The seed is kept for the next start: a world is built with its seed");
+        }
+        return done;
     }
 
     private static int stats(CommandContext<CommandSourceStack> context, SpaceServer space) {

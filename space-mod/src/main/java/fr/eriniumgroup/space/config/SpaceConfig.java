@@ -38,6 +38,10 @@ public final class SpaceConfig {
 
     public static final ForgeConfigSpec.BooleanValue PROTECTION;
 
+    public static final ForgeConfigSpec.IntValue CLOCK_TICKS;
+    public static final ForgeConfigSpec.IntValue WEATHER_TICKS;
+    public static final ForgeConfigSpec.BooleanValue SLEEP_SKIPS_CLOCKED_NIGHTS;
+
     public static final ForgeConfigSpec.IntValue OBJECT_SECTOR_SIZE;
     public static final ForgeConfigSpec.IntValue SYNC_INTERVAL_TICKS;
     public static final ForgeConfigSpec.IntValue REQUESTS_PER_SECOND;
@@ -182,6 +186,17 @@ public final class SpaceConfig {
         PROTECTION = builder.comment("Keep closed parcel spaces (dimensions of eriniumspace/spaces/*.json) to "
                 + "operators outside regions.")
                 .define("enabled", true);
+        builder.pop();
+
+        builder.push("dimensions");
+        CLOCK_TICKS = builder.comment("Server ticks between two readings of the clock of each world that has one.",
+                "Time that runs at another pace than Minecraft's reaches clients every 20 ticks, whatever this is.")
+                .defineInRange("clockTicks", 1, 1, 1200);
+        WEATHER_TICKS = builder.comment("Server ticks between two readings of the weather law of each world that has one.")
+                .defineInRange("weatherTicks", 100, 1, 12_000);
+        SLEEP_SKIPS_CLOCKED_NIGHTS = builder.comment("Let sleeping skip the night in a world whose time follows a clock.",
+                "False: the engine keeps setting the time, so the night would come back at once.")
+                .define("sleepSkipsClockedNights", false);
         builder.pop();
 
         SPEC = builder.build();

@@ -5,6 +5,7 @@ import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.bodies.BodyService;
 import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
+import fr.eriniumgroup.space.api.dimensions.DimensionService;
 import fr.eriniumgroup.space.api.objects.ObjectService;
 import fr.eriniumgroup.space.api.ownership.OwnershipService;
 import fr.eriniumgroup.space.api.regions.RegionService;
@@ -161,6 +162,18 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     public OwnershipService ownership() {
         onServerThread();
         return space.ownership();
+    }
+
+    @Override
+    public DimensionService dimensions() {
+        onServerThread();
+        return space.levels();
+    }
+
+    @Override
+    public long seed() {
+        onServerThread();
+        return space.simulation().worldSeed();
     }
 
     // Astres et systèmes

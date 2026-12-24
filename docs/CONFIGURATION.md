@@ -47,6 +47,9 @@ only matter once it is awake.
 | `flight.landingTicks` | `10` | Ticks of ground contact after a flight before a craft has landed (`LandingEvent`) |
 | `clock.maxRate` | `100000` | Highest number of universe seconds per real second that can be asked for |
 | `clock.policy` | `eriniumspace:elapsed` | What happens to universe time while the server is stopped: `eriniumspace:elapsed` (as if it had kept running), `eriniumspace:paused` (resumes where it was), or a policy a mod registers |
+| `dimensions.clockTicks` | `1` | Server ticks between two readings of the clock (`LevelClock`) of each world that has one, from 1 to 1200. Time that runs at another pace than Minecraft's reaches clients every 20 ticks whatever this is: a client advances its own time by one tick per tick in between |
+| `dimensions.weatherTicks` | `100` | Server ticks between two readings of the weather law (`LevelWeather`) of each world that has one, from 1 to 12000. Minecraft keeps the weather the engine set for twice this long, so a mod that stops the server's tick does not see it change on its own |
+| `dimensions.sleepSkipsClockedNights` | `false` | `true`: sleeping skips the night in a world whose time follows a clock. `false`: it does not, because the engine would set the time back at once |
 | `protection.enabled` | `true` | Keep closed parcel spaces to operators outside regions |
 
 ## Regions and parcel spaces

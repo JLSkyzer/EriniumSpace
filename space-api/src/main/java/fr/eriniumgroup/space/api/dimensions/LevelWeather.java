@@ -20,7 +20,9 @@ public interface LevelWeather extends DataType {
     }
 
     /**
-     * {@return le temps qu'il fait}
+     * {@return le temps qu'il fait ; Minecraft ne distingue que « il pleut » et « il y a de l'orage », vrais à partir de
+     * 0,5} Appelé tous les {@code dimensions.weatherTicks} ticks ; si l'appel lève, le monde suit la météo de
+     * Minecraft et l'erreur est journalisée une fois par minute.
      *
      * @param level        le monde
      * @param universeTime l'heure de l'univers en secondes

@@ -25,7 +25,7 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 | `api.bodies` | Add, change and remove bodies and systems, typed components on them | `common.AsteroidField`, `common.Looks`, `server.Commands` (moonlets) |
 | `api.client` | What this client knows, travel requests, passage veils | `client.ExampleSky`, `client.MapScreen`, `client.AtmosphereVeil`, `client.SkiffHud` |
 | `api.clock` | The rule for universe time when a server resumes | `ShapeCheck` (compile check only) |
-| `api.dimensions` | Worlds created during play. Declared, not provided yet (lot 3) | `ShapeCheck` |
+| `api.dimensions` | The day, the weather and the seed of each world: `LevelClock`, `LevelWeather`, `DimensionService`. Creating worlds during play follows (lot 3) | `ShapeCheck` |
 | `api.environment` | Gravity, air, temperature at a point. Declared, no service yet (lot 4) | `ShapeCheck` |
 | `api.event` | Forge events of the engine, cancelable before anything changes | `server.Shuttles`, `server.Areas`, `server.Events` |
 | `api.objects` | Free objects in space: debris, probes | `server.Commands` (probes) |

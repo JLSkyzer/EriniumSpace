@@ -2,6 +2,8 @@ package fr.eriniumgroup.space.gametest;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.RegisterSpaceEvent;
+import fr.eriniumgroup.space.api.dimensions.LevelClock;
+import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.api.objects.SpaceObject;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
@@ -126,6 +128,10 @@ public final class TestDeclarations {
         event.regionType(RegionGameTests.type(RegionGameTests.BROKEN));
         event.regionType(RegionGameTests.type(RegionGameTests.CLOSED));
         event.regionType(RegionGameTests.type(RegionGameTests.SHARED));
+        event.levelClock(LevelLawGameTests.clock());
+        event.levelClock(LevelLawGameTests.brokenClock());
+        event.levelWeather(LevelLawGameTests.weather());
+        event.levelWeather(LevelLawGameTests.brokenWeather());
     }
 
     /** Le contenu d'AxionEngine propre aux essais : une definition à deux sièges. */

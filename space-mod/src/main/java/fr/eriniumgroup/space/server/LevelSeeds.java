@@ -36,6 +36,11 @@ public final class LevelSeeds {
         seeds.remove(key);
     }
 
+    /** Le nombre de mondes qui ont une graine propre : zéro tant que rien n'en a donné. */
+    public static int size() {
+        return seeds.size();
+    }
+
     /** La graine de ce monde ; vide : celle de Minecraft. */
     public static OptionalLong of(ResourceKey<Level> key) {
         Long seed = seeds.get(key);

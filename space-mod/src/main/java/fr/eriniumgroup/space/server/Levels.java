@@ -1,0 +1,425 @@
+package fr.eriniumgroup.space.server;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.DataType;
+import fr.eriniumgroup.space.api.dimensions.DimensionInfo;
+import fr.eriniumgroup.space.api.dimensions.DimensionService;
+import fr.eriniumgroup.space.api.dimensions.LevelClock;
+import fr.eriniumgroup.space.api.dimensions.LevelWeather;
+import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.dimensions.DimensionRecord;
+import fr.eriniumgroup.space.core.dimensions.DimensionRegistry;
+import fr.eriniumgroup.space.core.dimensions.Law;
+import fr.eriniumgroup.space.core.dimensions.Origin;
+import fr.eriniumgroup.space.core.dimensions.Phase;
+import fr.eriniumgroup.space.core.registration.Registry;
+import fr.eriniumgroup.space.core.storage.Records;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import javax.annotation.Nullable;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.DerivedLevelData;
+import net.minecraft.world.level.storage.ServerLevelData;
+
+/**
+ * Le jour, la météo et la graine propres à chaque monde (L02, L03), pour les mondes que Minecraft a créés au démarrage.
+ *
+ * <p>Un monde a un enregistrement ({@link DimensionRecord}) dès qu'on lui donne une loi ou une graine. Au démarrage, les
+ * graines des enregistrements sont posées dans {@link LevelSeeds} <b>avant</b> que les mondes se construisent
+ * ({@link #installSeeds}) ; à la fin du démarrage, les données de chaque monde qui a une loi ou un état propre sont
+ * remplacées par des {@link EngineLevelData} ({@link #tick} le refait pour un monde qui arrive plus tard). Un monde sans
+ * enregistrement n'est jamais touché.
+ *
+ * <p>Ce que le moteur pilote est toujours ce que dit l'enregistrement : le jour et la météo se recalculent à chaque
+ * passage d'après lui, sans état gardé à côté (un lot abandonné qui annule l'enregistrement est suivi au tick suivant).
+ * Une loi absente (mod retiré), plus récente que le mod, ou qui lève laisse le monde à l'heure et à la météo de Minecraft ;
+ * l'enregistrement n'est jamais réécrit pour autant.
+ */
+final class Levels implements DimensionService {
+    /** Une erreur de loi se journalise une fois par minute et par monde. */
+    private static final long LOG_EVERY_TICKS = 1200;
+
+    /** Ce que dit l'enregistrement d'un monde, résolu : les lois trouvées et leurs paramètres lus. */
+    private static final class Pilot {
+        final DimensionRecord record;
+        @Nullable
+        final LevelClock clock;
+        final CompoundTag clockParams;
+        @Nullable
+        final LevelWeather weather;
+        final CompoundTag weatherParams;
+        long nextClock;
+        long nextWeather;
+        long clockLogged = Long.MIN_VALUE;
+        long weatherLogged = Long.MIN_VALUE;
+
+        Pilot(DimensionRecord record, @Nullable LevelClock clock, CompoundTag clockParams,
+                @Nullable LevelWeather weather, CompoundTag weatherParams) {
+            this.record = record;
+            this.clock = clock;
+            this.clockParams = clockParams;
+            this.weather = weather;
+            this.weatherParams = weatherParams;
+        }
+    }
+
+    private final SpaceServer space;
+    private final MinecraftServer server;
+    private DimensionRegistry registry;
+    private final Map<Id, Pilot> pilots = new HashMap<>();
+    /** Le nom de chaque monde en {@link Id}, écrit une fois : un {@code Id} se vérifie à la construction, et on le lit à chaque tick. */
+    private final Map<ResourceKey<Level>, Id> ids = new HashMap<>();
+    /** Les mondes dont l'état sauvegardé vient d'un moteur plus récent : on ne l'écrase pas. */
+    private final Set<ResourceKey<Level>> newerData = new HashSet<>();
+    /** Ce qu'on a déjà dit une fois au journal. */
+    private final Set<String> said = new HashSet<>();
+
+    Levels(SpaceServer space, DimensionRegistry registry) {
+        this.space = space;
+        this.server = space.server();
+        this.registry = registry;
+        registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space worlds: {}", problem));
+    }
+
+    DimensionRegistry registry() {
+        return registry;
+    }
+
+    private Id id(ServerLevel level) {
+        return ids.computeIfAbsent(level.dimension(), key -> Convert.id(key.location()));
+    }
+
+    // Graines, avant la construction des mondes
+
+    /** Pose dans {@link LevelSeeds} la graine de chaque monde enregistré, lue sur le support avant que Minecraft ne les construise. */
+    static void installSeeds(Records store) {
+        DimensionRegistry registry = new DimensionRegistry(store);
+        Map<ResourceKey<Level>, Long> seeds = new HashMap<>();
+        registry.all().stream().filter(record -> record.phase() != Phase.REMOVED)
+                .forEach(record -> seeds.put(Convert.levelKey(record.key()), record.seed()));
+        registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space worlds: {}", problem));
+        LevelSeeds.install(seeds);
+    }
+
+    // Réglages demandés par l'API
+
+    @Override
+    public void setClock(ResourceKey<Level> key, @Nullable Id clock, CompoundTag params) {
+        ServerLevel level = settable(key);
+        Law law = law(clock, EriniumSpace.registrations().levelClocks, "level clock", params);
+        DimensionRecord record = recordOf(level).withClock(law);
+        registry.put(record);
+        drive(level, record, server.getTickCount(), true);
+    }
+
+    @Override
+    public void setWeather(ResourceKey<Level> key, @Nullable Id weather, CompoundTag params) {
+        ServerLevel level = settable(key);
+        if (weather != null && !level.dimensionType().hasSkyLight()) {
+            throw new IllegalArgumentException("world " + key.location() + " has no sky: Minecraft makes no weather there");
+        }
+        Law law = law(weather, EriniumSpace.registrations().levelWeathers, "level weather", params);
+        DimensionRecord record = recordOf(level).withWeather(law);
+        registry.put(record);
+        drive(level, record, server.getTickCount(), true);
+    }
+
+    /**
+     * Change la graine d'un monde que Minecraft a créé, pour le prochain démarrage : un monde se construit avec sa graine
+     * et ne s'en défait plus. Refusé s'il a déjà du terrain.
+     *
+     * @throws IllegalArgumentException si le monde n'est pas chargé ou est l'Overworld
+     * @throws IllegalStateException    s'il a déjà du terrain
+     */
+    void setSeed(ResourceKey<Level> key, long seed) {
+        ServerLevel level = settable(key);
+        if (generated(level)) {
+            throw new IllegalStateException("world " + key.location() + " already has terrain: its seed cannot change");
+        }
+        registry.put(recordOf(level).withSeed(seed));
+    }
+
+    /** Vrai si le monde a déjà du terrain, en mémoire ou sur le disque. */
+    private boolean generated(ServerLevel level) {
+        if (level.getChunkSource().getLoadedChunksCount() > 0) {
+            return true;
+        }
+        java.nio.file.Path region = server.storageSource.getDimensionPath(level.dimension()).resolve("region");
+        try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.isDirectory(region)
+                ? java.nio.file.Files.list(region) : java.util.stream.Stream.empty()) {
+            return files.findAny().isPresent();
+        } catch (java.io.IOException e) {
+            // Dans le doute le terrain existe : on ne change pas la graine d'un monde qu'on ne sait pas lire.
+            return true;
+        }
+    }
+
+    /** Un monde chargé, autre que l'Overworld, dont le jour et la météo peuvent être réglés. */
+    private ServerLevel settable(ResourceKey<Level> key) {
+        ServerLevel level = server.getLevel(key);
+        if (level == null) {
+            throw new IllegalArgumentException("no loaded world " + key.location());
+        }
+        if (key == Level.OVERWORLD) {
+            throw new IllegalArgumentException("the Overworld keeps the time and the weather of the game: every other "
+                    + "world is derived from it");
+        }
+        return level;
+    }
+
+    private static <T extends DataType> Law law(@Nullable Id id, Registry<T> registry, String what, CompoundTag params) {
+        if (id == null) {
+            return null;
+        }
+        T type = registry.get(id).orElseThrow(() -> new IllegalArgumentException("no " + what + " named " + id));
+        return new Law(id, type.dataVersion(), Convert.bytes(params));
+    }
+
+    private DimensionRecord recordOf(ServerLevel level) {
+        return registry.get(id(level)).orElseGet(() -> new DimensionRecord(id(level),
+                Origin.DATAPACK, Phase.LOADED, level.getSeed(), new byte[0], null, null, new byte[0], "",
+                space.simulation().clock().time()));
+    }
+
+    // Ce que le moteur sait des mondes
+
+    @Override
+    public Optional<DimensionInfo> info(ResourceKey<Level> key) {
+        DimensionRecord record = registry.get(Convert.id(key.location())).orElse(null);
+        ServerLevel level = server.getLevel(key);
+        if (record == null) {
+            return level == null ? Optional.empty() : Optional.of(unrecorded(level));
+        }
+        return Optional.of(describe(record, level));
+    }
+
+    @Override
+    public List<DimensionInfo> all() {
+        Map<ResourceKey<Level>, DimensionInfo> found = new java.util.TreeMap<ResourceKey<Level>, DimensionInfo>(
+                java.util.Comparator.comparing((ResourceKey<Level> key) -> key.location().toString()));
+        for (ServerLevel level : server.getAllLevels()) {
+            found.put(level.dimension(), unrecorded(level));
+        }
+        for (DimensionRecord record : registry.all()) {
+            ResourceKey<Level> key = Convert.levelKey(record.key());
+            found.put(key, describe(record, server.getLevel(key)));
+        }
+        return new ArrayList<>(found.values());
+    }
+
+    private static DimensionInfo unrecorded(ServerLevel level) {
+        return new DimensionInfo(level.dimension(), DimensionInfo.Origin.DATAPACK, DimensionInfo.Phase.LOADED,
+                level.getSeed(), Optional.empty(), Optional.empty());
+    }
+
+    private static DimensionInfo describe(DimensionRecord record, @Nullable ServerLevel level) {
+        return new DimensionInfo(Convert.levelKey(record.key()),
+                DimensionInfo.Origin.valueOf(record.origin().name()), DimensionInfo.Phase.valueOf(record.phase().name()),
+                level == null ? record.seed() : level.getSeed(), Optional.ofNullable(record.clock()).map(Law::id),
+                Optional.ofNullable(record.weather()).map(Law::id));
+    }
+
+    // À chaque tick
+
+    /** Pilote le jour et la météo des mondes qui ont une loi, et rend leur monde à ceux qui n'en ont plus. */
+    void tick(long now) {
+        for (ServerLevel level : server.getAllLevels()) {
+            if (level.dimension() == Level.OVERWORLD) {
+                continue;
+            }
+            DimensionRecord record = registry.get(id(level)).orElse(null);
+            if (record != null && needsData(record)) {
+                drive(level, record, now, false);
+            } else if (level.serverLevelData instanceof EngineLevelData data) {
+                data.clocked(false);
+                data.weathered(false);
+            }
+        }
+    }
+
+    /** Vrai si le monde doit avoir des données propres : une loi à suivre, ou un état à reprendre. */
+    private static boolean needsData(DimensionRecord record) {
+        return record.clock() != null || record.weather() != null || record.levelData().length > 0;
+    }
+
+    /**
+     * @param force pilote tout de suite, sans attendre la prochaine échéance (un réglage qui vient d'être fait)
+     */
+    private void drive(ServerLevel level, DimensionRecord record, long now, boolean force) {
+        Pilot pilot = pilot(record);
+        if (force) {
+            pilot.nextClock = 0;
+            pilot.nextWeather = 0;
+        }
+        EngineLevelData data = adopt(level, record);
+        double universeTime = space.simulation().clock().time();
+        if (pilot.clock == null) {
+            data.clocked(false);
+        } else if (now >= pilot.nextClock) {
+            pilot.nextClock = now + SpaceConfig.CLOCK_TICKS.get();
+            try {
+                long time = pilot.clock.dayTime(level, universeTime, pilot.clockParams);
+                data.clocked(true);
+                data.restoreDayTime(Math.max(0, time));
+            } catch (RuntimeException e) {
+                data.clocked(false);
+                failed(pilot, true, now, record, e);
+            }
+        }
+        if (pilot.weather == null || !level.dimensionType().hasSkyLight()) {
+            data.weathered(false);
+        } else if (now >= pilot.nextWeather) {
+            int period = SpaceConfig.WEATHER_TICKS.get();
+            pilot.nextWeather = now + period;
+            try {
+                LevelWeather.Conditions weather = pilot.weather.at(level, universeTime, pilot.weatherParams);
+                if (weather == null) {
+                    throw new IllegalStateException("the weather law returned nothing");
+                }
+                data.weathered(true);
+                // Deux périodes de minuterie : la prochaine pose arrive avant qu'elle ne s'éteigne.
+                level.setWeatherParameters(0, 2 * period, weather.rain() >= 0.5f, weather.thunder() >= 0.5f);
+            } catch (RuntimeException e) {
+                data.weathered(false);
+                failed(pilot, false, now, record, e);
+            }
+        }
+    }
+
+    private void failed(Pilot pilot, boolean clock, long now, DimensionRecord record, RuntimeException e) {
+        long logged = clock ? pilot.clockLogged : pilot.weatherLogged;
+        if (now - logged < LOG_EVERY_TICKS && logged != Long.MIN_VALUE) {
+            return;
+        }
+        if (clock) {
+            pilot.clockLogged = now;
+        } else {
+            pilot.weatherLogged = now;
+        }
+        EriniumSpace.LOGGER.error("World {}: the {} {} failed, it keeps the {} of Minecraft", record.key(),
+                clock ? "clock" : "weather", (clock ? record.clock() : record.weather()).id(),
+                clock ? "time" : "weather", e);
+    }
+
+    /** Ce que dit cet enregistrement, résolu une fois tant qu'il ne change pas. */
+    private Pilot pilot(DimensionRecord record) {
+        Pilot known = pilots.get(record.key());
+        if (known != null && known.record == record) {
+            return known;
+        }
+        Resolved<LevelClock> clock = resolve(record, record.clock(), EriniumSpace.registrations().levelClocks, "clock");
+        Resolved<LevelWeather> weather = resolve(record, record.weather(), EriniumSpace.registrations().levelWeathers,
+                "weather");
+        Pilot pilot = new Pilot(record, clock.type, clock.params, weather.type, weather.params);
+        pilots.put(record.key(), pilot);
+        return pilot;
+    }
+
+    private record Resolved<T>(@Nullable T type, CompoundTag params) {
+    }
+
+    private <T extends DataType> Resolved<T> resolve(DimensionRecord record, @Nullable Law law, Registry<T> registry,
+            String what) {
+        if (law == null) {
+            return new Resolved<>(null, new CompoundTag());
+        }
+        T type = registry.get(law.id()).orElse(null);
+        if (type == null) {
+            tellOnce(record.key() + "/" + what + "/missing", "World {}: the {} {} is not declared (is its mod missing?), "
+                    + "the world keeps the {} of Minecraft and the setting is kept", record.key(), what, law.id(),
+                    what.equals("clock") ? "time" : "weather");
+            return new Resolved<>(null, new CompoundTag());
+        }
+        if (law.version() > type.dataVersion()) {
+            tellOnce(record.key() + "/" + what + "/newer", "World {}: the {} {} was set by a newer version of its mod "
+                    + "(data {} over {}): left as it is, the world keeps the {} of Minecraft", record.key(), what,
+                    law.id(), law.version(), type.dataVersion(), what.equals("clock") ? "time" : "weather");
+            return new Resolved<>(null, new CompoundTag());
+        }
+        try {
+            CompoundTag params = Convert.tag(law.params());
+            if (law.version() < type.dataVersion()) {
+                params = type.upgrade(params, law.version());
+            }
+            return new Resolved<>(type, params);
+        } catch (RuntimeException e) {
+            tellOnce(record.key() + "/" + what + "/params", "World {}: the parameters of the {} {} cannot be read: {}",
+                    record.key(), what, law.id(), String.valueOf(e));
+            return new Resolved<>(null, new CompoundTag());
+        }
+    }
+
+    private void tellOnce(String once, String message, Object... arguments) {
+        if (said.add(once)) {
+            EriniumSpace.LOGGER.warn(message, arguments);
+        }
+    }
+
+    /** Les données propres de ce monde, prises à la place de celles de Minecraft la première fois. */
+    private EngineLevelData adopt(ServerLevel level, DimensionRecord record) {
+        if (level.serverLevelData instanceof EngineLevelData own) {
+            return own;
+        }
+        EngineLevelData own = EngineLevelData.over(server, level.serverLevelData);
+        byte[] saved = record.levelData();
+        if (saved.length > 0) {
+            try {
+                own.load(Convert.tag(saved));
+            } catch (RuntimeException e) {
+                newerData.add(level.dimension());
+                tellOnce(record.key() + "/level-data", "World {}: its saved state is not read and is kept as it is: {}",
+                        record.key(), e.getMessage());
+            }
+        }
+        level.serverLevelData = own;
+        level.levelData = own;
+        return own;
+    }
+
+    // Sauvegarde
+
+    /** Le monde se sauvegarde : son état propre s'écrit avec son enregistrement. */
+    void saved(ServerLevel level) {
+        if (!(level.serverLevelData instanceof EngineLevelData data) || newerData.contains(level.dimension())) {
+            return;
+        }
+        DimensionRecord record = registry.get(id(level)).orElse(null);
+        if (record == null) {
+            return;
+        }
+        byte[] state = Convert.bytes(data.save());
+        if (!Arrays.equals(state, record.levelData())) {
+            registry.put(record.withLevelData(state));
+        }
+    }
+
+    // Pour les essais
+
+    /**
+     * Comme un redémarrage : les mondes retrouvent les données que Minecraft leur donne, ce qui était résolu est oublié,
+     * et les enregistrements sont relus ; le tick suivant reprend ceux qui ont une loi ou un état.
+     */
+    void restart() {
+        for (ServerLevel level : server.getAllLevels()) {
+            if (level.serverLevelData instanceof EngineLevelData) {
+                ServerLevelData plain = new DerivedLevelData(server.getWorldData(), server.getWorldData().overworldData());
+                level.serverLevelData = plain;
+                level.levelData = plain;
+            }
+        }
+        pilots.clear();
+        newerData.clear();
+        registry = new DimensionRegistry(space.simulation().store());
+    }
+}

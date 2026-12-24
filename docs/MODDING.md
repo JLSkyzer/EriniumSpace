@@ -270,6 +270,39 @@ A pilotable craft goes from a surface to the flight zone and back with its crew,
   A body that does not last is released and asked again from its provider in the arrival world, only when the vessel
   keeps a body there (flying or landed): a trip does not carry a body that does not last, nor its crew.
 
+## The day, the weather and the seed of a world
+
+Every dimension except the Overworld gets its time and its weather from the Overworld, and Minecraft ignores what is
+written to them. The engine gives a world its own, driven by a **law** you choose, for any world Minecraft has created
+at start (a data pack dimension, or the Nether and the End).
+
+- `SpaceService.dimensions().setClock(key, law, params)` and `setWeather(key, law, params)`: the setting is saved, and
+  it is read every `dimensions.clockTicks` / `dimensions.weatherTicks` ticks (`docs/CONFIGURATION.md`). `null` gives the
+  world back to Minecraft's time or weather. The Overworld keeps the game's: every other world derives from it. A
+  weather cannot be set where the dimension type has no sky (`has_skylight: false`), because Minecraft makes none there.
+- Built-in laws, under `eriniumspace:`: `body_rotation` (`{body, ticksPerDay, phase}`: the day follows the rotation
+  period of the body, by default the one this world is the surface of), `fixed` (`{time}`), `fixed_weather` (`{rain,
+  thunder}`) and `seeded_cycle` (`{period, rain, thunder}`: weather drawn from the seed of the world and the universe
+  time, nothing saved, the same everywhere the same seed is used).
+- Your own laws: `RegisterSpaceEvent.levelClock(LevelClock)` and `levelWeather(LevelWeather)`. `dayTime` returns ticks of
+  Minecraft's day (a negative value is read as 0: Minecraft takes a negative time for "daylight frozen"); `at` returns a
+  rain and a thunder from 0 to 1, Minecraft keeping only "from 0.5". A law that throws leaves the world to Minecraft's
+  time or weather, the error is logged once a minute, and the setting stays.
+- **A law that is not declared** (mod removed) or whose saved parameters were written by a newer version of its mod
+  leaves the world to Minecraft's time or weather. The setting is kept as it is: put the mod back and the world follows
+  its law again. `DimensionService.info(key)` names it.
+- Sleeping does not skip the night in a world whose time follows a clock (`dimensions.sleepSkipsClockedNights`).
+- What a world keeps of its own once the engine has taken its data: its day, its weather and its spawn point. Game
+  rules, difficulty, the border and the other timers stay the Overworld's.
+- **The seed.** `ServerLevel.getSeed()` is the one of the game unless a world has another: the engine keeps one per world
+  in its saved record, read **before** the worlds are built, and `/space dimension seed <world> <seed>` writes it for the
+  next start (refused when the world already has terrain, because it cannot change). A number is used as it is, any
+  other text becomes a number by a fixed hash. `Seeds.derive` (in the engine's core) derives the seeds of worlds from
+  the universe seed `SpaceService.seed()`, a given key always giving the same seed.
+- `/space dimension list | info | clock | weather | seed` (permission level 3) shows and changes all of this.
+- **Not verified in a real client**: how a very fast clock looks (a client advances its time by one tick per tick and is
+  corrected every 20 ticks), and the sky and rain rendering of a world other than the Overworld.
+
 ## Your first flying vessel
 
 This walks through the example's skiff: a two-seat craft with a fuel tank, a battery, a rope socket and a controller,

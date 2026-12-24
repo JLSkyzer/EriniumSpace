@@ -12,7 +12,10 @@ import net.minecraft.server.level.ServerLevel;
 public interface LevelClock extends DataType {
 
     /**
-     * {@return l'heure du jour, en ticks de Minecraft}
+     * {@return l'heure du jour, en ticks de Minecraft ; une valeur négative est ramenée à zéro, car Minecraft lit un
+     * temps négatif comme « le jour est arrêté »} Appelé à chaque tick du serveur (réglable :
+     * {@code dimensions.clockTicks}), donc sans coût notable ; si l'appel lève, le monde suit l'heure de Minecraft et
+     * l'erreur est journalisée une fois par minute.
      *
      * @param level        le monde
      * @param universeTime l'heure de l'univers en secondes

@@ -16,10 +16,11 @@ import net.minecraftforge.eventbus.api.EventPriority;
  * chaque tick tant qu'elle n'est pas rendue.
  */
 final class Settings {
-    private static final List<ForgeConfigSpec.DoubleValue> TOUCHED = List.of(SpaceConfig.JOIN_DISTANCE,
+    private static final List<ForgeConfigSpec.ConfigValue<?>> TOUCHED = List.of(SpaceConfig.JOIN_DISTANCE,
             SpaceConfig.SPLIT_DISTANCE, SpaceConfig.RECENTER_RADIUS, SpaceConfig.RECENTER_HEIGHT,
-            SpaceConfig.DOCK_REACH);
-    private static final Map<ForgeConfigSpec.DoubleValue, Double> WANTED = new LinkedHashMap<>();
+            SpaceConfig.DOCK_REACH, SpaceConfig.CLOCK_TICKS, SpaceConfig.WEATHER_TICKS,
+            SpaceConfig.SLEEP_SKIPS_CLOCKED_NIGHTS);
+    private static final Map<ForgeConfigSpec.ConfigValue<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean listening;
 
     private Settings() {
@@ -39,14 +40,22 @@ final class Settings {
         listen();
     }
 
-    static void release(ForgeConfigSpec.DoubleValue value) {
+    /** Un réglage entier ou booléen. */
+    static <T> void hold(ForgeConfigSpec.ConfigValue<T> value, T wanted) {
+        WANTED.put(value, wanted);
+        enforce();
+        listen();
+    }
+
+    static <T> void release(ForgeConfigSpec.ConfigValue<T> value) {
         hold(value, value.getDefault());
     }
 
+    @SuppressWarnings("unchecked")
     private static void enforce() {
         WANTED.forEach((value, wanted) -> {
-            if (value.get().doubleValue() != wanted) {
-                value.set(wanted);
+            if (!wanted.equals(value.get())) {
+                ((ForgeConfigSpec.ConfigValue<Object>) value).set(wanted);
             }
         });
     }

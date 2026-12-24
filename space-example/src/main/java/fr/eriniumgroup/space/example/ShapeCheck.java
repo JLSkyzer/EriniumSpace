@@ -125,6 +125,12 @@ final class ShapeCheck {
                 .motion(Motion.kepler(new OrbitElements(10_000, 0, 0, 0, 0, 0, 600))).build());
         space.bodies().reset(id("rock"));
         space.ownership().isOperator(player);
+        space.dimensions().setClock(level.dimension(), id("noon"), new CompoundTag());
+        space.dimensions().setWeather(level.dimension(), id("drizzle"), new CompoundTag());
+        space.dimensions().info(level.dimension()).map(info -> info.seed() + info.clock().map(Id::toString).orElse(""));
+        space.dimensions().all().forEach(info -> info.phase().name());
+        space.dimensions().setClock(level.dimension(), null, new CompoundTag());
+        space.seed();
     }
 
     private static final class Wobble implements MotionType {

@@ -73,6 +73,8 @@ public final class Registrations extends RegisterSpaceEvent {
         }, EriniumSpace.ID);
         motions.onFailure((type, error) -> EriniumSpace.LOGGER.error("Motion {} failed", type, error));
         engineTypes();
+        BuiltinLaws.clocks().forEach(clock -> levelClocks.add(clock.id(), clock, EriniumSpace.ID));
+        BuiltinLaws.weathers().forEach(weather -> levelWeathers.add(weather.id(), weather, EriniumSpace.ID));
     }
 
     /** Ce que le moteur fournit sous les mêmes formes que les mods. */

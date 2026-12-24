@@ -1,65 +1,55 @@
 package fr.eriniumgroup.space.api.dimensions;
 
 import fr.eriniumgroup.space.core.Id;
+import java.util.List;
 import java.util.Optional;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.dimension.LevelStem;
 
-/** Les mondes créés pendant la partie. */
+/**
+ * Le jour et le temps propres à chaque monde, et ce que le moteur sait des mondes. Fil du serveur. Le moteur change
+ * l'heure et la météo d'un monde à chaque tick d'après sa loi ({@code dimensions.clockTicks},
+ * {@code dimensions.weatherTicks}) ; les mondes que le moteur ne connaît pas gardent ceux de Minecraft.
+ *
+ * <p>L'Overworld garde toujours l'heure et la météo du jeu : toutes les autres dimensions en dépendent.
+ */
 public interface DimensionService {
 
     /**
-     * {@return le monde créé et chargé ; rouvert s'il avait déjà été créé}
-     *
-     * @param key  sa clé
-     * @param stem son type et son générateur
-     * @param seed sa graine
-     */
-    ServerLevel create(ResourceKey<Level> key, LevelStem stem, long seed);
-
-    /**
-     * Donne à un monde, créé par ce service ou non, l'heure du jour d'une horloge déclarée. Sauvegardé avec le monde.
-     * Tant que le mod de l'horloge manque, le monde garde l'heure de Minecraft, et le réglage est conservé.
+     * Donne à un monde chargé, de data pack ou non, l'heure du jour d'une horloge déclarée. Sauvegardé : le monde la
+     * retrouve au redémarrage. Tant que le mod de l'horloge manque, ou qu'elle lève, le monde suit l'heure de
+     * Minecraft, et le réglage est conservé. Avec une horloge, dormir ne fait pas passer la nuit
+     * ({@code dimensions.sleepSkipsClockedNights}).
      *
      * @param key    le monde
-     * @param clock  une {@link LevelClock} déclarée, {@code null} pour l'heure de Minecraft
+     * @param clock  une {@link LevelClock} déclarée, {@code null} pour revenir à l'heure de Minecraft
      * @param params ses paramètres, copiés
-     * @throws IllegalArgumentException si l'horloge n'est pas déclarée
+     * @throws IllegalArgumentException si le monde n'est pas chargé, si c'est l'Overworld, ou si l'horloge n'est pas
+     *                                  déclarée
      */
     void setClock(ResourceKey<Level> key, @Nullable Id clock, CompoundTag params);
 
     /**
-     * Donne à un monde le temps d'une météo déclarée, avec les mêmes règles que {@link #setClock}.
+     * Donne à un monde chargé le temps d'une météo déclarée, avec les mêmes règles que {@link #setClock}.
      *
      * @param key     le monde
-     * @param weather une {@link LevelWeather} déclarée, {@code null} pour celle de Minecraft
+     * @param weather une {@link LevelWeather} déclarée, {@code null} pour revenir à celle de Minecraft
      * @param params  ses paramètres, copiés
-     * @throws IllegalArgumentException si la météo n'est pas déclarée
+     * @throws IllegalArgumentException si le monde n'est pas chargé, si c'est l'Overworld, si l'astre n'a pas de ciel
+     *                                  (Minecraft ne fait pas de météo dans un monde sans ciel), ou si la météo n'est
+     *                                  pas déclarée
      */
     void setWeather(ResourceKey<Level> key, @Nullable Id weather, CompoundTag params);
 
     /**
-     * {@return {@code true} si le monde a été déchargé ; {@code false} s'il a encore des joueurs ou n'est pas chargé}
+     * {@return ce que le moteur sait de ce monde ; vide s'il n'est ni chargé ni connu}
      *
      * @param key sa clé
      */
-    boolean unload(ResourceKey<Level> key);
+    Optional<DimensionInfo> info(ResourceKey<Level> key);
 
-    /**
-     * {@return le monde rechargé, vide s'il n'a pas été créé par ce service}
-     *
-     * @param key sa clé
-     */
-    Optional<ServerLevel> load(ResourceKey<Level> key);
-
-    /**
-     * {@return {@code true} si le monde a été retiré ; ses fichiers sont mis de côté, pas effacés}
-     *
-     * @param key sa clé
-     */
-    boolean remove(ResourceKey<Level> key);
+    /** {@return tous les mondes chargés et tous ceux que le moteur connaît, par clé} */
+    List<DimensionInfo> all();
 }

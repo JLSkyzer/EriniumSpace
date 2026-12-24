@@ -13,9 +13,11 @@ import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.dimensions.DimensionRegistry;
 import fr.eriniumgroup.space.core.simulation.LiveUniverse;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
 import fr.eriniumgroup.space.core.storage.RecordBackend;
+import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.StorageBackend;
 import fr.eriniumgroup.space.core.universe.BodyLayers;
 import fr.eriniumgroup.space.core.universe.Universes;
@@ -55,6 +57,7 @@ import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.level.ChunkDataEvent;
 import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.event.level.SleepFinishedTimeEvent;
 import net.minecraftforge.event.server.ServerAboutToStartEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
@@ -89,6 +92,9 @@ public final class SpaceServer {
     private final Viewpoints viewpoints;
     private final Visibility visibility;
     private final ClientRequests requests;
+    private final Levels levels;
+    private long levelsNanos;
+    private long levelsCalls;
     private int ticks;
     private long tickNanos;
     private double averageTickMillis;
@@ -125,6 +131,34 @@ public final class SpaceServer {
         this.requests = new ClientRequests(this);
         this.passages = new Passages(this);
         this.flights = new Flights(this);
+        this.levels = new Levels(this, new DimensionRegistry(simulation.store()));
+    }
+
+    Levels levels() {
+        return levels;
+    }
+
+    /** Microsecondes que le jour et la météo des mondes ont pris par tick depuis le dernier appel ; remet le compte à zéro. */
+    public double takeLevelsMicros() {
+        double micros = levelsCalls == 0 ? 0 : levelsNanos / 1000.0 / levelsCalls;
+        levelsNanos = 0;
+        levelsCalls = 0;
+        return micros;
+    }
+
+    /** Les mondes que le moteur connaît, tels qu'ils sont gardés, pour les essais. */
+    public DimensionRegistry dimensionRecords() {
+        return levels.registry();
+    }
+
+    /** Comme un redémarrage pour le jour et la météo des mondes : leurs données reprennent leur enregistrement. */
+    public void restartLevels() {
+        levels.restart();
+    }
+
+    /** Change la graine d'un monde pour le prochain démarrage : refusé s'il a déjà du terrain. */
+    public void setDimensionSeed(net.minecraft.resources.ResourceKey<Level> key, long seed) {
+        levels.setSeed(key, seed);
     }
 
     RegionMirrors mirrors() {
@@ -356,6 +390,12 @@ public final class SpaceServer {
     private void tick() {
         long start = System.nanoTime();
         guard("storage", () -> simulation.tick(0.05));
+        guard("world time and weather", () -> {
+            long began = System.nanoTime();
+            levels.tick(server.getTickCount());
+            levelsNanos += System.nanoTime() - began;
+            levelsCalls++;
+        });
         transits.tick();
         if (ticks % 5 == 0) {
             guard("trips", () -> vessels.tickTrips(ticks % 100 == 0));
@@ -427,6 +467,8 @@ public final class SpaceServer {
             current = null;
             backend = null;
             dormant = false;
+            // Rien ne doit rester du serveur d'avant : une graine de la table change le terrain d'un monde.
+            LevelSeeds.install(Map.of());
             if (!SpaceConfig.ENABLED.get()) {
                 EriniumSpace.LOGGER.info("Erinium Space is disabled by configuration; saved data is left untouched");
                 return;
@@ -440,6 +482,8 @@ public final class SpaceServer {
             if (backend != null) {
                 // Avant les mondes : les engins relus avec eux ne doivent pas passer inaperçus.
                 AxionBridge.follow();
+                // Avant les mondes aussi : Minecraft lit la graine d'un monde pendant qu'il le construit.
+                guard("world seeds", () -> Levels.installSeeds(Records.direct(backend)));
             }
         }
 
@@ -530,8 +574,21 @@ public final class SpaceServer {
             if (level.dimension() == Level.OVERWORLD) {
                 current.save();
             }
+            if (level instanceof ServerLevel serverLevel) {
+                guard("world state", () -> current.levels.saved(serverLevel));
+            }
             // Un monde sauvegardé : ce que dit la flotte d'un passage y est enfin écrit aussi.
             guard("passage notes", () -> current.passages.saved(Convert.dimension(level)));
+        }
+
+        /** Dormir ne fait pas passer la nuit dans un monde dont le moteur règle l'heure : il la reposerait aussitôt. */
+        @SubscribeEvent
+        public void slept(SleepFinishedTimeEvent event) {
+            if (current != null && !SpaceConfig.SLEEP_SKIPS_CLOCKED_NIGHTS.get()
+                    && event.getLevel() instanceof ServerLevel level
+                    && level.serverLevelData instanceof EngineLevelData data && data.clocked()) {
+                event.setTimeAddition(level.getDayTime());
+            }
         }
 
         @SubscribeEvent
