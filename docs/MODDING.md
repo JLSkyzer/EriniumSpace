@@ -178,7 +178,12 @@ A `VesselType` names the AxionEngine definition of its body (`definition`), or a
     `NO_BODY` (no body, a wreck, or AxionEngine absent or off), `UNREACHABLE` (the same vessel, two worlds, farther
     than `vessels.dockReach`), `REFUSED` (a mod cancelled the event, a vessel is between two worlds, or AxionEngine said
     CYCLE, CHAIN, NOT_ANCHORABLE, MAGNET_OFF or anything else), then `UNKNOWN_SOCKET`, `INCOMPATIBLE`, `SOCKET_BUSY`,
-    `DOCKED`. The mods are asked only for a dock that could happen. The form that takes a `ServerPlayer` checks
+    `DOCKED`. The mods are asked only for a dock that could happen: for an AxionEngine body, `VesselDockEvent` is posted
+    when AxionEngine has judged the attach possible (sockets known, compatible and free, no cycle, chain short enough,
+    magnet on), so an `UNKNOWN_SOCKET`, `INCOMPATIBLE`, `SOCKET_BUSY`, `CYCLE`, `CHAIN` or `MAGNET_OFF` never reaches
+    them; a mod body has no such hook, so the event comes before the request to its body, which may still refuse.
+    `vessels.dockReach` is measured between the origins of the two bodies (not their sockets) and applies to this call
+    only, not to an attach made by a gesture or straight through AxionEngine. The form that takes a `ServerPlayer` checks
     `mayCommand` on **both** vessels and throws `SpaceRefusedException(NOT_ALLOWED)`; `undock(player, ...)` checks the
     vessel it names. A player's request is never taken from a packet: the engine has none for docking, so a mod that
     adds one must go through these forms.
@@ -187,15 +192,21 @@ A `VesselType` names the AxionEngine definition of its body (`definition`), or a
     fills `otherVessel` in from the fleet (`VesselService.links`).
   - What AxionEngine does by itself is told, once per vessel and a tick later, never for what `dock` or `undock` did:
     `VesselLinkEvent.Broken` (with `cause()`: `detached` for a player's gesture or another mod, `broken` past its force,
-    `misaligned`, `magnet_off`, `removed` when the other end is gone) and `VesselLinkEvent.Restored` (a dock found again
-    after a reload or restart, read back every `vessels.linkWatchTicks` ticks until AxionEngine says it, demand D6).
+    `misaligned`, `magnet_off`, `removed` when the other end is gone, `teleported` when a block anchor was let go because
+    the craft was moved) and `VesselLinkEvent.Restored` (a dock found again after a reload or restart, read back every
+    `vessels.linkWatchTicks` ticks until AxionEngine says it, demand D6; both vessels are told, and so are both when a
+    failed passage makes the link again). A mod may undock from its `Restored` listener. A body whose `links()` throws
+    at a reading is skipped, not taken for undocked.
   - Gestures are judged too: a player who does not command a vessel cannot attach or detach its assembly by clicking
     (the refusal is the translation key `eriniumspace.dock.not_allowed`, to translate in your mod), and an attach
     between two vessels of the engine asks `VesselDockEvent` (`by` is the player, empty for another mod). A detach by
     gesture is not offered to `VesselUndockEvent` (D6).
   - Docked vessels are one body for AxionEngine: moving one (`moveTo`, recentring) moves them all, and whoever
-    stands on or sits in any of them. A vessel that changes world is undocked first (`VesselUndockEvent`, `by` empty)
-    and the links are lost if it goes (a failed passage docks them again).
+    stands on or sits in any of them, turned with them when the orientation changes. A docked vessel is therefore not
+    moved on its own by `land` (in its own world) or `fly` (inside the flight zone): both answer `SpaceRefusedException`
+    (`BUSY`) before any event, `undock` first. A vessel that changes world is undocked first (`VesselUndockEvent`, `by`
+    empty) and the links are lost if it goes (a failed passage docks them again, from the end that had made them, and
+    tells both vessels `Restored`).
 - **Energy**: `PilotableBody.energy()` lists the stores the body declares (name, carrier, amount, capacity); empty for a
   body without any. `setEnergy(store, amount)` and `fillEnergy(store, carrier, amount)` act on one. `/space energy
   <vessel>` reads them.
@@ -234,7 +245,9 @@ A pilotable craft goes from a surface to the flight zone and back with its crew,
 - **A vessel whose craft is between two worlds refuses `travel`, `park`, `release`, `land`, `fly` and `abort` (`BUSY`).**
 - Attachments are undone first (`VesselUndockEvent`, cancel it to keep the craft where it is), and only once the body has
   said it can change world. If the change then fails, the attachments to another vessel's body are made again with
-  `PilotableBody.dock`; one anchored to a block cannot be made again through the API and stays undone. A failed passage
+  `PilotableBody.dock`, from the end that had made them when the service knows it (a link read back after a restart
+  is made again from the end in transit); one anchored to a block cannot be made again through the API and stays
+  undone. Both vessels are told `VesselLinkEvent.Restored` for each link made again. A failed passage
   puts the crew back in their seats and lifts the veil of every client. `EntityTravelToDimensionEvent` is posted for
   AxionEngine craft; cancelling it leaves craft and crew where they were.
 - The craft arrives as it is at the moment of the copy, not as it was when the passage was asked: the veil lasts, and a

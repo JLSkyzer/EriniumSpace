@@ -90,6 +90,7 @@ Restent :
 | 7 | Passages entre mondes, décollage, atterrissage | fait (essais serveur ; à voir sur un vrai client) |
 | Relecture de 6 et 7 | Dix défauts (voile resté, note de passage, corps de mod, attaches, orientation, `grounded`, sortie retentée, `maxStep`, coût, qualité des essais) | fait le 18/12 (voir « Écarts à l'exécution » du plan) |
 | 8 | Énergie et amarrage (service, événements, commandes, recentrage de groupe) | fait le 18/12 (essais serveur ; `Restored` relu par sondage `@Temporary` D6 ; gestes à voir sur un vrai client) |
+| Relecture de 8 | Neuf défauts d'amarrage et d'énergie, plus la cadence de relevé des amarrages (voir « Écarts à l'exécution » du plan) | fait le 24/12 |
 | 9 | Exemple qui vole (skiff, pilote automatique, zone de vol, doc `MODDING.md`) | fait le 23/12 sans le film (essais serveur ; voir « À voir à la main : le skiff ») |
 | 10 | Film du lot 2 | à faire, après les correctifs de la tâche 8 |
 

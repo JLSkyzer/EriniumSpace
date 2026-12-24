@@ -542,3 +542,30 @@ Rien n'a changé dans `space-api`, `space-core` ni `space-mod/src/main` : l'exem
 - **Constaté, non élucidé :** lors d'un trajet raté (la poursuite qui s'éloignait), le carburant lu remontait de temps en temps,
   à peu près aux recentrages de cellule ; sur le trajet réussi, qui n'en a pas eu, il décroît d'un bout à l'autre. Le pont ne
   remet aucune énergie : à regarder si un vol plus long le montre encore.
+
+
+### Relecture de la tâche 8 : défauts corrigés (24/12)
+
+Neuf défauts signalés, chacun avec son essai vu rouge avant le correctif ; un dixième trouvé en route. AxionEngine n'a pas
+été touché, l'API publique n'a changé que sur ce qui suit (javadoc, plus un refus `BUSY` nouveau pour `land` et `fly`).
+
+| # | Défaut | Correctif | Essai (rouge, puis vert) |
+|---|---|---|---|
+| 1 | `watchLinks` rangeait dans `known` la carte qu'il parcourait : un `undock` dans un écouteur de `Restored` levait `ConcurrentModificationException` hors de `ModCalls.tell` et coupait la relecture des autres corps | on parcourt une copie, on range une autre | `aModUndockingInItsRestoredListenerDoesNotCutTheReadingShort` |
+| 2 | `land` (même monde) et `fly` (dans la zone de vol) déplaçaient un véhicule amarré seul : son partenaire suivait d'un bloc dans AxionEngine mais gardait son état | refus `BUSY` avant tout événement tant que le véhicule a des amarrages (`undock` d'abord) ; un passage vers un autre monde défait toujours les amarrages lui-même ; `Flights.ready` attend aussi les chunks d'arrivée des engins attachés | `aDockedVesselIsNotLandedElsewhereAlone`, `aDockedVesselIsNotFlownElsewhereAlone` |
+| 3 | un passage refusé refaisait l'amarrage en silence et depuis le bout en transit : les paramètres de l'autre prise l'emportaient, la corde repartait de la distance du moment | `Passages.detach` retient qui avait fait chaque attache (`VesselServiceImpl.initiated`) ; `redock` la refait depuis ce bout et la dit `Restored` aux deux véhicules | `aRefusedPassageRedocksFromTheEndThatMadeTheLinkAndSaysSo`, `aRefusedWorldChangeGivesTheEngineLinkBackAsItWasAndSaysSo` |
+| 4 | `AxionBody.moveTo` ne faisait que translater ceux qui sont debout : si l'orientation change, l'ensemble tourne d'un bloc et eux restaient là | position tournée autour de l'engin déplacé | `whoStandsOnADockedPartnerTurnsWithTheUnit` |
+| 5 | `AxionLinks.allow` laissait passer (`true`, `null`) quand le jugement levait | un jugement qui échoue refuse | `aJudgementThatFailsRefusesTheAttachAndTheGesture` |
+| 6 | le joueur d'un clic restait retenu pour tout le tick : prêté à l'attache d'un autre engin, d'un autre mod | retenu avec l'engin cliqué, rendu à `interacted` | `aClickThatFindsNobodyDoesNotLendItsPlayerToAnotherModsAttach` |
+| 7 | `VesselDockEvent` publié avant `AxionBody.dock` pour des attaches qu'AxionEngine refusait ensuite | pour un corps d'AxionEngine, publié depuis `allow`, une fois l'attache jugée possible (le moteur appelle `allow` après toutes ses validations) ; pour un corps de mod, avant, et la javadoc le dit | `theModsAreAskedOnlyAboutADockThatCanHappen` |
+| 8 | `Restored` d'un seul côté pour un rechargement plus court qu'un relevé ; `Restored` en trop quand `body.links()` lève (repli sur une liste vide) ; cause `teleported` absente de la javadoc | un corps qui lève est ignoré à ce relevé ; un corps lâché fait oublier ses amarrages aux deux bouts ; javadoc | `aBodyThatCannotReadItsLinksIsNotTakenForUndocked` (le rechargement d'un seul côté : pas d'essai, voir plus bas) |
+| 9 | `vessels.dockReach` : seulement `VesselService.dock`, mesuré entre les origines des corps | documenté (`CONFIGURATION.md`, `MODDING.md`, javadoc de `dock`) ; `theDockReachIsMeasuredBetweenBodyOriginsAndRefusesFarVessels` | vert d'emblée (comble un manque) |
+| 10 | `vessels.linkWatchTicks = 10` donnait une lecture tous les 100 ticks : `watchLinks` comptait ses appels, et `tickBodies` n'est appelé que tous les 10 ticks | compté sur `getTickCount()` | mesuré par `aBodyThatCannotReadItsLinksIsNotTakenForUndocked` (lecture ≤ 30 ticks après l'amarrage) |
+
+Deux défauts n'ont pas d'essai direct : le rechargement d'un seul côté plus court qu'un relevé (il faut des chunks lointains
+et une durée au hasard) et `Flights.ready` pour les engins attachés (rien d'observable sans charger des chunks de la zone).
+Les essais de manques comblés (`aWreckHasNoBodyToDock`, `aVesselChangingWorldCannotBeDocked`, `dockReach`) étaient verts
+d'emblée : ils gardent le comportement.
+
+Deux leçons d'essai : un essai d'amarrage qui monte un engin attaché doit monter l'autre du même pas (la corde cède pendant
+le voile sinon), et les deux engins d'un ensemble passent la limite en même temps, chacun fait son passage.
