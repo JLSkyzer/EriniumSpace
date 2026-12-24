@@ -16,9 +16,13 @@ import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.api.vessels.VesselService;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
+import fr.eriniumgroup.space.bridge.axion.LinkProbe;
+import fr.eriniumgroup.space.bridge.axion.LinkRules;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
@@ -54,6 +58,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder(EriniumSpace.ID)
 @PrefixGameTestTemplate(false)
 public final class DockingGameTests {
+    private static final Id HOME = Id.parse("eriniumspace:home");
     static final String HITCH = "attelage";
     static final String CABLE = "sortie_cable";
 
@@ -613,6 +618,402 @@ public final class DockingGameTests {
                 })
                 .thenSucceed();
     }
+
+    // Relecture de la tâche 8 : les défauts de l'amarrage
+
+    /**
+     * Un mod qui défait l'amarrage dans son écouteur de « rétabli » modifie ce que la lecture parcourt : toute la lecture
+     * continue, les autres véhicules l'apprennent au même passage.
+     */
+    @GameTest(template = "empty", batch = "dockingWatch", timeoutTicks = 900)
+    public static void aModUndockingInItsRestoredListenerDoesNotCutTheReadingShort(GameTestHelper helper) {
+        Yard yard = new Yard(helper, 14);
+        UUID[] id = new UUID[6];
+        List<String> told = new ArrayList<>();
+        List<Integer> ticks = new ArrayList<>();
+        Consumer<VesselLinkEvent.Restored> seen = own(id, event -> {
+            told.add(event.vessel().id() + "." + event.link().socket());
+            ticks.add(helper.getLevel().getServer().getTickCount());
+            // Le mod défait ce qu'on lui dit rétabli.
+            yard.vessels.undock(event.vessel().id(), event.link().socket());
+        });
+        helper.startSequence()
+                .thenWaitUntil(yard::loaded)
+                .thenExecute(() -> {
+                    for (int i = 0; i < id.length; i++) {
+                        id[i] = yard.land(TestDrone.TYPE, 4 * i);
+                    }
+                })
+                .thenWaitUntil(() -> {
+                    for (UUID each : id) {
+                        helper.assertTrue(TestDrone.CRAFTS.containsKey(each), "no drone yet");
+                    }
+                })
+                .thenExecute(() -> {
+                    listen(VesselLinkEvent.Restored.class, seen);
+                    // Trois paires dont le service n'a rien vu : la prochaine lecture les trouve toutes.
+                    for (int i = 0; i < id.length; i += 2) {
+                        TestDrone one = TestDrone.CRAFTS.get(id[i]);
+                        TestDrone two = TestDrone.CRAFTS.get(id[i + 1]);
+                        one.links.add(BodyLink.builder("winch").otherVessel(id[i + 1]).otherBody(UUID.randomUUID())
+                                .otherSocket("hook").build());
+                        two.links.add(BodyLink.builder("hook").otherVessel(id[i]).otherBody(UUID.randomUUID())
+                                .otherSocket("winch").build());
+                    }
+                })
+                .thenWaitUntil(() -> helper.assertTrue(told.size() >= 6, "told of " + told + " at ticks " + ticks))
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(seen);
+                    helper.assertTrue(new java.util.HashSet<>(ticks).size() == 1, "the reading was cut short: told of "
+                            + told + " at ticks " + ticks);
+                    yard.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Un corps qui ne sait pas dire ses attaches n'en a pas moins les siennes : le dire rétabli ensuite serait faux. */
+    @GameTest(template = "empty", batch = "dockingWatchFailing", timeoutTicks = 900)
+    public static void aBodyThatCannotReadItsLinksIsNotTakenForUndocked(GameTestHelper helper) {
+        Yard yard = new Yard(helper, 21);
+        UUID[] id = new UUID[2];
+        long[] added = new long[1];
+        List<String> told = new ArrayList<>();
+        Consumer<VesselLinkEvent.Restored> seen = own(id, event -> told.add(event.vessel().id() + "." + event.link().socket()));
+        helper.startSequence()
+                .thenWaitUntil(yard::loaded)
+                .thenExecute(() -> {
+                    id[0] = yard.land(TestDrone.TYPE, 0);
+                    id[1] = yard.land(TestDrone.TYPE, 4);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(id[0])
+                        && TestDrone.CRAFTS.containsKey(id[1]), "no drones yet"))
+                .thenExecute(() -> {
+                    listen(VesselLinkEvent.Restored.class, seen);
+                    TestDrone.CRAFTS.get(id[0]).links.add(BodyLink.builder("winch").otherVessel(id[1])
+                            .otherBody(UUID.randomUUID()).otherSocket("hook").build());
+                    added[0] = helper.getTick();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(told.size() == 1, "told of " + told))
+                .thenExecute(() -> helper.assertTrue(helper.getTick() - added[0] <= 30, "the reading came "
+                        + (helper.getTick() - added[0]) + " ticks after the link, with vessels.linkWatchTicks at 10"))
+                // Quelques lectures où le corps lève, puis il va mieux.
+                .thenExecute(() -> TestDrone.CRAFTS.get(id[0]).failingLinks = true)
+                .thenIdle(40)
+                .thenExecute(() -> TestDrone.CRAFTS.get(id[0]).failingLinks = false)
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(seen);
+                    helper.assertTrue(TestDrone.CRAFTS.get(id[0]).failedReads > 0, "the service never read the failing body");
+                    helper.assertTrue(told.size() == 1, "an attach that never left was told restored: " + told);
+                    yard.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Un véhicule amarré n'est pas déplacé seul : son partenaire resterait avec un état faux. Refusé, avec ce qu'il
+     * faut faire, avant tout événement ; défait, il peut l'être.
+     */
+    @GameTest(template = "empty", batch = "docking", timeoutTicks = 800)
+    public static void aDockedVesselIsNotLandedElsewhereAlone(GameTestHelper helper) {
+        Yard yard = new Yard(helper, 15);
+        UUID[] id = new UUID[2];
+        int[] placed = new int[1];
+        Consumer<fr.eriniumgroup.space.api.event.VesselPlaceEvent> seen = own(id, event -> placed[0]++);
+        helper.startSequence()
+                .thenWaitUntil(yard::loaded)
+                .thenExecute(() -> {
+                    id[0] = yard.land(TestDrone.KEPT, 0);
+                    id[1] = yard.land(TestDrone.KEPT, 4);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(id[0])
+                        && TestDrone.CRAFTS.containsKey(id[1]), "no drones yet"))
+                .thenExecute(() -> {
+                    TestDrone first = TestDrone.CRAFTS.get(id[0]);
+                    first.links.add(BodyLink.builder("winch").otherVessel(id[1]).otherBody(UUID.randomUUID())
+                            .otherSocket("hook").build());
+                    WorldPos before = first.location;
+                    listen(fr.eriniumgroup.space.api.event.VesselPlaceEvent.class, seen);
+                    boolean refused = false;
+                    try {
+                        yard.vessels.land(id[0], HOME, Surface.MAIN, yard.site.at(12));
+                    } catch (SpaceRefusedException e) {
+                        refused = true;
+                        helper.assertTrue(e.reason().equals(SpaceRefusedException.BUSY), "refused for " + e.reason());
+                    }
+                    helper.assertTrue(refused, "a docked vessel was landed on its own: now at " + first.location);
+                    helper.assertTrue(first.location.equals(before), "it moved to " + first.location);
+                    helper.assertTrue(placed[0] == 0, "the mods were asked about a move that cannot happen");
+                    // Défait, il peut aller où l'on veut.
+                    first.links.clear();
+                    yard.vessels.land(id[0], HOME, Surface.MAIN, yard.site.at(12));
+                    MinecraftForge.EVENT_BUS.unregister(seen);
+                    helper.assertTrue(Math.abs(first.location.position().x() - yard.site.at(12).position().x()) < 0.01,
+                            "it did not go once free: " + first.location);
+                    yard.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Les partenaires d'un engin que l'on tourne le suivent comme un seul bloc, et ceux qui sont debout sur eux tournent
+     * avec : le déplacement de ceux qui sont portés ne se réduit pas à une translation.
+     */
+    @GameTest(template = "empty", batch = "dockingTurn", timeoutTicks = 1200)
+    public static void whoStandsOnADockedPartnerTurnsWithTheUnit(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        FlightGameTests.Sky sky = new FlightGameTests.Sky(helper, 7);
+        UUID buggy = sky.craft(TestDeclarations.CRAFT);
+        UUID winch = sky.craft(TestDeclarations.WINCH);
+        ArmorStand[] standing = new ArmorStand[1];
+        Vec3d[] expected = new Vec3d[1];
+        helper.startSequence()
+                .thenExecute(() -> {
+                    sky.fly(buggy, sky.offset(0));
+                    sky.fly(winch, sky.offset(6));
+                })
+                .thenWaitUntil(() -> {
+                    sky.force(winch);
+                    sky.ready(buggy);
+                    helper.assertTrue(sky.vessels.bodyOf(winch).isPresent(), "no body for the winch yet");
+                })
+                .thenExecute(() -> sky.pilot(buggy, GameType.CREATIVE))
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    DockResult result = sky.vessels.dock(buggy, HITCH, winch, CABLE);
+                    helper.assertTrue(DockResult.DOCKED.equals(result), "docked in flight: " + result);
+                    Vec3d at = held(helper, sky, winch, "winch").location().position();
+                    ArmorStand stand = EntityType.ARMOR_STAND.create(sky.level);
+                    stand.setPos(at.x(), at.y() + 2, at.z());
+                    sky.level.addFreshEntity(stand);
+                    standing[0] = stand;
+                })
+                .thenWaitUntil(() -> helper.assertTrue(held(helper, sky, winch, "winch").carried().contains(standing[0]),
+                        "nothing stands on the winch"))
+                .thenExecute(() -> {
+                    WorldPos now = held(helper, sky, buggy, "buggy").location();
+                    Vec3d apart = held(helper, sky, winch, "winch").location().position().minus(now.position());
+                    Quat turned = Quat.axisAngle(new Vec3d(0, 1, 0), Math.PI);
+                    expected[0] = now.position().plus(turned.multiply(now.orientation().conjugate()).rotate(apart));
+                    held(helper, sky, buggy, "buggy").moveTo(new WorldPos(now.dimension(), now.position(), turned), false);
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    Vec3d winchNow = held(helper, sky, winch, "winch").location().position();
+                    helper.assertTrue(winchNow.minus(expected[0]).length() < 3, "AxionEngine did not turn the pair as one: "
+                            + "the winch is at " + winchNow + " for " + expected[0]);
+                    helper.assertTrue(standing[0].position().distanceTo(FlightGameTests.Sky.vec(winchNow)) < 4,
+                            "the one standing on the winch was left at " + standing[0].position() + " for " + winchNow);
+                    standing[0].discard();
+                    sky.vessels.undock(buggy, HITCH);
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Un moteur qui lève en jugeant une attache la refuse : une autorisation qui échoue ne vaut pas accord. */
+    @GameTest(template = "empty", batch = "docking", timeoutTicks = 900)
+    public static void aJudgementThatFailsRefusesTheAttachAndTheGesture(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Yard yard = new Yard(helper, 16);
+        ServerPlayer[] player = new ServerPlayer[1];
+        UUID[] id = new UUID[2];
+        helper.startSequence()
+                .thenWaitUntil(yard::loaded)
+                .thenExecute(() -> {
+                    id[0] = yard.land(TestDeclarations.CRAFT, 0);
+                    id[1] = yard.land(TestDeclarations.WINCH, 4);
+                    player[0] = TestPlayers.connected(helper);
+                    yard.players(player);
+                })
+                .thenWaitUntil(() -> yard.simulated(id[0], id[1]))
+                .thenExecute(() -> {
+                    LinkRules real = LinkProbe.rules();
+                    helper.assertTrue(real != null, "no rules installed");
+                    LinkProbe.install(new LinkRules() {
+                        @Override
+                        public String mayInteract(UUID vessel, ServerPlayer who, String action) {
+                            throw new IllegalStateException("cannot tell");
+                        }
+
+                        @Override
+                        public boolean mayAttach(Optional<UUID> vessel, Optional<UUID> other, String socket,
+                                String otherSocket, ServerPlayer by) {
+                            throw new IllegalStateException("cannot tell");
+                        }
+                    });
+                    boolean attach;
+                    String click;
+                    try {
+                        attach = LinkProbe.allowAttach(yard.assembly(id[0]), HITCH, Optional.of(yard.assembly(id[1])), CABLE);
+                        click = LinkProbe.allowInteraction(yard.assembly(id[0]), "crochet", player[0], "attach");
+                    } finally {
+                        LinkProbe.install(real);
+                    }
+                    helper.assertTrue(!attach, "an attach that could not be judged was allowed");
+                    helper.assertTrue(click != null, "a gesture that could not be judged was allowed");
+                    yard.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Le joueur d'un clic n'est donné qu'à l'attache que ce clic provoque : ni à celle d'un autre engin, ni à une autre
+     * quand le clic n'a rien trouvé et que l'interaction est finie.
+     */
+    @GameTest(template = "empty", batch = "docking", timeoutTicks = 900)
+    public static void aClickThatFindsNobodyDoesNotLendItsPlayerToAnotherModsAttach(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Yard yard = new Yard(helper, 17);
+        ServerPlayer[] player = new ServerPlayer[1];
+        UUID[] id = new UUID[2];
+        List<Boolean> by = new ArrayList<>();
+        Consumer<VesselDockEvent> seen = own(id, event -> by.add(event.by().isPresent()));
+        helper.startSequence()
+                .thenWaitUntil(yard::loaded)
+                .thenExecute(() -> {
+                    id[0] = yard.land(TestDeclarations.CRAFT, 0);
+                    id[1] = yard.land(TestDeclarations.WINCH, 4);
+                    player[0] = TestPlayers.connected(helper);
+                    yard.players(player);
+                    yard.vessels.transfer(id[0], Owner.player(player[0].getUUID()));
+                    yard.vessels.transfer(id[1], Owner.player(player[0].getUUID()));
+                })
+                .thenWaitUntil(() -> yard.simulated(id[0], id[1]))
+                .thenExecute(() -> {
+                    listen(VesselDockEvent.class, seen);
+                    Assembly craft = yard.assembly(id[0]);
+                    Assembly winch = yard.assembly(id[1]);
+                    // Le geste suivi de l'attache qu'il provoque : l'événement nomme le joueur.
+                    helper.assertTrue(LinkProbe.allowInteraction(craft, "crochet", player[0], "attach") == null, "click refused");
+                    helper.assertTrue(LinkProbe.allowAttach(craft, HITCH, Optional.of(winch), CABLE), "attach refused");
+                    helper.assertTrue(by.equals(List.of(true)), "the player of the gesture was not named: " + by);
+                    by.clear();
+                    // Un clic qui n'a rien trouvé, puis l'attache d'un autre mod sur un autre engin dans le même tick.
+                    helper.assertTrue(LinkProbe.allowInteraction(craft, "crochet", player[0], "attach") == null, "click refused");
+                    helper.assertTrue(LinkProbe.allowAttach(winch, CABLE, Optional.of(craft), HITCH), "attach refused");
+                    helper.assertTrue(by.equals(List.of(false)), "another mod's attach was given the player: " + by);
+                    by.clear();
+                    // Le clic est fini : plus rien ne lui est dû.
+                    helper.assertTrue(LinkProbe.allowInteraction(craft, "crochet", player[0], "attach") == null, "click refused");
+                    LinkProbe.interacted(craft, "crochet", player[0], "attach");
+                    helper.assertTrue(LinkProbe.allowAttach(craft, HITCH, Optional.of(winch), CABLE), "attach refused");
+                    helper.assertTrue(by.equals(List.of(false)), "a finished click was still lent: " + by);
+                    MinecraftForge.EVENT_BUS.unregister(seen);
+                    yard.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Les mods ne sont interrogés que pour un amarrage qui peut avoir lieu : pas pour un refus d'AxionEngine. */
+    @GameTest(template = "empty", batch = "docking", timeoutTicks = 900)
+    public static void theModsAreAskedOnlyAboutADockThatCanHappen(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Yard yard = new Yard(helper, 18);
+        UUID[] id = new UUID[3];
+        List<String> asked = new ArrayList<>();
+        Consumer<VesselDockEvent> seen = own(id, event -> asked.add(event.socket() + ">" + event.otherSocket()));
+        helper.startSequence()
+                .thenWaitUntil(yard::loaded)
+                .thenExecute(() -> {
+                    id[0] = yard.land(TestDeclarations.CRAFT, 0);
+                    id[1] = yard.land(TestDeclarations.WINCH, 4);
+                    id[2] = yard.land(TestDeclarations.WINCH, 8);
+                    listen(VesselDockEvent.class, seen);
+                })
+                .thenWaitUntil(() -> yard.simulated(id[0], id[1], id[2]))
+                .thenExecute(() -> {
+                    VesselService vessels = yard.vessels;
+                    helper.assertTrue(DockResult.UNKNOWN_SOCKET.equals(vessels.dock(id[0], "nothing", id[1], CABLE)), "first");
+                    helper.assertTrue(DockResult.UNKNOWN_SOCKET.equals(vessels.dock(id[0], HITCH, id[1], "nothing")), "second");
+                    helper.assertTrue(asked.isEmpty(), "the mods were asked about a dock AxionEngine cannot make: " + asked);
+                    helper.assertTrue(DockResult.DOCKED.equals(vessels.dock(id[0], HITCH, id[1], CABLE)), "docked");
+                    helper.assertTrue(asked.equals(List.of(HITCH + ">" + CABLE)), "asked " + asked);
+                    // La prise du buggy est prise : AxionEngine refuse, personne n'est interrogé de plus.
+                    helper.assertTrue(DockResult.SOCKET_BUSY.equals(vessels.dock(id[0], HITCH, id[2], CABLE)), "busy");
+                    MinecraftForge.EVENT_BUS.unregister(seen);
+                    helper.assertTrue(asked.size() == 1, "the mods were asked about a busy socket: " + asked);
+                    yard.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Une épave n'a plus de corps à amarrer, d'un côté comme de l'autre. */
+    @GameTest(template = "empty", batch = "docking", timeoutTicks = 800)
+    public static void aWreckHasNoBodyToDock(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Yard yard = new Yard(helper, 19);
+        UUID[] id = new UUID[2];
+        helper.startSequence()
+                .thenWaitUntil(yard::loaded)
+                .thenExecute(() -> {
+                    id[0] = yard.land(TestDeclarations.CRAFT, 0);
+                    id[1] = yard.land(TestDeclarations.WINCH, 4);
+                })
+                .thenWaitUntil(() -> yard.simulated(id[0], id[1]))
+                .thenExecute(() -> {
+                    yard.vessels.wreck(id[0]);
+                    helper.assertTrue(yard.vessels.get(id[0]).orElseThrow().wrecked(), "not a wreck");
+                    DockResult first = yard.vessels.dock(id[0], HITCH, id[1], CABLE);
+                    DockResult second = yard.vessels.dock(id[1], CABLE, id[0], HITCH);
+                    helper.assertTrue(DockResult.NO_BODY.equals(first) && DockResult.NO_BODY.equals(second),
+                            "a wreck docked: " + first + ", " + second);
+                    helper.assertTrue(yard.vessels.links(id[1]).isEmpty(), "the other holds a link");
+                    yard.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * {@code vessels.dockReach} se mesure entre les origines des corps (pas entre leurs prises) et refuse sans interroger
+     * personne ; {@code 0} n'en met aucune.
+     */
+    @GameTest(template = "empty", batch = "dockingReach", timeoutTicks = 800)
+    public static void theDockReachIsMeasuredBetweenBodyOriginsAndRefusesFarVessels(GameTestHelper helper) {
+        Yard yard = new Yard(helper, 20);
+        UUID[] id = new UUID[2];
+        List<String> asked = new ArrayList<>();
+        Consumer<VesselDockEvent> seen = own(id, event -> asked.add("asked"));
+        helper.startSequence()
+                .thenWaitUntil(yard::loaded)
+                .thenExecute(() -> {
+                    id[0] = yard.land(TestDrone.TYPE, 0);
+                    id[1] = yard.land(TestDrone.TYPE, 8);
+                    listen(VesselDockEvent.class, seen);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(id[0])
+                        && TestDrone.CRAFTS.containsKey(id[1]), "no drones yet"))
+                .thenExecute(() -> {
+                    // Huit blocs entre leurs origines.
+                    Settings.hold(SpaceConfig.DOCK_REACH, 7.5);
+                    DockResult far = yard.vessels.dock(id[0], "hook", id[1], "winch");
+                    helper.assertTrue(DockResult.UNREACHABLE.equals(far), "8 blocks apart with a reach of 7.5: " + far);
+                    helper.assertTrue(asked.isEmpty(), "the mods were asked about a dock that is too far: " + asked);
+                    helper.assertTrue(TestDrone.CRAFTS.get(id[0]).docked.isEmpty(), "the body was asked");
+                    Settings.hold(SpaceConfig.DOCK_REACH, 8.5);
+                    DockResult near = yard.vessels.dock(id[0], "hook", id[1], "winch");
+                    helper.assertTrue(DockResult.DOCKED.equals(near), "8 blocks apart with a reach of 8.5: " + near);
+                    helper.assertTrue(yard.vessels.undock(id[0], "hook"), "not undocked");
+                    Settings.hold(SpaceConfig.DOCK_REACH, 0);
+                    helper.assertTrue(DockResult.DOCKED.equals(yard.vessels.dock(id[0], "hook", id[1], "winch")),
+                            "no limit at 0");
+                    MinecraftForge.EVENT_BUS.unregister(seen);
+                    Settings.release(SpaceConfig.DOCK_REACH);
+                    yard.close();
+                })
+                .thenSucceed();
+    }
+
 
     // Les commandes d'administration
 

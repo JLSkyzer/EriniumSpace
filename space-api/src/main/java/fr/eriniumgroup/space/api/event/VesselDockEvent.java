@@ -7,7 +7,14 @@ import javax.annotation.Nullable;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.eventbus.api.Cancelable;
 
-/** Deux véhicules vont s'amarrer. {@link #vessel()} est celui qui le demande. */
+/**
+ * Deux véhicules vont s'amarrer. {@link #vessel()} est celui qui le demande.
+ *
+ * <p>Pour un corps d'AxionEngine, l'événement n'est publié qu'une fois l'attache jugée possible par le moteur (prises
+ * connues, compatibles et libres, ni cycle ni chaîne trop longue, aimant allumé) : l'annuler refuse l'amarrage
+ * ({@code DockResult.REFUSED}) sans rien attacher. Un corps d'un mod n'a pas ce jugement : l'événement précède la
+ * demande à son corps, qui peut encore refuser.
+ */
 @Cancelable
 public class VesselDockEvent extends VesselEvent {
 

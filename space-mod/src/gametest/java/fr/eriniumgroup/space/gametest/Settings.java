@@ -17,7 +17,8 @@ import net.minecraftforge.eventbus.api.EventPriority;
  */
 final class Settings {
     private static final List<ForgeConfigSpec.DoubleValue> TOUCHED = List.of(SpaceConfig.JOIN_DISTANCE,
-            SpaceConfig.SPLIT_DISTANCE, SpaceConfig.RECENTER_RADIUS, SpaceConfig.RECENTER_HEIGHT);
+            SpaceConfig.SPLIT_DISTANCE, SpaceConfig.RECENTER_RADIUS, SpaceConfig.RECENTER_HEIGHT,
+            SpaceConfig.DOCK_REACH);
     private static final Map<ForgeConfigSpec.DoubleValue, Double> WANTED = new LinkedHashMap<>();
     private static boolean listening;
 

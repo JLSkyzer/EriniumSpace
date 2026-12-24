@@ -54,6 +54,10 @@ final class TestDrone implements PilotableBody {
     private boolean released;
     boolean grounded;
     final List<BodyLink> links = new ArrayList<>();
+    /** Vrai pour un corps qui ne sait plus dire ses attaches : un mod qui lève. */
+    boolean failingLinks;
+    /** Combien de lectures ont levé : la preuve que le service a bien lu pendant la panne. */
+    int failedReads;
 
     private TestDrone(WorldPos at, boolean mobile) {
         location = at;
@@ -133,6 +137,10 @@ final class TestDrone implements PilotableBody {
 
     @Override
     public List<BodyLink> links() {
+        if (failingLinks) {
+            failedReads++;
+            throw new IllegalStateException("the links of this body cannot be read");
+        }
         return List.copyOf(links);
     }
 

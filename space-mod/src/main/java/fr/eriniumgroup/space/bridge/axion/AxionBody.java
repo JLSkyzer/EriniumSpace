@@ -208,7 +208,9 @@ final class AxionBody implements PilotableBody {
         if (!at.dimension().equals(now.dimension())) {
             throw new IllegalArgumentException("the craft is in " + now.dimension() + ", not " + at.dimension());
         }
-        Vec3 by = vec(at.position()).subtract(vec(now.position()));
+        // L'ensemble attaché bouge d'un seul bloc rigide : ce qui est debout dessus fait de même, et tourne avec lui quand
+        // l'orientation change (autour de la place de l'engin qu'on déplace), au lieu d'être seulement translaté.
+        Quat turn = at.orientation().multiply(now.orientation().conjugate());
         // Ceux qui sont debout dessus restent sur place quand AxionEngine le déplace : on les emmène. Il emmène aussi
         // tout ce qui lui est attaché, d'un seul bloc ; ceux qui sont debout sur ces engins-là, ou assis dedans, aussi.
         List<Assembly> hauled = attached();
@@ -221,10 +223,16 @@ final class AxionBody implements PilotableBody {
             hauled.forEach(other -> other.seats().forEach(seat -> other.occupant(seat.name()).ifPresent(moved::add)));
             rules.carriedAway(moved);
         }
+        List<Vec3> arrivals = new ArrayList<>();
+        for (Entity entity : standing) {
+            Vec3d offset = new Vec3d(entity.getX(), entity.getY(), entity.getZ()).minus(now.position());
+            arrivals.add(vec(at.position().plus(turn.rotate(offset))));
+        }
         assembly.teleport(new Transform(vec(at.position()), rotation(at.orientation()), assembly.transform().scale()),
                 !keepMotion);
-        standing.forEach(entity -> entity.teleportTo(entity.getX() + by.x, entity.getY() + by.y,
-                entity.getZ() + by.z));
+        for (int i = 0; i < standing.size(); i++) {
+            standing.get(i).teleportTo(arrivals.get(i).x, arrivals.get(i).y, arrivals.get(i).z);
+        }
     }
 
     /** Les autres engins qu'AxionEngine déplace avec celui-ci : tout ce qui lui est attaché, de proche en proche. */

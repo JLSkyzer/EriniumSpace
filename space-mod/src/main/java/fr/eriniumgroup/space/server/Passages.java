@@ -345,7 +345,7 @@ final class Passages {
                 : new Passage(previous.departure(), arrival, previous.from(), target, seats);
         space.vessels().notePassage(id, note);
 
-        List<BodyLink> links = detach(vessel, body);
+        List<Undone> links = detach(vessel, body);
         if (links == null) {
             fail(run, "a link may not be undone", veiled);
             return;
@@ -408,23 +408,36 @@ final class Passages {
      * Défait ce qui tient à l'engin et rend ce qu'il tenait. {@code null}, sans rien défaire, si un mod s'y oppose.
      */
     @Nullable
-    private List<BodyLink> detach(FleetVessel vessel, PilotableBody body) {
+    private List<Undone> detach(FleetVessel vessel, PilotableBody body) {
         List<BodyLink> links = space.vessels().linksOf(vessel.id(), body);
         for (BodyLink link : links) {
             if (!ModCalls.accepted(new VesselUndockEvent(space.vessels().view(vessel), link, null))) {
                 return null;
             }
         }
+        List<Undone> undone = new ArrayList<>();
         links.forEach(link -> {
+            // Qui l'a faite, à lire avant que le service oublie la prise.
+            boolean byOther = !space.vessels().initiated(vessel.id(), link.socket())
+                    && link.otherVessel().map(other -> space.vessels().initiated(other, link.otherSocket())).orElse(false);
+            undone.add(new Undone(link, byOther));
             space.vessels().acting(() -> body.undock(link.socket()));
             space.vessels().unlinked(vessel.id(), link);
         });
-        return links;
+        return undone;
     }
 
-    /** Un passage qui n'a pas eu lieu : les attaches défaites sont refaites, avec ce que le corps sait refaire. */
-    private void redock(UUID vessel, PilotableBody body, List<BodyLink> links) {
-        for (BodyLink link : links) {
+    /** Une attache défaite pour un passage, et si elle avait été faite depuis l'autre bout. */
+    private record Undone(BodyLink link, boolean byOther) {
+    }
+
+    /**
+     * Un passage qui n'a pas eu lieu : les attaches défaites sont refaites, avec ce que le corps sait refaire, depuis le
+     * bout qui les avait faites (AxionEngine garde les paramètres de la prise d'où l'attache part), et dites rétablies.
+     */
+    private void redock(UUID vessel, PilotableBody body, List<Undone> links) {
+        for (Undone undone : links) {
+            BodyLink link = undone.link();
             PilotableBody other = link.otherVessel().flatMap(space.vessels()::pilotable).orElse(null);
             if (other == null) {
                 EriniumSpace.LOGGER.warn("[passage] the link {} could not be made again: nothing to hold it to",
@@ -433,9 +446,10 @@ final class Passages {
             }
             DockResult[] result = {DockResult.REFUSED};
             ModCalls.tell("dock of a body", () -> space.vessels().acting(
-                    () -> result[0] = body.dock(link.socket(), other, link.otherSocket())));
+                    () -> result[0] = undone.byOther() ? other.dock(link.otherSocket(), body, link.socket())
+                            : body.dock(link.socket(), other, link.otherSocket())));
             if (DockResult.DOCKED.equals(result[0])) {
-                space.vessels().relinked(vessel, link);
+                space.vessels().relinked(vessel, link, undone.byOther());
             } else {
                 EriniumSpace.LOGGER.warn("[passage] the link {} could not be made again: {}", link.socket(),
                         result[0].reason());

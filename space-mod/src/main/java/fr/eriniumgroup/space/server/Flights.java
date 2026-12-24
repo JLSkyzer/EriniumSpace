@@ -415,7 +415,7 @@ final class Flights {
             Craft leader = unit.get(0);
             Vec3d by = to.minus(leader.at.position());
             SpaceServer.guard("moving vessel " + id, () -> {
-                if (!ready(zone, leader, to)) {
+                if (!ready(zone, unit, leader, to, by)) {
                     return;
                 }
                 space.vessels().moveInZone(Objects.requireNonNull(leader.body),
@@ -437,17 +437,27 @@ final class Flights {
      * L'arrivée d'abord : déplacé dans des chunks qui ne tournent pas, un engin s'arrêterait net. Faux tant qu'on les
      * attend.
      */
-    private boolean ready(FlightZone zone, Craft leader, Vec3d to) {
+    private boolean ready(FlightZone zone, List<Craft> unit, Craft leader, Vec3d to, Vec3d by) {
         ServerLevel level = Convert.level(space.server(), zone.dimension());
         Seen known = seen.get(leader.id());
         if (level == null || known == null) {
             return false;
         }
         keep(level, new ChunkPos(Convert.block(to)));
+        boolean ticking = level.isPositionEntityTicking(Convert.block(to));
+        // Ce qui lui est attaché arrive d'un seul bloc : ses chunks d'arrivée aussi, sans quoi AxionEngine les charge
+        // d'un coup pendant le saut.
+        for (Craft member : unit) {
+            if (member != leader) {
+                Vec3d arrival = member.at.position().plus(by);
+                keep(level, new ChunkPos(Convert.block(arrival)));
+                ticking &= level.isPositionEntityTicking(Convert.block(arrival));
+            }
+        }
         if (known.waiting == 0) {
             known.waiting = ticks;
         }
-        if (!level.isPositionEntityTicking(Convert.block(to)) && ticks - known.waiting < PRELOAD_TICKS) {
+        if (!ticking && ticks - known.waiting < PRELOAD_TICKS) {
             return false;
         }
         known.waiting = 0;

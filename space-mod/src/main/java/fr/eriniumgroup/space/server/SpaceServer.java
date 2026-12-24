@@ -208,6 +208,11 @@ public final class SpaceServer {
         vessels.notePassage(vessel, new Passage(departure, arrival, from, arrival.at(), Map.of()));
     }
 
+    /** Vrai tant que l'engin de ce véhicule est entre deux mondes, pour les essais. */
+    public boolean passageRunning(UUID vessel) {
+        return passages.passing(vessel);
+    }
+
     /** Vrai si la note de ce véhicule attend la sauvegarde des mondes avant de s'effacer, pour les essais. */
     public boolean passageAwaitsSave(UUID vessel) {
         return passages.awaitingSave(vessel);

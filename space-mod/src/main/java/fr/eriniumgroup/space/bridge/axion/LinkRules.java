@@ -27,4 +27,12 @@ public interface LinkRules {
      */
     boolean mayAttach(Optional<UUID> vessel, Optional<UUID> other, String socket, String otherSocket,
             @Nullable ServerPlayer by);
+
+    /**
+     * Vrai pendant que le service attend d'AxionEngine le jugement de sa propre attache : {@link #mayAttach} est alors
+     * demandé même pour ce que le service fait lui-même, pour que les mods soient interrogés une fois l'attache jugée possible.
+     */
+    default boolean awaitsOwnAttach() {
+        return false;
+    }
 }

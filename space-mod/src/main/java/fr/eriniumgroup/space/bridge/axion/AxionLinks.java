@@ -32,9 +32,14 @@ final class AxionLinks implements AttachmentListener, InteractionListener {
     private LinkRules rules;
     /** Combien d'appels du moteur sont en cours : ce qu'ils posent ou défont, il le sait déjà. */
     private int quiet;
-    /** Le joueur dont le geste est en cours de jugement, pour le tick du serveur où il l'a fait. */
+    /**
+     * Le joueur dont le geste est en cours de jugement, l'engin sur lequel il a cliqué, et le tick du serveur : l'attache
+     * qui en sort part de cet engin dans ce tick, et le geste fini ({@link #interacted}) ne vaut plus.
+     */
     @Nullable
     private ServerPlayer actor;
+    @Nullable
+    private UUID actorAssembly;
     private int actorTick;
 
     /** Fait ce que le moteur demande à AxionEngine sans que cela lui soit redit. */
@@ -49,22 +54,30 @@ final class AxionLinks implements AttachmentListener, InteractionListener {
 
     @Override
     public boolean allow(Assembly assembly, String socket, Optional<Assembly> other, String otherSocket, String kind) {
-        if (quiet > 0 || rules == null || other.isEmpty()) {
+        // Ce que le service fait lui-même passe aussi par ses règles : elles savent quand c'est lui (pour ne pas se juger,
+        // ou pour demander aux mods au bon moment).
+        if (rules == null || other.isEmpty() || quiet > 0 && !rules.awaitsOwnAttach()) {
             return true;
         }
-        ServerPlayer by = actor != null && actorTick == actor.server.getTickCount() ? actor : null;
-        actor = null;
+        boolean gesture = actor != null && actorTick == actor.server.getTickCount() && assembly.id().equals(actorAssembly);
+        ServerPlayer by = gesture ? actor : null;
+        if (gesture) {
+            forgetActor();
+        }
         try {
             return rules.mayAttach(AxionBody.mark(assembly), AxionBody.mark(other.get()), socket, otherSocket, by);
         } catch (RuntimeException e) {
-            EriniumSpace.LOGGER.error("Could not judge an AxionEngine attachment", e);
-            return true;
+            // Une autorisation qui échoue refuse.
+            EriniumSpace.LOGGER.error("Could not judge an AxionEngine attachment: refused", e);
+            return false;
         }
     }
 
     @Override
     public void attached(Assembly assembly, String socket, Optional<Assembly> other, String otherSocket, String kind) {
-        actor = null;
+        if (assembly.id().equals(actorAssembly)) {
+            forgetActor();
+        }
         if (quiet == 0) {
             note(() -> {
                 BodyChanges.End from = end(assembly, socket);
@@ -95,13 +108,26 @@ final class AxionLinks implements AttachmentListener, InteractionListener {
             String refused = vessel.isPresent() ? rules.mayInteract(vessel.get(), by, action) : null;
             if (refused == null && action.equals("attach")) {
                 actor = by;
+                actorAssembly = assembly.id();
                 actorTick = by.server.getTickCount();
             }
             return refused;
         } catch (RuntimeException e) {
-            EriniumSpace.LOGGER.error("Could not judge an AxionEngine interaction", e);
-            return null;
+            // Une autorisation qui échoue refuse.
+            EriniumSpace.LOGGER.error("Could not judge an AxionEngine interaction: refused", e);
+            return NOT_ALLOWED;
         }
+    }
+
+    /** Le geste est fini, avec ou sans attache : le joueur n'est plus à donner à personne. */
+    @Override
+    public void interacted(Assembly assembly, String node, Player player, String action) {
+        forgetActor();
+    }
+
+    private void forgetActor() {
+        actor = null;
+        actorAssembly = null;
     }
 
     private static BodyChanges.End end(Assembly assembly, String socket) {
@@ -137,12 +163,17 @@ final class AxionLinks implements AttachmentListener, InteractionListener {
     /** Commence ou cesse de noter ; ce qui n'a pas été lu est oublié. */
     void follow(boolean value) {
         followed = value;
-        actor = null;
+        forgetActor();
         seen.clear();
     }
 
     /** Les règles du serveur en cours, {@code null} quand il n'y en a plus. */
     void rules(@Nullable LinkRules judge) {
         rules = judge;
+    }
+
+    @Nullable
+    LinkRules rules() {
+        return rules;
     }
 }

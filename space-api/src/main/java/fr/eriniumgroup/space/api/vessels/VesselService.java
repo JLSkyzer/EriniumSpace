@@ -148,6 +148,9 @@ public interface VesselService {
      * @param surface la surface
      * @param at      la place dans le monde
      * @throws IllegalArgumentException si l'astre ou la surface est inconnu, ou la place hors de la surface
+     * @throws SpaceRefusedException    ({@link SpaceRefusedException#BUSY}) s'il est amarré à un autre véhicule et que la
+     *                                  place est dans le monde où est déjà son corps ({@link #undock} d'abord) ; un
+     *                                  passage vers un autre monde défait les amarrages lui-même
      */
     Vessel land(UUID id, Id body, Id surface, WorldPos at);
 
@@ -162,7 +165,9 @@ public interface VesselService {
      * @param around ce depuis quoi {@code offset} est compté : un astre, un système, ou tout ce qui a une pose
      * @param offset mètres d'espace depuis {@code around}
      * @throws IllegalArgumentException si le véhicule n'existe pas
-     * @throws SpaceRefusedException    ({@link SpaceRefusedException#BUSY}) s'il est en route,
+     * @throws SpaceRefusedException    ({@link SpaceRefusedException#BUSY}) s'il est en route, ou amarré à un autre
+     *                                  véhicule alors que son corps est déjà dans la zone de vol (il y emmènerait son
+     *                                  partenaire sans que celui-ci le sache : {@link #undock} d'abord),
      *                                  ({@link SpaceRefusedException#WRECKED}) si c'est une épave,
      *                                  ({@link SpaceRefusedException#UNREACHABLE}) si {@code around} n'a pas de pose,
      *                                  si son système n'a pas de zone de vol, ou si son corps qui dure est dans un autre
@@ -285,7 +290,11 @@ public interface VesselService {
      * <p>Sont refusés sans que les mods soient interrogés : un véhicule amarré à lui-même ou à un autre monde, trop loin
      * ({@code vessels.dockReach}), ou en passage entre deux mondes ({@code UNREACHABLE}, {@code REFUSED}), ou sans corps
      * ({@code NO_BODY}, aussi quand AxionEngine est absent ou désactivé : jamais d'exception). Les autres sont d'abord
-     * soumis à {@link fr.eriniumgroup.space.api.event.VesselDockEvent}, que tout mod peut annuler ({@code REFUSED}).
+     * soumis à {@link fr.eriniumgroup.space.api.event.VesselDockEvent}, que tout mod peut annuler ({@code REFUSED}) :
+     * pour un corps d'AxionEngine, une fois l'attache jugée possible par le moteur (voir l'événement).
+     *
+     * <p>{@code vessels.dockReach} se mesure entre les origines des deux corps, pas entre leurs prises, et ne vaut que
+     * pour cet appel : une attache posée par un geste ou par un autre mod directement chez AxionEngine n'est pas mesurée.
      *
      * @param vessel      un véhicule
      * @param socket      une prise de son corps

@@ -32,7 +32,8 @@ public abstract class VesselLinkEvent extends VesselEvent {
          * @param vessel le véhicule
          * @param link   ce qui tenait, vu de lui
          * @param cause  ce qu'AxionEngine en dit : {@code detached} (un geste ou un autre mod), {@code broken} (au-delà de
-         *               sa force), {@code misaligned}, {@code magnet_off}, {@code removed} (l'autre extrémité a disparu)
+         *               sa force), {@code misaligned}, {@code magnet_off}, {@code removed} (l'autre extrémité a disparu),
+         *               {@code teleported} (une ancre à un bloc lâchée parce que l'engin a été déplacé)
          */
         public Broken(Vessel vessel, BodyLink link, String cause) {
             super(vessel, link);
@@ -47,7 +48,12 @@ public abstract class VesselLinkEvent extends VesselEvent {
 
     /**
      * Un amarrage d'avant est rétabli : corps rechargés, redémarrage. Dit au plus tard {@code vessels.linkWatchTicks}
-     * ticks après que le corps est là.
+     * ticks après que le corps est là, aux deux véhicules. Dit aussi, aux deux, pour un amarrage défait pour un passage
+     * entre deux mondes qui n'a pas eu lieu et que le service a refait (le {@code VesselUndockEvent} de ce passage a
+     * été publié ; celui-ci dit qu'il n'a rien changé). Un écouteur peut défaire l'amarrage ({@code undock}).
+     *
+     * <p>Un corps dont la lecture des amarrages échoue à un relevé est ignoré à ce relevé, pas pris pour un corps sans
+     * amarrage. Un rechargement plus court qu'un relevé peut n'être vu que d'un côté.
      */
     public static class Restored extends VesselLinkEvent {
 

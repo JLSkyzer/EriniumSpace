@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.gametest;
 import dev.axion.api.AxionApi;
 import dev.axion.api.assembly.Assembly;
 import dev.axion.api.assembly.EnergyStore;
+import dev.axion.api.attach.Attachments;
 import dev.axion.api.content.DefinitionRef;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
@@ -13,9 +14,13 @@ import fr.eriniumgroup.space.api.event.AtmosphereExitEvent;
 import fr.eriniumgroup.space.api.event.LandingEvent;
 import fr.eriniumgroup.space.api.event.TakeoffEvent;
 import fr.eriniumgroup.space.api.event.VesselArriveEvent;
+import fr.eriniumgroup.space.api.event.VesselDockEvent;
+import fr.eriniumgroup.space.api.event.VesselLinkEvent;
 import fr.eriniumgroup.space.api.event.VesselUndockEvent;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
+import fr.eriniumgroup.space.api.vessels.DockResult;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.api.vessels.VesselService;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Owner;
@@ -757,6 +762,263 @@ public final class PassageGameTests {
                 .thenSucceed();
     }
 
+    // Relecture de la tâche 8 : amarrage et passages
+
+    /** Un passage qui échoue refait ce qu'il a défait depuis l'extrémité qui l'avait fait, et le dit à ceux qui l'ont vu défaire. */
+    @GameTest(template = "empty", batch = "passageRedockOrigin", timeoutTicks = 900)
+    public static void aRefusedPassageRedocksFromTheEndThatMadeTheLinkAndSaysSo(GameTestHelper helper) {
+        Trip trip = new Trip(helper, 31);
+        UUID[] partner = new UUID[1];
+        List<String> undocked = new ArrayList<>();
+        List<String> restored = new ArrayList<>();
+        int[] asked = new int[1];
+        Consumer<VesselUndockEvent> undock = event -> {
+            if (event.vessel().id().equals(trip.id)) {
+                undocked.add(event.link().socket());
+            }
+        };
+        Consumer<VesselLinkEvent.Restored> back = event -> {
+            if (event.vessel().id().equals(trip.id) || event.vessel().id().equals(partner[0])) {
+                restored.add(event.vessel().id().equals(trip.id) ? "craft." + event.link().socket()
+                        : "partner." + event.link().socket());
+            }
+        };
+        Consumer<VesselDockEvent> dock = event -> {
+            if (event.vessel().id().equals(trip.id) || event.vessel().id().equals(partner[0])) {
+                asked[0]++;
+            }
+        };
+        helper.startSequence()
+                .thenWaitUntil(trip::loaded)
+                .thenExecute(() -> {
+                    trip.land(TestDrone.KEPT);
+                    partner[0] = trip.site.landAt(TestDrone.TYPE, 4);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id)
+                        && TestDrone.CRAFTS.containsKey(partner[0]), "no drones yet"))
+                .thenExecute(() -> {
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    // Il dit pouvoir partir, puis refuse : un autre mod a annulé le changement de monde.
+                    drone.liar = true;
+                    drone.links.add(BodyLink.builder("winch").otherVessel(partner[0]).otherBody(UUID.randomUUID())
+                            .otherSocket("hook").build());
+                    // C'est le partenaire qui a fait l'amarrage : ses paramètres de prise sont ceux qui comptent.
+                    DockResult made = trip.vessels.dock(partner[0], "hook", trip.id, "winch");
+                    helper.assertTrue(DockResult.DOCKED.equals(made), "docked: " + made);
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselUndockEvent.class, undock);
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselLinkEvent.Restored.class, back);
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselDockEvent.class, dock);
+                    trip.lift(drone);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.get(trip.id).docked.size()
+                        + TestDrone.CRAFTS.get(partner[0]).docked.size() >= 3, "no failed passage yet: "
+                        + TestDrone.CRAFTS.get(trip.id).docked + " " + TestDrone.CRAFTS.get(partner[0]).docked))
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(undock);
+                    MinecraftForge.EVENT_BUS.unregister(back);
+                    MinecraftForge.EVENT_BUS.unregister(dock);
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    TestDrone other = TestDrone.CRAFTS.get(partner[0]);
+                    helper.assertTrue(drone.docked.equals(List.of("undock winch")), "the link was made again from the "
+                            + "end that was in transit: " + drone.docked + " / " + other.docked);
+                    helper.assertTrue(other.docked.equals(List.of("dock hook", "dock hook")), "the end that made the link "
+                            + "did not make it again: " + other.docked);
+                    helper.assertTrue(undocked.equals(List.of("winch")), "undock events " + undocked);
+                    helper.assertTrue(restored.size() == 2 && restored.contains("craft.winch")
+                            && restored.contains("partner.hook"), "the mods were not told of the link made again: "
+                            + restored);
+                    helper.assertTrue(asked[0] == 0, "the mods were asked about a dock that is not new");
+                    trip.vessels.remove(partner[0]);
+                    TestDrone.CRAFTS.remove(partner[0]);
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * AxionEngine : le changement de monde refusé, l'attache revient avec les mêmes données, faite du même côté, et chacun
+     * des deux véhicules l'apprend.
+     */
+    @GameTest(template = "empty", batch = "passageRedockAxion", timeoutTicks = 1200)
+    public static void aRefusedWorldChangeGivesTheEngineLinkBackAsItWasAndSaysSo(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Trip trip = new Trip(helper, 32);
+        UUID[] winch = new UUID[1];
+        int[] refused = new int[1];
+        List<String> undocked = new ArrayList<>();
+        List<String> restored = new ArrayList<>();
+        int[] asked = new int[1];
+        List<Attachments.Attachment> before = new ArrayList<>();
+        Consumer<EntityTravelToDimensionEvent> refuse = event -> {
+            // Les deux engins de cet essai montent ensemble, d'un seul bloc, et passent tous deux la limite : les deux
+            // passages sont refusés. Un autre, encore en route d'un essai d'avant, n'est pas à refuser ici.
+            if (event.getEntity().getUUID().equals(trip.assembly().entity().getUUID())
+                    || event.getEntity().getUUID().equals(trip.entityOf(winch[0]))) {
+                refused[0]++;
+                event.setCanceled(true);
+            }
+        };
+        Consumer<VesselUndockEvent> undock = event -> {
+            if (event.vessel().id().equals(trip.id) || event.vessel().id().equals(winch[0])) {
+                undocked.add(event.link().socket());
+            }
+        };
+        Consumer<VesselLinkEvent.Restored> back = event -> {
+            if (event.vessel().id().equals(trip.id) || event.vessel().id().equals(winch[0])) {
+                restored.add(event.vessel().id().equals(trip.id) ? "buggy" : "winch");
+            }
+        };
+        Consumer<VesselDockEvent> dock = event -> {
+            if (event.vessel().id().equals(trip.id) || event.vessel().id().equals(winch[0])) {
+                asked[0]++;
+            }
+        };
+        List<String> broken = new ArrayList<>();
+        Consumer<VesselLinkEvent.Broken> lost = event -> {
+            if (event.vessel().id().equals(trip.id) || event.vessel().id().equals(winch[0])) {
+                broken.add(event.cause());
+            }
+        };
+        helper.startSequence()
+                .thenWaitUntil(trip::loaded)
+                .thenExecute(() -> {
+                    trip.land(TestDeclarations.CRAFT);
+                    winch[0] = trip.site.landAt(TestDeclarations.WINCH, 4);
+                })
+                .thenWaitUntil(() -> {
+                    trip.site.embodied();
+                    helper.assertTrue(trip.vessels.bodyOf(winch[0]).filter(PilotableBody.class::isInstance)
+                            .map(PilotableBody.class::cast).map(PilotableBody::ready).orElse(false), "no winch yet");
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    trip.pilot(GameType.SURVIVAL);
+                    // C'est le treuil qui fait l'amarrage : c'est de lui que viennent les paramètres de l'attache.
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselLinkEvent.Broken.class, lost);
+                    DockResult made = trip.vessels.dock(winch[0], "sortie_cable", trip.id, "attelage");
+                    helper.assertTrue(DockResult.DOCKED.equals(made), "docked: " + made);
+                })
+                // Le temps que la corde prenne sa longueur et sa tension : c'est ce état-là qui doit revenir.
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    before.addAll(trip.assembly().attachments().list());
+                    helper.assertTrue(before.size() == 1, "the link did not hold until the passage: " + before + ", broken "
+                            + broken + ", service " + trip.vessels.links(trip.id));
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselUndockEvent.class, undock);
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselLinkEvent.Restored.class, back);
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselDockEvent.class, dock);
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false,
+                            EntityTravelToDimensionEvent.class, refuse);
+                    trip.climbOut();
+                    // Le treuil monte du même pas que l'engin : sans cela la corde, tendue pendant le voile, cède avant le
+                    // passage et il n'y a plus d'attache à défaire.
+                    trip.vessels.bodyOf(winch[0]).filter(PilotableBody.class::isInstance).map(PilotableBody.class::cast)
+                            .ifPresent(body -> body.setMotion(new Vec3d(0, 30, 0), Vec3d.ZERO));
+                })
+                // Un passage refusé par véhicule : le lien est défait puis refait pour chacun, et dit aux deux à chaque fois.
+                .thenWaitUntil(() -> helper.assertTrue(refused[0] > 0 && !undocked.isEmpty()
+                        && restored.size() >= 2 * undocked.size(), "passage refused "
+                        + refused[0] + " time(s), undock events " + undocked + ", restored " + restored + ", broken " + broken))
+                .thenIdle(15)
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(undock);
+                    MinecraftForge.EVENT_BUS.unregister(back);
+                    MinecraftForge.EVENT_BUS.unregister(dock);
+                    MinecraftForge.EVENT_BUS.unregister(refuse);
+                    MinecraftForge.EVENT_BUS.unregister(lost);
+                    helper.assertTrue(broken.isEmpty(), "the link broke on the way: " + broken);
+                    List<Attachments.Attachment> after = trip.assembly().attachments().list();
+                    helper.assertTrue(before.size() == 1 && after.size() == 1, "attachments " + before + " then " + after);
+                    Attachments.Attachment one = before.get(0);
+                    Attachments.Attachment now = after.get(0);
+                    helper.assertTrue(one.socket().equals(now.socket()) && one.otherSocket().equals(now.otherSocket())
+                            && one.other().equals(now.other()) && one.kind().equals(now.kind())
+                            && one.owner().equals(now.owner()) && Math.abs(one.length() - now.length()) < 0.5,
+                            "the link did not come back as it was: " + one + " then " + now);
+                    helper.assertTrue(!undocked.isEmpty() && restored.size() == 2 * undocked.size()
+                            && restored.stream().filter("buggy"::equals).count() == undocked.size()
+                            && restored.stream().filter("winch"::equals).count() == undocked.size(),
+                            "the mods were not told, to both vessels, of each link made again: undocked " + undocked
+                                    + ", restored " + restored);
+                    helper.assertTrue(asked[0] == 0, "the mods were asked about a dock that is not new");
+                    trip.vessels.remove(winch[0]);
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Un véhicule déjà dans la zone de vol, amarré, n'y est pas déplacé seul par {@code fly}. */
+    @GameTest(template = "empty", batch = "passageDockedFly", timeoutTicks = 1200)
+    public static void aDockedVesselIsNotFlownElsewhereAlone(GameTestHelper helper) {
+        Trip trip = new Trip(helper, 30);
+        WorldPos[] before = new WorldPos[1];
+        helper.startSequence()
+                .thenWaitUntil(trip::loaded)
+                .thenExecute(() -> trip.land(TestDrone.KEPT))
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
+                .thenExecute(() -> trip.lift(TestDrone.CRAFTS.get(trip.id)))
+                .thenWaitUntil(trip::expectFlying)
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    TestDrone drone = TestDrone.CRAFTS.get(trip.id);
+                    // À l'arrêt dans la zone : son corps y reste, et un mod peut le placer ailleurs.
+                    trip.vessels.park(trip.id, Destination.orbit(HOME));
+                    drone.links.add(BodyLink.builder("winch").otherVessel(UUID.randomUUID()).otherBody(UUID.randomUUID())
+                            .otherSocket("hook").build());
+                    before[0] = drone.location;
+                    boolean refused = false;
+                    try {
+                        trip.vessels.fly(trip.id, Ref.body(HOME), new Vec3d(5000, 30_000, 0));
+                    } catch (SpaceRefusedException e) {
+                        refused = true;
+                        helper.assertTrue(e.reason().equals(SpaceRefusedException.BUSY), "refused for " + e.reason());
+                    }
+                    helper.assertTrue(refused, "a docked vessel was flown on its own: now at " + drone.location);
+                    helper.assertTrue(drone.location.equals(before[0]), "it moved to " + drone.location);
+                    drone.links.clear();
+                    trip.vessels.fly(trip.id, Ref.body(HOME), new Vec3d(5000, 30_000, 0));
+                    helper.assertTrue(!drone.location.equals(before[0]), "it stayed once free");
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Un véhicule dont l'engin est entre deux mondes ne s'amarre pas : sa place n'est pas encore celle qu'il aura. */
+    @GameTest(template = "empty", batch = "passageDockWhilePassing", timeoutTicks = 900)
+    public static void aVesselChangingWorldCannotBeDocked(GameTestHelper helper) {
+        Trip trip = new Trip(helper, 33);
+        UUID[] partner = new UUID[1];
+        DockResult[] result = new DockResult[2];
+        helper.startSequence()
+                .thenWaitUntil(trip::loaded)
+                .thenExecute(() -> {
+                    trip.land(TestDrone.KEPT);
+                    partner[0] = trip.site.landAt(TestDrone.TYPE, 4);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id)
+                        && TestDrone.CRAFTS.containsKey(partner[0]), "no drones yet"))
+                .thenExecute(() -> trip.lift(TestDrone.CRAFTS.get(trip.id)))
+                // Au tick même où le passage est en cours : il peut finir au suivant.
+                .thenWaitUntil(() -> {
+                    helper.assertTrue(SpaceServer.get().passageRunning(trip.id), "no passage yet");
+                    result[0] = trip.vessels.dock(trip.id, "winch", partner[0], "hook");
+                    result[1] = trip.vessels.dock(partner[0], "hook", trip.id, "winch");
+                })
+                .thenExecute(() -> {
+                    helper.assertTrue(DockResult.REFUSED.equals(result[0]) && DockResult.REFUSED.equals(result[1]),
+                            "docked while changing world: " + result[0] + ", " + result[1]);
+                    helper.assertTrue(TestDrone.CRAFTS.get(trip.id).docked.isEmpty()
+                            && TestDrone.CRAFTS.get(partner[0]).docked.isEmpty(), "a body was asked to dock");
+                    trip.vessels.remove(partner[0]);
+                    TestDrone.CRAFTS.remove(partner[0]);
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
     /**
      * L'engin a tourné pendant le voile : il arrive comme il est au moment de la copie (et non comme il était à la
      * demande), sa vitesse de rotation gardée, et ceux qui sont dessus gardent leur place par rapport à lui.
@@ -1361,6 +1623,14 @@ public final class PassageGameTests {
         }
 
         /** Au-dessus de l'altitude de sortie, en montant. */
+        /** L'entité de l'engin d'un véhicule de cet essai, pour reconnaître ses passages. */
+        @javax.annotation.Nullable
+        UUID entityOf(UUID vessel) {
+            return vessels.bodyOf(vessel).flatMap(VesselBody::key)
+                    .flatMap(key -> AxionApi.get().assemblies().byId(key)).map(found -> found.entity().getUUID())
+                    .orElse(null);
+        }
+
         void climbOut() {
             PilotableBody body = body();
             WorldPos at = body.location();
