@@ -120,6 +120,13 @@ jouent ni le clavier ni l'écran :
 - `/space skiff goto` vu de dehors (l'orientation du pilote automatique) ;
 - le carburant lu remontait en plein vol dans un trajet raté (voir `tasks/lessons.md`, 23/12), non élucidé.
 
+**Film du lot 2 (24/12, `6-pilotage-skiff.mp4`, pilote automatique seul, solo)** : le concept marche (décollage, zone de vol,
+croisière, pose sur la Lune, HUD qui suit la distance, carburant 100 % vers 74 %). Défauts vus à l'image, causes non cherchées :
+- le skiff n'apparaît pas sur le pas de tir mais à côté (`Skiffs.spot` devrait le poser dessus, à ±6 blocs) ;
+- en croisière, l'orientation varie beaucoup (nez en haut, de côté, à l'envers) et le joueur semble pendre sous la coque ;
+- pose finale de travers sur une marche de terrain.
+Non filmé : clavier, clic sur coque et ailes, amarrage et remorquage, serveur dédié (le corps peut dormir sans vrai canal réseau).
+
 ## Relecture des tâches 6 et 7 : mesures et restes (18/12)
 
 - Vol : `flight cost` dix engins, service de vol 0,447 ms par tick (0,556 et 0,625 mesurés avant) ; l'essai exige moins de
