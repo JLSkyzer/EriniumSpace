@@ -39,7 +39,8 @@ Exécution en autonomie, lot par lot.
 | Tâche | Contenu | État |
 |---|---|---|
 | 1 | Accès à Minecraft (transformateurs d'accès, mixin `getSeed`) et sondes | fait le 24/12 : les dix sondes passent (valeurs dans « Écarts à l'exécution » du plan) |
-| 2 à 11 | Cœur des mondes, jour et météo, mondes créés, chunks tenus, protection des machines, constructions, univers procédural, surfaces, exemple et film | à faire |
+| 2 | Cœur : `Seeds`, `DayLaws`, `WeatherLaws`, `DimensionRecord`, `DimensionRegistry` (`space-core/.../dimensions`) | fait le 24/12 : 40 essais JUnit (rouges avec des coquilles, verts avec le code), `build listTemporary` vert |
+| 3 à 11 | Jour et météo des mondes existants, mondes créés, chunks tenus, protection des machines, constructions, univers procédural, surfaces, exemple et film | à faire |
 
 ## Constaté
 

@@ -522,6 +522,12 @@ Mesuré le 24/12 sur le mini PC (`-Ptests=DimensionProbeGameTests`, lancement du
 
 **Passe finale de la tâche 1** (mini PC, 24/12) : `build listTemporary` vert, 4 `@Temporary` (Shuttles, AxionBody grounded, changeWorld, watchLinks), aucun nouveau ; `:space-mod:runGameTestServer` « All 168 required tests passed » ; avec `-PaxionOff` « All 168 required tests passed » ; `:space-example:runGameTestServer` « All 15 required tests passed ».
 
+### Tâche 2 : cœur des mondes
+
+Mesuré le 24/12 sur le mini PC, en un seul lancement (rouge, puis code, puis vert, puis `build listTemporary`). **Rouge** : coquilles qui lèvent `UnsupportedOperationException` ou ne valident rien, « 40 tests completed, 40 failed » (`DayLawsTest` 11, `DimensionRegistryTest` 11, `SeedsTest` 9, `WeatherLawsTest` 9) ; **vert** : mêmes 40 essais, 0 échec ; `build listTemporary` : `BUILD SUCCESSFUL`, 235 essais JUnit du cœur, 0 échec, 4 `@Temporary` (Shuttles, AxionBody grounded, changeWorld, watchLinks), aucun nouveau.
+
+Écarts au plan : `DimensionRecord.withSeed(long)` ajouté (la commande `/space dimension seed` de la tâche 3 réécrit la graine d'un enregistrement) ; les valeurs fixées en dur sont celles recalculées à la main avant le lancement (`Seeds.derive(12345, eriniumspace:cinder)` = −1742761132232543524, `Seeds.parse("Mars")` = 5316878342923708264, `Seeds.parse("")` = −3750763034362895579 ; SplitMix64(0) = −2152535657050944081 comme la référence) ; **le paquet `core.dimensions` n'est pas dans `publicCorePackages`** (`bodies`, `coordinates`, `motion`, `orbits`, `vessels`) : l'API ne peut pas en nommer les types, la tâche 3 donne donc à `DimensionInfo` ses propres énumérations `Origin` et `Phase`, et un essai vérifie qu'elles ont les constantes du cœur.
+
 ### Mesures de la tâche 11
 
 | Mesure | Valeur |
