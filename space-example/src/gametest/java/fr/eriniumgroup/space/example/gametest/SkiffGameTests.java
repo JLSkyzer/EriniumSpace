@@ -210,11 +210,15 @@ public final class SkiffGameTests {
                 .create();
         helper.assertTrue(space.vessels().get(skiff.id()).isPresent(), "the vessel is gone");
         helper.assertTrue(space.vessels().bodyOf(skiff.id()).isEmpty(), "a craft appeared without AxionEngine");
-        helper.assertTrue(space.vessels().dock(skiff.id(), Skiffs.SOCKET, skiff.id(), Skiffs.SOCKET).equals(
-                DockResult.NO_BODY) || space.vessels().dock(skiff.id(), Skiffs.SOCKET, skiff.id(), Skiffs.SOCKET)
-                .equals(DockResult.REFUSED), "docking without a craft did not answer cleanly");
+        // Deux skiffs : un véhicule amarré à lui-même répond UNREACHABLE, avant même de chercher un corps.
+        Vessel other = space.vessels().request(Ids.SKIFF).at(fr.eriniumgroup.space.core.vessels.Destination.orbit(HOME))
+                .create();
+        DockResult docked = space.vessels().dock(skiff.id(), Skiffs.SOCKET, other.id(), Skiffs.SOCKET);
+        helper.assertTrue(docked.equals(DockResult.NO_BODY) || docked.equals(DockResult.REFUSED),
+                "docking without a craft did not answer cleanly: " + docked);
         Skiffs.goTo(space, space.vessels().get(skiff.id()).orElseThrow(), Optional.of(MOON));
         space.vessels().remove(skiff.id());
+        space.vessels().remove(other.id());
         helper.succeed();
     }
 
