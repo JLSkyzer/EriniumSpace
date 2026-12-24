@@ -37,6 +37,20 @@ premier relevé (`6f59601c`) pour mémoire ; ce qui a été **essayé en jeu** d
 
 Les engins d'exemple ne sont chargés que si la propriété `axion.content.examples` vaut vrai.
 
+## Essayé en jeu le 24/12 : un monde créé après le démarrage (`DimensionProbeGameTests.probeAxionInCreatedWorld`)
+
+| Hypothèse | Résultat |
+|---|---|
+| Un engin d'exemple (`axion:example/buggy`) apparaît, est trouvé par `byId`, et avance dans un monde créé en jeu (`new ServerLevel` + `LevelEvent.Load`, comme `createLevels`) | oui : 19,98 blocs en 40 ticks à 10 m/s, l'engin est dans le monde créé |
+| Fermer ce monde (`save`, `LevelEvent.Unload`, `close`) | `removed(UNLOADED)` est dit, `byId` ne rend plus l'engin |
+
+**Fuite constatée** (essai du 24/12, `DimensionProbeGameTests.probeAxionInCreatedWorld`, chemin de rétention relevé par `Retention`) : après la fermeture, le monde reste en mémoire, retenu par `EventBus de Forge → listeners → dev.axion.forge.AssemblyRuntime → ledger (BodyLedger) → bodies (HashMap) → AxionEntity (le moteur) → level (ServerLevel)` ; vingt secondes de ramasse-miettes n'y changent rien. Un monde sans engin est ramassé en 0,3 s (`probeUnloadReload`). Voir la demande **D8**.
+
+Pas de demande **D7** : AxionEngine suit un monde créé ou rouvert après le démarrage sans réglage préalable (essai sans
+`setEnvironment` ni `setDistanceScale` sur ce monde : gravité et échelle par défaut). Non essayé : l'échelle de distance et
+l'environnement posés à la création du monde (c'est au moteur de les appliquer, tâche 4), un monde rouvert avec un engin
+déjà dedans, et la fermeture pendant que l'engin est en mouvement avec plusieurs passagers.
+
 ## Demandes nées des essais
 
 | n° | Besoin | Forme attendue | État constaté |
@@ -84,6 +98,7 @@ retiré fait lâcher le corps (`aClosedWorldIsNotAWreck`) ; le lien et l'état r
 | **S11** | Coût et étalement d'un transfert | dire le fil, le coût, ce qui peut se répartir sur plusieurs ticks | fils documentés ; transfert inexistant |
 | **D5** | Savoir si une assembly touche le sol, quelle que soit sa définition | une lecture de contact au sol sur `Assembly` (ex. `Assembly.groundContact()` : vrai si un de ses corps repose sur un bloc ou une autre assembly), pas seulement pour le genre `vehicle` | `Assembly.vehicle()` est vide hors du genre `vehicle`, donc `BodyView.onGround()` aussi ; les `ContactListener` ne disent que les impacts au-dessus d'un seuil, pas un contact au repos. Provisoire chez nous : une boîte sous l'emprise de l'entité (`AxionBody.grounded`) |
 | **D6** | Dire ce que fait l'écouteur d'attaches, et qui le fait | sur `AttachmentListener` : un signal « rétablie » quand une attache d'avant est relue après un rechargement ou un redémarrage (aujourd'hui aucun écouteur n'est appelé, ni pour elle ni pour une attache suspendue dont l'autre bout n'est pas chargé) ; le joueur dont le geste attache ou détache, passé à `allow`, `attached` et `detached` (aujourd'hui seulement dans `InteractionListener.allow`, avant le geste et sans lien avec l'attache qui en sort) ; un `allow` à la détache, pour que le moteur la juge comme l'attache | Provisoire chez nous : les amarrages sont relus tous les `vessels.linkWatchTicks` ticks et ce qui apparaît est dit rétabli (`VesselServiceImpl.watchLinks`) ; le joueur est retenu depuis `InteractionListener.allow` pour le tick du geste ; un geste de détache n'est jugé que sur le droit de commander, `VesselUndockEvent` n'est pas publié pour lui |
+| **D8** | Libérer ce que le moteur retient d'un monde fermé | à la fermeture d'un monde (`LevelEvent.Unload`, au moment où `removed(UNLOADED)` est dit), `BodyLedger.bodies` (et tout autre registre par monde) lâche les `AxionEntity` de ce monde, pour que le `ServerLevel` fermé puisse être ramassé | constaté le 24/12 : un monde créé en jeu, où un engin d'exemple a volé puis qui est fermé, reste retenu par `AssemblyRuntime.ledger.bodies` après 20 s de ramasse-miettes. Chez nous : un monde qui a hébergé un engin ne se libère pas tant qu'AxionEngine ne le lâche pas ; les mondes sans engin se libèrent |
 
 > **17/12, confirmé par AxionEngine (ADR-221) :** l'espace est son M13 et la 1.0 son M14 ; l'espace sort donc avant la 1.0.
 

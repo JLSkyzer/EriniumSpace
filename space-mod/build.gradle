@@ -31,6 +31,8 @@ def alone = project.hasProperty('alone')
 
 minecraft {
     mappings channel: 'official', version: minecraft_version
+    // ForgeGradle 6 ne trouve pas ce fichier tout seul (constaté le 24/12 : l'accès restait refusé à la compilation).
+    accessTransformer = file('src/main/resources/META-INF/accesstransformer.cfg')
     copyIdeResources = true
     runs {
         configureEach {

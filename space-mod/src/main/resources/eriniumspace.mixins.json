@@ -10,7 +10,8 @@
     "DispenserMixin",
     "FallingBlockMixin",
     "FireBlockMixin",
-    "FlowingFluidMixin"
+    "FlowingFluidMixin",
+    "ServerLevelMixin"
   ],
   "injectors": {
     "defaultRequire": 1

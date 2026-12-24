@@ -153,7 +153,7 @@ public static OptionalLong of(ResourceKey<Level> key);               // vide : l
 ```
 Les champs `serverLevelData`, `levelData`, `storageSource`, `biomeManager` deviennent lisibles et (sauf `storageSource`) remplaçables sans réflexion.
 
-- [ ] **Step 1: essais** (`DimensionProbeGameTests`, un monde créé par `Worlds.create(server, key, stemKey, seed)`) :
+- [x] **Step 1: essais** (`DimensionProbeGameTests`, un monde créé par `Worlds.create(server, key, stemKey, seed)`) :
   - `probeAccessTransformers` : le code compile sans réflexion ; sur le monde de datapack `test_sky`, remplacer `serverLevelData` et `levelData` par une sous-classe de `DerivedLevelData` dont `getDayTime` rend 5000 : `level.getDayTime() == 5000` et celui de l'Overworld n'a pas bougé.
   - `probeCreateWorld` : monde `eriniumspace:probe_a` créé depuis le stem de `test_zone` ; `server.getLevel(key)` le rend ; un chunk se charge (`Chunks.Await`), un bloc posé se relit ; il tourne (le compteur de sa propre donnée avance quand on le pilote) ; **temps de création consigné** (valeur unique, pas un objectif).
   - `probeSeedPerWorld` : deux mondes créés du **même** stem bruité (celui de `cinder`), graines 1 et 2 : l'empreinte de neuf colonnes sur deux chunks diffère ; une troisième graine 1 : empreinte égale (déterminisme). La table est remplie par `LevelSeeds.put` **avant** la création.
@@ -163,9 +163,9 @@ Les champs `serverLevelData`, `levelData`, `storageSource`, `biomeManager` devie
   - `probeUnloadReload` : bloc posé, `save`, `LevelEvent.Unload`, `close`, retrait de la table ; la clé rouverte rend le bloc ; une `WeakReference<ServerLevel>` est vidée après des `System.gc()` en moins de 20 s : **le résultat (oui/non, et ce qui retient) est consigné** ; s'il fuit, `dimensions.maxLoaded` devient un plafond dur et la doc le dit.
   - `probeAxionInCreatedWorld` (sauté avec `-PaxionOff`) : `axion:example/buggy` créé dans le monde, un observateur à côté : `byId` le trouve, vitesse 10 m/s → 20 ± 3 blocs en 40 ticks ; à la décharge `removed(UNLOADED)` est dit et `byId` ne le rend plus. **Échec → demande générique D7 à `BESOINS-AXIONENGINE.md`** (« un monde créé ou rouvert après le démarrage reçoit les réglages par dimension ») et arrêt de la tâche 4 sur ce point.
   - `probeForgeChunkManager` : `ForgeChunkManager.forceChunk(level, "eriniumspace", uuid, x, z, true, true)` rend vrai, le chunk tourne (`isPositionEntityTicking`), le retirer le lâche ; un validateur enregistré est **rappelé à la création** d'un monde.
-- [ ] **Step 2:** lancer sans le mixin ni le fichier : échec de compilation / de la sonde graine attendu.
-- [ ] **Step 3:** écrire le fichier d'accès, le mixin, `LevelSeeds`, ajouter le mixin à la configuration.
-- [ ] **Step 4:** `.\gradlew.bat :space-mod:runGameTestServer -Ptests=DimensionProbeGameTests` vert (avec et sans `-PaxionOff`) ; relever dans « Écarts à l'exécution » ce que chaque sonde a montré, **temps de création et fuite comprises**.
+- [x] **Step 2:** lancer sans le mixin ni le fichier : échec de compilation / de la sonde graine attendu.
+- [x] **Step 3:** écrire le fichier d'accès, le mixin, `LevelSeeds`, ajouter le mixin à la configuration.
+- [x] **Step 4:** `.\gradlew.bat :space-mod:runGameTestServer -Ptests=DimensionProbeGameTests` vert (avec et sans `-PaxionOff`) ; relever dans « Écarts à l'exécution » ce que chaque sonde a montré, **temps de création et fuite comprises**.
 - [ ] **Step 5: Commit** `build(mondes): accès à serverLevelData et à la graine, sondes de création de monde`
 
 ### Task 2: Cœur — graines, lois du jour et du temps, registre des mondes
@@ -504,17 +504,23 @@ record SurfacePlan(LevelStem stem, @Nullable LawRef clock, @Nullable LawRef weat
 
 ### Sondes de la tâche 1
 
+Mesuré le 24/12 sur le mini PC (`-Ptests=DimensionProbeGameTests`, lancement du stade final : « All 10 required tests passed »). Avant le mixin, `probeSeedPerWorld` et `probeTwoWorldsOneStem` tombaient pour la bonne raison (`getSeed()` rendait la graine du monde, −3533078032737249981, pour les trois mondes) ; `probeForgeChunkManager` a été corrigée ensuite (voir sa ligne).
+
 | Sonde | Résultat |
 |---|---|
-| `probeAccessTransformers` | |
-| `probeCreateWorld` (temps de création) | |
-| `probeSeedPerWorld` | |
-| `probeInlineNoiseSettings` | |
-| `probeTwoWorldsOneStem` | |
-| `probeTimePerWorld`, `probeWeatherPerWorld` | |
-| `probeUnloadReload` (fuite : oui/non, ce qui retient) | |
-| `probeAxionInCreatedWorld` | |
-| `probeForgeChunkManager` | |
+| `probeAccessTransformers` | vert : `serverLevelData`, `levelData`, `biomeManager` et `storageSource` se lisent et se remplacent sans réflexion ; le jour de `test_sky` passe de 5000 à 7000 pendant que l'Overworld reste à 177. **Écart au plan** : ForgeGradle 6 ne trouve pas `META-INF/accesstransformer.cfg` tout seul, `space-mod/build.gradle` le déclare (`minecraft { accessTransformer = file(...) }`) |
+| `probeCreateWorld` (temps de création) | vert : monde construit en **2,2 à 3,6 ms** (trois lancements : 2,6186, 2,2118 et 3,6323 ms ; ce dernier pendant la passe complète), premier chunk qui tique **193 à 239 ms** plus tard (195,5, 193,5 et 238,5 ms) ; 20 ticks de monde vus en 20 ticks de serveur ; un tick programmé de bloc est consommé. Recette : `DerivedLevelData` → `new ServerLevel(…, storageSource, …, obfuscateSeed(graine), ImmutableList.of(), false, overworld.getRandomSequences())` → écouteur de bordure de l'Overworld → `forgeGetWorldMap().put` + `markWorldsDirty` → `LevelEvent.Load` |
+| `probeSeedPerWorld` | vert **avec** le mixin `ServerLevelMixin` (`getSeed`) : `getSeed()` lit 1, 2, 1 (la graine du monde est 1550307468271530719) ; terrains de 1 et 2 différents, de 1 et 1 (deux ouvertures) identiques (empreintes #518720426, #−1865871986, #518720426). **Écart au plan** : le stem de `cinder` ne convient pas, ses dix-huit colonnes sont toutes à 65 : la sonde utilise `seed_probe` (réglages de bruit de cinder à fort relief, `worldgen/noise_settings/seed_probe.json`) et une empreinte de 512 hauteurs |
+| `probeInlineNoiseSettings` | vert : un stem bâti en code avec des réglages de bruit jamais enregistrés (bloc de fond `blackstone`) génère ; bloc à y = 10 : `minecraft:blackstone`. Empreinte (graine 5) relevée à un lancement (#1150077987), fixée dans la sonde (`INLINE_FINGERPRINT`) et **retrouvée à trois lancements ultérieurs** (passe complète avec AxionEngine, `-PaxionOff`, relance ciblée) : stable d'un lancement à l'autre |
+| `probeTwoWorldsOneStem` | vert : encodage puis décodage du `LevelStem` (`LevelStem.CODEC` avec `RegistryOps`) rendent un stem qui génère le même terrain que celui du registre (graine 21 : #−2001614530 aux deux) ; graine 22 différente (#−382761816) |
+| `probeTimePerWorld`, `probeWeatherPerWorld` | vert avec une sous-classe de `DerivedLevelData` qui garde son état (`Worlds.Data`) : jour 123456 inchangé après 20 ticks dans le monde créé, l'Overworld passe de 6 à 26 ; pluie : niveau 0,99999934 après 100 ticks (il pleut, pas d'orage), Overworld à 0,0 sans pluie. Les réglages d'un `DerivedLevelData` seul sont vides (lu au bytecode, pas rejoué seul) |
+| `probeUnloadReload` (fuite : oui/non, ce qui retient) | **pas de fuite pour un monde sans engin** avec cette recette de fermeture (`save` → `LevelEvent.Unload` → `close` → retrait de la table, de la carte des mondes et de l'écouteur de bordure → `LevelSeeds.forget`) : monde fermé ramassé **281 ms** après (305, 281 et 325 ms sur trois lancements) ; le bloc posé (or) est relu à la réouverture. Garder l'écouteur de bordure dans l'Overworld retiendrait le monde : il est retiré. La sonde de chemin de rétention (`Retention`) n'a pas servi |
+| `probeAxionInCreatedWorld` | vert : l'engin parcourt **19,983 blocs en 40 ticks à 10 m/s** dans le monde créé ; à la fermeture du monde AxionEngine dit `removed(UNLOADED)` et `byId` ne le trouve plus (`craft.isValid()` rend encore vrai après). **Pas de demande D7.** **Fuite** : le monde fermé où l'engin a volé n'est **pas** ramassé, même après 20 s de ramasse-miettes (la sonde le journalise sans échouer). Ce qui le retient, relevé par `Retention` : `EventBus de Forge → listeners → dev.axion.forge.AssemblyRuntime → ledger (BodyLedger) → bodies (HashMap) → AxionEntity (id 570) → level (ServerLevel)`. C'est un registre d'AxionEngine ; demande **D8** dans `docs/BESOINS-AXIONENGINE.md`. Un monde sans engin se libère (ligne précédente) |
+| `probeForgeChunkManager` | vert après correction de la sonde. **Constat** : ni le validateur ni la remise en place des billets n'ont lieu tout seuls pour un monde créé après le démarrage (`reinstatePersistentChunks` n'est appelé que par `MinecraftServer.prepareLevels` et le constructeur de `ChunkMap` ne le fait pas pour nous : « validateur appelé par Minecraft : non, chunk déjà tenu : non ») ; après un appel explicite à `ForgeChunkManager.reinstatePersistentChunks(level, ForcedChunksSavedData)` le validateur est appelé une fois avec le billet (`eriniumspace:probe_tickets 1`), le chunk tique, puis se relâche quand le billet est retiré. **Pour les tâches 4 et 5** : le moteur appelle lui-même cette remise en place à chaque ouverture d'un monde, et c'est lui qui rend les billets orphelins à ses propriétaires |
+
+**Ce que cela change aux tâches 3 et 4** : le plan tient (création, graine par monde par le mixin, jour et météo par une donnée de monde à état propre, fermeture sans fuite pour un monde sans engin) ; pas de nouvelle demande D7 ; **une demande D8** (fuite d'AxionEngine à la fermeture d'un monde qui a hébergé un engin) ; ajouts : déclarer l'access transformer dans `build.gradle`, appeler `reinstatePersistentChunks` à l'ouverture, retirer l'écouteur de bordure à la fermeture. Conséquence pour la tâche 4 : fermer un monde qui contient ou a contenu un engin le libère du moteur mais pas de la mémoire tant que D8 n'est pas livrée ; les constructions refusent déjà les engins (décision prise), les mondes d'astres peuvent en accueillir : à documenter dans `docs/CONFIGURATION.md` à la tâche 4 (déchargement, pas de réclamation de mémoire garantie).
+
+**Passe finale de la tâche 1** (mini PC, 24/12) : `build listTemporary` vert, 4 `@Temporary` (Shuttles, AxionBody grounded, changeWorld, watchLinks), aucun nouveau ; `:space-mod:runGameTestServer` « All 168 required tests passed » ; avec `-PaxionOff` « All 168 required tests passed » ; `:space-example:runGameTestServer` « All 15 required tests passed ».
 
 ### Mesures de la tâche 11
 

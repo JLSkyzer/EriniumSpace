@@ -34,6 +34,13 @@ Exécution en autonomie, lot par lot.
 
 `gradlew listTemporary` liste le code provisoire ; `gradlew release` échoue tant qu'il en reste.
 
+## Lot 3 : mondes et constructions (`docs/superpowers/plans/2026-12-24-lot-3-mondes-et-constructions.md`)
+
+| Tâche | Contenu | État |
+|---|---|---|
+| 1 | Accès à Minecraft (transformateurs d'accès, mixin `getSeed`) et sondes | fait le 24/12 : les dix sondes passent (valeurs dans « Écarts à l'exécution » du plan) |
+| 2 à 11 | Cœur des mondes, jour et météo, mondes créés, chunks tenus, protection des machines, constructions, univers procédural, surfaces, exemple et film | à faire |
+
 ## Constaté
 
 - Le serveur GameTest de 1.20.1 charge les dimensions de datapack (`eriniumspace:space`), constaté le 17/12.
