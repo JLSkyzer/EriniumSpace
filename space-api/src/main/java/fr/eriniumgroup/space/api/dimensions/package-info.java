@@ -1,2 +1,2 @@
-/** Le jour, la météo et la graine propres à chaque monde. La création de mondes en cours de partie vient ensuite (lot 3). */
+/** Le jour, la météo et la graine propres à chaque monde, et la vie des mondes créés en cours de partie. */
 package fr.eriniumgroup.space.api.dimensions;

@@ -543,6 +543,11 @@ final class RegionServiceImpl implements RegionService {
                 && region.anchor().around().equals(ref));
     }
 
+    /** Vrai si une région est dans ce monde. */
+    boolean refersToDimension(Id dimension) {
+        return registry.all().stream().anyMatch(region -> region.dimension().equals(dimension));
+    }
+
     /** Un bloc d'une région vient de changer de la main d'un joueur. */
     void touched(ServerLevel level, BlockPos pos) {
         recordsAt(Convert.dimension(level), pos).stream().findFirst().ifPresent(region -> types.regionTypes

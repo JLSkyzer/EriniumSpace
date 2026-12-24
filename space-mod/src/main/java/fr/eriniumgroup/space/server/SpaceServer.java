@@ -93,6 +93,7 @@ public final class SpaceServer {
     private final Visibility visibility;
     private final ClientRequests requests;
     private final Levels levels;
+    private final DimensionServiceImpl dimensions;
     private long levelsNanos;
     private long levelsCalls;
     private int ticks;
@@ -132,6 +133,18 @@ public final class SpaceServer {
         this.passages = new Passages(this);
         this.flights = new Flights(this);
         this.levels = new Levels(this, new DimensionRegistry(simulation.store()));
+        this.dimensions = new DimensionServiceImpl(this, levels);
+        // Avant le premier tick : les mondes que le moteur a créés se rouvrent, une création ou un retrait interrompus s'achèvent.
+        guard("created worlds", dimensions::resume);
+    }
+
+    DimensionServiceImpl dimensions() {
+        return dimensions;
+    }
+
+    /** Comme un démarrage pour les mondes créés par le moteur : ceux qui devraient être ouverts le sont, les reprises s'achèvent. */
+    public void restartDimensions() {
+        dimensions.resume();
     }
 
     Levels levels() {
@@ -389,6 +402,8 @@ public final class SpaceServer {
 
     private void tick() {
         long start = System.nanoTime();
+        // Les mondes demandés pendant le tick qui finit : la liste des mondes de Minecraft n'est plus parcourue.
+        guard("world lifecycle", dimensions::runDeferred);
         guard("storage", () -> simulation.tick(0.05));
         guard("world time and weather", () -> {
             long began = System.nanoTime();
@@ -594,6 +609,7 @@ public final class SpaceServer {
         @SubscribeEvent
         public void stopping(ServerStoppingEvent event) {
             if (current != null) {
+                current.dimensions.shutdown();
                 guard("vessel bodies", current.vessels::tickBodies);
                 guard("viewpoints", () -> current.server.getPlayerList().getPlayers()
                         .forEach(current.viewpoints::remember));

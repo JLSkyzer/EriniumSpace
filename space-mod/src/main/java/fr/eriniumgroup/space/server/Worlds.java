@@ -1,0 +1,193 @@
+package fr.eriniumgroup.space.server;
+
+import com.google.common.collect.ImmutableList;
+import fr.eriniumgroup.space.EriniumSpace;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+import net.minecraft.Util;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.progress.ChunkProgressListener;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.ForcedChunksSavedData;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.border.BorderChangeListener;
+import net.minecraft.world.level.chunk.ChunkStatus;
+import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.storage.ServerLevelData;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.common.world.ForgeChunkManager;
+import net.minecraftforge.event.level.LevelEvent;
+
+/**
+ * Ouvre et ferme un monde en pleine partie : la recette de {@code MinecraftServer.createLevels} (ouverture) et de
+ * {@code stopServer} (fermeture), que Minecraft ne propose qu'au démarrage et à l'arrêt. Établie par les sondes du lot 3
+ * (tâche 1) ; ne touche pas aux enregistrements du moteur, que {@link DimensionServiceImpl} tient.
+ *
+ * <p>Ne s'appelle jamais dans la pile d'un tick de Minecraft : un monde ajouté ou retiré pendant qu'il parcourt la liste de
+ * ses mondes la casserait, et {@code getAllLevels()} est une vue vivante lue ailleurs (arrêt, sauvegardes, mods). Le service
+ * l'appelle à la fin du tick, ou au démarrage avant tout tick.
+ */
+final class Worlds {
+    /** Un écouteur de progression muet : un monde ouvert en jeu n'a pas d'écran de chargement. */
+    private static final ChunkProgressListener SILENT = new ChunkProgressListener() {
+        @Override
+        public void updateSpawnPos(ChunkPos pos) {
+        }
+
+        @Override
+        public void onStatusChange(ChunkPos pos, ChunkStatus status) {
+        }
+
+        @Override
+        public void start() {
+        }
+
+        @Override
+        public void stop() {
+        }
+    };
+
+    private final MinecraftServer server;
+    /**
+     * Les écouteurs de bordure que chaque monde ouvert a posés sur celle de l'Overworld, à retirer à sa fermeture : celle
+     * de l'Overworld garde ses écouteurs, donc le monde fermé, tant qu'on ne le fait pas (mesuré par les sondes).
+     */
+    private final Map<ResourceKey<Level>, BorderChangeListener> borders = new HashMap<>();
+
+    Worlds(MinecraftServer server) {
+        this.server = server;
+    }
+
+    /** Le dossier des fichiers d'un monde. */
+    Path folder(ResourceKey<Level> key) {
+        return server.storageSource.getDimensionPath(key);
+    }
+
+    // Le stem, tel qu'il s'écrit
+
+    /**
+     * Le stem tel que Minecraft l'écrit : le type de dimension par son nom (il doit être déclaré), le générateur en entier.
+     *
+     * @throws IllegalArgumentException si le type n'est pas déclaré ou si le stem ne s'écrit pas
+     */
+    static CompoundTag encode(MinecraftServer server, LevelStem stem) {
+        if (stem.type().unwrapKey().isEmpty()) {
+            throw new IllegalArgumentException("the dimension type of a created world must be declared (by a data pack "
+                    + "or a mod): registries reach the clients when they connect");
+        }
+        RegistryOps<Tag> ops = RegistryOps.create(NbtOps.INSTANCE, server.registryAccess());
+        Tag written = LevelStem.CODEC.encodeStart(ops, stem).getOrThrow(false, message -> {
+            throw new IllegalArgumentException("the stem cannot be written: " + message);
+        });
+        if (written instanceof CompoundTag tag) {
+            return tag;
+        }
+        throw new IllegalArgumentException("the stem was written as " + written.getType().getName());
+    }
+
+    /**
+     * Un stem neuf, de générateur à lui, relu de ce que {@link #encode} a écrit. Deux relectures donnent deux
+     * générateurs indépendants (sonde {@code probeTwoWorldsOneStem}).
+     *
+     * @throws IllegalStateException si Minecraft ne le relit plus (un biome ou un type disparu avec son mod)
+     */
+    static LevelStem decode(MinecraftServer server, CompoundTag written) {
+        RegistryOps<Tag> ops = RegistryOps.create(NbtOps.INSTANCE, server.registryAccess());
+        return LevelStem.CODEC.parse(ops, written).getOrThrow(false, message -> {
+            throw new IllegalStateException("the stem cannot be read again: " + message);
+        });
+    }
+
+    // Ouvrir
+
+    /**
+     * Construit un monde, l'ajoute à ceux du serveur et dit {@code LevelEvent.Load}, comme {@code createLevels} le fait au
+     * démarrage. La graine est posée dans {@link LevelSeeds} <b>avant</b> la construction : Minecraft la lit pendant celle-ci.
+     * Remet ensuite en place ce que {@code prepareLevels} remet au démarrage : les chunks que {@code /forceload} tenait, et
+     * les billets de {@code ForgeChunkManager}, que Minecraft ne relit pas pour un monde ouvert après le démarrage (sonde
+     * {@code probeForgeChunkManager} : ni le validateur ni les billets ne reviennent d'eux-mêmes).
+     *
+     * @param data les données du monde, propres à lui (son état se retient)
+     * @throws IllegalStateException si le monde existe déjà
+     */
+    ServerLevel open(ResourceKey<Level> key, LevelStem stem, long seed, ServerLevelData data) {
+        if (server.getLevel(key) != null) {
+            throw new IllegalStateException("world " + key.location() + " already exists");
+        }
+        LevelSeeds.put(key, seed);
+        ServerLevel level;
+        try {
+            level = new ServerLevel(server, Util.backgroundExecutor(), server.storageSource, data, key, stem, SILENT,
+                    false, BiomeManager.obfuscateSeed(seed), ImmutableList.of(), false,
+                    server.overworld().getRandomSequences());
+        } catch (RuntimeException | Error e) {
+            LevelSeeds.forget(key);
+            throw e;
+        }
+        BorderChangeListener border = new BorderChangeListener.DelegateBorderChangeListener(level.getWorldBorder());
+        server.overworld().getWorldBorder().addListener(border);
+        borders.put(key, border);
+        server.forgeGetWorldMap().put(key, level);
+        server.markWorldsDirty();
+        MinecraftForge.EVENT_BUS.post(new LevelEvent.Load(level));
+        reinstateForcedChunks(level);
+        return level;
+    }
+
+    /** Ce que {@code MinecraftServer.prepareLevels} fait de chaque monde, pour un monde ouvert plus tard. */
+    private static void reinstateForcedChunks(ServerLevel level) {
+        ForcedChunksSavedData saved = level.getDataStorage().get(ForcedChunksSavedData::load, ForcedChunksSavedData.FILE_ID);
+        if (saved == null) {
+            return;
+        }
+        LongIterator forced = saved.getChunks().iterator();
+        while (forced.hasNext()) {
+            level.getChunkSource().updateChunkForced(new ChunkPos(forced.nextLong()), true);
+        }
+        ForgeChunkManager.reinstatePersistentChunks(level, saved);
+    }
+
+    // Fermer
+
+    /** Sauvegarde le monde. À faire d'abord, seule : si elle lève, le monde reste ouvert et rien n'est perdu. */
+    static void save(ServerLevel level) {
+        level.save(null, true, false);
+    }
+
+    /**
+     * Dit {@code LevelEvent.Unload} (AxionEngine l'écoute), ferme le monde, le retire de la liste des mondes, retire son
+     * écouteur de bordure de l'Overworld et sa graine : l'ordre de {@code stopServer}. À appeler après {@link #save}.
+     * Un monde dont la fermeture échoue est retiré quand même (à moitié fermé, il vaut moins qu'absent) et l'erreur est
+     * rendue.
+     *
+     * @throws IOException si la fermeture des fichiers échoue
+     */
+    void close(ServerLevel level) throws IOException {
+        ResourceKey<Level> key = level.dimension();
+        try {
+            MinecraftForge.EVENT_BUS.post(new LevelEvent.Unload(level));
+            level.close();
+        } finally {
+            server.forgeGetWorldMap().remove(key);
+            server.markWorldsDirty();
+            BorderChangeListener border = borders.remove(key);
+            if (border != null) {
+                server.overworld().getWorldBorder().removeListener(border);
+            } else {
+                EriniumSpace.LOGGER.warn("World {} had no border listener to remove: it was not opened by the engine",
+                        key.location());
+            }
+            LevelSeeds.forget(key);
+        }
+    }
+}

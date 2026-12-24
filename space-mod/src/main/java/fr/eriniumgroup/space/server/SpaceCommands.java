@@ -41,6 +41,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -95,7 +96,23 @@ public final class SpaceCommands {
                                         .then(Commands.argument("params", CompoundTagArgument.compoundTag())
                                                 .executes(context -> run(context, SpaceCommands::setWeather))))))
                         .then(Commands.literal("seed").then(world("key").then(Commands.argument("seed",
-                                StringArgumentType.word()).executes(context -> run(context, SpaceCommands::setSeed))))))
+                                StringArgumentType.word()).executes(context -> run(context, SpaceCommands::setSeed)))))
+                        .then(Commands.literal("create").then(Commands.argument("key", ResourceLocationArgument.id())
+                                .then(Commands.argument("template", ResourceLocationArgument.id())
+                                        .suggests((context, builder) -> {
+                                            context.getSource().registryAccess().registryOrThrow(Registries.LEVEL_STEM)
+                                                    .keySet().forEach(name -> builder.suggest(name.toString()));
+                                            return builder.buildFuture();
+                                        })
+                                        .executes(context -> run(context, SpaceCommands::createWorld))
+                                        .then(Commands.argument("seed", StringArgumentType.word())
+                                                .executes(context -> run(context, SpaceCommands::createWorld))))))
+                        .then(Commands.literal("load").then(world("key")
+                                .executes(context -> run(context, SpaceCommands::loadWorld))))
+                        .then(Commands.literal("unload").then(world("key")
+                                .executes(context -> run(context, SpaceCommands::unloadWorld))))
+                        .then(Commands.literal("remove").then(world("key")
+                                .executes(context -> run(context, SpaceCommands::removeWorld)))))
                 .then(Commands.literal("stats").requires(Permissions.command("stats", 0))
                         .executes(context -> run(context, SpaceCommands::stats)))
                 .then(Commands.literal("check").requires(Permissions.command("check", 0))
@@ -347,6 +364,69 @@ public final class SpaceCommands {
             reply(context, "The seed is kept for the next start: a world is built with its seed");
         }
         return done;
+    }
+
+    /** Dit le résultat d'une demande de monde quand elle s'achève, à la fin du tick. */
+    private static <T> void answer(CommandContext<CommandSourceStack> context,
+            java.util.concurrent.CompletableFuture<T> future, java.util.function.Function<T, String> success) {
+        CommandSourceStack source = context.getSource();
+        future.whenComplete((result, error) -> {
+            if (error != null) {
+                source.sendFailure(Component.literal(error.getMessage() == null ? error.toString() : error.getMessage()));
+            } else {
+                source.sendSuccess(() -> Component.literal(success.apply(result)), true);
+            }
+        });
+    }
+
+    private static int createWorld(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        ResourceKey<Level> key = worldKey(context);
+        ResourceLocation template = ResourceLocationArgument.getId(context, "template");
+        LevelStem stem = context.getSource().registryAccess().registryOrThrow(Registries.LEVEL_STEM).get(template);
+        if (stem == null) {
+            context.getSource().sendFailure(Component.literal("No world template " + template
+                    + ": it is a dimension a data pack or a mod declares"));
+            return 0;
+        }
+        long seed;
+        try {
+            seed = Seeds.parse(StringArgumentType.getString(context, "seed"));
+        } catch (IllegalArgumentException absent) {
+            seed = Seeds.derive(space.simulation().worldSeed(), Convert.id(key.location()));
+        }
+        long chosen = seed;
+        try {
+            answer(context, space.dimensions().create(key, stem, seed),
+                    level -> "World " + key.location() + " is ready (seed " + chosen + ")");
+        } catch (IllegalArgumentException e) {
+            context.getSource().sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+        reply(context, "Creating " + key.location() + " at the end of the tick");
+        return 1;
+    }
+
+    private static int loadWorld(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        ResourceKey<Level> key = worldKey(context);
+        answer(context, space.dimensions().load(key), level -> level.isPresent()
+                ? "World " + key.location() + " is loaded" : "No world " + key.location() + " to load");
+        return 1;
+    }
+
+    private static int unloadWorld(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        ResourceKey<Level> key = worldKey(context);
+        answer(context, space.dimensions().unload(key), done -> done
+                ? "World " + key.location() + " is unloaded"
+                : "World " + key.location() + " stays: a player or a craft is in it, or it is not a created world");
+        return 1;
+    }
+
+    private static int removeWorld(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        ResourceKey<Level> key = worldKey(context);
+        answer(context, space.dimensions().remove(key), done -> done
+                ? "World " + key.location() + " is removed; its folder is set aside under eriniumspace/removed"
+                : "No created world " + key.location() + " to remove");
+        return 1;
     }
 
     private static int stats(CommandContext<CommandSourceStack> context, SpaceServer space) {

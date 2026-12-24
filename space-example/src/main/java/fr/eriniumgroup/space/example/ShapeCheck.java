@@ -130,6 +130,15 @@ final class ShapeCheck {
         space.dimensions().info(level.dimension()).map(info -> info.seed() + info.clock().map(Id::toString).orElse(""));
         space.dimensions().all().forEach(info -> info.phase().name());
         space.dimensions().setClock(level.dimension(), null, new CompoundTag());
+        // Créer, décharger, recharger, retirer : des futurs qui s'achèvent à la fin du tick.
+        net.minecraft.world.level.dimension.LevelStem stem = new net.minecraft.world.level.dimension.LevelStem(
+                level.dimensionTypeRegistration(), level.getChunkSource().getGenerator());
+        net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> world = net.minecraft.resources.ResourceKey
+                .create(net.minecraft.core.registries.Registries.DIMENSION, net.minecraft.resources.ResourceLocation.tryParse("example:copy"));
+        space.dimensions().create(world, stem, 7L).thenAccept(created -> created.dimension());
+        space.dimensions().load(world).thenAccept(found -> found.ifPresent(opened -> opened.dimension()));
+        space.dimensions().unload(world).thenAccept(done -> done.booleanValue());
+        space.dimensions().remove(world).thenAccept(done -> done.booleanValue());
         space.seed();
     }
 

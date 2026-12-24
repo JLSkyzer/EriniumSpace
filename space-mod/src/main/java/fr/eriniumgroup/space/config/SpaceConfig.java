@@ -41,6 +41,8 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue CLOCK_TICKS;
     public static final ForgeConfigSpec.IntValue WEATHER_TICKS;
     public static final ForgeConfigSpec.BooleanValue SLEEP_SKIPS_CLOCKED_NIGHTS;
+    public static final ForgeConfigSpec.IntValue MAX_CREATED;
+    public static final ForgeConfigSpec.IntValue MAX_LOADED;
 
     public static final ForgeConfigSpec.IntValue OBJECT_SECTOR_SIZE;
     public static final ForgeConfigSpec.IntValue SYNC_INTERVAL_TICKS;
@@ -197,6 +199,13 @@ public final class SpaceConfig {
         SLEEP_SKIPS_CLOCKED_NIGHTS = builder.comment("Let sleeping skip the night in a world whose time follows a clock.",
                 "False: the engine keeps setting the time, so the night would come back at once.")
                 .define("sleepSkipsClockedNights", false);
+        MAX_CREATED = builder.comment("Most worlds the engine may have created during play, counting the unloaded ones and",
+                "not the removed ones. Refused beyond: limit_reached. Not measured: a starting value.")
+                .defineInRange("maxCreated", 64, 0, 100_000);
+        MAX_LOADED = builder.comment("Most created worlds loaded at once (datapack worlds are not counted: Minecraft",
+                "loads them). Refused beyond: limit_reached. Each loaded world costs memory, and its chunks cost ticks.",
+                "Not measured on a real server: a starting value.")
+                .defineInRange("maxLoaded", 16, 0, 1000);
         builder.pop();
 
         SPEC = builder.build();

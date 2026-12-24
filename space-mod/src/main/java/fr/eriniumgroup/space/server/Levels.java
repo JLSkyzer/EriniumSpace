@@ -3,7 +3,6 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.DataType;
 import fr.eriniumgroup.space.api.dimensions.DimensionInfo;
-import fr.eriniumgroup.space.api.dimensions.DimensionService;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.config.SpaceConfig;
@@ -46,7 +45,7 @@ import net.minecraft.world.level.storage.ServerLevelData;
  * Une loi absente (mod retiré), plus récente que le mod, ou qui lève laisse le monde à l'heure et à la météo de Minecraft ;
  * l'enregistrement n'est jamais réécrit pour autant.
  */
-final class Levels implements DimensionService {
+final class Levels {
     /** Une erreur de loi se journalise une fois par minute et par monde. */
     private static final long LOG_EVERY_TICKS = 1200;
 
@@ -114,8 +113,7 @@ final class Levels implements DimensionService {
 
     // Réglages demandés par l'API
 
-    @Override
-    public void setClock(ResourceKey<Level> key, @Nullable Id clock, CompoundTag params) {
+    void setClock(ResourceKey<Level> key, @Nullable Id clock, CompoundTag params) {
         ServerLevel level = settable(key);
         Law law = law(clock, EriniumSpace.registrations().levelClocks, "level clock", params);
         DimensionRecord record = recordOf(level).withClock(law);
@@ -123,8 +121,7 @@ final class Levels implements DimensionService {
         drive(level, record, server.getTickCount(), true);
     }
 
-    @Override
-    public void setWeather(ResourceKey<Level> key, @Nullable Id weather, CompoundTag params) {
+    void setWeather(ResourceKey<Level> key, @Nullable Id weather, CompoundTag params) {
         ServerLevel level = settable(key);
         if (weather != null && !level.dimensionType().hasSkyLight()) {
             throw new IllegalArgumentException("world " + key.location() + " has no sky: Minecraft makes no weather there");
@@ -194,8 +191,7 @@ final class Levels implements DimensionService {
 
     // Ce que le moteur sait des mondes
 
-    @Override
-    public Optional<DimensionInfo> info(ResourceKey<Level> key) {
+    Optional<DimensionInfo> info(ResourceKey<Level> key) {
         DimensionRecord record = registry.get(Convert.id(key.location())).orElse(null);
         ServerLevel level = server.getLevel(key);
         if (record == null) {
@@ -204,8 +200,7 @@ final class Levels implements DimensionService {
         return Optional.of(describe(record, level));
     }
 
-    @Override
-    public List<DimensionInfo> all() {
+    List<DimensionInfo> all() {
         Map<ResourceKey<Level>, DimensionInfo> found = new java.util.TreeMap<ResourceKey<Level>, DimensionInfo>(
                 java.util.Comparator.comparing((ResourceKey<Level> key) -> key.location().toString()));
         for (ServerLevel level : server.getAllLevels()) {
@@ -402,6 +397,32 @@ final class Levels implements DimensionService {
         if (!Arrays.equals(state, record.levelData())) {
             registry.put(record.withLevelData(state));
         }
+    }
+
+    /**
+     * Les données d'un monde que le moteur crée ou rouvre : propres à lui dès sa construction, reprises de ce que son
+     * enregistrement a gardé (heure, météo, point d'apparition). Un état écrit par un moteur plus récent n'est pas lu, ni
+     * jamais réécrit ({@link #saved}).
+     *
+     * @param spawn le point d'apparition d'un monde qui n'a encore rien gardé
+     */
+    EngineLevelData dataFor(DimensionRecord record, net.minecraft.core.BlockPos spawn) {
+        EngineLevelData data = EngineLevelData.over(server,
+                new DerivedLevelData(server.getWorldData(), server.getWorldData().overworldData()));
+        data.setSpawn(spawn, 0f);
+        byte[] saved = record.levelData();
+        ResourceKey<Level> key = Convert.levelKey(record.key());
+        newerData.remove(key);
+        if (saved.length > 0) {
+            try {
+                data.load(Convert.tag(saved));
+            } catch (RuntimeException e) {
+                newerData.add(key);
+                tellOnce(record.key() + "/level-data", "World {}: its saved state is not read and is kept as it is: {}",
+                        record.key(), e.getMessage());
+            }
+        }
+        return data;
     }
 
     // Pour les essais

@@ -71,7 +71,7 @@ public final class DimensionProbeGameTests {
     private static final DefinitionRef BUGGY = new DefinitionRef(new ResourceLocation("axion", "example/buggy"));
     private static final String SEAT = "conducteur";
     /** Délai au-delà duquel un monde fermé et toujours atteignable est dit retenu. */
-    private static final long LEAK_NANOS = 20_000_000_000L;
+    static final long LEAK_NANOS = 20_000_000_000L;
 
     /**
      * L'empreinte du terrain d'un stem bâti en code (graine 5), relevée au lancement du 24/12 à 14 h 10 et revérifiée au
@@ -607,7 +607,7 @@ public final class DimensionProbeGameTests {
      * quand il l'est (durée dans {@code clock[1]}) ou quand le délai est passé ({@code clock[1] = -1} : le monde est retenu).
      * {@code clock[0]} : l'instant de la fermeture.
      */
-    private static void awaitCollected(GameTestHelper helper, MinecraftServer server, Object[] ref, long[] clock) {
+    static void awaitCollected(GameTestHelper helper, MinecraftServer server, Object[] ref, long[] clock) {
         WeakReference<?> weak = (WeakReference<?>) ref[0];
         System.gc();
         if (weak.get() == null) {
@@ -636,7 +636,7 @@ public final class DimensionProbeGameTests {
     }
 
     /** Laisse 50 ms réelles au serveur pour exécuter ses tâches en attente (chargements, écritures). */
-    private static void spend(MinecraftServer server) {
+    static void spend(MinecraftServer server) {
         long end = System.nanoTime() + Chunks.PACE_MILLIS * 1_000_000;
         while (System.nanoTime() < end) {
             boolean worked = false;
@@ -653,7 +653,7 @@ public final class DimensionProbeGameTests {
      * Le relief de deux chunks côte à côte : la hauteur et le bloc du dessus de neuf colonnes de chacun, puis l'empreinte
      * des 512 hauteurs.
      */
-    private static String fingerprint(ServerLevel level) {
+    static String fingerprint(ServerLevel level) {
         StringBuilder print = new StringBuilder();
         int[] heights = new int[512];
         for (int chunk = 0; chunk < 2; chunk++) {

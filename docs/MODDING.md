@@ -303,6 +303,62 @@ at start (a data pack dimension, or the Nether and the End).
 - **Not verified in a real client**: how a very fast clock looks (a client advances its time by one tick per tick and is
   corrected every 20 ticks), and the sky and rain rendering of a world other than the Overworld.
 
+## Worlds created during play
+
+`SpaceService.dimensions()` creates, unloads, reloads and removes worlds while the server runs. Each call returns a
+`CompletableFuture` that completes **at the end of the server tick**, never in the stack of the caller: Minecraft walks
+its list of worlds during a tick, and changing it then would break the walk. Two requests of one tick run in the order
+they were made. A refusal or a failure arrives **through the future** (`SpaceRefusedException` with a reason), not as an
+exception of the call. **Never `join()` such a future on the server thread**: it would wait for the end of the very tick it
+blocks. A future still waiting when the server stops is cancelled.
+
+```java
+LevelStem stem = new LevelStem(typeHolder, myGenerator);        // a declared dimension type, any generator
+space.dimensions().create(key, stem, seed).thenAccept(level -> /* the world exists */ { });
+space.dimensions().unload(key);  // false: a player or an AxionEngine craft is in it, or it is not a created world
+space.dimensions().load(key);    // gives the world back, blocks and state as they were
+space.dimensions().remove(key);  // the folder is set aside, never deleted; in_use while a region or a vehicle is there
+```
+
+- **`create`**: `DimensionCreateEvent` (cancelable; a listener that throws refuses too) is published first, then what the
+  engine is about to do is written to disk, then the world is built and added, then written as loaded. The same key with
+  the same stem and the same seed gives the world back; another stem or seed is refused (`in_use`). The seed is read by
+  `ServerLevel.getSeed()`, so terrain, structures and clients use it. The stem is written with Minecraft's own codec: its
+  dimension type must be declared (an inline one is refused at the call, `IllegalArgumentException`), its generator may
+  be anything the codec writes, including inline noise settings that were never registered. The world gets its own spawn
+  point, `(0, sea level + 1, 0)`, and its own saved state (spawn point, and day and weather when a law drives them).
+- **`remove`**: `DimensionRemoveEvent` (cancelable). Refused with `in_use` while a region, a vehicle, a player or an
+  AxionEngine craft is in the world. The folder goes to `<world>/eriniumspace/removed/<namespace>/<name>-<date>`; the key
+  may be created again, from scratch.
+- **Stopped in the middle**: the engine writes the phase of each world (creating, loaded, unloaded, removing, removed)
+  to disk **before** the step it announces. At the next start a world that was loaded is opened again, a creation that
+  was interrupted is finished, and a removal that was interrupted is finished (the folder is set aside, whether or not
+  it had been moved). Never two worlds under one key.
+- **Opening a world** also puts back what Minecraft only does at startup: the chunks `/forceload` holds and the tickets of
+  `ForgeChunkManager` (their validators are called). Without it a world created during play would lose its tickets at
+  every reopening; the engine does it for you.
+- **Limits**: `dimensions.maxCreated` and `dimensions.maxLoaded` (`docs/CONFIGURATION.md`), `limit_reached` beyond.
+- `/space dimension create <key> <template> [seed]`, `load`, `unload`, `remove` (permission level 3): `<template>` is any
+  dimension a data pack or a mod declares, used for its type and generator.
+- **Memory.** Unloading removes a world from Minecraft's list and everything the engine added; a world that never hosted
+  an AxionEngine craft is collected right after (measured: about 0.3 s). **A world where an AxionEngine craft flew is
+  not freed by unloading it**: AxionEngine's registry of craft keeps it (request D8 of `docs/BESOINS-AXIONENGINE.md`,
+  waiting for its fix). A mod that creates and removes many worlds with craft in them must expect the memory to grow.
+
+### What Minecraft does not let a created world be
+
+- **A dimension type, a biome or a damage type that is new cannot be created during play**: the registries reach the
+  clients when they connect. A created world reuses a dimension type and biomes declared in advance (height, sky,
+  ambient light, `fixed_time`, effects). Variety of terrain is free (inline noise settings, any generator); variety of
+  *type* has to be declared in a data pack.
+- **A created world is not in the `LEVEL_STEM` registry** (frozen): code that walks it does not see the world, code that
+  walks `MinecraftServer.getAllLevels()` does. `DimensionService.all()` lists both.
+- **The type of a world never changes** (the field is final): remove it and create it again under another key.
+- Command suggestions (`/execute in …`) of a client already connected do not know a world created after it connected (the
+  list comes with the connection); the command itself works.
+- **The border, the game rules and the difficulty are the Overworld's** for every world that is not the Overworld; only
+  the day, the weather, the spawn point and the seed are the world's own.
+
 ## Your first flying vessel
 
 This walks through the example's skiff: a two-seat craft with a fuel tank, a battery, a rope socket and a controller,

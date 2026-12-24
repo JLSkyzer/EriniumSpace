@@ -280,6 +280,18 @@ final class VesselServiceImpl implements VesselService {
         return fleet.all().stream().anyMatch(vessel -> Flight.refersTo(vessel, body));
     }
 
+    /** Vrai si un véhicule est posé ou en vol dans ce monde, ou y a son corps. */
+    boolean refersToDimension(Id dimension) {
+        return fleet.all().stream().anyMatch(vessel -> {
+            VesselState state = vessel.state();
+            if (state instanceof VesselState.Landed landed && landed.at().dimension().equals(dimension)
+                    || state instanceof VesselState.Flying flying && flying.at().dimension().equals(dimension)) {
+                return true;
+            }
+            return vessel.bodyLink().map(link -> link.at().dimension().equals(dimension)).orElse(false);
+        });
+    }
+
     Optional<Pose> pose(UUID id, MotionContext context) {
         return fleet.get(id).flatMap(vessel -> pose(vessel, context));
     }

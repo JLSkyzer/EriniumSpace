@@ -50,7 +50,26 @@ only matter once it is awake.
 | `dimensions.clockTicks` | `1` | Server ticks between two readings of the clock (`LevelClock`) of each world that has one, from 1 to 1200. Time that runs at another pace than Minecraft's reaches clients every 20 ticks whatever this is: a client advances its own time by one tick per tick in between |
 | `dimensions.weatherTicks` | `100` | Server ticks between two readings of the weather law (`LevelWeather`) of each world that has one, from 1 to 12000. Minecraft keeps the weather the engine set for twice this long, so a mod that stops the server's tick does not see it change on its own |
 | `dimensions.sleepSkipsClockedNights` | `false` | `true`: sleeping skips the night in a world whose time follows a clock. `false`: it does not, because the engine would set the time back at once |
+| `dimensions.maxCreated` | `64` | Most worlds the engine may have created during play (`DimensionService.create`), the unloaded ones counted and the removed ones not, from 0 to 100000. Beyond it a creation fails with `limit_reached`. A starting value, not measured on a real server |
+| `dimensions.maxLoaded` | `16` | Most **created** worlds loaded at once, from 0 to 1000 (the datapack worlds Minecraft loads are not counted). Beyond it a creation or a `load` fails with `limit_reached`; unload one first. Each loaded world costs memory and its chunks cost ticks. A starting value: one measure of an empty world is in the plan of lot 3 |
 | `protection.enabled` | `true` | Keep closed parcel spaces to operators outside regions |
+
+## Worlds created during play
+
+`DimensionService.create`, `load`, `unload` and `remove` (lot 3) act **at the end of the server tick**, never in the stack
+of the caller; the future they return completes then. A created world keeps its folder under `dimensions/<namespace>/<name>`
+like any dimension; a removed one has its folder **set aside** under `eriniumspace/removed/<namespace>/<name>-<date>` and
+is never deleted (an operator may take it back). The engine writes what it is about to do before doing it, so a stop in the
+middle of a creation or a removal is finished at the next start; a world that was loaded when the server stopped is opened
+again. A world of a data pack is never unloaded nor removed.
+
+Unloading refuses a world with a player or an AxionEngine craft in it. **Memory:** unloading takes a world off the list of
+Minecraft's worlds and the engine removes everything it added (its listener on the border of the Overworld included), and
+a world that never hosted an AxionEngine craft is collected within a fraction of a second (measured). **A world where an
+AxionEngine craft has flown stays in memory after it is closed**: AxionEngine keeps a registry of its craft that holds the
+world (request D8 in `docs/BESOINS-AXIONENGINE.md`, waiting for its fix). Closing such a world does not free its memory;
+`dimensions.maxLoaded` limits the worlds that are loaded, not the ones that were closed after hosting a craft, so a server
+that creates and unloads many of them must expect the memory to grow until D8 is delivered.
 
 ## Regions and parcel spaces
 

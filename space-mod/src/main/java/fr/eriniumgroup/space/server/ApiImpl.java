@@ -167,7 +167,7 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     @Override
     public DimensionService dimensions() {
         onServerThread();
-        return space.levels();
+        return space.dimensions();
     }
 
     @Override

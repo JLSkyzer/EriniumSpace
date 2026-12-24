@@ -21,11 +21,13 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.fml.InterModComms;
 
 /** Le seul paquet du moteur qui touche à AxionEngine. */
 public final class AxionBridge {
     private static Boolean compatible;
+    private static boolean listingRefused;
 
     private AxionBridge() {
     }
@@ -99,6 +101,26 @@ public final class AxionBridge {
     public static Optional<VesselBodyProvider> bodies(Function<Vessel, Optional<Id>> definitions,
             Function<UUID, Pose> poses, BiConsumer<UUID, Pose> relocate) {
         return compatible() ? Optional.of(new AxionBodyProvider(definitions, poses, relocate)) : Optional.empty();
+    }
+
+    /**
+     * Le nombre d'engins d'AxionEngine qui sont dans ce monde ; 0 sans AxionEngine, ou si le sien n'énumère pas ses engins.
+     * Un monde qui en a ne se décharge pas : le fermer fait lâcher leur corps aux véhicules. Fil du serveur.
+     */
+    public static int assembliesIn(ServerLevel level) {
+        if (!ready()) {
+            return 0;
+        }
+        try {
+            return AxionApi.get().assemblies().all(level).size();
+        } catch (UnsupportedOperationException | LinkageError e) {
+            if (!listingRefused) {
+                listingRefused = true;
+                EriniumSpace.LOGGER.error("The installed AxionEngine does not list the craft of a world: a world with "
+                        + "craft in it may be unloaded", e);
+            }
+            return 0;
+        }
     }
 
     /** Pose sur une dimension ce qu'une zone de vol demande. À n'appeler que si {@link #ready}. */

@@ -3,17 +3,40 @@ package fr.eriniumgroup.space.api.dimensions;
 import fr.eriniumgroup.space.core.Id;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.dimension.LevelStem;
 
 /**
- * Le jour et le temps propres à chaque monde, et ce que le moteur sait des mondes. Fil du serveur. Le moteur change
- * l'heure et la météo d'un monde à chaque tick d'après sa loi ({@code dimensions.clockTicks},
- * {@code dimensions.weatherTicks}) ; les mondes que le moteur ne connaît pas gardent ceux de Minecraft.
+ * Le jour et le temps propres à chaque monde, ce que le moteur sait des mondes, et leur vie en cours de partie : créer,
+ * décharger, recharger, retirer. Fil du serveur. Le moteur change l'heure et la météo d'un monde à chaque tick d'après sa
+ * loi ({@code dimensions.clockTicks}, {@code dimensions.weatherTicks}) ; les mondes que le moteur ne connaît pas gardent
+ * ceux de Minecraft.
  *
  * <p>L'Overworld garde toujours l'heure et la météo du jeu : toutes les autres dimensions en dépendent.
+ *
+ * <h2>Créer, décharger, recharger, retirer</h2>
+ *
+ * <p>Ces quatre appels rendent un {@link CompletableFuture} qui s'achève <b>à la fin du tick</b> (à
+ * {@code ServerTickEvent}, phase de fin), jamais dans la pile de l'appelant : Minecraft parcourt la liste de ses mondes
+ * pendant un tick, et la changer à cet instant la casserait. Deux demandes faites dans un même tick s'exécutent dans
+ * l'ordre où elles ont été faites. Un refus ({@link fr.eriniumgroup.space.api.SpaceRefusedException}) ou un échec arrive
+ * par le futur, jamais par une exception de l'appel. <b>Un futur ne se {@code join()} jamais sur le fil du serveur</b> :
+ * il ne s'achèverait qu'à la fin du tick que ce {@code join()} bloque. Un futur encore en attente à l'arrêt du serveur est
+ * annulé.
+ *
+ * <p>Seuls les mondes que le moteur a lui-même créés se déchargent et se retirent : un monde de data pack est inscrit
+ * dans le fichier du monde de Minecraft, qui ne se relirait plus sans lui. Un monde créé garde son dossier de fichiers,
+ * son type de dimension et son générateur d'une fois sur l'autre ; le moteur les réécrit à la sauvegarde.
+ *
+ * <p><b>Limites de Minecraft</b> (voir {@code docs/MODDING.md}) : un type de dimension, un biome ou un type de dégâts
+ * nouveau ne se crée pas en cours de partie, les registres étant envoyés aux clients à la connexion ; un monde créé
+ * réutilise des types déjà déclarés. Un monde créé n'entre pas dans le registre {@code LEVEL_STEM} : pour les
+ * énumérer, {@link #all()}.
  */
 public interface DimensionService {
 
@@ -52,4 +75,78 @@ public interface DimensionService {
 
     /** {@return tous les mondes chargés et tous ceux que le moteur connaît, par clé} */
     List<DimensionInfo> all();
+
+    /**
+     * Crée un monde en cours de partie, ou rouvre celui que le moteur a déjà créé sous cette clé avec ce stem et cette
+     * graine. Le moteur, dans l'ordre : publie {@link fr.eriniumgroup.space.api.event.DimensionCreateEvent}, écrit sur
+     * le disque que le monde se crée, construit et ajoute le monde, puis l'écrit chargé. Au redémarrage, un monde dont
+     * la création a été interrompue est achevé, et un monde chargé est rouvert.
+     *
+     * <p>Le futur rend le monde, ou échoue avec :
+     * <ul>
+     * <li>{@code CANCELLED} : un écouteur a annulé l'événement, ou a levé ;</li>
+     * <li>{@code IN_USE} : la clé est celle d'un monde de data pack, ou d'un monde créé avec un autre stem ou une autre
+     * graine ; ou le monde est en cours de retrait ;</li>
+     * <li>{@code LIMIT_REACHED} : {@code dimensions.maxCreated} ou {@code dimensions.maxLoaded} est atteint ;</li>
+     * <li>une {@link IllegalStateException} si Minecraft refuse de construire le monde (le journal dit pourquoi) ; rien
+     * n'est alors gardé et la clé reste libre.</li>
+     * </ul>
+     *
+     * <p>La graine se lit dans {@code ServerLevel.getSeed()}, que le terrain, les structures et les clients utilisent :
+     * elle est propre à ce monde. Le monde reçoit un point d'apparition propre, {@code (0, niveau de la mer + 1, 0)}.
+     *
+     * @param key  la clé du monde, qui ne change plus
+     * @param stem son type de dimension (déjà déclaré) et son générateur ; copié, il est écrit avec le codec de Minecraft
+     * @param seed sa graine
+     * @return un futur qui s'achève à la fin du tick
+     */
+    CompletableFuture<ServerLevel> create(ResourceKey<Level> key, LevelStem stem, long seed);
+
+    /**
+     * Recharge un monde créé qui a été déchargé (ou que le moteur n'a pas pu rouvrir au démarrage). Un monde déjà chargé
+     * est rendu tel quel, un monde de data pack chargé aussi.
+     *
+     * <p>Le futur rend vide pour une clé inconnue ou retirée, échoue avec {@code LIMIT_REACHED} si
+     * {@code dimensions.maxLoaded} est atteint.
+     *
+     * @param key sa clé
+     * @return un futur qui s'achève à la fin du tick
+     */
+    CompletableFuture<Optional<ServerLevel>> load(ResourceKey<Level> key);
+
+    /**
+     * Décharge un monde créé : le sauvegarde, dit {@code LevelEvent.Unload} (AxionEngine l'écoute), le ferme, et l'écrit
+     * déchargé. Ses fichiers restent, {@link #load} le rouvre : blocs, entités et état propre (heure, point
+     * d'apparition) sont rendus tels quels. Ses régions et ses véhicules posés restent à leur place, le monde étant
+     * absent.
+     *
+     * <p>Le futur rend {@code false}, sans rien changer, si le monde ne peut pas se décharger : un joueur y est, un
+     * engin d'AxionEngine y est, la clé est inconnue ou celle d'un monde de data pack (jamais déchargé). Il rend
+     * {@code true} si le monde est déchargé après l'appel, y compris s'il l'était déjà.
+     *
+     * <p><b>Mémoire.</b> Décharger un monde l'ôte de la liste des mondes de Minecraft ; sa libération par le
+     * ramasse-miettes n'est <b>pas garantie</b> pour un monde où un engin d'AxionEngine a volé : AxionEngine garde un
+     * registre de ses engins qui retient le monde fermé (relevé par le moteur, demande D8 de
+     * {@code docs/BESOINS-AXIONENGINE.md}). Un monde qui n'a jamais hébergé d'engin est libéré en quelques centaines de
+     * millisecondes. Un mod qui crée et décharge beaucoup de mondes peuplés d'engins doit compter avec ce coût en mémoire
+     * ({@code dimensions.maxLoaded} ne borne que les mondes <i>chargés</i>).
+     *
+     * @param key sa clé
+     * @return un futur qui s'achève à la fin du tick
+     */
+    CompletableFuture<Boolean> unload(ResourceKey<Level> key);
+
+    /**
+     * Retire un monde créé : dit {@link fr.eriniumgroup.space.api.event.DimensionRemoveEvent}, écrit sur le disque que le
+     * monde se retire, le décharge, <b>met son dossier de côté</b> sous {@code <monde>/eriniumspace/removed/} (jamais
+     * effacé : un opérateur peut le reprendre), et écrit le monde retiré. La clé peut resservir.
+     *
+     * <p>Le futur rend {@code true} si le monde est retiré, {@code false} si la clé est inconnue, déjà retirée ou celle
+     * d'un monde de data pack, et échoue avec {@code IN_USE} tant qu'une région, un véhicule, un joueur ou un engin
+     * d'AxionEngine y est (rien n'est alors changé), ou avec {@code CANCELLED} si un écouteur annule.
+     *
+     * @param key sa clé
+     * @return un futur qui s'achève à la fin du tick
+     */
+    CompletableFuture<Boolean> remove(ResourceKey<Level> key);
 }

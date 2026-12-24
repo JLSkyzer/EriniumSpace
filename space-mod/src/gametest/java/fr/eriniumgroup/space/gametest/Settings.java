@@ -19,7 +19,7 @@ final class Settings {
     private static final List<ForgeConfigSpec.ConfigValue<?>> TOUCHED = List.of(SpaceConfig.JOIN_DISTANCE,
             SpaceConfig.SPLIT_DISTANCE, SpaceConfig.RECENTER_RADIUS, SpaceConfig.RECENTER_HEIGHT,
             SpaceConfig.DOCK_REACH, SpaceConfig.CLOCK_TICKS, SpaceConfig.WEATHER_TICKS,
-            SpaceConfig.SLEEP_SKIPS_CLOCKED_NIGHTS);
+            SpaceConfig.SLEEP_SKIPS_CLOCKED_NIGHTS, SpaceConfig.MAX_CREATED, SpaceConfig.MAX_LOADED);
     private static final Map<ForgeConfigSpec.ConfigValue<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean listening;
 

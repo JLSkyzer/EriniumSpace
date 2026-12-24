@@ -41,7 +41,8 @@ Exécution en autonomie, lot par lot.
 | 1 | Accès à Minecraft (transformateurs d'accès, mixin `getSeed`) et sondes | fait le 24/12 : les dix sondes passent (valeurs dans « Écarts à l'exécution » du plan) |
 | 2 | Cœur : `Seeds`, `DayLaws`, `WeatherLaws`, `DimensionRecord`, `DimensionRegistry` (`space-core/.../dimensions`) | fait le 24/12 : 40 essais JUnit (rouges avec des coquilles, verts avec le code), `build listTemporary` vert |
 | 3 | Jour, météo et graine propres aux mondes existants : `Levels`, `EngineLevelData`, lois du moteur, `/space dimension` | fait le 24/12 : 14 essais `LevelLawGameTests` (rouges avec une coquille, verts), passe complète 182 / `-PaxionOff` 182 / exemple 15 / moteur seul 3 ; non vérifié chez un vrai client (saccades, ciel, pluie) |
-| 4 à 11 | Mondes créés, chunks tenus, protection des machines, constructions, univers procédural, surfaces, exemple et film | à faire |
+| 4 | Mondes créés en jeu : `DimensionService.create/load/unload/remove`, `Deferred`, `Worlds`, événements annulables, reprise au démarrage, limites `dimensions.maxCreated/maxLoaded` | fait le 25/12 en partie : 22 essais `DimensionGameTests` (rouges avec une coquille, verts), `build listTemporary` vert (4 `@Temporary`) ; **passes complètes (moteur, `-PaxionOff`, exemple, `-Palone`) non faites** : le lanceur est resté bloqué par une ligne de verrou périmée (voir « Écarts » du plan) |
+| 5 à 11 | Chunks tenus, protection des machines, constructions, univers procédural, surfaces, exemple et film | à faire |
 
 ## Constaté
 
