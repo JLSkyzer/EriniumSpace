@@ -24,20 +24,28 @@ final class Film {
     private final ThreadPoolExecutor writers = new ThreadPoolExecutor(6, 6, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(48), new ThreadPoolExecutor.CallerRunsPolicy());
     private int frames;
-    private long startedAt = -1;
+    /** Instant du dernier appel, et durée filmée en nanosecondes (les images en retard sont comptées dedans). */
+    private long last = -1;
+    private double virtual;
 
     Film(File folder) {
         this.folder = folder;
         folder.mkdirs();
     }
 
-    /** À appeler à la fin de chaque image rendue tant qu'on filme. */
-    void capture(String caption) {
+    /**
+     * À appeler à la fin de chaque image rendue tant qu'on filme.
+     *
+     * @param speed accélération : la vidéo avance de {@code speed} secondes réelles par seconde filmée
+     */
+    void capture(String caption, double speed) {
         long now = System.nanoTime();
-        if (startedAt < 0) {
-            startedAt = now - 1;
+        if (last < 0) {
+            last = now;
         }
-        int due = (int) ((now - startedAt) * RATE / 1_000_000_000L) + 1;
+        virtual += (now - last) / speed;
+        last = now;
+        int due = (int) (virtual * RATE / 1_000_000_000L) + 1;
         if (due <= frames) {
             return;
         }
@@ -57,14 +65,12 @@ final class Film {
 
     /** Suspend la prise d'images ; la reprise ne comble pas le trou. */
     void pause() {
-        startedAt = -1;
-        resumeAt = frames;
+        last = -1;
+        virtual = frames * 1_000_000_000.0 / RATE;
     }
 
-    private int resumeAt;
-
     void resume() {
-        startedAt = System.nanoTime() - resumeAt * 1_000_000_000L / RATE - 1;
+        last = System.nanoTime();
     }
 
     private void write(int[] pixels, int width, int height, String caption, int from, int to) {
@@ -91,6 +97,10 @@ final class Film {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    int frames() {
+        return frames;
     }
 
     int finish() throws InterruptedException {

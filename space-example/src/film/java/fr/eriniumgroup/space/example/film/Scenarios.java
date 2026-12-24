@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.example.film;
 
 import fr.eriniumgroup.space.api.client.ClientSpace;
 import fr.eriniumgroup.space.api.client.SpaceClientApi;
+import fr.eriniumgroup.space.api.client.VesselView;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.coordinates.Pose;
@@ -12,7 +13,10 @@ import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.example.common.Ids;
 import fr.eriniumgroup.space.example.content.ExampleContent;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -30,6 +34,7 @@ final class Scenarios {
             case "exploration" -> exploration();
             case "transit", "transit-mesure" -> transit();
             case "serveur" -> server();
+            case "skiff" -> skiff();
             default -> throw new IllegalArgumentException("unknown film scenario " + name);
         };
     }
@@ -258,5 +263,80 @@ final class Scenarios {
                 new Shot(null, 0, 6, toward("home"), "Terra vue depuis Luna"),
                 new Shot("space goto eriniumspace_example:cinder", 2, 6, toward("cinder"), "Cinder et son atmosphère"),
                 new Shot("space time rate 1", 0.5, 2, toward("cinder"), "Cinder et son atmosphère"));
+    }
+
+    // Le skiff : décollage d'un pas de tir, zone de vol, croisière, approche et pose sur la Lune, par le pilote automatique.
+
+    /** Hauteur du joueur au départ, retenue par le plan du pas de tir. */
+    private static double groundY;
+
+    private static String dimension() {
+        return Minecraft.getInstance().level.dimension().location().getPath();
+    }
+
+    /** Le skiff où se trouve le joueur, tel que le client le connaît. */
+    private static Optional<VesselView> aboard() {
+        Minecraft mc = Minecraft.getInstance();
+        return SpaceClientApi.get().flatMap(space -> space.vessels().stream()
+                .filter(vessel -> vessel.type().equals(Ids.SKIFF))
+                .filter(vessel -> vessel.crew().stream().anyMatch(member -> member.entity().equals(mc.player.getUUID())))
+                .findFirst());
+    }
+
+    /** Distance du joueur au centre d'un astre, en mètres (infinie tant que le client ne la sait pas). */
+    private static double metresTo(String body) {
+        ClientSpace space = space();
+        return space.viewpoint().map(Pose::position).flatMap(from -> space.poseOf(Ref.body(Ids.id(body)))
+                .map(pose -> pose.position().distanceTo(from))).orElse(Double.POSITIVE_INFINITY);
+    }
+
+    private static BooleanSupplier closerThan(String body, double kilometres) {
+        return () -> metresTo(body) < kilometres * 1000;
+    }
+
+    private static boolean landedOnMoon() {
+        return dimension().equals("moon") && aboard().flatMap(VesselView::state)
+                .filter(state -> state instanceof VesselState.Landed).isPresent();
+    }
+
+    private static Shot skiffShot(String command, double settle, double seconds, CameraType view, String caption) {
+        return new Shot(command, settle, seconds, null, caption).camera(view);
+    }
+
+    /**
+     * Du pas de tir à la Lune, par le pilote automatique, vu du siège passager puis de dehors (la vue de poursuite
+     * d'AxionEngine, que F5 appelle). Le trajet entier dure plus de cinq minutes : la croisière est accélérée (la légende
+     * le dit), le décollage est au ralenti et la descente en temps réel.
+     */
+    private static List<Shot> skiff() {
+        CameraType inside = CameraType.FIRST_PERSON;
+        CameraType behind = CameraType.THIRD_PERSON_BACK;
+        return start(
+                new Shot("setblock ~ ~ ~3 eriniumspace_example:launch_pad",
+                        () -> groundY = Minecraft.getInstance().player.getY(), 1, 3, at(pad()), "Le pas de tir")
+                        .camera(inside),
+                skiffShot("space skiff spawn", 3, 6, inside, "/space skiff spawn : le skiff se pose sur le pas de tir"),
+                new Shot("space skiff board passenger", 0.5, 20, null,
+                        "/space skiff board passenger : on prend le siège passager").until(() -> aboard().isPresent()),
+                new Shot(null, 0, 4, null, "L'affichage : carburant, batterie, distance à l'astre"),
+                skiffShot(null, 0, 8, behind, "F5 : la vue de poursuite, de dehors").orbit(25),
+                skiffShot("space skiff goto eriniumspace_example:moon", 0.5, 40, behind,
+                        "/space skiff goto : le pilote automatique vise la Lune. Décollage au ralenti x0,5")
+                        .speed(0.5).until(() -> Minecraft.getInstance().player.getY() > groundY + 40),
+                skiffShot(null, 0, 120, behind, "La montée vers l'espace (accélérée x2)").speed(2)
+                        .until(() -> dimension().equals("flight")),
+                skiffShot(null, 0, 8, behind, "La zone de vol : plus d'air, plus de pesanteur").orbit(20),
+                skiffShot(null, 0, 200, behind, "Croisière vers la Lune, accélérée x12").speed(12).orbit(1.5)
+                        .until(closerThan("moon", 70)),
+                skiffShot(null, 0, 200, inside, "Croisière vue du siège, accélérée x12").speed(12)
+                        .until(closerThan("moon", 45)),
+                skiffShot(null, 0, 200, behind, "Croisière, accélérée x12").speed(12).orbit(1.5)
+                        .until(closerThan("moon", 20)),
+                skiffShot(null, 0, 120, behind, "L'approche de la Lune, accélérée x4").speed(4).orbit(3)
+                        .until(closerThan("moon", 9)),
+                skiffShot(null, 0, 120, behind, "Le freinage et la descente").orbit(2)
+                        .until(Scenarios::landedOnMoon),
+                skiffShot(null, 0, 12, behind, "Posé sur la Lune").orbit(30),
+                skiffShot(null, 0, 5, inside, "Posé sur la Lune, vu du siège"));
     }
 }

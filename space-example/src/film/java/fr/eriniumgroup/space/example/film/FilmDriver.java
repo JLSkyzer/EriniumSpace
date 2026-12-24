@@ -49,6 +49,9 @@ public final class FilmDriver {
     private static float fromPitch;
     private static boolean busy;
     private static boolean recording;
+    private static long lastReport;
+    private static long lastToggle;
+    private static long lastFrame;
 
     private FilmDriver() {
     }
@@ -146,6 +149,11 @@ public final class FilmDriver {
     private static void play(Minecraft mc) throws InterruptedException {
         Shot shot = shots.get(current);
         double time = elapsed(shotStart) - shot.settle();
+        // Dans un engin d'AxionEngine, la vue appartient au siège : seule la touche F5 la change, comme pour un joueur.
+        if (shot.camera() != null && mc.options.getCameraType() != shot.camera() && elapsed(lastToggle) > 0.7) {
+            lastToggle = System.nanoTime();
+            net.minecraft.client.KeyMapping.click(mc.options.keyTogglePerspective.getKey());
+        }
         if (time < 0) {
             return;
         }
@@ -156,14 +164,38 @@ public final class FilmDriver {
             fromPitch = mc.player.getXRot();
         }
         mc.player.getAbilities().flying = false;
+        if (elapsed(lastReport) >= 10) {
+            lastReport = System.nanoTime();
+            EriniumSpaceExample.LOGGER.info("[film] shot {} t={}s in {} at {} {} {} (camera {}, {} frames)", current,
+                    (int) time, mc.level.dimension().location(), (int) mc.player.getX(), (int) mc.player.getY(),
+                    (int) mc.player.getZ(), mc.options.getCameraType(), film.frames());
+        }
         if (shot.look() != null) {
             aim(mc, shot.look().get(), Math.min(1, time / PAN_SECONDS));
         }
+        long frameAt = System.nanoTime();
+        if (shot.orbit() != 0 && lastFrame > 0) {
+            float yaw = mc.player.getYRot() + (float) (shot.orbit() * Math.min(frameAt - lastFrame, 100_000_000L) / 1e9);
+            mc.player.setYRot(yaw);
+            mc.player.yRotO = yaw;
+        }
+        lastFrame = frameAt;
+        if (shot.camera() == net.minecraft.client.CameraType.THIRD_PERSON_BACK && shot.look() == null) {
+            // La poursuite regarde un peu d'en haut.
+            mc.player.setXRot(12);
+            mc.player.xRotO = 12;
+        }
         // « -mesure » : mêmes gestes sans prise d'images, qui fausserait les durées mesurées.
         if (!SCENARIO.endsWith("-mesure")) {
-            film.capture(shot.caption());
+            film.capture(shot.caption(), shot.speed());
         }
-        if (time >= shot.seconds()) {
+        if (shot.until() != null && time > 0.2 && shot.until().getAsBoolean()) {
+            next(mc);
+        } else if (time >= shot.seconds()) {
+            if (shot.until() != null) {
+                EriniumSpaceExample.LOGGER.warn("[film] shot {} gave up waiting after {} s: {}", current,
+                        shot.seconds(), shot.caption());
+            }
             next(mc);
         }
     }
