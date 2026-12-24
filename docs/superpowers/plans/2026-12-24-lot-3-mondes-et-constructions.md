@@ -1,0 +1,528 @@
+# Erinium Space moteur — plan du lot 3 (mondes et constructions)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task, **one task at a time** (elles se suivent : chacune lit ce que la précédente a posé). Steps use checkbox (`- [ ]`) syntax for tracking. Ne pas commencer avant la fin de la relecture du lot 2 (tâche 8 relue ; le film du lot 2 est fait, ses défauts sont dans `tasks/todo.md`).
+
+**Goal:** un mod crée en cours de partie des mondes qui ont leur graine, leur jour et leur météo ; l'univers peut être engendré à la demande par un générateur remplaçable ; une construction se capture, se pose et se déplace sans perte ni doublon, même si le serveur s'arrête au milieu ; des chunks se tiennent chargés sans joueur ; les machines d'autres mods ne contournent pas les régions.
+
+**Architecture:** la logique pure (graines, lois du jour et du temps, grille de cellules galactiques, format de construction, transformations) est en Java dans `space-core`. `space-api` ne gagne que des interfaces et des événements. Tout appel à Minecraft ou Forge est dans `space-mod`. Deux transformateurs d'accès et deux mixins ciblés ouvrent ce que Minecraft garde fermé ; chacun dit sa raison dans sa javadoc. L'exemple fournit le contenu (modèles de terrain, générateur de planètes, plateformes) et le film.
+
+**Tech Stack:** Java 17, Forge 1.20.1-47.4.23, ForgeGradle 6, Mixin 0.8.5 (déjà là), JUnit 5.10.2, AxionEngine (épingle `1.0.0-20261218.051325-242/-235`).
+
+**Spec:** `docs/superpowers/specs/2026-12-17-planetes-pilotage-api-design.md` §5 (systèmes), §8 (modifications de Minecraft), §13 (comportements arrêtés) ; cahier `cahier-des-charges-espace-v2.md` §7, §8. **Limites traitées** (`docs/AUDIT-API-LIMITES.md`) : L02 L03 L20 L21 L28 L29 L58 L59 L63 M21 M22 M29. Ordre des lots : `2026-12-17-feuille-de-route.md`.
+
+Notation : `server/` = `space-mod/src/main/java/fr/eriniumgroup/space/server/`, `core/` = `space-core/src/main/java/fr/eriniumgroup/space/core/`, `api/` = `space-api/src/main/java/fr/eriniumgroup/space/api/`, `gametest/` = `space-mod/src/gametest/java/fr/eriniumgroup/space/gametest/`. **[mon choix]** = à corriger si Killian n'est pas d'accord ; les vraies questions sont à part.
+
+## Ce que les lots 1 et 2 ont déjà posé (ne pas refaire)
+
+| Id | État au commit `be4cbfa` | Ce que le lot 3 fait |
+|---|---|---|
+| L02 | **Forme seulement.** `api/dimensions/{DimensionService,LevelClock,LevelWeather}`, `RegisterSpaceEvent.levelClock/levelWeather`, registres dans `Registrations`, preuve de compilation dans `ShapeCheck`. Rien n'est fourni : `SpaceService` n'a pas `dimensions()`, aucun transformateur d'accès, aucune horloge appliquée | tâche 3 |
+| L03 | **Forme seulement** (`create(key, stem, seed)`). `SpaceSimulation.worldSeed()` existe (graine d'univers aléatoire écrite une fois, ne sert qu'aux événements) | tâches 1, 3, 4 |
+| L20 | **Partiel.** `BlockMirror`/`MirrorCell`/`RegionMirrors` copient les états de blocs et les données de bloc des régions `mirrored` ; `RegionService.restore/backups` repose les blocs manquants. Ni entités, ni déplacement, ni pose ailleurs, ni API de capture | tâches 7, 8 |
+| L21 | **Absent de l'API.** Des tickets internes existent (`Flights`, `Passages`, effacement de `RegionServiceImpl`), non publics ; aucun usage de `ForgeChunkManager` | tâche 5 |
+| L28 | **Fait en grande partie au lot 1** : `RegionProtection` juge pistons, liquides (mixin + `FluidPlaceBlockEvent`), feu, distributeurs, blocs tombants (mixins), créatures (pose, casse, `EntityMobGriefingEvent`), explosions (blocs et entités), projectiles, seaux, clics ; `RegionProtectionEvent`, `Access.origin/actor`. **Reste** : trémies, faux joueurs jugés comme des joueurs, machines qui posent sans événement | tâche 6 |
+| L29 | **Absent du moteur.** L'exemple pose ses astéroïdes bloc par bloc dans un tick (`Sites.buildAsteroid`), par identifiant seul | tâche 8 (moteur), 11 (exemple migré) |
+| L58 | Absent : un monde créé ne peut pas entrer dans `LEVEL_STEM` (voir « impossibilités ») | tâche 4 (documenté, `all()`, essai) |
+| L59 | **Partiel** : `RegionProtectionEvent` ; l'ordre avec les claims d'autres mods n'est ni réglé ni documenté | tâche 6 |
+| L63 | Absent | tâches 4 (décharger, recharger, retirer), 10 (déchargement au repos) |
+| M21 | **Partiel** : trois couches d'astres (`BodyLayers` : code < data pack < jeu), graine d'univers non exposée ; aucun générateur | tâche 9 |
+| M22 | **Partiel** : `Surface` (dimension, pavé, arrivée, `entryY/exitY`) ; aucun état, aucune création à la demande | tâche 10 |
+| M29 | Absent (une région a des boîtes, pas d'orientation ni de plateforme déclarable) | tâches 7, 8 |
+
+Déjà là et réutilisé : `RegionRequest.at(dimension, boxes)` (régions dans toute dimension), `Convert.level(server, Id)` (45 appels : un monde absent rend `null`, tout le code le tolère), le renvoi à l'Overworld d'un joueur dont le monde a disparu (`Transits`, lot 1 tâche 13), `ChunkMapAccessor` (morceaux en attente d'écriture), `SpaceMixinPlugin.OPTIONAL` (journal quand une injection facultative ne prend pas), `AxionBridge`/`removed(UNLOADED)` (D4 livrée : un monde fermé fait lâcher le corps), `Settings.hold/release` des essais (à étendre aux réglages entiers et booléens, tâche 3).
+
+## Ce que Minecraft et Forge permettent — relevé
+
+Lu au bytecode (`javap -p -c` sur `forge-1.20.1-47.4.23_mapped_official_1.20.1.jar` et sur le jar `-srg`) le 24/12 ; rien n'a été lancé. **Non vérifié** = à prouver par la tâche 1.
+
+| # | Fait lu | Conséquence |
+|---|---|---|
+| 1 | `DerivedLevelData` (classe publique, non finale) : tous ses lecteurs rendent ceux de `wrapped`, `setDayTime`, `setGameTime`, `setRaining`, `setSpawn`… sont **vides** | L02 confirmé. Une sous-classe de `DerivedLevelData` qui garde son état règle le jour, la météo et le point d'apparition d'un monde |
+| 2 | `ServerLevel.serverLevelData` (`f_8549_`) et `Level.levelData` (`f_46442_`) sont `private final` / `protected final` | transformateurs d'accès `public-f` pour remplacer les données d'un monde **existant** (datapack) ; pour un monde créé par nous, on les passe au constructeur |
+| 3 | `MinecraftServer.synchronizeTime` envoie `ClientboundSetTimePacket(gameTime, dayTime, règle)` à `broadcastAll(paquet, dimension)` : **par monde** ; `ServerLevel.advanceWeatherCycle` tourne dans le `tick` de chaque monde, lit et écrit `serverLevelData`, et diffuse la pluie par monde ; elle ne s'exécute que si `dimensionType().hasSkyLight()` | une heure et une météo propres arrivent seulement aux joueurs de ce monde ; **pas de météo dans un monde sans ciel** |
+| 4 | `ServerLevel.tickTime` est `protected` ; les mondes dérivés sont construits avec `tickTime = false` | l'heure d'un monde dérivé n'avance pas d'elle-même : le moteur la pose à chaque tick, comme vanilla ne le fait pas |
+| 5 | `ServerLevel.getSeed()` (publique, non finale) rend `server.getWorldData().worldGenOptions().seed()` ; `ChunkMap.<init>` l'appelle par `invokevirtual` **pendant** la construction du monde ; `ServerPlayer` aussi (graine de zoom des biomes envoyée au client) | un mixin `HEAD` sur `getSeed` couvre mondes de datapack et mondes créés ; il ne peut lire que `dimension()` (déjà posé par `Level`), pas un champ d'une sous-classe |
+| 6 | `ServerLevel` : constructeur à 12 arguments `(server, executor, LevelStorageAccess, ServerLevelData, ResourceKey, LevelStem, ChunkProgressListener, boolean isDebug, long biomeZoomSeed, List<CustomSpawner>, boolean tickTime, RandomSequences)` ; `createLevels` fait : `new DerivedLevelData(worldData, overworldData)` → `new ServerLevel(…, ImmutableList.of(), false, overworld.getRandomSequences())` → `DelegateBorderChangeListener` sur la bordure de l'Overworld → `levels.put` → `LevelEvent.Load` → `applySettings` | recette à reproduire pour créer un monde |
+| 7 | `MinecraftServer.forgeGetWorldMap()` et `markWorldsDirty()` publics (Forge) ; `storageSource` (`f_129744_`) est `protected` | un transformateur d'accès sur `storageSource` ; pas de réflexion |
+| 8 | `tickChildren` parcourt `getWorldArray()`, une **copie** en tableau : un monde ajouté pendant un tick ne casse pas la boucle. Mais `getAllLevels()` est une vue vivante, parcourue ailleurs (arrêt, sauvegardes, `Convert.entity`, mods) | création, décharge et retrait se font **à la fin du tick**, jamais dans la pile de l'appelant |
+| 9 | `stopServer` : `saveAllChunks`, puis pour chaque monde `LevelEvent.Unload` puis `ServerLevel.close()` | même ordre pour décharger un monde (AxionEngine écoute `LevelEvent.Unload`) |
+| 10 | `ForgeChunkManager.forceChunk(ServerLevel, modId, UUID/BlockPos/Entity, chunkX, chunkZ, add, ticking)` rend un booléen ; les billets sont écrits dans les données de chunks forcés du monde ; `setForcedChunkLoadingCallback(modId, LoadingValidationCallback)` rappelé au chargement de chaque monde avec un `TicketHelper` qui sait retirer des billets | chunks tenus persistants, vérifiés au rechargement, sans toucher à `/forceload` (`setChunkForced`) |
+| 11 | `HopperBlockEntity` : `ejectItems(Level, BlockPos, BlockState, HopperBlockEntity)` (privée statique), `suckInItems(Level, Hopper)` (publique statique, aussi pour la trémie-wagonnet) | deux injections `HEAD` annulables |
+| 12 | Les transformateurs d'accès de Forge 1.20.1 s'écrivent en **noms SRG** (`f_8549_`), avec le nom officiel en commentaire (le `META-INF/accesstransformer.cfg` de Forge le montre) | écrire le fichier avec ces noms ; la tâche 1 vérifie que ForgeGradle le prend sans réglage |
+| 13 | `ChunkProgressListener` a quatre méthodes (`updateSpawnPos`, `onStatusChange`, `start`, `stop`) | un écouteur muet suffit pour un monde créé en jeu |
+
+**Non vérifié, prouvé par la tâche 1 :** un `ServerLevel` créé en pleine partie sur le serveur d'essais ; terrain différent pour deux graines d'un même modèle ; un `NoiseGeneratorSettings` en ligne (non enregistré) qui engendre un chunk ; le déchargement ne fuit pas le monde (`WeakReference`) ; un engin AxionEngine vit, bouge et est signalé dans un monde créé ; `ForgeChunkManager` fonctionne et son validateur est rappelé pour un monde créé ; temps de création mesuré.
+
+### Vraies impossibilités (à écrire dans `docs/MODDING.md`, section « Limits »)
+
+- **Un type de dimension, un biome ou un type de dégâts nouveau ne se crée pas en jeu** : les registres sont synchronisés au client à la connexion. Un monde créé en jeu réutilise un `dimension_type` déjà déclaré (hauteur, ciel, lumière ambiante, `fixed_time`, effets) et des biomes déjà déclarés. Variété de terrain : possible côté serveur (réglages de bruit en ligne, si la sonde le confirme), variété de **type** : à déclarer d'avance.
+- **Un monde créé n'entre pas dans le registre `LEVEL_STEM`** (figé) : un mod qui parcourt ce registre ne le voit pas, un qui parcourt `getAllLevels` le voit (L58). Le moteur offre `DimensionService.all()`.
+- **Le type d'un monde ne change pas** (champ final) : changer de type = retirer et recréer sous une autre clé.
+- Les suggestions de commandes (`/execute in …`) d'un client déjà connecté ne connaissent pas un monde créé après sa connexion (la liste vient du paquet de connexion) ; la commande, elle, marche.
+- **Bordure, règles de jeu et difficulté restent celles de l'Overworld** pour tout monde dérivé (leurs lecteurs délèguent) ; seuls jour, météo, point d'apparition et graine sont propres.
+- **Avec une horloge, dormir ne fait pas passer la nuit** (le moteur pose l'heure chaque tick) ; réglable (`dimensions.sleepSkipsClockedNights`).
+- **Une horloge de rythme autre que 1 tick par tick se voit par saccades** chez le client (il avance seul de 1 tick/tick entre deux envois de 20 ticks) : à juger sur un vrai client ; l'interpolation est au lot 7.
+- **Protection** : ce qui pose ou casse sans événement Forge (`setBlock` direct d'un autre mod), et le transport par capacités (tuyaux, convoyeurs d'objets, de fluides, d'énergie) ne peuvent pas être arrêtés sans un mixin sur `Level.setBlock` (chemin brûlant : génération, chargement). Le moteur offre la voie coopérative `RegionService.mayChange`.
+- **Capture** : un engin AxionEngine n'est pas capturable avant son M10 (`capture()/restore()`, demandes S1 et S2 déjà dans `BESOINS-AXIONENGINE.md`).
+- Mémoire et temps de démarrage croissent avec le nombre de mondes **chargés** : le moteur plafonne et décharge au repos ; le coût réel est mesuré à la tâche 11, pas promis.
+
+## Décisions **[mon choix]**
+
+| # | Décision | Pourquoi |
+|---|---|---|
+| A | **Un seul mécanisme de graine** : un mixin `ServerLevelMixin` sur `getSeed`, alimenté par une table `LevelSeeds` | la sous-classe de `ServerLevel` ne couvre pas les mondes de datapack (créés par Minecraft) et ne peut pas lire ses champs dans le constructeur |
+| B | **Données de monde propres** : `EngineLevelData extends DerivedLevelData`, posée par transformateur d'accès sur un monde existant, passée au constructeur d'un monde créé. On ne réécrit pas `ServerLevel` | le moins de code de Minecraft remplacé ; tout le reste (paquets par monde, cycle de météo) est celui de vanilla |
+| C | **Le moteur pilote l'heure à chaque tick** (réglable `dimensions.clockTicks`) et la météo toutes les `dimensions.weatherTicks` ticks, d'après les lois enregistrées ; `tickTime` reste coupé | un seul chemin pour mondes existants et créés ; la loi est une fonction de l'heure d'univers, donc rien à sauvegarder pour l'heure |
+| D | **Créer, charger, décharger, retirer rendent des `CompletableFuture`** et s'achèvent à `ServerTickEvent.Post` (immédiatement avant le premier tick au démarrage) | fait 8 ; modifie la forme déclarée au lot 1 (rien n'est publié) |
+| E | **Les mondes de datapack ne sont jamais déchargés ni retirés** par le moteur ; seuls les mondes qu'il a créés le sont | un monde de datapack est dans `level.dat` ; le toucher casse le chargement du monde |
+| F | **Un monde de surface est un clone d'un `LevelStem` « modèle »** déclaré par data pack (le mécanisme existant), avec sa graine ; le moteur ne livre aucun terrain. Un `SurfaceProvider` remplaçable peut fabriquer un stem plus libre | « aucun contenu » ; le modèle reste un monde de datapack, chargé comme les autres au démarrage (un monde de plus) |
+| G | **Constructions : format propre `.bp` en Java pur** + import et export du format de structure vanilla (`.nbt`) | `space-core` n'a pas Minecraft ; la pose doit s'étaler, se journaliser et se défaire, ce que `StructureTemplate.placeInWorld` (un tick, tout ou rien) ne fait pas |
+| H | **« Atomique » = tout ou rien à l'arrivée**, pas d'isolation pendant la pose : un journal d'annulation est écrit sur disque **avant** chaque tranche modifiée ; une zone verrouillée refuse les autres changements ; un arrêt brutal est défait au redémarrage | seul moyen de ne perdre ni dupliquer sur plusieurs ticks |
+| I | **Chunks tenus par `ForgeChunkManager`** (persistants, validés au chargement), propriétaire = UUID de la prise ; registre durable des prises | `setChunkForced` se mêle aux `/forceload` des opérateurs ; les billets de vanilla ne survivent pas |
+| J | **Un faux joueur est une machine** : jugé par `RegionType.mayAffect` (cause `eriniumspace:machine`), pas par les droits d'un joueur ; un résolveur facultatif (`RegisterSpaceEvent.machineOwner`) dit à qui est la machine | un déploiement d'un autre mod, posé par le propriétaire de la région, doit pouvoir y travailler ; un inconnu non |
+| K | **Univers procédural : une grille de cellules galactiques** ; les corps engendrés ne sont **pas sauvegardés** (la graine les refait), sauf **matérialisés** dans la couche « jeu » au premier usage (surface créée, véhicule arrivé, région posée) | un générateur de mod qui change de version ne doit pas changer une planète où quelqu'un a bâti |
+| L | **Valeurs par défaut non mesurées** : mondes chargés 16, créés 64, volume de pose 1 000 000 blocs, 4 travaux par propriétaire, 256 chunks tenus par propriétaire et 1024 en tout, déchargement au repos 600 s | à mesurer à la tâche 11 ; chacune est un réglage |
+
+## Questions pour Killian (vraies décisions, pas bloquantes : le plan suit le choix indiqué)
+
+1. **Mixin sur `ServerLevel.getSeed`** (conception §8 : « mixins seulement sans autre voie »). Sans lui : graine propre aux seuls mondes que le moteur crée (sous-classe), les mondes de datapack gardent la graine du monde. **Choix du plan : le mixin** (le lot 1 en a déjà cinq). Accord ?
+2. **Engins AxionEngine dans une construction capturée ou déplacée** : refusés (rien de l'engin n'est copié ni déplacé) jusqu'à M10 d'AxionEngine ; une base qui « décolle » laisse ses engins. L'autre voie, un provisoire `@Temporary` qui les déplace un à un par `PilotableBody.moveTo/changeWorld` (lot 2), est possible mais fragile (équipage, attaches). **Choix du plan : refus, dit dans le rapport de la pose.** Accord ?
+3. **Machines qui posent directement ou transportent par capacités** : non protégeables sans un mixin sur `Level.setBlock`. **Choix du plan : limite documentée + `RegionService.mayChange` coopératif.** Veux-tu qu'on essaie, à la tâche 11 et mesuré, un mode `protection.guardRawSetBlock` (désactivé par défaut) ?
+
+## Global Constraints
+
+Celles des lots 1 et 2 restent (ni contenu ni interface dans le moteur, tout réglable ou remplaçable par l'API, interfaces et builders pour les types évolutifs, javadoc sur tout type public, `space-core` sans Minecraft, services sur le fil serveur, code de mod qui lève : journalisé et refus, données d'un type absent gardées, données versionnées, serveur faisant autorité, AxionEngine jamais modifié, provisoire `@Temporary` derrière la signature définitive, essais d'un réglage par `Settings.hold/release`). En plus :
+
+- **Le moteur seul ne change rien** : sans réglage ni déclaration, table de graines vide, aucune donnée de monde remplacée, aucun générateur, aucune prise de chunk. Un essai `-Palone` le prouve (tâche 3).
+- **Aucune modification de Minecraft sans raison écrite** : transformateurs d'accès (`META-INF/accesstransformer.cfg`, commentaires = noms officiels) puis mixins ; chaque mixin dit sa raison en javadoc et, s'il est facultatif, est listé dans `SpaceMixinPlugin.OPTIONAL`.
+- **Un monde ne se crée, ne se décharge, ne se retire jamais dans la pile de l'appelant** (fait 8). Un monde de datapack n'est jamais déchargé.
+- **Avant d'agir sur une construction : sonder** (taille, droits, monde chargé, engins dans la zone, place pour le journal) ; **tout échec rend ce qui a été pris** (leçon du 18/12).
+- **Un état gardé en mémoire à côté d'une table enregistre son retour arrière** (`onRollback`), ce qui est hors du lot (fichiers, monde, billets de chunks) attend `afterCommit` ; chaque registre a son essai « lot abandonné » (leçon du 17/12).
+- Les délais se comptent avec `server.getTickCount()` ; une attente de chunks se mesure sur l'horloge (`Chunks.Await`) (leçons du 18/12).
+- Fichiers lourds (constructions, journaux, mondes d'essai) : dans `<monde>/eriniumspace/`, ou un dossier ignoré par git ; mesurés et nettoyés en fin de tâche.
+- Build et essais sur le mini PC par le lanceur ; lire `All N required tests passed`. Commit et push depuis `M:`, un commit par tâche, message en français.
+
+**Réglages ajoutés par le lot** (tous dans `docs/CONFIGURATION.md` au fil des tâches ; valeur = [mon choix], non mesurée) :
+
+| Clé | Défaut | Tâche |
+|---|---|---|
+| `dimensions.maxCreated` / `maxLoaded` | 64 / 16 | 4 |
+| `dimensions.clockTicks` / `weatherTicks` | 1 / 100 | 3 |
+| `dimensions.sleepSkipsClockedNights` | `false` | 3 |
+| `dimensions.unloadIdleSeconds` | 600 (`0` : jamais) | 10 |
+| `chunks.maxPerOwner` / `maxTotal` / `allowTicking` | 256 / 1024 / `true` | 5 |
+| `protection.priority` | `NORMAL` (`HIGHEST`…`LOWEST`) | 6 |
+| `structures.maxVolume` / `maxEntities` / `maxFileBytes` | 1 000 000 / 1000 / 64 Mio | 7 |
+| `structures.nanosPerTick` / `blocksPerTick` / `jobsPerOwner` / `maxQueued` | 2 000 000 / 4096 / 4 / 16 | 8 |
+| `universe.seed` (texte, vide = au hasard à la création) | vide | 9 |
+| `procedural.generator` / `cellLightYears` / `autoRadius` / `maxCells` / `cellsPerTick` | vide / 20 / 1 / 4096 / 1 | 9 |
+| `surfaces.prepareFactor` | 3 (rayons d'un astre) | 10 |
+
+**Preuve commune.** Essais cœur : `.\gradlew.bat :space-core:test`. Essais en jeu ciblés : `.\gradlew.bat :space-mod:runGameTestServer -Ptests=<Classe>` (jamais la passe entière avant la tâche 11). Toute tâche qui touche un paquet public du cœur ou l'API passe `.\gradlew.bat build` avant son commit (leçon du 17/12 : `:space-core:test` ne compile pas `compilePublicCore`). Chaque essai en jeu qui touche un corps AxionEngine a sa branche « AxionEngine désactivé » (`-PaxionOff`). **En fin de lot seulement (tâche 11)** : passe complète des quatre commandes (moteur et exemple, avec et sans AxionEngine) et `-Palone`.
+
+## Review Focus
+
+1. **Un monde créé, déchargé ou retiré au mauvais moment** : dans un tick, avec un joueur, un engin AxionEngine, une région, une prise de chunk ou un travail de pose dedans (tâches 4, 10).
+2. **Arrêt brutal** pendant une création, un retrait, une pose ou un déplacement : ni monde à moitié, ni bloc perdu, ni entité doublée, ni billet de chunk orphelin (tâches 4, 5, 8).
+3. **Mod retiré** : horloge, météo, générateur, fournisseur de surface, type de région absents : réglage et données gardés, repli sur l'heure de Minecraft, jamais d'exception dans le tick (tâches 3, 9, 10).
+4. **Client modifié ou joueur sans droit** qui demande capture, pose, prise de chunks, création de monde (tâches 4 à 8) : le serveur revérifie, l'opérateur seul passe.
+5. **Pose ou capture énorme ou mal placée** : volume géant, hors de la hauteur du monde, sur des chunks non chargés, à cheval sur deux régions de deux propriétaires, trop d'entités, deux travaux qui se recouvrent (tâches 7, 8).
+6. **Le monde déchargé fuit en mémoire** ou le nombre de mondes chargés grimpe sans borne (tâches 1, 4, 10).
+
+---
+
+### Task 1: Accès à Minecraft et sondes
+
+Les sondes décident de la suite : **si `probeCreateWorld`, `probeSeedPerWorld` ou `probeUnloadReload` échoue, arrêter et replanifier les tâches 3 et 4** (et noter le manque ici et, s'il vient d'AxionEngine, dans `docs/BESOINS-AXIONENGINE.md`).
+
+**Files:**
+- Create: `space-mod/src/main/resources/META-INF/accesstransformer.cfg` (noms SRG, nom officiel en commentaire) :
+  `public net.minecraft.server.MinecraftServer f_129744_ # storageSource` ; `public-f net.minecraft.server.level.ServerLevel f_8549_ # serverLevelData` ; `public-f net.minecraft.world.level.Level f_46442_ # levelData` ; `public-f net.minecraft.world.level.Level f_46420_ # biomeManager`
+- Create: `space-mod/.../mixin/ServerLevelMixin.java` (`@Inject` `HEAD` annulable sur `getSeed`, javadoc : raison = fait 5) ; modify `space-mod/src/main/resources/eriniumspace.mixins.json`, `mixin/SpaceMixinPlugin.java` (`OPTIONAL` : `eriniumspace$seed`)
+- Create: `server/LevelSeeds.java`
+- Create (essais) : `gametest/DimensionProbeGameTests.java`, `gametest/Worlds.java` (aide d'essai : la recette du fait 6, remplacée par le service à la tâche 4 ; elle reste pour les sondes), `space-mod/src/gametest/resources/data/eriniumspace/{dimension,dimension_type}/test_sky.json` (monde de datapack **avec ciel**, sans `fixed_time`, hauteur 256, effets `minecraft:overworld`)
+- Modify: `space-mod/build.gradle` seulement si ForgeGradle ne prend pas le fichier par défaut ; `docs/BESOINS-AXIONENGINE.md` (résultat de `probeAxionInCreatedWorld`)
+
+**Interfaces (Produces):**
+```java
+// server/LevelSeeds.java — table lue par le mixin, avant même que le service existe
+public static void install(Map<ResourceKey<Level>, Long> seeds);      // remplace tout
+public static void put(ResourceKey<Level> key, long seed);
+public static void forget(ResourceKey<Level> key);
+public static OptionalLong of(ResourceKey<Level> key);               // vide : la graine de Minecraft
+```
+Les champs `serverLevelData`, `levelData`, `storageSource`, `biomeManager` deviennent lisibles et (sauf `storageSource`) remplaçables sans réflexion.
+
+- [ ] **Step 1: essais** (`DimensionProbeGameTests`, un monde créé par `Worlds.create(server, key, stemKey, seed)`) :
+  - `probeAccessTransformers` : le code compile sans réflexion ; sur le monde de datapack `test_sky`, remplacer `serverLevelData` et `levelData` par une sous-classe de `DerivedLevelData` dont `getDayTime` rend 5000 : `level.getDayTime() == 5000` et celui de l'Overworld n'a pas bougé.
+  - `probeCreateWorld` : monde `eriniumspace:probe_a` créé depuis le stem de `test_zone` ; `server.getLevel(key)` le rend ; un chunk se charge (`Chunks.Await`), un bloc posé se relit ; il tourne (le compteur de sa propre donnée avance quand on le pilote) ; **temps de création consigné** (valeur unique, pas un objectif).
+  - `probeSeedPerWorld` : deux mondes créés du **même** stem bruité (celui de `cinder`), graines 1 et 2 : l'empreinte de neuf colonnes sur deux chunks diffère ; une troisième graine 1 : empreinte égale (déterminisme). La table est remplie par `LevelSeeds.put` **avant** la création.
+  - `probeInlineNoiseSettings` : un stem bâti en code (`NoiseBasedChunkGenerator` sur un biome **déjà enregistré**, `Holder.direct` d'un `NoiseGeneratorSettings` copié et modifié) engendre un chunk, d'empreinte stable d'un lancement à l'autre.
+  - `probeTwoWorldsOneStem` : un stem relu par `LevelStem.CODEC` avec `RegistryOps` donne deux générateurs indépendants (deux mondes de graines différentes ne se contaminent pas).
+  - `probeTimePerWorld`, `probeWeatherPerWorld` : monde créé de type `test_sky`, `setWeatherParameters(0, 6000, true, false)` : il pleut là (`isRaining`, `rainLevel` monte en 100 ticks), pas dans l'Overworld ; son jour se règle sans toucher l'autre.
+  - `probeUnloadReload` : bloc posé, `save`, `LevelEvent.Unload`, `close`, retrait de la table ; la clé rouverte rend le bloc ; une `WeakReference<ServerLevel>` est vidée après des `System.gc()` en moins de 20 s : **le résultat (oui/non, et ce qui retient) est consigné** ; s'il fuit, `dimensions.maxLoaded` devient un plafond dur et la doc le dit.
+  - `probeAxionInCreatedWorld` (sauté avec `-PaxionOff`) : `axion:example/buggy` créé dans le monde, un observateur à côté : `byId` le trouve, vitesse 10 m/s → 20 ± 3 blocs en 40 ticks ; à la décharge `removed(UNLOADED)` est dit et `byId` ne le rend plus. **Échec → demande générique D7 à `BESOINS-AXIONENGINE.md`** (« un monde créé ou rouvert après le démarrage reçoit les réglages par dimension ») et arrêt de la tâche 4 sur ce point.
+  - `probeForgeChunkManager` : `ForgeChunkManager.forceChunk(level, "eriniumspace", uuid, x, z, true, true)` rend vrai, le chunk tourne (`isPositionEntityTicking`), le retirer le lâche ; un validateur enregistré est **rappelé à la création** d'un monde.
+- [ ] **Step 2:** lancer sans le mixin ni le fichier : échec de compilation / de la sonde graine attendu.
+- [ ] **Step 3:** écrire le fichier d'accès, le mixin, `LevelSeeds`, ajouter le mixin à la configuration.
+- [ ] **Step 4:** `.\gradlew.bat :space-mod:runGameTestServer -Ptests=DimensionProbeGameTests` vert (avec et sans `-PaxionOff`) ; relever dans « Écarts à l'exécution » ce que chaque sonde a montré, **temps de création et fuite comprises**.
+- [ ] **Step 5: Commit** `build(mondes): accès à serverLevelData et à la graine, sondes de création de monde`
+
+### Task 2: Cœur — graines, lois du jour et du temps, registre des mondes
+
+Java pur, aucun effet en jeu. L02, L03.
+
+**Files:**
+- Create: `core/dimensions/{Seeds,DayLaws,WeatherLaws,WeatherState,Law,DimensionRecord,DimensionRegistry}.java` et leurs essais (`space-core/src/test/.../dimensions/`)
+
+**Interfaces (Produces):**
+```java
+final class Seeds {
+    static long derive(long universe, Id key);                    // SplitMix64 de universe ^ FNV-1a64(key)
+    static long derive(long universe, Id body, Id surface);
+    static long parse(String text);                               // entier décimal tel quel, sinon FNV-1a64 UTF-8
+}
+final class DayLaws {
+    static long rotation(double universeSeconds, double periodSeconds, double phase, long ticksPerDay);
+    // période négative = rotation rétrograde ; 0 = jour figé à `phase` ; phase en tours [0 ; 1[
+}
+record WeatherState(float rain, float thunder)
+final class WeatherLaws {
+    static WeatherState seededCycle(long seed, double universeSeconds, double periodSeconds,
+                                    double rainChance, double thunderChance); // constante sur une période, l'orage seulement s'il pleut
+}
+record Law(Id id, int version, byte[] params)                     // paramètres : octets NBT opaques pour le cœur
+enum Origin { DATAPACK, CREATED }
+enum Phase { CREATING, LOADED, UNLOADED, REMOVING, REMOVED }
+record DimensionRecord(Id key, Origin origin, Phase phase, long seed, byte[] stem /* vide si DATAPACK */,
+                       Law clock /* nullable */, Law weather /* nullable */, byte[] levelData, String aside /* dossier mis de côté au retrait, sinon vide */, double createdAt)
+final class DimensionRegistry {                                   // même forme que ObjectRegistry
+    DimensionRegistry(Records store);
+    Optional<DimensionRecord> get(Id key);  Collection<DimensionRecord> all();
+    void put(DimensionRecord record);  void remove(Id key);       // dans la Transaction de l'appelant
+    List<String> problems();
+}
+```
+Table `dimensions`, format entier en tête ; un enregistrement d'un format plus récent est signalé, ignoré et laissé tel quel.
+
+- [ ] **Step 1: essais.** `SeedsTest` : déterministe ; deux clés, deux graines ; deux univers, deux graines ; aucune collision sur 10 000 clés ; `parse("123") == 123`, `parse("Mars")` stable (valeur écrite en dur). `DayLawsTest` : période 86 400 s et 24 000 ticks : t = 0 → `phase`, t = moitié → +12 000 ; continu d'une seconde à l'autre ; période négative recule ; période 0 fixe ; t = 1e12 s juste à 1 tick près. `WeatherLawsTest` : mêmes arguments, même résultat ; chance 0 jamais, chance 1 toujours ; ne change qu'aux frontières de période ; orage sans pluie impossible. `DimensionRegistryTest` : aller-retour de tous les champs ; format inconnu gardé et signalé ; **lot abandonné : la mémoire revient** ; une phase `REMOVED` garde le nom du dossier mis de côté (`aside`).
+- [ ] **Step 2–4:** échec, code, vert ; `.\gradlew.bat build` (paquets publics).
+- [ ] **Step 5: Commit** `core: graines, lois du jour et de la météo, registre des mondes`
+
+### Task 3: Jour, météo et graine propres aux mondes existants (L02, L03)
+
+**Files:**
+- Create: `server/{EngineLevelData,Levels,BuiltinLaws}.java` ; `api/dimensions/DimensionInfo.java`
+- Modify: `api/dimensions/DimensionService.java` (devient `setClock`, `setWeather`, `info`, `all` ; **les quatre méthodes de cycle de vie déclarées au lot 1 sont retirées ici et reviennent à la tâche 4 sous leur forme finale**), `api/SpaceService.java` (`dimensions()`, `long seed()`), `server/{SpaceServer,ApiImpl,Registrations,SpaceCommands}.java`, `config/SpaceConfig.java`, `gametest/Settings.java` (réglages entiers et booléens), `docs/{CONFIGURATION,MODDING}.md`
+- Test: `gametest/LevelLawGameTests.java`, un essai du moteur seul dans `space-mod/src/alonetest/.../DormantGameTests.java`
+
+**Interfaces (Consumes):** `Seeds`, `DayLaws`, `WeatherLaws`, `DimensionRegistry` (tâche 2), `LevelSeeds` (tâche 1). **(Produces):**
+```java
+// api/dimensions
+record DimensionInfo(ResourceKey<Level> key, Origin origin, Phase phase, long seed,
+                     Optional<Id> clock, Optional<Id> weather)
+// DimensionService
+void setClock(ResourceKey<Level> key, @Nullable Id clock, CompoundTag params);     // inchangé
+void setWeather(ResourceKey<Level> key, @Nullable Id weather, CompoundTag params); // refuse un monde sans ciel
+Optional<DimensionInfo> info(ResourceKey<Level> key);   List<DimensionInfo> all();
+// SpaceService : DimensionService dimensions();  long seed();   // graine de l'univers
+// server/EngineLevelData extends DerivedLevelData : heure du jour, point d'apparition (x, y, z, angle),
+//   pluie/orage (booléens et trois minuteries de vanilla), CompoundTag save()/load(CompoundTag)
+```
+**Lois du moteur** (mécanisme, pas contenu), enregistrées dans `Registrations` : `eriniumspace:body_rotation` (`{body, ticksPerDay: 24000, phase: 0}` : `Body.rotationPeriod`), `eriniumspace:fixed` (`{time}`), `eriniumspace:fixed_weather` (`{rain, thunder}`), `eriniumspace:seeded_cycle` (`{period, rain, thunder}`, graine = celle du monde).
+
+**Comportement :**
+- Au démarrage (`aboutToStart`, avant `createLevels`) : lecture de `dimensions`, `LevelSeeds.install` (graines des enregistrements) ; à `ServerStartingEvent` : `Levels.adopt` remplace les données de chaque monde **qui a un enregistrement avec horloge, météo ou état propre** (aucun autre n'est touché).
+- Chaque `dimensions.clockTicks` ticks, par monde à horloge : `EngineLevelData.dayTime = clock.dayTime(level, universe.time(), params)` (appel protégé par `ModCalls` : une loi qui lève laisse l'heure de Minecraft et se journalise une fois par minute). Chaque `dimensions.weatherTicks` : `LevelWeather.at` → `level.setWeatherParameters(0, 2 × weatherTicks, rain ≥ 0,5, thunder ≥ 0,5)`.
+- Loi absente (mod retiré) : l'enregistrement est gardé tel quel, le monde suit l'heure de Minecraft, `info` dit le nom de la loi absente.
+- `SleepFinishedTimeEvent` : annulé (`setTimeAddition` à l'heure actuelle) dans un monde à horloge sauf `dimensions.sleepSkipsClockedNights`.
+- `/space dimension list|info <clé>|clock <clé> <loi>|weather <clé> <loi>` (permission `Permissions.command("dimension", 3)`).
+- La graine d'un monde de datapack s'écrit par `setSeed` interne depuis la surface (tâche 10) ou par commande `/space dimension seed <clé> <graine>` **avant son premier chargement** ; sur un monde déjà généré, refusé (le terrain existant ne change pas).
+
+- [ ] **Step 1: essais** (`LevelLawGameTests`) : `aClockGivesAWorldItsOwnTime` (monde `test_sky`, loi d'essai : `getDayTime` suit la loi, celui de l'Overworld non) ; `rotationFollowsTheBody` (`body_rotation` sur un astre de période 2400 : t = 600 → +6000 ticks) ; `weatherIsPerWorld` (pluie ici, pas dans l'Overworld) ; `weatherNeedsASky` (monde sans ciel : `IllegalArgumentException`) ; `aMissingLawKeepsTheSettingAndMinecraftTime` (enregistrement écrit à la main avec une loi inconnue : heure de l'Overworld, enregistrement intact après sauvegarde) ; `aLawThatThrowsNeverReachesTheTick` ; `sleepDoesNotSkipAClockedNight` ; `stateSurvivesAReload` (l'état propre relu à la reprise) ; `anAbandonedBatchRestoresTheRegistry`. Moteur seul (`DormantGameTests`) : aucun monde n'a changé de classe de données, `LevelSeeds` est vide. **Sans AxionEngine** : mêmes essais (rien n'en dépend).
+- [ ] **Step 2–4:** échec, code, vert. Mesurer et noter le coût d'une horloge par tick pour dix mondes (valeur unique).
+- [ ] **Step 5: Commit** `feat(mondes): jour, météo et graine propres à chaque monde`
+
+### Task 4: Mondes créés en jeu (L03, L58, L63)
+
+**Files:**
+- Create: `server/{DimensionServiceImpl,Worlds}.java` (la recette du fait 6 en production : `Worlds.open(server, key, stem, seed, data)`, `Worlds.close(server, key)`), `server/Deferred.java` (file exécutée à `ServerTickEvent.Post`), `api/event/{DimensionCreateEvent,DimensionRemoveEvent}.java` (annulables)
+- Modify: `api/dimensions/DimensionService.java`, `server/{SpaceServer,SpaceCommands,RegionServiceImpl}.java`, `bridge/axion/AxionBridge.java` (`assembliesIn(ServerLevel)`), `config/SpaceConfig.java`, `docs/{CONFIGURATION,MODDING}.md`
+- Test: `gametest/DimensionGameTests.java`
+
+**Interfaces (Produces):**
+```java
+// DimensionService (ajouts ; D : toutes s'achèvent à ServerTickEvent.Post, jamais dans la pile de l'appelant)
+CompletableFuture<ServerLevel> create(ResourceKey<Level> key, LevelStem stem, long seed);
+        // rouvre si la clé existe avec le même stem et la même graine ; autre stem ou autre graine : SpaceRefusedException(IN_USE)
+CompletableFuture<Optional<ServerLevel>> load(ResourceKey<Level> key);
+CompletableFuture<Boolean> unload(ResourceKey<Level> key);   // faux : joueurs, prises de chunks, engin AxionEngine, travail de pose, monde de datapack
+CompletableFuture<Boolean> remove(ResourceKey<Level> key);   // refuse (IN_USE) tant qu'une région ou un véhicule y est ; dossier mis de côté, jamais effacé
+// DimensionCreateEvent(key, stem, seed), DimensionRemoveEvent(key) : annulables, publiés avant d'agir ; erreur d'écouteur = refus
+```
+Un futur ne se `join()` jamais sur le fil serveur (javadoc). Réglages : `dimensions.maxCreated`, `dimensions.maxLoaded` (au-delà : `LIMIT_REACHED`).
+
+**Comportement :**
+- **Ordre de création** : événement → enregistrement `CREATING` écrit **durable** → monde construit et ajouté (`forgeGetWorldMap().put`, `LevelEvent.Load`) → `LOADED`. Le stem est écrit par `LevelStem.CODEC` (`RegistryOps` du serveur), les données du monde (`EngineLevelData`) par `LevelEvent.Save` et à la décharge.
+- **Au démarrage** (`ServerStartingEvent`, avant toute connexion) : chaque `LOADED` est rouvert ; chaque `CREATING` est achevé (le dossier peut exister) ; chaque `REMOVING` est achevé (dossier déplacé).
+- **Décharge** : `LevelEvent.Unload` puis `close()` après une sauvegarde (fait 9) ; retrait de l'écouteur de bordure ; `UNLOADED` écrit. Rien n'est retiré d'un monde de datapack.
+- **Régions d'un monde absent** : gardées ; `RegionServiceImpl.restore` lève déjà `IllegalArgumentException("missing dimension")` ; l'effacement l'ignore.
+- **Joueur dans un monde qui disparaît** (fichier perdu) : le renvoi à l'Overworld existant.
+- Chaque monde créé reçoit un point d'apparition propre (par défaut `(0, hauteur de la mer + 1, 0)`, réglé par la surface à la tâche 10).
+
+- [ ] **Step 1: essais** (`DimensionGameTests`) : `aCreatedWorldExistsOnlyAtTheEndOfTheTick` (futur incomplet dans le tick, monde là ensuite) ; `creatingATakenKeyWithAnotherStemIsRefused` ; `sameStemTwoSeedsTwoTerrains` et `sameSeedSameTerrain` (empreintes) ; `aCreatedWorldIsNotInTheStemRegistry` (L58 : `LEVEL_STEM.get(key) == null`, `getAllLevels` le contient, `all()` aussi) ; `unloadRefusedWithAPlayerInside` (joueur d'essai) ; `unloadThenLoadKeepsBlocksAndData` ; `anAxionBodyKeepsTheWorldFromUnloading` (sauté sans AxionEngine) ; `removeSetsTheFolderAside` (dossier renommé, clé réutilisable) ; `removeRefusedWhileARegionIsThere` ; `aRecordCreatingIsResumedAtStart` et `aRecordRemovingIsResumedAtStart` (enregistrement écrit à la main, `SpaceServer.restartDimensions()` comme `restartFlights`) : un seul monde, jamais deux ; `eventsCanCancel` ; `maxLoadedIsEnforced` ; `anAbandonedBatchRestoresTheRegistry` ; `aPlayerCanBeTakenToACreatedWorld` (côté serveur ; le client réel est jugé au film).
+- [ ] **Step 2–4:** échec, code, vert (avec et sans `-PaxionOff`). Mesurer : temps de création d'un monde, mémoire retenue par un monde chargé vide (avant/après `gc`, valeur unique).
+- [ ] **Step 5: Commit** `feat(mondes): créer, décharger, recharger et retirer un monde en jeu`
+
+### Task 5: Chunks tenus (L21)
+
+**Files:**
+- Create: `api/chunks/{ChunkHoldService,ChunkHoldRequest,ChunkHold,package-info}.java`, `server/{ChunkHolds}.java`, `core/holds/HoldLedger.java` (registre pur : prises, plafonds, échéances)
+- Modify: `api/SpaceService.java` (`chunks()`), `api/regions/RegionService.java` (`keepLoaded`), `server/{SpaceServer,RegionServiceImpl,DimensionServiceImpl,SpaceCommands}.java`, `config/SpaceConfig.java`, docs
+
+**Interfaces (Produces):**
+```java
+interface ChunkHoldService {
+    ChunkHoldRequest request(Id dimension);            // .chunks(int minX, int minZ, int maxX, int maxZ) | .box(Box)
+                                                       // .owner(UUID) .ticking(boolean) .lifetime(double seconds) .reason(String) → ChunkHold hold()
+    Optional<ChunkHold> get(UUID id);  List<ChunkHold> all();  List<ChunkHold> heldBy(UUID owner);
+    void release(UUID id);  void releaseAll(UUID owner);   // idempotents
+}
+record ChunkHold(UUID id, UUID owner, Id dimension, int minX, int minZ, int maxX, int maxZ,
+                 boolean ticking, double expiresAt, String reason)
+// RegionService : ChunkHold keepLoaded(UUID region, boolean ticking);   // retiré avec la région
+```
+Refus (`SpaceRefusedException`) : `LIMIT_REACHED` (plafonds), `NOT_ALLOWED` (un joueur qui n'a pas le droit sur la région ; `allowTicking` faux), `UNREACHABLE` (monde absent).
+
+**Comportement :**
+- Une prise = des billets `ForgeChunkManager` (modId `eriniumspace`, propriétaire = l'UUID **de la prise**) ; le registre (`HoldLedger`, écrit **durable**) dit prise, propriétaire, zone, échéance. Plafonds `chunks.maxPerOwner`, `chunks.maxTotal`, `chunks.allowTicking`.
+- **Validateur de chargement** (`setForcedChunkLoadingCallback`) : tout billet dont la prise n'est pas au registre est retiré (arrêt brutal entre le billet et le registre) ; toute prise du registre dont le billet manque est reposée à la création du monde. Prises d'un monde déchargé : suspendues, reposées au chargement.
+- Échéance, retrait de la région, retrait du monde : libèrent. Un mod qui disparaît laisse ses prises jusqu'à leur échéance ; `/space holds` les liste (opérateurs).
+- Coût : un chunk tenu « qui tourne » coûte son tick ; **mesuré**, pas promis.
+
+- [ ] **Step 1: essais** (`ChunkHoldGameTests`) : `aHoldKeepsChunksLoadedWithoutAPlayer` (chargés et, si `ticking`, `isPositionEntityTicking` après 100 ticks, `Chunks.Await`) ; `releaseFreesThem` ; `limitsAreEnforced` ; `regionRemovalReleasesItsHolds` ; `anExpiredHoldIsReleased` (horloge) ; `aTicketWithoutALedgerEntryIsRemovedAtLoad` (billet posé à la main, monde créé tâche 4, déchargé, rechargé) ; `aLedgerEntryWithoutATicketIsReplaced` ; `holdsOfAnUnloadedWorldAreSuspendedNotLost` ; `aPlayerNeedsTheRightOnTheRegion` ; `anAbandonedBatchRestoresTheLedger`. Mesure : 100 chunks vides tenus, millisecondes par tick avec et sans (valeur unique).
+- [ ] **Step 2–4:** échec, code, vert ; `.\gradlew.bat build`.
+- [ ] **Step 5: Commit** `feat: chunks tenus par prises persistantes et validées au chargement`
+
+### Task 6: Protection contre les machines et les claims (L28, L59)
+
+La liste du 17/12 (casser, poser, seaux, pistons, explosions, projectiles, clic, distributeur, dropper, bloc tombant, entités des explosions) est **déjà passée** ; on y ajoute ce qui manque.
+
+**Files:**
+- Create: `mixin/HopperBlockEntityMixin.java` (injections `HEAD` annulables sur `ejectItems` et `suckInItems`, javadoc : Forge n'a aucun événement pour une trémie ; jugé comme le distributeur : la cible décide, l'origine est la trémie) ; `api/regions/MachineOwners.java`
+- Modify: `server/RegionProtection.java`, `api/regions/{Access,RegionType,RegionService}.java`, `api/RegisterSpaceEvent.java` (`machineOwner`), `server/{Registrations,RegionServiceImpl}.java`, `mixin/SpaceMixinPlugin.java`, `eriniumspace.mixins.json`, `config/SpaceConfig.java`, `docs/MODDING.md` (liste de ce qui est protégé, de ce qui ne peut pas l'être, ordre avec les claims)
+- Test: `gametest/MachineProtectionGameTests.java`
+
+**Interfaces (Produces):**
+```java
+// RegionType : constante  Id ITEMS = new Id("eriniumspace", "item_transfer");   // trémies
+// Access : default boolean fakePlayer();   // vrai pour un FakePlayer de Forge
+// api/regions/MachineOwners : Optional<Owner> ownerOf(ServerPlayer fakePlayer)     // facultatif, plusieurs mods
+// RegionService : boolean mayChange(ServerLevel level, BlockPos pos, Id cause, @Nullable Entity actor)
+//   voie coopérative : « puis-je poser ou casser ici ? », mêmes règles et même événement que la protection
+```
+**Comportement :** un faux joueur n'est plus jugé comme un joueur : cause `MACHINE`, jugé par `mayAffect` ; si un résolveur donne un propriétaire, la machine a ses droits. Les trémies (vanille, wagonnet-trémie compris) passent par la cause `ITEMS`. `protection.priority` choisit la priorité des écouteurs (abonnement explicite, plus d'annotation fixe). **Arbitrage des claims (L59)** : un événement annulé par un autre mod n'est pas rejoué (pas de `receiveCanceled`) ; un refus de région ou de claim l'emporte donc toujours ; un mod qui **autorise de force** (`Result.ALLOW`) ne lève pas un refus de région (on pose `DENY` après lui) ; dit en documentation, avec l'ordre.
+
+- [ ] **Step 1: essais.** `aFakePlayerIsJudgedAsAMachine` (`mayAffect` consulté, pas `mayModify`) ; `anOwnersMachineWorksWhenTheResolverSaysSo` ; `aStrangersMachineIsRefused` ; `aHopperDoesNotPullFromAProtectedChest`, `aHopperDoesNotPushIntoAProtectedChest`, `aHopperInsideTheSameRegionStillWorks`, `aHopperMinecartIsJudgedToo` ; `aThirdPartyAllowDoesNotLiftARegionRefusal` (écouteur `HIGHEST` qui autorise) ; `aThirdPartyCancelWins` ; `priorityIsConfigurable` ; `aModMayAskBeforeActing` (`mayChange`). Les injections facultatives qui ne prennent pas sont journalisées (essai du plugin existant étendu). Non essayé, **dit en documentation** : tuyaux et convoyeurs d'autres mods, `setBlock` direct, contraptions, croissance d'arbres venue du dehors.
+- [ ] **Step 2–4:** échec, code, vert ; `.\gradlew.bat build`.
+- [ ] **Step 5: Commit** `feat(protection): faux joueurs et trémies jugés comme machines, ordre des claims, mayChange`
+
+### Task 7: Constructions — format et capture (L20, M29)
+
+**Files:**
+- Create: `core/blueprint/{Blueprint,BlueprintCodec,Transform,Mirror}.java` + essais ; `api/structures/{StructureService,CaptureRequest,BlueprintInfo,package-info}.java` ; `server/structures/{BlueprintStore,Captures,VanillaStructures,StructureServiceImpl}.java` ; `server/StructureLocks.java` (zones verrouillées, vide tant qu'aucun travail)
+- Modify: `build.gradle` (`publicCorePackages` += `blueprint`), `core/storage/DurableFiles.java` (`write` public, tmp + renommage), `api/SpaceService.java` (`structures()`), `api/regions/RegionType.java` (`default boolean mayCapture(ServerPlayer, Region, Access)` = `mayInteract`), `api/SpaceRefusedException.java` (`TOO_LARGE`), `server/{SpaceServer,RegionProtection,SpaceCommands}.java`, `config/SpaceConfig.java`, docs
+- Test: `BlueprintTest`, `BlueprintCodecTest`, `TransformTest` (cœur) ; `gametest/CaptureGameTests.java`
+
+**Interfaces (Produces):**
+```java
+// core/blueprint — Java pur. Ordre des blocs : x + sizeX * (z + sizeZ * y)
+record Blueprint(int sizeX, int sizeY, int sizeZ, List<String> palette, short[] blocks,
+                 List<BlockData> blockData, List<EntityData> entities, Map<String, int[]> anchors,
+                 int dataVersion, Map<String, String> meta)
+record BlockData(int index, byte[] nbt);   record EntityData(double x, double y, double z, byte[] nbt)
+static Builder Blueprint.builder(int sizeX, int sizeY, int sizeZ)         // .block(x,y,z,String state) .data(…) .entity(…) .anchor(name,x,y,z) .meta(k,v) .build()
+final class BlueprintCodec { static byte[] write(Blueprint); static Blueprint read(byte[] bytes, long maxVolume) }
+    // en-tête « ESBP », version, volume lu **avant** toute allocation, indices en séries (RLE) puis gzip, CRC32 final ; refus par IllegalArgumentException
+final class Transform { Transform(int quarterTurns, Mirror mirror); int[] size(Blueprint); int[] apply(Blueprint, int x, int y, int z); double[] apply(Blueprint, double x, double y, double z); }
+enum Mirror { NONE, LEFT_RIGHT, FRONT_BACK }
+// api/structures
+interface StructureService {
+    CaptureRequest capture(Id blueprint, Id dimension);   // .box(Box) | .region(UUID) [masque : seuls les blocs des boîtes de la région] .withEntities(boolean)
+                                                          // .anchor(String, BlockPos) .meta(String,String) .overwrite(boolean) .actor(@Nullable ServerPlayer)
+                                                          // → StructureJob<BlueprintInfo> submit()
+    Id importResource(Id structure);                      // structure vanilla d'un data pack (data/<ns>/structures/<nom>.nbt) → plan de même identifiant
+    void exportVanilla(Id blueprint, Path file);          // pour les outils (bloc de structure)
+    Optional<BlueprintInfo> blueprint(Id id);  List<BlueprintInfo> blueprints();  void delete(Id id);
+    Optional<StructureJob<?>> job(UUID id);  List<StructureJob<?>> jobs();
+}
+record BlueprintInfo(Id id, int sizeX, int sizeY, int sizeZ, int blocks, int entities, long bytes, double createdAt, Map<String,String> meta)
+```
+`StructureJob<T>` (défini ici, complété tâche 8) : `UUID id()`, `State state()` (`QUEUED, RUNNING, ROLLING_BACK, DONE, FAILED, CANCELLED`), `double progress()`, `Optional<String> failure()`, `CompletableFuture<T> result()`, `void cancel()`.
+
+**Comportement :** plans dans `<monde>/eriniumspace/blueprints/<espace>/<chemin>.bp` (écriture durable), index dans la table `blueprints`. La capture est un **travail étalé** (budget `structures.nanosPerTick`) : la zone est **verrouillée** pour la durée (aucun autre changement n'y est permis, `cause = eriniumspace:structure_job`). Sont écartés **et dits dans le rapport** : joueurs, engins AxionEngine (question 2), entités qui ne se sauvegardent pas. Refus avant d'agir : volume > `structures.maxVolume` (`TOO_LARGE`), plus de `structures.maxEntities` entités, monde absent, un chunk non chargé (tenu le temps du travail par billet à durée), droit refusé (`mayCapture` sur chaque région touchée, l'opérateur passe), déjà un plan de ce nom sans `overwrite` (`IN_USE`).
+
+- [ ] **Step 1: essais cœur.** `BlueprintTest` (palette sans doublon, index, bornes refusées) ; `BlueprintCodecTest` (aller-retour avec palette > 256, vide, données de bloc, entités, ancres ; octets tronqués, CRC faux, volume annoncé géant : refusés **sans allouer** ; format plus récent refusé) ; `TransformTest` (4 quarts de tour = identité, deux miroirs = identité, dimensions échangées pour un nombre impair de quarts, une ancre reste sur son bloc).
+- [ ] **Step 2: essais en jeu** (`CaptureGameTests`) : `captureKeepsStatesAndBlockData` (coffre rempli, panneau, porte, lit, redstone) ; `captureTakesEntitiesButNotPlayersOrAssemblies` (cadre, porte-armure oui ; joueur non ; engin AxionEngine non et dit, sauté sans AxionEngine) ; `captureOverTheLimitIsRefusedBeforeAnything` ; `captureNeedsTheRight` (non-propriétaire refusé, opérateur passe, client modifié : même chemin) ; `theAreaIsLockedWhileCapturing` (casse, piston, liquide refusés pendant le travail, rendus après) ; `importOfAVanillaStructure` et `exportThenImportRoundTrips` ; `blueprintsSurviveARestart` ; `anAbandonedBatchRestoresTheIndex`.
+- [ ] **Step 3–4:** échec, code, vert ; `.\gradlew.bat build`.
+- [ ] **Step 5: Commit** `feat(constructions): format de plan, capture étalée, import et export de structures vanilla`
+
+### Task 8: Constructions — pose, déplacement, retour arrière (L29, L20, M29)
+
+**Files:**
+- Create: `api/structures/{PlacementRequest,MoveRequest,StructureResult,StructureStartEvent,StructureEndEvent,StructureProgressEvent}.java` ; `server/structures/{Placements,Journal,Recovery}.java`
+- Modify: `api/structures/StructureService.java`, `server/StructureLocks.java`, `server/RegionProtection.java` (consulte `StructureLocks` en tête de `decide`), `server/structures/StructureServiceImpl.java`, `server/SpaceServer.java` (reprise au démarrage), `server/{Atmospheres,Passages}.java` (aucun changement attendu : vérifier), `config/SpaceConfig.java`, docs
+- Test: `gametest/PlacementGameTests.java`
+
+**Interfaces (Produces):**
+```java
+// StructureService (ajouts)
+PlacementRequest place(Id blueprint);   // .at(Id dimension, BlockPos at) .anchor(String name /* défaut : coin minimal */) .rotation(int quarterTurns) .mirror(Mirror)
+                                        // .pace(int blocksPerSecond /* 0 = au budget */) .replaceNonAir(boolean /* faux : refuse si la place n'est pas libre */)
+                                        // .actor(@Nullable ServerPlayer) → StructureJob<StructureResult> submit()
+MoveRequest move();                     // .from(Id dimension, Box source) .to(Id dimension, BlockPos at) + rotation, mirror, pace, actor → StructureJob<StructureResult>
+record StructureResult(int placed, int replaced, int entities, List<String> skipped /* engins, blocs inconnus */)
+// événements Forge : StructureStartEvent (annulable, avant la première écriture), StructureProgressEvent (annulable : annule = retour arrière),
+//                    StructureEndEvent(job, état final)
+```
+**Comportement (décision H) :**
+1. **Sonder** avant tout effet : volume, hauteur du monde, monde chargé, droits sur chaque région touchée (`BUILD`, l'opérateur passe), chevauchement avec un autre travail (`OVERLAP`), engin AxionEngine dans la zone (refus `IN_USE`), blocs inconnus (dits, jamais posés), place du journal. Source et cible d'un `move` ne se recouvrent pas.
+2. **Journal d'abord** : par tranche (une colonne de chunk sur la hauteur de la boîte), l'état d'origine (blocs, données de bloc, entités) est écrit dans `<monde>/eriniumspace/jobs/<id>.undo` et **forcé sur disque**, puis la tranche est modifiée. Avant de remplacer un bloc à données, ses données sont retirées sans lâcher son contenu (comme l'effacement existant) ; le contenu vit dans le journal.
+3. Les chunks du travail sont tenus par un billet à durée, rendus à la fin. Écriture des blocs sans mise à jour des voisins, puis une passe de mise à jour (comme la remise en état existante) ; entités créées avec un **nouvel UUID**.
+4. **Fin** : marque `COMMITTED` forcée, puis journal supprimé. **Échec, annulation, refus d'un écouteur** : retour arrière tranche par tranche à partir du journal (même budget), entités posées retirées, entités retirées recréées. **Arrêt brutal** : au démarrage `Recovery` trouve un travail non `COMMITTED` et le défait ; un `move` défait **source et cible**. Jamais de « ni l'un ni l'autre » ni de « les deux ».
+5. `move` : poser à la cible (journalisé) **puis** effacer la source (journalisé) ; la source n'est effacée qu'après la marque de la cible.
+6. Zone verrouillée pendant le travail ; `pace` fait d'une pose un **chantier** visible qui avance (progress, événements).
+
+- [ ] **Step 1: essais** (`PlacementGameTests`) : `placeReproducesTheCapture` (blocs, données, entités à leurs places relatives) ; `rotationAndMirrorTurnBlocksAndEntities` (porte, escalier, porte-armure) ; `placementIsPacedWithinTheBudget` (millisecondes par tick sous le réglage, avancement croissant) ; `aFailureRollsEverythingBack` (écouteur de progression qui annule à 50 % : empreinte blocs + données + entités **égale à celle d'avant**) ; `cancelRollsBack` ; `containersAreNotDuplicatedOrLostByARollback` (compte des objets) ; `aCrashMidPlacementIsUndoneAtStart` (journal et note laissés à la main, `Recovery`, empreinte d'origine) ; `aMoveNeverLosesNorDuplicates` (source vidée, cible égale, nombre d'entités conservé) et `aCrashBetweenTheTwoPhasesOfAMoveLeavesTheSource` ; `overlappingSourceAndTargetIsRefused` ; `placingOnAnotherOwnersRegionIsRefused` et `anOperatorMay` ; `aBoxStraddlingTwoRegionsNeedsBoth` ; `anUnloadedWorldIsRefused` ; `aTooBigOrTooTallPlacementIsRefusedBeforeAnything` ; `limitsPerOwnerAndQueue` ; `theLockRefusesOtherChanges` (joueur, piston, liquide, trémie) ; `anAssemblyInTheWayRefuses` (sauté sans AxionEngine) ; `chunksAreReleasedAtTheEnd`. Branche sans AxionEngine : mêmes essais sauf l'engin.
+- [ ] **Step 2–4:** échec, code, vert ; mesurer une pose de 100 000 blocs (millisecondes par tick, durée totale, taille du journal).
+- [ ] **Step 5: Commit** `feat(constructions): pose et déplacement étalés, journalisés, défaits en cas d'échec ou d'arrêt brutal`
+
+### Task 9: Univers procédural (M21)
+
+**Files:**
+- Create: `core/generation/{GalaxyCell,GalaxyGrid,CellSeed,RealizedCells,GenerationContext}.java` + essais ; `api/generation/{SystemGenerator,Generated,ProceduralService,package-info}.java` ; `api/event/ProceduralRealizeEvent.java` (annulable) ; `server/Procedural.java`
+- Modify: `build.gradle` (`publicCorePackages` += `generation`), `core/universe/BodyLayers.java` (**couche « procédural »**, la plus basse), `api/RegisterSpaceEvent.java` (`systemGenerator`), `api/SpaceService.java` (`procedural()`), `server/{SpaceServer,Registrations,Viewpoints?,SpaceCommands}.java`, `core/simulation/SpaceSimulation.java` (`universe.seed`), `config/SpaceConfig.java`, docs
+- Test: `GalaxyGridTest`, `CellSeedTest`, `BodyLayersProceduralTest` (cœur) ; `gametest/ProceduralGameTests.java`
+
+**Interfaces (Produces):**
+```java
+// core/generation
+record GalaxyCell(long x, long y, long z)
+final class GalaxyGrid {  GalaxyGrid(double cellLightYears);  GalaxyCell cellAt(GalacticPos p);
+                          List<GalaxyCell> around(GalacticPos p, int radius);  GalacticPos origin(GalaxyCell c); }
+final class CellSeed { static long of(long universeSeed, GalaxyCell cell); }
+interface GenerationContext { GalaxyCell cell(); long seed(); double cellLightYears(); GalacticPos origin();
+                              SplittableRandom random(); Id id(String local); /* <espace du générateur>:gen/<cellule>/<local> */ }
+// api/generation
+interface SystemGenerator extends DataType {                  // id() = son nom dans le réglage ; dataVersion() = sa version
+    List<Generated> generate(GenerationContext context);     // pur : mêmes arguments, mêmes systèmes
+}
+record Generated(StarSystem system, List<Body> bodies)
+interface ProceduralService {
+    long seed();  double cellLightYears();
+    CompletableFuture<Integer> realize(GalacticPos around, int radiusCells);   // cellules nouvellement réalisées (à la fin du tick)
+    Set<GalaxyCell> realized();
+    boolean materialize(Id body);        // copie un corps engendré dans la couche « jeu » : il ne changera plus
+}
+```
+**Comportement (décision K) :** la graine d'univers est `universe.seed` (texte : entier ou texte → `Seeds.parse`) à la création, sinon aléatoire écrite une fois (comportement actuel) ; elle est lisible (`SpaceService.seed()`). `realize` ajoute, **en un seul lot par tick** (une reconstruction de l'univers, pas une par cellule), les systèmes et corps du générateur choisi par `procedural.generator`, dans la couche la plus basse (le code, un data pack ou un changement en jeu les masquent). La liste des cellules réalisées est sauvegardée (plafond `procedural.maxCells`), les corps **non** : au redémarrage ils sont refaits, identiques. Un corps est **matérialisé** automatiquement à sa première utilisation (surface créée, véhicule arrivé, région ancrée) ; une cellule dont la version du générateur a changé n'altère aucun corps matérialisé. `procedural.autoRadius` > 0 : cellules autour du système de chaque joueur et des destinations ouvertes ; sans générateur déclaré, rien ne se passe. Un générateur qui lève : la cellule est sautée et journalisée, la partie continue. Générateur absent (mod retiré) : cellules gardées, corps matérialisés intacts, les autres absents jusqu'au retour du mod.
+
+- [ ] **Step 1: essais cœur.** `GalaxyGridTest` (une position est dans une seule cellule, `around` compte (2r+1)³, frontières) ; `CellSeedTest` (déterministe, deux cellules voisines différentes) ; `BodyLayersProceduralTest` (priorité : jeu > data pack > code > procédural ; retrait en jeu cache aussi un corps procédural ; `reset` rend le procédural).
+- [ ] **Step 2: essais en jeu** (`ProceduralGameTests`, générateur d'essai dans `TestDeclarations`) : `sameSeedSameUniverse` (deux réalisations, corps égaux) ; `aGeneratorThatThrowsSkipsTheCell` ; `realizationIsOneUniverseRebuildPerTick` (compte des `UniverseChangedEvent`) ; `aMaterializedBodyDoesNotChangeWithTheGeneratorVersion` ; `restartRebuildsTheSameBodies` (`restart` du service) ; `anAbsentGeneratorKeepsTheCellsAndMaterializedBodies` ; `maxCellsIsEnforced` ; `noGeneratorNothingHappens` (moteur seul). Mesurer : reconstruction de l'univers avec 1 000 puis 5 000 corps (valeur unique ; au-delà, c'est le lot 7).
+- [ ] **Step 3–4:** échec, code, vert ; `.\gradlew.bat build`.
+- [ ] **Step 5: Commit** `feat(univers): génération procédurale par cellules, couche la plus basse, corps matérialisés`
+
+### Task 10: Surfaces : états et mondes à la demande (M22, L63)
+
+**Files:**
+- Create: `api/surfaces/{SurfaceService,SurfaceState,SurfaceLifecycle,SurfaceProvider,SurfacePlan,package-info}.java` ; `core/bodies/LawRef.java` ; `server/{Surfaces,TemplateProvider}.java`
+- Modify: `core/bodies/{Surface,BuiltSurface}.java` (ajouts à l'interface, avec valeurs par défaut : `Optional<Id> template()`, `OptionalLong seed()`, `Optional<LawRef> clock()`, `Optional<LawRef> weather()`, `Optional<Id> provider()`, `boolean keepLoaded()`, builder correspondant, `toBuilder`), `core/world_generation/DefinitionLoader.java` (champs JSON `template`, `seed`, `clock`, `weather`, `provider`, `keep_loaded` ; erreurs lisibles), `api/RegisterSpaceEvent.java` (`surfaceProvider`), `api/SpaceService.java` (`surfaces()`), `server/{Atmospheres,VesselServiceImpl,SpaceServer,Registrations,SpaceCommands,DimensionServiceImpl}.java`, `config/SpaceConfig.java`, docs (`MODDING.md` : champs de surface)
+- Test: `DefinitionLoaderTest` (cœur), `gametest/SurfaceGameTests.java`
+
+**Interfaces (Produces):**
+```java
+// core/bodies
+record LawRef(Id id, String paramsJson)
+// api/surfaces
+enum SurfaceLifecycle { GENERABLE, GENERATED, MODIFIED }          // MODIFIED : jamais régénérée ni retirée par le moteur
+record SurfaceState(SurfaceLifecycle lifecycle, boolean loaded, boolean unloadable)
+interface SurfaceService {
+    SurfaceState state(Id body, Id surface);                      // IllegalArgumentException si astre ou surface inconnus
+    CompletableFuture<ServerLevel> prepare(Id body, Id surface);  // crée ou charge ; SpaceRefusedException sinon (pas de modèle ni de fournisseur, plafond, mod absent)
+    CompletableFuture<Boolean> unload(Id body, Id surface);       // seulement si `unloadable`
+    void markModified(Id body, Id surface);                       // pour un mod qui change la surface sans bloc de joueur (terraformation)
+}
+interface SurfaceProvider extends DataType {                      // remplaçable : à défaut `eriniumspace:template`
+    SurfacePlan plan(MinecraftServer server, Body body, Surface surface, long seed);
+}
+record SurfacePlan(LevelStem stem, @Nullable LawRef clock, @Nullable LawRef weather)
+```
+**Comportement :**
+- **Modèle** (décision F) : `"template": "<ns>:<nom>"` désigne un monde de datapack ; `eriniumspace:template` relit son stem par le codec, y met la graine de la surface (`"seed"` explicite ou `Seeds.derive(universe, body, surface)`), crée le monde `dimension` de la surface par `DimensionService`, applique l'horloge et la météo déclarées (`"clock": {"law": …, "params": {…}}`) et le point d'apparition `arrival`/`entryY`. Une surface sans modèle ni fournisseur dont le monde existe (datapack) garde le comportement du lot 1 ; sa graine, si `"seed"` est donnée, vaut pour un monde **pas encore chargé** (table `LevelSeeds` remplie au démarrage depuis les définitions) et c'est dit.
+- **États** : `GENERABLE` (déclarée, rien créé) → `GENERATED` (monde créé, aucun changement de joueur) → `MODIFIED` (premier bloc posé ou cassé par un joueur dans ce monde, ou `markModified`) ; écrits dans la table `surfaces`. `loaded` : le monde est dans `levels`. `unloadable` : monde créé par le moteur, sans `keep_loaded`, sans joueur, sans prise de chunks, sans engin AxionEngine, sans travail de pose, sans véhicule posé dessus, inactif depuis `dimensions.unloadIdleSeconds`.
+- **À la demande** : `Atmospheres` (balayage des astres, déjà fait pour les entrées en atmosphère) demande `prepare` quand un véhicule est à moins de `surfaces.prepareFactor` rayons d'une surface `GENERABLE` ou déchargée ; `VesselServiceImpl.travel` le demande au départ vers un point de surface ; l'arrivée attend le monde (le code actuel refuse déjà proprement quand `Convert.level` rend `null`) et se rejoue. Un corps engendré (tâche 9) est matérialisé à la création de sa surface.
+- Un monde déchargé au repos est rechargé à la demande ; ses régions et véhicules posés sont intacts (monde absent toléré partout).
+
+- [ ] **Step 1: essais.** Cœur (`DefinitionLoaderTest`) : les nouveaux champs ; `template` sans `dimension` refusé ; `seed` texte ou nombre ; `clock` sans `law` refusé (message qui nomme le champ) ; les anciens fichiers se lisent comme avant. En jeu (`SurfaceGameTests`) : `aTemplateSurfaceIsCreatedOnPrepare` (monde créé, graine dérivée, point d'apparition posé) ; `twoBodiesOneTemplateTwoTerrains` ; `aVesselApproachingPreparesTheSurface` ; `aTravelToASurfacePointPreparesItAtDeparture` ; `aModifiedSurfaceIsNeverUnloadedByTheEngine` ; `unloadAtRestAndReloadOnDemand` (blocs conservés) ; `aBusyWorldIsNotUnloadable` (joueur, prise, engin, véhicule posé, travail) ; `aMissingProviderModKeepsTheSurface` ; `keepLoadedIsRespected` ; `anExistingDatapackSurfaceBehavesAsBefore` ; `theStateSurvivesARestart`. Sans AxionEngine : mêmes essais sauf l'engin.
+- [ ] **Step 2–4:** échec, code, vert ; `.\gradlew.bat build`.
+- [ ] **Step 5: Commit** `feat(surfaces): états, mondes de surface créés à la demande et déchargés au repos`
+
+### Task 11: L'exemple, la documentation, les mesures, la passe complète, le film
+
+**Files:**
+- Modify (exemple, tout le contenu vit ici) : `space-example/src/main/resources/data/eriniumspace_example/eriniumspace/bodies/{moon,cinder}.json` (horloge `body_rotation` sur Luna, météo `seeded_cycle` sur Cinder, `seed` explicite sur l'un des deux), `.../common/Declarations.java` (un `SystemGenerator` d'exemple et `surfaceProvider` inutile : le modèle suffit), `.../server/{Sites,Commands}.java` (**`Sites.buildAsteroid` et `buildWreck` passent par `StructureService`** : un plan bâti par `Blueprint.builder`, posé paced — fin de L29 côté exemple ; commandes `base capture|place|move`), `space-example/src/film/.../Scenarios.java` (scénario `mondes`), `tools/film-mondes.cmd`, essais `space-example/src/gametest/.../WorldsGameTests.java`
+- Modify (docs et suivi) : `docs/MODDING.md` (une section par service : mondes, surfaces, univers procédural, chunks tenus, constructions, protection ; section « Limits » avec toutes les impossibilités ci-dessus), `docs/CONFIGURATION.md` (tout le tableau des réglages), `docs/BESOINS-AXIONENGINE.md` (D7 seulement si la sonde l'a exigée), `docs/superpowers/plans/2026-12-17-feuille-de-route.md` (lot 3 : fait), `tasks/todo.md` (tableau du lot 3 et « à voir à la main »), `tasks/lessons.md`, `docs/AUDIT-API-LIMITES.md` (rien à changer : les identifiants restent rangés par la feuille de route)
+
+- [ ] **Step 1: essais de l'exemple** (`WorldsGameTests`, API publique seule : `checkPublicApiOnly`) : `theMoonHasItsOwnDay` ; `cinderHasItsOwnWeather` ; `aGeneratedPlanetGetsATerrainOfItsOwn` (surface à modèle `moon`, graine dérivée, relief différent de Luna) ; `theLandingPadCanBeCapturedAndPlacedOnAnotherWorld` (plan bâti, posé paced, empreinte égale, retour arrière si annulé) ; `theAsteroidIsBuiltByTheStructureService` (même résultat qu'avant, sans geler le tick : millisecondes par tick sous le réglage) ; branche sans AxionEngine.
+- [ ] **Step 2: passe complète** (lanceur, `-Machine minipc`, aucune autre session ne lance) : `.\gradlew.bat build` ; GameTests du moteur avec AxionEngine, avec `-PaxionOff`, `-Palone` ; GameTests de l'exemple avec et sans. Lire chaque ligne `All N required tests passed`. Tout essai tombé hors du périmètre se rejoue seul sur la base avant d'être imputé au lot.
+- [ ] **Step 3: mesures** consignées dans « Écarts à l'exécution » (une valeur chacune, pas un objectif) : création d'un monde, mémoire d'un monde chargé vide, horloges de dix mondes, 100 chunks tenus, pose de 100 000 blocs, reconstruction de l'univers à 1 000 et 5 000 corps ; **valider ou corriger les valeurs par défaut de la décision L** et le dire. Si la question 3 de Killian a reçu un oui : essayer `protection.guardRawSetBlock` et mesurer.
+- [ ] **Step 4: serveur dédié** (comme au lot 1 : jars construits, un vrai client connecté) : monde créé, arrêt et redémarrage ; **graine d'un monde de datapack lue avant sa création** (seul moyen de la prouver) ; chunks tenus après arrêt brutal ; pose interrompue par `taskkill` du serveur puis redémarrage (journal défait) ; `/space check`.
+- [ ] **Step 5: film** `mondes` (vrai client, scénario conduit par le film) : (1) Luna : lever et coucher du jour sur une accélération du temps, Cinder : une averse ; (2) arrivée sur une planète engendrée, terrain différent de Luna ; (3) capture d'une plateforme puis pose paced sur la planète, les blocs apparaissent progressivement ; (4) annulation en cours : le retour arrière se voit ; (5) un chunk tenu loin de tout joueur continue de tourner. Regarder les planches de **tous** les plans (leçon du 17/12), copier la vidéo dans `C:\Users\killi\Videos\Erinium Space\` (10 au plus : à la 11e, supprimer la plus ancienne), supprimer images extraites, brouillons et monde de film, **prévenir Killian**. Le dire dans le brief du sous-agent.
+- [ ] **Step 6:** noter dans `tasks/todo.md` ce qu'aucun essai ne joue : saccades d'un jour accéléré, suggestions de commandes d'un client déjà connecté, visuels de pluie, dormir avec une horloge, tuyaux d'autres mods.
+- [ ] **Step 7: ménage** (réflexe de fin de lot) : mesurer et nettoyer mondes d'essai, journaux, images ; dire ce qui est libéré. **Commit** `feat(exemple): planètes engendrées, jour et météo propres, constructions posées par le moteur ; doc du lot 3`
+
+---
+
+## Ordre et lancements
+
+`1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11`. Le dépôt reste vert à chaque étape : la tâche 1 n'ajoute que des accès inertes (table de graines vide, aucune donnée remplacée) ; la tâche 2 est du cœur sans effet ; la tâche 3 retire les quatre méthodes de cycle de vie de `DimensionService` (jamais fournies, jamais appelées) et les rend à la tâche 4 ; 5 précède 8 et 10 (la pose et le déchargement consultent les prises) ; 6 précède 8 (la pose verrouille par la protection) ; 9 précède 10 (la surface matérialise le corps engendré). Après les tâches 4, 8 et 10 une **relecture** est conseillée comme aux lots précédents (les trois qui touchent l'arrêt brutal et la mémoire). Chaque tâche ne lance que ses essais ciblés ; la passe complète est la tâche 11, sur le mini PC, par le lanceur commun (skill `lancer-minecraft`), un lancement sensible à la fois.
+
+## Ce que le lot 3 laisse
+
+| Manque | Attend |
+|---|---|
+| Engins AxionEngine dans une construction capturée ou déplacée | AxionEngine M10 (`capture()/restore()`, S1 et S2) ; question 2 |
+| Interpolation de l'heure accélérée chez le client ; envoi différentiel des astres engendrés | lot 7 |
+| Tuyaux, convoyeurs et `setBlock` directs d'autres mods | question 3 ; sinon documenté |
+| Hook d'autorisation avant qu'une assembly modifie des blocs (impacts, déformation) | à demander à AxionEngine **quand** il en fera ; aucun appel à `setBlock` dans son module Java aujourd'hui (lu le 24/12) |
+| Carte du globe, planètes finies, raccord des bords | lot 8 |
+| Index spatial pour des milliers de corps engendrés (`dominantBodyAt` linéaire, L64) | lot 5 |
+
+## Écarts à l'exécution
+
+*(à remplir au fil des tâches : ce que chaque sonde a montré, les mesures, ce qui a été changé par rapport au plan, les défauts trouvés à la relecture.)*
+
+### Sondes de la tâche 1
+
+| Sonde | Résultat |
+|---|---|
+| `probeAccessTransformers` | |
+| `probeCreateWorld` (temps de création) | |
+| `probeSeedPerWorld` | |
+| `probeInlineNoiseSettings` | |
+| `probeTwoWorldsOneStem` | |
+| `probeTimePerWorld`, `probeWeatherPerWorld` | |
+| `probeUnloadReload` (fuite : oui/non, ce qui retient) | |
+| `probeAxionInCreatedWorld` | |
+| `probeForgeChunkManager` | |
+
+### Mesures de la tâche 11
+
+| Mesure | Valeur |
+|---|---|
+| création d'un monde | |
+| mémoire d'un monde chargé vide | |
+| dix horloges, par tick | |
+| 100 chunks tenus, par tick | |
+| pose de 100 000 blocs (ms/tick, durée, journal) | |
+| reconstruction de l'univers à 1 000 / 5 000 corps | |
