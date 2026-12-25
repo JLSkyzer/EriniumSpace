@@ -155,11 +155,11 @@ public interface DimensionService {
      * inconnue ou celle d'un monde de data pack (jamais déchargé). Il rend
      * {@code true} si le monde est déchargé après l'appel, y compris s'il l'était déjà.
      *
-     * <p><b>Mémoire.</b> Décharger un monde l'ôte de la liste des mondes de Minecraft ; sa libération par le
-     * ramasse-miettes n'est <b>pas garantie</b> pour un monde où un engin d'AxionEngine a volé : AxionEngine garde un
-     * registre de ses engins qui retient le monde fermé (relevé par le moteur, demande D8 de
-     * {@code docs/BESOINS-AXIONENGINE.md}). Un monde qui n'a jamais hébergé d'engin est libéré en quelques centaines de
-     * millisecondes. Un mod qui crée et décharge beaucoup de mondes peuplés d'engins doit compter avec ce coût en mémoire
+     * <p><b>Mémoire.</b> Décharger un monde l'ôte de la liste des mondes de Minecraft, et le moteur retire tout ce qu'il y
+     * avait ajouté. Avec AxionEngine du 25/12 ou plus récent, le monde est libéré par le ramasse-miettes dans la seconde
+     * qui suit, engin dedans ou non (mesuré : de 89 ms à 978 ms ; demande D8 de {@code docs/BESOINS-AXIONENGINE.md},
+     * livrée). Les instantanés d'AxionEngine d'avant gardaient, dans un registre de leurs engins, un monde où un engin avait
+     * volé : avec eux, un mod qui crée et décharge beaucoup de mondes peuplés d'engins devait compter avec ce coût en mémoire
      * ({@code dimensions.maxLoaded} ne borne que les mondes <i>chargés</i>).
      *
      * @param key sa clé

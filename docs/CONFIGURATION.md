@@ -65,11 +65,11 @@ again. A world of a data pack is never unloaded nor removed.
 
 Unloading refuses a world with a player or an AxionEngine craft in it. **Memory:** unloading takes a world off the list of
 Minecraft's worlds and the engine removes everything it added (its listener on the border of the Overworld included), and
-a world that never hosted an AxionEngine craft is collected within a fraction of a second (measured). **A world where an
-AxionEngine craft has flown stays in memory after it is closed**: AxionEngine keeps a registry of its craft that holds the
-world (request D8 in `docs/BESOINS-AXIONENGINE.md`, waiting for its fix). Closing such a world does not free its memory;
-`dimensions.maxLoaded` limits the worlds that are loaded, not the ones that were closed after hosting a craft, so a server
-that creates and unloads many of them must expect the memory to grow until D8 is delivered.
+a world is collected within a fraction of a second to about one second once closed (measured on 25/12 with AxionEngine
+`20261225.130226`: 89 ms to 978 ms after the close, with a craft that flew in it or that was still inside when it closed;
+a world that never hosted a craft: about 0.3 s). Earlier AxionEngine snapshots kept a world where a craft had flown in
+memory (request D8 in `docs/BESOINS-AXIONENGINE.md`, delivered by AxionEngine on 25/12): with one of them, closing such a world
+does not free its memory.
 
 Unloading also refuses a world that a passage (`TransitService`) leaves or enters, and a world in which a freed parcel is
 still being emptied (a parcel of an unloaded world waits for the world to be loaded again). A world where AxionEngine cannot

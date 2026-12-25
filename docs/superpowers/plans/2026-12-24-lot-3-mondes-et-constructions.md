@@ -607,6 +607,19 @@ Une relecture indépendante du commit `34243de` a relevé onze défauts. Chacun 
 
 **Non vérifié** : un échec réel d'écriture disque (l'essai de durabilité lit la file d'écritures par réflexion, il n'injecte pas de panne) ; l'ordre exact de fermeture sous Windows avec un fichier tenu par un autre programme ; un écouteur `LevelEvent.Unload` qui lève avec un joueur réel dans le monde.
 
+#### Tâche 4 : D8 livrée par AxionEngine (25/12)
+
+AxionEngine a livré D8 (ADR-226, commit 1ecadc0e : `AssemblyRuntime.levelClosed` lâche corps, `BodyLedger`, `LoadQueue` et `AttachmentRuntime` à `LevelEvent.Unload`, `AssemblyIndex.onLevelUnload` et `CarrySupports.closed` oublient le monde). Pin pris : `axion_api_version=1.0.0-20261225.130226-253`, `axion_version=1.0.0-20261225.130226-246` (les pins `20261218.051325` et `20261225.085029` ne sont plus dans leur dépôt Maven : leçon dans `tasks/lessons.md`).
+
+| Essai | Résultat mesuré le 25/12 (mini PC, instantané `130226`) |
+|---|---|
+| `aWorldClosedWithACraftInsideIsCollectedAndReopensWithIt` | monde fermé avec un engin dedans (un pilote assis l'a lancé à 10 m/s, puis est retiré) : ramassé **978 ms** après la fermeture (460 ms dans un autre lancement) ; monde rouvert, l'engin est là, à **0,0 bloc** d'où il était à la fermeture |
+| `aWorldWhereACraftFlewIsCollectedOnceUnloaded` | `DimensionService.unload` après un vol (engin retiré d'abord : un engin dedans fait refuser `unload`, `in_use`) : ramassé **89 ms** après ; `load` rouvre le monde sans erreur |
+
+AxionEngine annonce 127 à 157 ms avec un engin ; nos chiffres sont des mesures, pas des seuils : les essais échouent si le monde est encore retenu 20 s après (`DimensionProbeGameTests.awaitCollected`). Ce que l'essai de réouverture a appris : `ServerLevel.setChunkForced(…, true)` ne fait rien pour un chunk déjà dans la liste enregistrée des chunks forcés, donc l'essai défait (`false`) puis refait (`true`) les chunks forcés du monde rouvert, comme `Worlds.open` le fait en production par `reinstatePersistentChunks`.
+
+**Un essai qui ne tenait plus avec le nouveau pin : `PassageGameTests.climbingOutArrivesFlyingWithTheSameCrewAndState`** (« the one standing on it was left: null »), seul et sans charge. Mesuré avec les mêmes traces sur les deux jars : sur celui du 18/12, l'`ArmorStand` debout sur l'engin est dans `Assembly.carried()` à chaque tick pendant les 44 ticks de chute avant l'échange ; sur ceux du 25/12, il oscille puis est lâché (vers le 19ᵉ tick), ou perdu dès le 4ᵉ tick quand l'engin monte à 30 m/s. Deuxième constat : une vitesse imposée (`setMotion`) dans le tick de la téléportation de l'engin est remise à zéro par elle (le moteur envoie les vitesses avant les déplacements), l'engin retombait de 30 m au lieu de monter à 30 m/s, sur les deux jars. Nous n'avons pas de contournement propre côté serveur (`Passages.occupants` lit `carried()` à l'instant de l'échange, c'est la source qui s'est tue) : l'essai tient maintenant l'engin immobile en altitude (`Trip.climbOutAndStay`, `hold`), ce qui ne dépend plus du portage d'un engin qui tombe ou s'élance ; ce que le passage emmène d'un engin en mouvement rapide n'est donc plus couvert par cet essai. La régression est demandée au moteur : **D9** de `docs/BESOINS-AXIONENGINE.md`.
+
 ### Mesures de la tâche 11
 
 | Mesure | Valeur |

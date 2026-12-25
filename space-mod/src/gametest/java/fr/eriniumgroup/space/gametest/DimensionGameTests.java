@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.gametest;
 
 import dev.axion.api.AxionApi;
 import dev.axion.api.assembly.Assembly;
+import dev.axion.api.assembly.SeatResult;
 import dev.axion.api.content.DefinitionRef;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
@@ -78,7 +79,8 @@ public final class DimensionGameTests {
     private static final ResourceLocation SEED_PROBE = new ResourceLocation(EriniumSpace.ID, "seed_probe");
     private static final ResourceLocation FLIGHT = new ResourceLocation(EriniumSpace.ID, "test_flight");
     private static final DefinitionRef BUGGY = new DefinitionRef(new ResourceLocation("axion", "example/buggy"));
-    private static final BlockPos GOLD = new BlockPos(8, 10, 8);
+    private static final String SEAT = "conducteur";
+    private static final BlockPos GOLD =new BlockPos(8, 10, 8);
     private static final List<BlockPos> CENTRE = List.of(new BlockPos(8, 64, 8));
 
     private DimensionGameTests() {
@@ -1679,6 +1681,206 @@ public final class DimensionGameTests {
                 }))
                 .thenIdle(3)
                 .thenSucceed();
+    }
+
+    /**
+     * Demande D8 à AxionEngine, livrée le 25/12 : un monde fermé avec un engin dedans, qui a volé conducteur assis, est
+     * ramassé comme un monde vide, puis rouvert avec son engin. Fermé comme à l'arrêt du serveur (sauvegarde,
+     * {@code LevelEvent.Unload}, fermeture), sans que l'engin ait quitté le monde avant. Mesure le temps ; échoue si le monde
+     * est encore atteignable après 20 s. Sauté sans AxionEngine.
+     */
+    @GameTest(template = "empty", batch = "dimAxionMemory", timeoutTicks = 2400)
+    public static void aWorldClosedWithACraftInsideIsCollectedAndReopensWithIt(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        MinecraftServer server = server(helper);
+        ResourceKey<Level> key = key("craft_inside");
+        Vec3 at = new Vec3(8.5, 150, 8.5);
+        List<BlockPos> centres = flightCentres();
+        Chunks.Await first = new Chunks.Await(helper);
+        Chunks.Await second = new Chunks.Await(helper);
+        Assembly[] craft = new Assembly[1];
+        ServerPlayer[] player = new ServerPlayer[1];
+        double[] xs = new double[2];
+        UUID[] id = new UUID[1];
+        Object[] leak = new Object[1];
+        long[] clock = new long[2];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    ServerLevel level = Worlds.create(server, key, FLIGHT, 31L);
+                    centres.forEach(pos -> level.setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, true));
+                }))
+                .thenWaitUntil(guard(() -> first.until(server.getLevel(key), centres)))
+                .thenExecute(guard(() -> {
+                    ServerLevel level = server.getLevel(key);
+                    player[0] = TestPlayers.connected(helper);
+                    player[0].setGameMode(GameType.CREATIVE);
+                    player[0].getAbilities().flying = true;
+                    player[0].teleportTo(level, at.x, at.y, at.z + 6, 0, 0);
+                    craft[0] = AxionApi.get().assemblies().spawn(level, BUGGY, at, new Quaternionf());
+                    id[0] = craft[0].id();
+                }))
+                .thenWaitUntil(guard(() -> check(helper, craft[0].isValid() && !craft[0].seats().isEmpty()
+                        && craft[0].massProperties().isPresent(), "the craft is not simulated yet")))
+                .thenExecute(guard(() -> {
+                    SeatResult result = craft[0].seat(SEAT, player[0]);
+                    check(helper, result.status() == SeatResult.Status.SEATED, "not seated: " + result.status());
+                    xs[0] = craft[0].transform().position().x;
+                }))
+                .thenExecuteFor(40, () -> craft[0].setLinearVelocity(new Vec3(10, 0, 0)))
+                .thenExecute(guard(() -> {
+                    xs[1] = craft[0].transform().position().x;
+                    check(helper, xs[1] - xs[0] > 15, "the craft barely moved: " + (xs[1] - xs[0]) + " blocks");
+                    server.getPlayerList().remove(player[0]);
+                }))
+                .thenIdle(5)
+                .thenExecute(guard(() -> {
+                    ServerLevel level = server.getLevel(key);
+                    check(helper, craft[0].entity().level() == level, "the craft is not in the world");
+                    leak[0] = new WeakReference<>(level);
+                    Worlds.close(server, level);
+                    clock[0] = System.nanoTime();
+                    // Ce que l'essai tient lui-même ne doit pas retenir le monde fermé.
+                    craft[0] = null;
+                    player[0] = null;
+                }))
+                .thenWaitUntil(guard(() -> DimensionProbeGameTests.awaitCollected(helper, server, leak, clock)))
+                .thenExecute(guard(() -> {
+                    boolean leaked = clock[1] < 0;
+                    EriniumSpace.LOGGER.info("dimension D8: the world closed with a craft inside {}", leaked
+                            ? "is STILL REACHABLE after 20 s of garbage collections"
+                            : "was collected " + clock[1] / 1_000_000 + " ms after its close");
+                    if (leaked) {
+                        EriniumSpace.LOGGER.info("dimension D8: retention path {}",
+                                Retention.describe(server, ((WeakReference<?>) leak[0]).get()));
+                    }
+                    check(helper, !leaked, "the closed world is still reachable");
+                    ServerLevel again = Worlds.create(server, key, FLIGHT, 31L);
+                    // La liste des chunks forcés est écrite avec le monde : sans l'enlever d'abord, forcer de nouveau ne
+                    // pose aucun billet (le chunk est déjà « forcé » pour Minecraft). Le moteur, lui, remet les billets
+                    // à la réouverture (server/Worlds.java) ; ce monde-ci est celui de l'essai.
+                    centres.forEach(pos -> again.setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, false));
+                    centres.forEach(pos -> again.setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, true));
+                }))
+                .thenWaitUntil(guard(() -> second.until(server.getLevel(key), centres)))
+                .thenWaitUntil(guard(() -> check(helper, AxionApi.get().assemblies().byId(id[0]).isPresent(),
+                        "the craft did not come back with the reopened world")))
+                .thenExecute(guard(() -> {
+                    ServerLevel level = server.getLevel(key);
+                    Assembly back = need(AxionApi.get().assemblies().byId(id[0]), "craft " + id[0]);
+                    double apart = Math.abs(back.transform().position().x - xs[1]);
+                    EriniumSpace.LOGGER.info("dimension D8: the craft is back in the reopened world, {} blocks from where it "
+                            + "was when the world closed", apart);
+                    check(helper, back.entity().level() == level && apart < 6, "the craft came back in "
+                            + back.entity().level().dimension().location() + ", " + apart + " blocks away");
+                    centres.forEach(pos -> level.setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, false));
+                    Worlds.close(server, level);
+                    Worlds.erase(server, key);
+                }))
+                .thenSucceed();
+    }
+
+    /**
+     * Le chemin du service : un monde où un engin a volé puis est parti se décharge, est ramassé comme un monde vide, et se
+     * recharge sans erreur. Sauté sans AxionEngine.
+     */
+    @GameTest(template = "empty", batch = "dimAxionMemory", timeoutTicks = 2400)
+    public static void aWorldWhereACraftFlewIsCollectedOnceUnloaded(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ResourceKey<Level> key = key("craft_flew");
+        Vec3 at = new Vec3(8.5, 150, 8.5);
+        List<BlockPos> centres = flightCentres();
+        Chunks.Await first = new Chunks.Await(helper);
+        Chunks.Await second = new Chunks.Await(helper);
+        CompletableFuture<ServerLevel> created = service.dimensions().create(key, Worlds.stem(server, FLIGHT), 32L);
+        CompletableFuture<Boolean>[] unloaded = new CompletableFuture[1];
+        CompletableFuture<Optional<ServerLevel>>[] loaded = new CompletableFuture[1];
+        Assembly[] craft = new Assembly[1];
+        ServerPlayer[] player = new ServerPlayer[1];
+        double[] xs = new double[2];
+        Object[] leak = new Object[1];
+        long[] clock = new long[2];
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenExecute(guard(() -> centres.forEach(
+                        pos -> get(created).setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, true))))
+                .thenWaitUntil(guard(() -> first.until(get(created), centres)))
+                .thenExecute(guard(() -> {
+                    player[0] = TestPlayers.connected(helper);
+                    player[0].setGameMode(GameType.CREATIVE);
+                    player[0].getAbilities().flying = true;
+                    player[0].teleportTo(get(created), at.x, at.y, at.z + 6, 0, 0);
+                    craft[0] = AxionApi.get().assemblies().spawn(get(created), BUGGY, at, new Quaternionf());
+                }))
+                .thenWaitUntil(guard(() -> check(helper, craft[0].isValid() && !craft[0].seats().isEmpty()
+                        && craft[0].massProperties().isPresent(), "the craft is not simulated yet")))
+                .thenExecute(guard(() -> {
+                    SeatResult result = craft[0].seat(SEAT, player[0]);
+                    check(helper, result.status() == SeatResult.Status.SEATED, "not seated: " + result.status());
+                    xs[0] = craft[0].transform().position().x;
+                }))
+                .thenExecuteFor(40, () -> craft[0].setLinearVelocity(new Vec3(10, 0, 0)))
+                .thenExecute(guard(() -> {
+                    xs[1] = craft[0].transform().position().x;
+                    check(helper, xs[1] - xs[0] > 15, "the craft barely moved: " + (xs[1] - xs[0]) + " blocks");
+                    server.getPlayerList().remove(player[0]);
+                    craft[0].entity().discard();
+                }))
+                .thenIdle(5)
+                .thenExecute(guard(() -> {
+                    centres.forEach(pos -> get(created).setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, false));
+                    leak[0] = new WeakReference<>(get(created));
+                    craft[0] = null;
+                    player[0] = null;
+                    unloaded[0] = service.dimensions().unload(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, unloaded[0], "the unload")))
+                .thenExecute(guard(() -> {
+                    check(helper, get(unloaded[0]), "the unload was refused");
+                    clock[0] = System.nanoTime();
+                }))
+                .thenWaitUntil(guard(() -> DimensionProbeGameTests.awaitCollected(helper, server, leak, clock)))
+                .thenExecute(guard(() -> {
+                    boolean leaked = clock[1] < 0;
+                    EriniumSpace.LOGGER.info("dimension D8: the world where a craft flew {}", leaked
+                            ? "is STILL REACHABLE after 20 s of garbage collections"
+                            : "was collected " + clock[1] / 1_000_000 + " ms after its unload");
+                    if (leaked) {
+                        EriniumSpace.LOGGER.info("dimension D8: retention path {}",
+                                Retention.describe(server, ((WeakReference<?>) leak[0]).get()));
+                    }
+                    check(helper, !leaked, "the unloaded world is still reachable");
+                    loaded[0] = service.dimensions().load(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, loaded[0], "the reload")))
+                .thenExecute(guard(() -> {
+                    ServerLevel level = need(get(loaded[0]), "reloaded world");
+                    check(helper, server.getLevel(key) == level, "the reloaded world is not the one of the server");
+                    centres.forEach(pos -> level.setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, true));
+                }))
+                .thenWaitUntil(guard(() -> second.until(server.getLevel(key), centres)))
+                .thenExecute(guard(() -> {
+                    centres.forEach(pos -> server.getLevel(key).setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, false));
+                    service.dimensions().remove(key);
+                }))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
+    /** Les chunks d'un monde de vol qu'un engin de dix mètres par seconde traverse en quarante ticks. */
+    private static List<BlockPos> flightCentres() {
+        List<BlockPos> centres = new ArrayList<>();
+        for (int x = -1; x <= 2; x++) {
+            for (int z = -1; z <= 1; z++) {
+                centres.add(new BlockPos(x * 16 + 8, 64, z * 16 + 8));
+            }
+        }
+        return centres;
     }
 
     /**

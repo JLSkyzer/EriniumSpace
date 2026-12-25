@@ -360,10 +360,11 @@ space.dimensions().remove(key);  // the folder is set aside, never deleted; in_u
 - **Limits**: `dimensions.maxCreated` and `dimensions.maxLoaded` (`docs/CONFIGURATION.md`), `limit_reached` beyond.
 - `/space dimension create <key> <template> [seed]`, `load`, `unload`, `remove` (permission level 3): `<template>` is any
   dimension a data pack or a mod declares, used for its type and generator.
-- **Memory.** Unloading removes a world from Minecraft's list and everything the engine added; a world that never hosted
-  an AxionEngine craft is collected right after (measured: about 0.3 s). **A world where an AxionEngine craft flew is
-  not freed by unloading it**: AxionEngine's registry of craft keeps it (request D8 of `docs/BESOINS-AXIONENGINE.md`,
-  waiting for its fix). A mod that creates and removes many worlds with craft in them must expect the memory to grow.
+- **Memory.** Unloading removes a world from Minecraft's list and everything the engine added; with AxionEngine of
+  25/12 or later the world is collected right after (measured: 89 ms to 978 ms, with a craft that flew in it or that was
+  inside when it closed; about 0.3 s without any craft). AxionEngine snapshots before that kept a world where a craft flew
+  (request D8 of `docs/BESOINS-AXIONENGINE.md`, delivered on 25/12): with one of them, a mod that creates and removes many
+  worlds with craft in them must expect the memory to grow.
 
 ### What Minecraft does not let a created world be
 
