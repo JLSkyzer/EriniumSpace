@@ -171,6 +171,12 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
+    public fr.eriniumgroup.space.api.chunks.ChunkHoldService chunks() {
+        onServerThread();
+        return space.holds();
+    }
+
+    @Override
     public long seed() {
         onServerThread();
         return space.simulation().worldSeed();

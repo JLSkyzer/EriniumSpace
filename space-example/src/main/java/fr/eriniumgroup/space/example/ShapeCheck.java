@@ -55,6 +55,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Function;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -139,6 +140,20 @@ final class ShapeCheck {
         space.dimensions().load(world).thenAccept(found -> found.ifPresent(opened -> opened.dimension()));
         space.dimensions().unload(world).thenAccept(done -> done.booleanValue());
         space.dimensions().remove(world).thenAccept(done -> done.booleanValue());
+        // Des chunks tenus sans joueur : demander, lire, relâcher, et tenir ceux d'une région.
+        fr.eriniumgroup.space.api.chunks.ChunkHold held = space.chunks().request(id("rock")).chunks(0, 0, 3, 3)
+                .owner(player.getUUID()).ticking(true).lifetime(3600)
+                .reason("an example factory").hold();
+        space.chunks().request(id("rock")).box(new fr.eriniumgroup.space.core.coordinates.Box(0, 0, 0, 40, 10, 40))
+                .owner(held.owner()).hold();
+        space.chunks().get(held.id()).map(hold -> hold.chunkCount() + hold.minX() + hold.dimension().toString());
+        space.chunks().all().forEach(hold -> hold.expires());
+        space.chunks().heldBy(held.owner()).forEach(hold -> hold.contains(0, 0));
+        space.chunks().release(held.id());
+        space.chunks().releaseAll(held.owner());
+        space.regions().keepLoaded(UUID.randomUUID(), false);
+        space.regions().keepLoaded(player, UUID.randomUUID(), true);
+        space.regions().mayKeepLoaded(player, UUID.randomUUID());
         space.seed();
     }
 

@@ -51,6 +51,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.common.world.ForgeChunkManager;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
@@ -94,6 +95,7 @@ public final class SpaceServer {
     private final ClientRequests requests;
     private final Levels levels;
     private final DimensionServiceImpl dimensions;
+    private final ChunkHolds holds;
     private long levelsNanos;
     private long levelsCalls;
     private int ticks;
@@ -132,6 +134,8 @@ public final class SpaceServer {
         this.requests = new ClientRequests(this);
         this.passages = new Passages(this);
         this.flights = new Flights(this);
+        // Avant les mondes : une prise relue y est reposée dès que son monde s'ouvre.
+        this.holds = new ChunkHolds(this, server, simulation.store());
         this.levels = new Levels(this, new DimensionRegistry(simulation.store()));
         this.dimensions = new DimensionServiceImpl(this, levels);
         // Avant le premier tick : les mondes que le moteur a créés se rouvrent, une création ou un retrait interrompus s'achèvent.
@@ -227,6 +231,28 @@ public final class SpaceServer {
 
     Atmospheres atmospheres() {
         return atmospheres;
+    }
+
+    ChunkHolds holds() {
+        return holds;
+    }
+
+    /** Le registre des chunks tenus : de quoi écrire une prise à la main, comme un arrêt brutal la laisserait. */
+    public fr.eriniumgroup.space.core.holds.HoldLedger chunkLedger() {
+        return holds.ledger();
+    }
+
+    /** Comme un démarrage pour les chunks tenus : le registre est relu et tous les billets sont reposés. */
+    public void restartHolds() {
+        holds.restart();
+    }
+
+    /**
+     * Fait juger les billets du moteur au chargement de chaque monde (voir {@code ChunkHolds.validate}). Une fois, quand
+     * le mod s'installe ; public pour qu'un essai qui remplace le rappel de Forge puisse le remettre.
+     */
+    public static void registerChunkValidation() {
+        ForgeChunkManager.setForcedChunkLoadingCallback(EriniumSpace.ID, ChunkHolds::validate);
     }
 
     /** Repart de zéro pour les véhicules en vol, comme après un redémarrage : ce qui est tenu en mémoire est oublié. */
@@ -404,6 +430,7 @@ public final class SpaceServer {
         long start = System.nanoTime();
         // Les mondes demandés pendant le tick qui finit : la liste des mondes de Minecraft n'est plus parcourue.
         guard("world lifecycle", dimensions::runDeferred);
+        guard("chunk holds", holds::tick);
         guard("storage", () -> simulation.tick(0.05));
         guard("world time and weather", () -> {
             long began = System.nanoTime();
@@ -484,6 +511,7 @@ public final class SpaceServer {
             dormant = false;
             // Rien ne doit rester du serveur d'avant : une graine de la table change le terrain d'un monde.
             LevelSeeds.install(Map.of());
+            ChunkHolds.forget();
             if (!SpaceConfig.ENABLED.get()) {
                 EriniumSpace.LOGGER.info("Erinium Space is disabled by configuration; saved data is left untouched");
                 return;
@@ -499,6 +527,8 @@ public final class SpaceServer {
                 AxionBridge.follow();
                 // Avant les mondes aussi : Minecraft lit la graine d'un monde pendant qu'il le construit.
                 guard("world seeds", () -> Levels.installSeeds(Records.direct(backend)));
+                // Et avant eux, ce que le validateur de Forge doit savoir des chunks tenus : il passe avant le moteur.
+                guard("chunk holds", () -> ChunkHolds.readEarly(Records.direct(backend)));
             }
         }
 
@@ -558,6 +588,7 @@ public final class SpaceServer {
             } catch (IOException | RuntimeException e) {
                 // Le monde doit se charger quand même : on coupe l'espace, sans rien effacer.
                 current = null;
+                ChunkHolds.forget();
                 AxionBridge.unfollow();
                 background.shutdown();
                 EriniumSpace.LOGGER.error("Space features are off: cannot open {}", directory, e);
@@ -621,6 +652,7 @@ public final class SpaceServer {
         public void stopped(ServerStoppedEvent event) {
             SpaceServer stopped = current;
             current = null;
+            ChunkHolds.forget();
             AxionBridge.unfollow();
             if (stopped != null) {
                 stopped.background.shutdown();

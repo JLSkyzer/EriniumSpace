@@ -1,5 +1,7 @@
 package fr.eriniumgroup.space.api.regions;
 
+import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.chunks.ChunkHold;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
@@ -23,6 +25,9 @@ import net.minecraft.server.level.ServerPlayer;
  * une région : son intérieur, sa soute. On les retrouve en filtrant {@link #all} sur {@code anchor().around()}.
  */
 public interface RegionService {
+
+    /** Le droit qu'un propriétaire donne pour faire garder les chunks de sa région chargés ({@link #keepLoaded}). */
+    Id KEEP_LOADED = new Id("eriniumspace", "keep_loaded");
 
     /**
      * {@return une demande de région, à compléter}
@@ -141,4 +146,48 @@ public interface RegionService {
      * @param player le joueur
      */
     void release(ServerPlayer player);
+
+    /**
+     * Tient chargés les chunks de cette région sans qu'aucun joueur ne soit près : une prise
+     * ({@link fr.eriniumgroup.space.api.chunks.ChunkHoldService}) dont le propriétaire est <b>l'identifiant de la
+     * région</b> et qui couvre le plus petit rectangle de chunks qui contient toutes ses boîtes. Elle est relâchée avec
+     * la région (retrait ou échéance) ; elle ne suit pas une région redessinée ({@link #setBoxes}) : la refaire. Un mod
+     * décide de lui-même, sans droit à vérifier ; pour la demande d'un joueur, la forme qui prend le joueur.
+     *
+     * @param region  la région
+     * @param ticking vrai pour leurs ticks complets sans joueur près, faux pour les tenir chargés seulement
+     * @return la prise
+     * @throws IllegalArgumentException                        si la région n'existe pas
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException {@code LIMIT_REACHED}, {@code NOT_ALLOWED} (la prise doit
+     *                                                         tourner et {@code chunks.allowTicking} est faux) ou
+     *                                                         {@code UNREACHABLE} (le monde de la région n'est pas chargé)
+     */
+    ChunkHold keepLoaded(UUID region, boolean ticking);
+
+    /**
+     * {@return vrai si ce joueur peut faire tenir les chunks de cette région : un opérateur toujours, sinon celui à qui le
+     * propriétaire de la région donne le droit {@link #KEEP_LOADED} ; personne d'autre pour une région sans propriétaire}
+     *
+     * @param player le joueur
+     * @param region la région
+     * @throws IllegalArgumentException si la région n'existe pas
+     */
+    boolean mayKeepLoaded(ServerPlayer player, UUID region);
+
+    /**
+     * {@return la prise, après vérification du droit du joueur} La forme à employer pour toute demande venue d'un joueur.
+     *
+     * @param player  le joueur qui demande
+     * @param region  la région
+     * @param ticking vrai pour leurs ticks complets sans joueur près
+     * @throws SpaceRefusedException {@code NOT_ALLOWED} si le joueur n'a pas le droit, et les refus de
+     *                               {@link #keepLoaded(UUID, boolean)}
+     */
+    default ChunkHold keepLoaded(ServerPlayer player, UUID region, boolean ticking) {
+        if (!mayKeepLoaded(player, region)) {
+            throw new SpaceRefusedException(SpaceRefusedException.NOT_ALLOWED,
+                    player.getGameProfile().getName() + " may not keep the chunks of region " + region + " loaded");
+        }
+        return keepLoaded(region, ticking);
+    }
 }

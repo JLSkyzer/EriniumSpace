@@ -11,6 +11,7 @@ import fr.eriniumgroup.space.api.regions.RestoreReport;
 import fr.eriniumgroup.space.bridge.rank.RankBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.api.chunks.ChunkHold;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Box;
@@ -489,11 +490,39 @@ final class RegionServiceImpl implements RegionService {
         }
     }
 
+    @Override
+    public ChunkHold keepLoaded(UUID region, boolean ticking) {
+        onServerThread();
+        RegionImpl record = require(region);
+        int minX = Integer.MAX_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        for (Box box : record.boxes()) {
+            minX = Math.min(minX, box.minX() >> 4);
+            minZ = Math.min(minZ, box.minZ() >> 4);
+            maxX = Math.max(maxX, box.maxX() >> 4);
+            maxZ = Math.max(maxZ, box.maxZ() >> 4);
+        }
+        return space.holds().request(record.dimension()).chunks(minX, minZ, maxX, maxZ).owner(region).ticking(ticking)
+                .reason("region " + region).hold();
+    }
+
+    @Override
+    public boolean mayKeepLoaded(ServerPlayer player, UUID region) {
+        onServerThread();
+        RegionImpl record = require(region);
+        return space.ownership().isOperator(player) || record.ownerIfAny()
+                .map(owner -> space.ownership().may(owner, player.getUUID(), KEEP_LOADED)).orElse(false);
+    }
+
     private void drop(RegionImpl region) {
         // Les parcelles d'abord : un arrêt entre les deux les laisse à effacer plutôt que libres avec leurs blocs.
         if (region.cells() != null) {
             cells.release(region.id(), region.cells());
         }
+        // Les chunks tenus pour elle, avec elle (registre et billets).
+        space.holds().releaseAll(region.id());
         registry.remove(region.id());
         // La copie n'est pas dans le lot : elle ne part que s'il aboutit.
         space.simulation().store().afterCommit(() -> space.mirrors().delete(region.id()));

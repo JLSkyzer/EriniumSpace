@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import fr.eriniumgroup.space.api.chunks.ChunkHold;
 import fr.eriniumgroup.space.api.dimensions.DimensionInfo;
 import fr.eriniumgroup.space.core.dimensions.Seeds;
 import fr.eriniumgroup.space.core.vessels.VesselState;
@@ -113,6 +114,10 @@ public final class SpaceCommands {
                                 .executes(context -> run(context, SpaceCommands::unloadWorld))))
                         .then(Commands.literal("remove").then(world("key")
                                 .executes(context -> run(context, SpaceCommands::removeWorld)))))
+                .then(Commands.literal("holds").requires(Permissions.command("holds", 3))
+                        .executes(context -> run(context, SpaceCommands::holds))
+                        .then(Commands.literal("release").then(Commands.argument("id", UuidArgument.uuid())
+                                .executes(context -> run(context, SpaceCommands::releaseHold)))))
                 .then(Commands.literal("stats").requires(Permissions.command("stats", 0))
                         .executes(context -> run(context, SpaceCommands::stats)))
                 .then(Commands.literal("check").requires(Permissions.command("check", 0))
@@ -426,6 +431,28 @@ public final class SpaceCommands {
         answer(context, space.dimensions().remove(key), done -> done
                 ? "World " + key.location() + " is removed; its folder is set aside under eriniumspace/removed"
                 : "No created world " + key.location() + " to remove");
+        return 1;
+    }
+
+    private static int holds(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        List<ChunkHold> all = space.holds().all();
+        all.forEach(hold -> reply(context, hold.id() + ": " + hold.dimension() + " chunks x " + hold.minX() + ".."
+                + hold.maxX() + " z " + hold.minZ() + ".." + hold.maxZ() + (hold.ticking() ? ", ticking" : ", loaded")
+                + ", owner " + hold.owner()
+                + (hold.expires() ? String.format(Locale.ROOT, ", until %.0f s", hold.expiresAt()) : "")
+                + (hold.reason().isEmpty() ? "" : ", " + hold.reason())));
+        reply(context, all.size() + " hold(s), " + space.chunkLedger().chunksTotal() + " chunk(s) held");
+        return all.size();
+    }
+
+    private static int releaseHold(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        UUID id = UuidArgument.getUuid(context, "id");
+        if (space.holds().get(id).isEmpty()) {
+            context.getSource().sendFailure(Component.literal("No chunk hold " + id));
+            return 0;
+        }
+        space.holds().release(id);
+        reply(context, "Released the chunk hold " + id);
         return 1;
     }
 

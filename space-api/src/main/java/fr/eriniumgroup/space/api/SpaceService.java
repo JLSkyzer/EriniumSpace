@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.api;
 
 import fr.eriniumgroup.space.api.bodies.BodyService;
+import fr.eriniumgroup.space.api.chunks.ChunkHoldService;
 import fr.eriniumgroup.space.api.dimensions.DimensionService;
 import fr.eriniumgroup.space.api.objects.ObjectService;
 import fr.eriniumgroup.space.api.ownership.OwnershipService;
@@ -91,6 +92,9 @@ public interface SpaceService {
 
     /** {@return le jour, la météo et la graine propres à chaque monde} */
     DimensionService dimensions();
+
+    /** {@return les chunks tenus chargés sans joueur} */
+    ChunkHoldService chunks();
 
     /**
      * {@return la graine de l'univers, écrite une fois à la création du monde de jeu ; les graines des mondes en sont

@@ -44,6 +44,13 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue MAX_CREATED;
     public static final ForgeConfigSpec.IntValue MAX_LOADED;
 
+    /** 0 : sans limite. */
+    public static final ForgeConfigSpec.IntValue HOLD_MAX_PER_OWNER;
+    /** 0 : sans limite. */
+    public static final ForgeConfigSpec.IntValue HOLD_MAX_TOTAL;
+    public static final ForgeConfigSpec.BooleanValue HOLD_ALLOW_TICKING;
+    public static final ForgeConfigSpec.IntValue HOLD_LAID_PER_TICK;
+
     public static final ForgeConfigSpec.IntValue OBJECT_SECTOR_SIZE;
     public static final ForgeConfigSpec.IntValue SYNC_INTERVAL_TICKS;
     public static final ForgeConfigSpec.IntValue REQUESTS_PER_SECOND;
@@ -206,6 +213,21 @@ public final class SpaceConfig {
                 "loads them). Refused beyond: limit_reached. Each loaded world costs memory, and its chunks cost ticks.",
                 "Not measured on a real server: a starting value.")
                 .defineInRange("maxLoaded", 16, 0, 1000);
+        builder.pop();
+
+        builder.push("chunks");
+        HOLD_MAX_PER_OWNER = builder.comment("Most chunks one owner may hold loaded without a player (ChunkHoldService), counted",
+                "in chunks and not in holds, 0 for no limit. Refused beyond: limit_reached. Not measured: a starting value.")
+                .defineInRange("maxPerOwner", 256, 0, 10_000_000);
+        HOLD_MAX_TOTAL = builder.comment("Most chunks held loaded without a player, all owners together, 0 for no limit.",
+                "Refused beyond: limit_reached. A held chunk that ticks costs its tick. Not measured: a starting value.")
+                .defineInRange("maxTotal", 1024, 0, 100_000_000);
+        HOLD_ALLOW_TICKING = builder.comment("false: a hold that gives its chunks their full chunk ticks (random ticks, spawning) with no player near",
+                "is refused (not_allowed); holds that only keep chunks loaded stay possible.").define("allowTicking", true);
+        HOLD_LAID_PER_TICK = builder.comment("Chunk tickets laid per server tick for the holds asked for. Forge loads a chunk",
+                "completely the moment its ticket is laid, so a big hold laid at once would freeze the tick.",
+                "Not measured on a real server: a starting value.")
+                .defineInRange("laidPerTick", 4, 1, 10_000);
         builder.pop();
 
         SPEC = builder.build();

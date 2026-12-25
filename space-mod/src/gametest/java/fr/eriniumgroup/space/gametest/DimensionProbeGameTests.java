@@ -595,6 +595,8 @@ public final class DimensionProbeGameTests {
                             + "a reopen (reinstated by the caller), and released it");
                     Worlds.close(server, level);
                     Worlds.erase(server, key);
+                    // Le validateur du moteur, que cette sonde a remplacé par le sien.
+                    fr.eriniumgroup.space.server.SpaceServer.registerChunkValidation();
                 })
                 .thenSucceed();
     }

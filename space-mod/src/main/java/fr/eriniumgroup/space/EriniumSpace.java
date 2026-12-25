@@ -15,6 +15,7 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.AddReloadListenerEvent;
 import net.minecraftforge.fml.ModLoader;
 import net.minecraftforge.fml.event.lifecycle.FMLLoadCompleteEvent;
+import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.event.lifecycle.InterModEnqueueEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
@@ -37,6 +38,9 @@ public final class EriniumSpace {
                     ModLoader.get().postEventWrapContainerInModOrder(REGISTRATIONS);
                 }));
         context.getModEventBus().addListener((InterModEnqueueEvent event) -> AxionBridge.listen());
+        // Les billets de chunks du moteur sont jugés par le registre quand un monde se charge.
+        context.getModEventBus().addListener((FMLCommonSetupEvent event) -> event.enqueueWork(
+                SpaceServer::registerChunkValidation));
         SpaceApi.install(SpaceServer::service);
         SpaceNetwork.register();
         MinecraftForge.EVENT_BUS.addListener((AddReloadListenerEvent event) -> event.addListener(new Definitions()));

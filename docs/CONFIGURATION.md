@@ -52,6 +52,10 @@ only matter once it is awake.
 | `dimensions.sleepSkipsClockedNights` | `false` | `true`: sleeping skips the night in a world whose time follows a clock. `false`: it does not, because the engine would set the time back at once |
 | `dimensions.maxCreated` | `64` | Most worlds the engine may have created during play (`DimensionService.create`), the unloaded ones counted and the removed ones not, from 0 to 100000. Beyond it a creation fails with `limit_reached`. A starting value, not measured on a real server |
 | `dimensions.maxLoaded` | `16` | Most **created** worlds loaded at once, from 0 to 1000 (the datapack worlds Minecraft loads are not counted). Beyond it a creation or a `load` fails with `limit_reached`; unload one first. Each loaded world costs memory and its chunks cost ticks. A starting value: one measure of an empty world is in the plan of lot 3 |
+| `chunks.maxPerOwner` | `256` | Most chunks one owner may hold loaded without a player (`ChunkHoldService`), counted in **chunks** (a 4 x 4 hold is 16), from 0 to 10000000, `0` for no limit. Beyond it a hold fails with `limit_reached`. A starting value, not measured |
+| `chunks.maxTotal` | `1024` | Most chunks held loaded without a player, all owners together, from 0 to 100000000, `0` for no limit. Beyond it a hold fails with `limit_reached`. A chunk that ticks costs its ticks, one that only loads costs memory. A starting value: one measure of 100 empty chunks is in the plan of lot 3 |
+| `chunks.allowTicking` | `true` | `false`: a hold that gives its chunks their full chunk ticks (random ticks, spawning) with no player near is refused with `not_allowed`; holds that only keep chunks loaded stay possible |
+| `chunks.laidPerTick` | `4` | Chunk tickets laid per server tick for the holds asked for, from 1 to 10000. Forge loads a chunk completely at the instant its ticket is laid, so a big hold laid at once would freeze the tick. A starting value, not measured on a real server |
 | `protection.enabled` | `true` | Keep closed parcel spaces to operators outside regions |
 
 ## Worlds created during play
@@ -80,6 +84,25 @@ say which craft are inside (a version that does not list them) is never unloaded
 `dimensions.maxCreated` counts the worlds that are not removed, so a mod that creates and removes worlds in a loop grows
 the disk without a bound. An operator purges `eriniumspace/removed/` by hand (the server stopped, or at least the folders
 no one will take back).
+
+## Chunks held without a player
+
+`ChunkHoldService` (lot 3) keeps rectangles of chunks loaded, and ticking if asked, with no player near: a factory that runs
+alone, a station that keeps its blocks. A hold is written to disk **before** the call returns and survives a restart; Forge's
+tickets (under the mod id `eriniumspace`, one owner per hold, so they never mix with `/forceload` nor with another mod's) are
+only its effect. They are laid `chunks.laidPerTick` at a time in the ticks that follow the request, and judged against the
+registry whenever a world loads: a ticket the registry does not know (a stop between the ticket and the registry) is removed, a
+registry entry without a ticket (a stop in the other order, a world folder restored from a backup) is laid again.
+
+- **A hold ends** when it is released (`release`, `releaseAll`, `/space holds release <id>`), when its lifetime ends (universe
+  time), when the region it was made for is removed, or when its world is removed. It is never released because a player
+  came or went.
+- **A world that has holds is never unloaded** (`unload` answers `false` and the log says why): its chunks would stop
+  running without anyone having said so. Release the holds, or remove the world, which releases them.
+- **A world that is not loaded** (a created world that could not be opened, for instance) keeps its holds in the registry,
+  suspended: they are laid again when the world opens.
+- `/space holds` lists them, with the owner, the zone, whether it ticks and until when (permission level 3).
+- A server that stops the engine (`enabled = false`) leaves the tickets as they are: it does not judge what it cannot read.
 
 ## Regions and parcel spaces
 

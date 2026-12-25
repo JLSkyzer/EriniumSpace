@@ -345,11 +345,13 @@ space.dimensions().remove(key);  // the folder is set aside, never deleted; in_u
   stays free.
 - **`unload`** answers `false`, changing nothing, while a player or an AxionEngine craft is in the world (or AxionEngine
   cannot say which craft are: when in doubt the world stays), while a passage (`TransitService`) leaves it or arrives in
-  it, and while a freed parcel of it is being emptied. A listener of `LevelEvent.Unload` that throws does not keep the
-  files open: the world is closed, then the listener's error comes back through the future.
+  it, while a freed parcel of it is being emptied, and while a chunk hold keeps it loaded (see *Keeping chunks loaded*). A
+  listener of `LevelEvent.Unload` that throws does not keep the files open: the world is closed, then the listener's error
+  comes back through the future.
 - **`remove`**: `DimensionRemoveEvent` (cancelable). Refused with `in_use` while a region, a vehicle, a player, an
-  AxionEngine craft, a passage or a parcel being emptied is in the world (a removal resumed after a failure checks again). The folder goes to `<world>/eriniumspace/removed/<namespace>/<name>-<date>`; the key
-  may be created again, from scratch.
+  AxionEngine craft, a passage or a parcel being emptied is in the world (a removal resumed after a failure checks again).
+  Chunk holds do not refuse it: they are released with the world. The folder goes to
+  `<world>/eriniumspace/removed/<namespace>/<name>-<date>`; the key may be created again, from scratch.
 - **Stopped in the middle**: the engine writes the phase of each world (creating, loaded, unloaded, removing, removed)
   to disk **before** the step it announces. At the next start a world that was loaded is opened again, a creation that
   was interrupted is finished, and a removal that was interrupted is finished (the folder is set aside, whether or not
@@ -379,6 +381,58 @@ space.dimensions().remove(key);  // the folder is set aside, never deleted; in_u
   list comes with the connection); the command itself works.
 - **The border, the game rules and the difficulty are the Overworld's** for every world that is not the Overworld; only
   the day, the weather, the spawn point and the seed are the world's own.
+
+## Keeping chunks loaded
+
+`SpaceService.chunks()` keeps rectangles of chunks loaded, and ticking if asked, **without any player near**: a factory that
+works alone, a station whose blocks must keep running. A hold survives a restart (it is written to disk before the call
+returns), has an owner you choose, and ends when you release it, when its lifetime is over, or when the region or the world
+it was made for is removed.
+
+```java
+ChunkHold hold = space.chunks().request(dimension)
+        .chunks(0, 0, 3, 3)          // chunk coordinates (block / 16), both ends included: 16 chunks
+        .owner(machineId)            // any UUID: the limits are counted per owner
+        .ticking(true)               // full chunk ticks (random ticks, spawning) with no player near; false: loaded only
+        .lifetime(3600)              // universe seconds; omit to last until released
+        .reason("ore factory")       // shown by /space holds
+        .hold();
+space.chunks().release(hold.id());   // or releaseAll(machineId)
+
+space.regions().keepLoaded(region.id(), true);               // a region's boxes, released with it
+space.regions().keepLoaded(player, region.id(), true);       // for a player: NOT_ALLOWED unless operator or granted
+```
+
+- **`.box(Box)`** takes the chunks a block box touches (height ignored). A zone can span at most 1 875 000 chunks from the
+  centre of the world in each direction, and `.owner(...)` and a zone are mandatory (`IllegalStateException`); a lifetime
+  that is not positive, a minimum above a maximum or a reason over 256 characters is an `IllegalArgumentException` at
+  the call. A request serves once.
+- **Refusals** (`SpaceRefusedException`, at the call, nothing changes): `LIMIT_REACHED` when `chunks.maxPerOwner` or
+  `chunks.maxTotal` would be passed (counted in chunks, not holds; `0` means no limit), `NOT_ALLOWED` when the hold must tick and
+  `chunks.allowTicking` is `false` (or the player has no right), `UNREACHABLE` when the world is not loaded.
+- **The chunks arrive over the next ticks**, `chunks.laidPerTick` at a time: Forge loads a chunk entirely the moment its
+  ticket is laid. `hold()` returns at once; poll the level, or release/expiry, if you need to know. A hold asked for in a
+  batch that is later abandoned leaves nothing behind.
+- **A world with holds is not unloaded** (`DimensionService.unload` answers `false`); removing the world releases them. A
+  hold of a world that is not loaded is suspended, not lost.
+- **Whose right is `keepLoaded`?** `RegionService.mayKeepLoaded(player, region)`: an operator, or whoever the owner of the region
+  grants `RegionService.KEEP_LOADED` through their `OwnershipProvider` (`may(owner, player, action)`). A mod that calls
+  `keepLoaded(region, ticking)` without a player decides for itself.
+- **What the engine does for you**: it registers its `ForgeChunkManager` validator (tickets under the mod id
+  `eriniumspace`, one owner per hold), it removes tickets the registry does not know when a world loads, it lays again the
+  tickets of the registry that are missing, and it puts the tickets back when it opens a world. Do not call `ForgeChunkManager`
+  yourself for this: a ticket of ours that the registry does not know is removed at the next load.
+- A mod removed from the server leaves its holds until they expire or an operator releases them (`/space holds release <id>`).
+- **What `ticking` means.** A chunk kept without `ticking` is held like a `/forceload` chunk: loaded, and (measured with a
+  hold of one chunk, 25/12) `isPositionEntityTicking` is true there: the level at which entities and block entities run. `ticking(true)` asks Forge for the chunk's full chunk ticks
+  (random ticks, mob spawning) **even with no player near**, which a vanilla chunk only gets with one close (read in
+  Forge's patch of `ServerChunkCache.tickChunks`, not measured by the engine).
+- **A held chunk keeps its neighbours loaded too**: Forge's tickets are placed at the level of a forced chunk (distance 2),
+  so the ring of chunks around a held chunk is loaded as well and the second ring is kept loaded (observed on 25/12: a chunk
+  two chunks away from a held one did not unload). Count `chunks.maxTotal` as the chunks you ask for, not as what is
+  loaded: a hold of 100 chunks in a square keeps about 196 chunks in memory.
+- **Cost**: a chunk that only loads costs memory; one that gets full ticks costs those ticks too. The defaults (256 per owner, 1024 in all)
+  are starting values, not measured limits.
 
 ## Your first flying vessel
 

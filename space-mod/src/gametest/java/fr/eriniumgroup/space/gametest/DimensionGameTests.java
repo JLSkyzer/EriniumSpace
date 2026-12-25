@@ -591,8 +591,8 @@ public final class DimensionGameTests {
                     check(helper, level.isPositionEntityTicking(forceloaded), "the /forceload chunk is not held again");
                     ForgeChunkManager.forceChunk(level, EriniumSpace.ID, owner, 0, 0, false, true);
                     level.setChunkForced(1, 0, false);
-                    ForgeChunkManager.setForcedChunkLoadingCallback(EriniumSpace.ID, (world, tickets) -> {
-                    });
+                    // Le validateur du moteur, que cet essai a remplacé par le sien.
+                    SpaceServer.registerChunkValidation();
                     service.dimensions().remove(key);
                 }))
                 .thenIdle(3)

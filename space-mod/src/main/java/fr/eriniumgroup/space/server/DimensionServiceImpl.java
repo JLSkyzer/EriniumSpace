@@ -293,6 +293,8 @@ final class DimensionServiceImpl implements DimensionService {
         ResourceKey<Level> key = Convert.levelKey(record.key());
         BlockPos spawn = new BlockPos(0, stem.generator().getSeaLevel() + 1, 0);
         ServerLevel level = worlds.open(key, stem, record.seed(), levels.dataFor(record, spawn));
+        // Ses prises de chunks, d'un passage précédent, se reposent.
+        space.holds().opened(level);
         DimensionRecord current = registry().get(record.key()).orElse(record);
         if (current.phase() != Phase.LOADED) {
             try {
@@ -341,7 +343,7 @@ final class DimensionServiceImpl implements DimensionService {
      * s'ajoutent ici.
      */
     @Nullable
-    private String busy(ServerLevel level) {
+    private String busy(ServerLevel level, boolean forRemoval) {
         if (!level.players().isEmpty()) {
             return level.players().size() + " player(s) are in it";
         }
@@ -357,6 +359,10 @@ final class DimensionServiceImpl implements DimensionService {
         }
         if (space.regions().erasesIn(Convert.dimension(level))) {
             return "a freed parcel of it is being emptied";
+        }
+        int held = forRemoval ? 0 : space.holds().heldIn(Convert.dimension(level));
+        if (held > 0) {
+            return held + " chunk hold(s) keep it loaded (release them, or remove the world)";
         }
         return null;
     }
@@ -375,7 +381,7 @@ final class DimensionServiceImpl implements DimensionService {
             }
             return true;
         }
-        String busy = busy(level);
+        String busy = busy(level, false);
         if (busy != null) {
             EriniumSpace.LOGGER.info("World {} stays loaded: {}", key.location(), busy);
             return false;
@@ -410,7 +416,7 @@ final class DimensionServiceImpl implements DimensionService {
         ServerLevel level = server.getLevel(key);
         // Les refus se jugent à chaque appel, même pour un retrait repris après un échec (sauvegarde, déplacement) : le
         // monde est resté ouvert entre-temps, un joueur ou une région a pu y venir.
-        String why = level == null ? null : busy(level);
+        String why = level == null ? null : busy(level, true);
         if (why == null && space.regions().refersToDimension(id)) {
             why = "a region is in it";
         }
@@ -453,6 +459,8 @@ final class DimensionServiceImpl implements DimensionService {
             }
         }
         LevelSeeds.forget(key);
+        // Ses prises de chunks s'en vont avec lui : leurs billets étaient dans le dossier qu'on vient de mettre de côté.
+        space.holds().releaseWorld(record.key());
         durably(() -> registry().put(registry().get(record.key()).orElse(record).withPhase(Phase.REMOVED)));
     }
 

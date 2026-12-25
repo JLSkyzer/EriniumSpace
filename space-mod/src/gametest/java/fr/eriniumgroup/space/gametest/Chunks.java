@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.gametest;
 
 import java.util.Collection;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.locks.LockSupport;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -30,6 +31,11 @@ final class Chunks {
 
     static boolean ready(ServerLevel level, Collection<BlockPos> at) {
         return at.stream().allMatch(place -> ready(level, place));
+    }
+
+    /** Vrai si ce chunk est chargé (à son statut final), qu'il tourne ou non. */
+    static boolean loaded(ServerLevel level, ChunkPos at) {
+        return level.getChunkSource().hasChunk(at.x, at.z);
     }
 
     /** Ce qu'il faut pour comprendre un chunk qui n'arrive pas : chargé, entités, tourne. */
@@ -67,10 +73,34 @@ final class Chunks {
             }
         }
 
+        /**
+         * Comme {@link #until}, pour des chunks seulement <b>chargés</b> : une prise qui ne tourne pas ne les fait pas
+         * tourner.
+         */
+        void untilLoaded(ServerLevel level, Collection<ChunkPos> chunks) {
+            if (since == 0) {
+                since = System.nanoTime();
+                firstTick = level.getServer().getTickCount();
+            }
+            BooleanSupplier ready = () -> chunks.stream().allMatch(chunk -> loaded(level, chunk));
+            if (!ready.getAsBoolean()) {
+                pause(level, ready);
+            }
+            if (!ready.getAsBoolean()) {
+                ChunkPos missing = chunks.stream().filter(chunk -> !loaded(level, chunk)).findFirst().orElseThrow();
+                helper.fail("chunk not loaded yet after " + (System.nanoTime() - since) / 1_000_000 + " ms and "
+                        + (level.getServer().getTickCount() - firstTick) + " ticks: " + missing);
+            }
+        }
+
         /** Fait avancer le chargement des chunks, au plus un tick réel, moins s'ils sont prêts avant. */
         private static void pause(ServerLevel level, Collection<BlockPos> at) {
+            pause(level, () -> ready(level, at));
+        }
+
+        private static void pause(ServerLevel level, BooleanSupplier ready) {
             long end = System.nanoTime() + PACE_MILLIS * 1_000_000;
-            while (System.nanoTime() < end && !ready(level, at)) {
+            while (System.nanoTime() < end && !ready.getAsBoolean()) {
                 boolean worked = false;
                 for (ServerLevel each : level.getServer().getAllLevels()) {
                     worked |= each.getChunkSource().pollTask();
