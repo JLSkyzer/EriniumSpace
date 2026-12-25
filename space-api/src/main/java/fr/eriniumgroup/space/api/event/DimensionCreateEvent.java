@@ -8,9 +8,13 @@ import net.minecraftforge.eventbus.api.Cancelable;
 import net.minecraftforge.eventbus.api.Event;
 
 /**
- * Un monde va être créé ou rouvert par {@code DimensionService.create}. Publié à la fin du tick, avant que le moteur
+ * Un monde <b>neuf</b> va être créé par {@code DimensionService.create}. Publié à la fin du tick, avant que le moteur
  * n'écrive ou ne fasse quoi que ce soit : l'annuler refuse la création ({@code CANCELLED}). Un écouteur qui lève refuse
  * aussi.
+ *
+ * <p>Il n'est publié qu'une fois par monde créé : rouvrir un monde que le moteur a déjà (un {@code create} de la même
+ * clé avec le même stem et la même graine, {@code DimensionService.load}, la reprise au démarrage) ne le publie pas. Un
+ * monde retiré, dont la clé resservit, est de nouveau neuf.
  */
 @Cancelable
 public class DimensionCreateEvent extends Event {

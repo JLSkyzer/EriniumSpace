@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.ToIntFunction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.fml.InterModComms;
 
@@ -103,24 +104,43 @@ public final class AxionBridge {
         return compatible() ? Optional.of(new AxionBodyProvider(definitions, poses, relocate)) : Optional.empty();
     }
 
+    /** Ce que {@link #assembliesIn} rend quand AxionEngine tourne mais ne sait pas dire quels engins un monde contient. */
+    public static final int UNKNOWN = -1;
+
+    private static final ToIntFunction<ServerLevel> LISTING = level -> AxionApi.get().assemblies().all(level).size();
+    private static volatile ToIntFunction<ServerLevel> listing = LISTING;
+
     /**
-     * Le nombre d'engins d'AxionEngine qui sont dans ce monde ; 0 sans AxionEngine, ou si le sien n'énumère pas ses engins.
-     * Un monde qui en a ne se décharge pas : le fermer fait lâcher leur corps aux véhicules. Fil du serveur.
+     * Le nombre d'engins d'AxionEngine qui sont dans ce monde ; 0 sans AxionEngine (ou désactivé : aucun engin n'existe
+     * alors), et {@link #UNKNOWN} si AxionEngine tourne mais n'énumère pas ses engins (une version qui ne sait pas, ou une
+     * lecture qui échoue) : <b>l'appelant refuse alors</b> de décharger ou de retirer, car fermer un monde qui a des engins
+     * fait lâcher leur corps aux véhicules, et on ne sait pas s'il y en a. Fil du serveur.
      */
     public static int assembliesIn(ServerLevel level) {
         if (!ready()) {
             return 0;
         }
         try {
-            return AxionApi.get().assemblies().all(level).size();
+            return listing.applyAsInt(level);
         } catch (UnsupportedOperationException | LinkageError e) {
             if (!listingRefused) {
                 listingRefused = true;
-                EriniumSpace.LOGGER.error("The installed AxionEngine does not list the craft of a world: a world with "
-                        + "craft in it may be unloaded", e);
+                EriniumSpace.LOGGER.error("The installed AxionEngine does not list the craft of a world: no world is "
+                        + "unloaded or removed while it cannot say which craft are in it", e);
             }
-            return 0;
+            return UNKNOWN;
         }
+    }
+
+    /**
+     * Pour les essais : remplace la lecture des engins d'un monde (par une qui lève, par exemple).
+     *
+     * @param replacement la lecture à employer
+     * @return de quoi remettre la lecture d'AxionEngine
+     */
+    public static Runnable listingForTests(ToIntFunction<ServerLevel> replacement) {
+        listing = replacement;
+        return () -> listing = LISTING;
     }
 
     /** Pose sur une dimension ce qu'une zone de vol demande. À n'appeler que si {@link #ready}. */

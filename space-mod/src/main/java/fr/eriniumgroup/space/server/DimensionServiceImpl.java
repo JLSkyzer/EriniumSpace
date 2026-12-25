@@ -22,9 +22,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
@@ -113,29 +115,43 @@ final class DimensionServiceImpl implements DimensionService {
         deferred.close();
     }
 
+    /** Les quatre demandes se font sur le fil du serveur : ce qui les range, les exécute et les compte n'est pas partagé. */
+    private void onServerThread() {
+        if (!server.isSameThread()) {
+            throw new IllegalStateException("Erinium Space services are for the server thread only");
+        }
+    }
+
     @Override
     public CompletableFuture<ServerLevel> create(ResourceKey<Level> key, LevelStem stem, long seed) {
+        onServerThread();
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(stem, "stem");
-        // Le stem est copié ici : il s'écrit tel qu'il est au moment de l'appel, et refusé tout de suite s'il ne s'écrit pas.
+        // Les arguments qui ne peuvent jamais convenir sont refusés ici, par une exception de l'appel (une erreur de
+        // programmation, pas un état du serveur) : une clé sans dossier à elle, un type de dimension non déclaré, un stem
+        // qui ne s'écrit pas. Le stem est copié ici : il s'écrit tel qu'il est au moment de l'appel.
+        worlds.checkKey(key);
         CompoundTag written = Worlds.encode(server, stem);
         return deferred.post(() -> createNow(key, stem, written, seed));
     }
 
     @Override
     public CompletableFuture<Optional<ServerLevel>> load(ResourceKey<Level> key) {
+        onServerThread();
         Objects.requireNonNull(key, "key");
         return deferred.post(() -> loadNow(key));
     }
 
     @Override
     public CompletableFuture<Boolean> unload(ResourceKey<Level> key) {
+        onServerThread();
         Objects.requireNonNull(key, "key");
         return deferred.post(() -> unloadNow(key));
     }
 
     @Override
     public CompletableFuture<Boolean> remove(ResourceKey<Level> key) {
+        onServerThread();
         Objects.requireNonNull(key, "key");
         return deferred.post(() -> removeNow(key));
     }
@@ -172,6 +188,7 @@ final class DimensionServiceImpl implements DimensionService {
                     "dimensions.maxCreated (" + SpaceConfig.MAX_CREATED.get() + ") is reached");
         }
         checkRoomToLoad();
+        checkNoNesting(key);
         if (hasFiles(worlds.folder(key))) {
             throw new SpaceRefusedException(SpaceRefusedException.IN_USE, "the folder of world " + key.location()
                     + " holds files the engine does not know: it is not mixed with a new world (remove it by hand)");
@@ -189,7 +206,7 @@ final class DimensionServiceImpl implements DimensionService {
         try {
             return open(record.withPhase(Phase.LOADED), Worlds.decode(server, written));
         } catch (RuntimeException | Error e) {
-            // Rien n'a été construit : la clé reste libre, comme avant.
+            // Rien n'a été construit (Worlds.open ferme ce qu'il avait ouvert) : la clé reste libre, comme avant.
             EriniumSpace.LOGGER.error("World {} could not be created", key.location(), e);
             undo(registry, id, before);
             throw new IllegalStateException("Minecraft could not build world " + key.location() + ": " + e.getMessage(),
@@ -197,12 +214,48 @@ final class DimensionServiceImpl implements DimensionService {
         }
     }
 
-    /** Remet l'enregistrement d'avant (ou aucun). */
+    /**
+     * Remet l'enregistrement d'avant (ou aucun), <b>sur le disque</b> comme l'écriture qu'il défait : un retour en arrière
+     * qui resterait en mémoire laisserait {@code CREATING} sur le disque, et le prochain démarrage achèverait une création
+     * que l'appelant a vue échouer. Si l'écriture échoue, le journal le dit et c'est cette reprise qui s'en chargera.
+     */
     private void undo(DimensionRegistry registry, Id id, @Nullable DimensionRecord before) {
-        if (before == null) {
-            registry.remove(id);
-        } else {
-            registry.put(before);
+        try {
+            durably(() -> {
+                if (before == null) {
+                    registry.remove(id);
+                } else {
+                    registry.put(before);
+                }
+            });
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("The record of world {} could not be put back on disk: the next start will "
+                    + "finish the creation that failed", id, e);
+        }
+    }
+
+    /**
+     * Refuse une clé dont le dossier contient celui d'un autre monde, ou y est contenu ({@code ns:a} et {@code ns:a/b}) :
+     * deux mondes ne partagent aucun fichier. Les mondes retirés (dossier mis de côté) ne comptent pas.
+     *
+     * @throws SpaceRefusedException {@code IN_USE} si un autre monde est imbriqué avec celui-ci
+     */
+    private void checkNoNesting(ResourceKey<Level> key) {
+        Path mine = worlds.normalizedFolder(key);
+        Path dimensions = server.getWorldPath(LevelResource.ROOT).resolve("dimensions").toAbsolutePath().normalize();
+        Set<ResourceKey<Level>> others = new LinkedHashSet<>();
+        registry().all().stream().filter(r -> r.phase() != Phase.REMOVED).forEach(r -> others.add(Convert.levelKey(r.key())));
+        server.getAllLevels().forEach(level -> others.add(level.dimension()));
+        for (ResourceKey<Level> other : others) {
+            if (other.equals(key)) {
+                continue;
+            }
+            Path theirs = worlds.normalizedFolder(other);
+            // Les trois dimensions de Minecraft ont leur dossier à la racine du monde : elles ne sont pas sous dimensions/.
+            if (theirs.startsWith(dimensions) && (mine.startsWith(theirs) || theirs.startsWith(mine))) {
+                throw new SpaceRefusedException(SpaceRefusedException.IN_USE, "the folder of world " + key.location()
+                        + " is inside the folder of world " + other.location() + " or holds it: two worlds never share files");
+            }
         }
     }
 
@@ -231,14 +284,27 @@ final class DimensionServiceImpl implements DimensionService {
         }
     }
 
-    /** Construit le monde de cet enregistrement, et l'écrit chargé. */
+    /**
+     * Construit le monde de cet enregistrement, et l'écrit chargé, <b>sur le disque</b>. Si cette écriture échoue le monde
+     * est refermé : le disque dirait encore « en création » ou « déchargé » d'un monde ouvert, et la reprise, le comptage et
+     * un arrêt brutal se fieraient à un enregistrement qui ment.
+     */
     private ServerLevel open(DimensionRecord record, LevelStem stem) {
         ResourceKey<Level> key = Convert.levelKey(record.key());
         BlockPos spawn = new BlockPos(0, stem.generator().getSeaLevel() + 1, 0);
         ServerLevel level = worlds.open(key, stem, record.seed(), levels.dataFor(record, spawn));
         DimensionRecord current = registry().get(record.key()).orElse(record);
         if (current.phase() != Phase.LOADED) {
-            registry().put(current.withPhase(Phase.LOADED));
+            try {
+                durably(() -> registry().put(current.withPhase(Phase.LOADED)));
+            } catch (RuntimeException | Error e) {
+                try {
+                    worlds.close(level);
+                } catch (IOException | RuntimeException | Error closing) {
+                    e.addSuppressed(closing);
+                }
+                throw e;
+            }
         }
         return level;
     }
@@ -269,8 +335,10 @@ final class DimensionServiceImpl implements DimensionService {
     // Décharger
 
     /**
-     * Ce qui retient un monde ouvert, ou {@code null} s'il peut se décharger. Les prises de chunks (tâche 5) et les travaux
-     * de pose (tâche 8) s'ajoutent ici.
+     * Ce qui retient un monde ouvert, ou {@code null} s'il peut se décharger : un joueur, un engin d'AxionEngine (ou
+     * AxionEngine qui ne sait pas dire s'il y en a : dans le doute le monde reste), un passage en cours qui en part ou y
+     * arrive, une parcelle en cours d'effacement. Les prises de chunks (tâche 5) et les travaux de pose (tâche 8)
+     * s'ajoutent ici.
      */
     @Nullable
     private String busy(ServerLevel level) {
@@ -278,8 +346,17 @@ final class DimensionServiceImpl implements DimensionService {
             return level.players().size() + " player(s) are in it";
         }
         int craft = AxionBridge.assembliesIn(level);
+        if (craft == AxionBridge.UNKNOWN) {
+            return "AxionEngine does not say which craft are in it";
+        }
         if (craft > 0) {
             return craft + " AxionEngine craft are in it";
+        }
+        if (space.transits().involves(level.dimension())) {
+            return "a passage to or from it is under way";
+        }
+        if (space.regions().erasesIn(Convert.dimension(level))) {
+            return "a freed parcel of it is being emptied";
         }
         return null;
     }
@@ -331,18 +408,23 @@ final class DimensionServiceImpl implements DimensionService {
             return false;
         }
         ServerLevel level = server.getLevel(key);
+        // Les refus se jugent à chaque appel, même pour un retrait repris après un échec (sauvegarde, déplacement) : le
+        // monde est resté ouvert entre-temps, un joueur ou une région a pu y venir.
+        String why = level == null ? null : busy(level);
+        if (why == null && space.regions().refersToDimension(id)) {
+            why = "a region is in it";
+        }
+        if (why == null && space.vessels().refersToDimension(id)) {
+            why = "a vehicle is in it";
+        }
+        if (why == null && space.regions().erasesIn(id)) {
+            why = "a freed parcel of it is being emptied";
+        }
+        if (why != null) {
+            throw new SpaceRefusedException(SpaceRefusedException.IN_USE,
+                    "world " + key.location() + " cannot be removed: " + why);
+        }
         if (record.phase() != Phase.REMOVING) {
-            String why = level == null ? null : busy(level);
-            if (why == null && space.regions().refersToDimension(id)) {
-                why = "a region is in it";
-            }
-            if (why == null && space.vessels().refersToDimension(id)) {
-                why = "a vehicle is in it";
-            }
-            if (why != null) {
-                throw new SpaceRefusedException(SpaceRefusedException.IN_USE,
-                        "world " + key.location() + " cannot be removed: " + why);
-            }
             ModCalls.publish(new DimensionRemoveEvent(key));
             // Le nom du dossier de côté s'écrit avec la phase : une reprise sait où il est allé.
             DimensionRecord removing = record.withPhase(Phase.REMOVING).withAside(asideName(id));

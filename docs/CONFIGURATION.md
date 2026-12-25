@@ -71,6 +71,16 @@ world (request D8 in `docs/BESOINS-AXIONENGINE.md`, waiting for its fix). Closin
 `dimensions.maxLoaded` limits the worlds that are loaded, not the ones that were closed after hosting a craft, so a server
 that creates and unloads many of them must expect the memory to grow until D8 is delivered.
 
+Unloading also refuses a world that a passage (`TransitService`) leaves or enters, and a world in which a freed parcel is
+still being emptied (a parcel of an unloaded world waits for the world to be loaded again). A world where AxionEngine cannot
+say which craft are inside (a version that does not list them) is never unloaded nor removed: the engine does not guess.
+
+**Known limit, not fixed: the folders set aside are never purged and not counted.** `remove` moves the folder of a world to
+`eriniumspace/removed/<namespace>/<name>-<date>` and never deletes it. Nothing counts these folders, and
+`dimensions.maxCreated` counts the worlds that are not removed, so a mod that creates and removes worlds in a loop grows
+the disk without a bound. An operator purges `eriniumspace/removed/` by hand (the server stopped, or at least the folders
+no one will take back).
+
 ## Regions and parcel spaces
 
 A data pack or a mod declares a parcel space in `data/<namespace>/eriniumspace/spaces/<name>.json`:

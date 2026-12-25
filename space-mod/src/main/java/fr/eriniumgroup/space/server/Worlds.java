@@ -23,6 +23,7 @@ import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.border.BorderChangeListener;
 import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.ServerLevelData;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.world.ForgeChunkManager;
@@ -73,6 +74,47 @@ final class Worlds {
         return server.storageSource.getDimensionPath(key);
     }
 
+    /** Le dossier qui contient ceux de toutes les dimensions d'un espace de noms, sous le monde. */
+    private Path dimensionsOf(String namespace) {
+        return server.getWorldPath(LevelResource.ROOT).resolve("dimensions").resolve(namespace).toAbsolutePath()
+                .normalize();
+    }
+
+    /** Le dossier d'un monde, absolu et normalisé : ce qui se compare à celui d'un autre. */
+    Path normalizedFolder(ResourceKey<Level> key) {
+        return folder(key).toAbsolutePath().normalize();
+    }
+
+    /**
+     * Refuse une clé dont le dossier ne serait pas un dossier à elle, sous {@code dimensions/<espace de noms>/}. Un
+     * identifiant de Minecraft admet des segments vides, {@code .} et {@code ..} : {@code ns:../x} sortirait du dossier des
+     * dimensions, {@code ns:a//b} et {@code ns:a/b} donneraient le même dossier, et {@code ns:a.} (Windows retire le point
+     * final) aussi que {@code ns:a}.
+     *
+     * @throws IllegalArgumentException si le chemin ou l'espace de noms a un segment vide, {@code .}, {@code ..} ou qui
+     *                                  finit par un point, ou si le dossier calculé sort de {@code dimensions/<espace>/}
+     */
+    void checkKey(ResourceKey<Level> key) {
+        String namespace = key.location().getNamespace();
+        checkSegment(key, namespace);
+        for (String segment : key.location().getPath().split("/", -1)) {
+            checkSegment(key, segment);
+        }
+        Path base = dimensionsOf(namespace);
+        Path folder = normalizedFolder(key);
+        if (!folder.startsWith(base) || folder.equals(base)) {
+            throw new IllegalArgumentException("world " + key.location() + " has no folder of its own under "
+                    + "dimensions/" + namespace + ": " + folder);
+        }
+    }
+
+    private static void checkSegment(ResourceKey<Level> key, String segment) {
+        if (segment.isEmpty() || segment.endsWith(".")) {
+            throw new IllegalArgumentException("world " + key.location() + " is not a name a folder can have: a segment "
+                    + "between '/' (or the namespace) is empty, '.', '..' or ends with a dot (\"" + segment + "\")");
+        }
+    }
+
     // Le stem, tel qu'il s'écrit
 
     /**
@@ -117,13 +159,20 @@ final class Worlds {
      * les billets de {@code ForgeChunkManager}, que Minecraft ne relit pas pour un monde ouvert après le démarrage (sonde
      * {@code probeForgeChunkManager} : ni le validateur ni les billets ne reviennent d'eux-mêmes).
      *
+     * <p>Tout ou rien : si l'ouverture échoue après que le monde est dans la liste de Minecraft (un écouteur de
+     * {@code LevelEvent.Load} qui lève, les chunks tenus qui ne se remettent pas), le monde est fermé comme à un
+     * déchargement (écouteur de bordure, graine, liste de Minecraft, {@code LevelEvent.Unload}, fichiers) avant que l'erreur
+     * ne remonte : rien ne reste ouvert derrière un appelant qui croit que rien n'a été construit.
+     *
      * @param data les données du monde, propres à lui (son état se retient)
-     * @throws IllegalStateException si le monde existe déjà
+     * @throws IllegalStateException    si le monde existe déjà
+     * @throws IllegalArgumentException si la clé n'a pas de dossier à elle ({@link #checkKey})
      */
     ServerLevel open(ResourceKey<Level> key, LevelStem stem, long seed, ServerLevelData data) {
         if (server.getLevel(key) != null) {
             throw new IllegalStateException("world " + key.location() + " already exists");
         }
+        checkKey(key);
         LevelSeeds.put(key, seed);
         ServerLevel level;
         try {
@@ -134,13 +183,25 @@ final class Worlds {
             LevelSeeds.forget(key);
             throw e;
         }
-        BorderChangeListener border = new BorderChangeListener.DelegateBorderChangeListener(level.getWorldBorder());
-        server.overworld().getWorldBorder().addListener(border);
-        borders.put(key, border);
-        server.forgeGetWorldMap().put(key, level);
-        server.markWorldsDirty();
-        MinecraftForge.EVENT_BUS.post(new LevelEvent.Load(level));
-        reinstateForcedChunks(level);
+        try {
+            // Ce que MinecraftServer.updateMobSpawningFlags fait aux mondes du démarrage et à chaque changement de difficulté
+            // (spawn-monsters, spawn-animals, difficulté paisible) : un monde ouvert plus tard ne les reçoit que de nous.
+            level.setSpawnSettings(server.isSpawningMonsters(), server.isSpawningAnimals());
+            BorderChangeListener border = new BorderChangeListener.DelegateBorderChangeListener(level.getWorldBorder());
+            borders.put(key, border);
+            server.overworld().getWorldBorder().addListener(border);
+            server.forgeGetWorldMap().put(key, level);
+            server.markWorldsDirty();
+            MinecraftForge.EVENT_BUS.post(new LevelEvent.Load(level));
+            reinstateForcedChunks(level);
+        } catch (RuntimeException | Error e) {
+            try {
+                close(level);
+            } catch (IOException | RuntimeException | Error closing) {
+                e.addSuppressed(closing);
+            }
+            throw e;
+        }
         return level;
     }
 
@@ -168,15 +229,31 @@ final class Worlds {
      * Dit {@code LevelEvent.Unload} (AxionEngine l'écoute), ferme le monde, le retire de la liste des mondes, retire son
      * écouteur de bordure de l'Overworld et sa graine : l'ordre de {@code stopServer}. À appeler après {@link #save}.
      * Un monde dont la fermeture échoue est retiré quand même (à moitié fermé, il vaut moins qu'absent) et l'erreur est
-     * rendue.
+     * rendue. <b>Un écouteur d'{@code Unload} qui lève n'empêche pas la fermeture</b> : les fichiers du monde sont fermés
+     * quoi qu'il arrive (sinon ils resteraient tenus ouverts, et le dossier ne pourrait plus être mis de côté), puis
+     * l'erreur de l'écouteur est rendue (celle de la fermeture, s'il y en a une aussi, lui est ajoutée en
+     * {@linkplain Throwable#addSuppressed supprimée}).
      *
      * @throws IOException si la fermeture des fichiers échoue
      */
     void close(ServerLevel level) throws IOException {
         ResourceKey<Level> key = level.dimension();
+        Throwable failure = null;
         try {
-            MinecraftForge.EVENT_BUS.post(new LevelEvent.Unload(level));
-            level.close();
+            try {
+                MinecraftForge.EVENT_BUS.post(new LevelEvent.Unload(level));
+            } catch (RuntimeException | Error e) {
+                failure = e;
+            }
+            try {
+                level.close();
+            } catch (IOException | RuntimeException | Error e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
+            }
         } finally {
             server.forgeGetWorldMap().remove(key);
             server.markWorldsDirty();
@@ -188,6 +265,13 @@ final class Worlds {
                         key.location());
             }
             LevelSeeds.forget(key);
+        }
+        if (failure instanceof IOException e) {
+            throw e;
+        } else if (failure instanceof RuntimeException e) {
+            throw e;
+        } else if (failure instanceof Error e) {
+            throw e;
         }
     }
 }

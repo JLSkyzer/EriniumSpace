@@ -25,6 +25,7 @@ import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -32,6 +33,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 
 /**
  * Les passages d'un monde à l'autre que le client masque. Le serveur charge d'abord l'arrivée avec un ticket, sans
@@ -81,6 +83,14 @@ final class Transits implements TransitService {
         if (!server.isSameThread()) {
             throw new IllegalStateException("Erinium Space services are for the server thread only");
         }
+    }
+
+    /**
+     * Vrai si un passage en cours part de ce monde ou y arrive : le fermer le ferait lâcher à l'arrivée ou perdre ses
+     * passagers. Fil du serveur.
+     */
+    boolean involves(ResourceKey<Level> world) {
+        return transits.stream().anyMatch(t -> t.from.dimension().equals(world) || t.to.dimension().equals(world));
     }
 
     @Override

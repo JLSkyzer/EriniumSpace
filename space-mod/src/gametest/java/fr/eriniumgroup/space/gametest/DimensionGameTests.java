@@ -8,9 +8,11 @@ import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.dimensions.DimensionInfo;
+import fr.eriniumgroup.space.api.dimensions.DimensionService;
 import fr.eriniumgroup.space.api.event.DimensionCreateEvent;
 import fr.eriniumgroup.space.api.event.DimensionRemoveEvent;
 import fr.eriniumgroup.space.api.regions.Region;
+import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Box;
@@ -18,6 +20,9 @@ import fr.eriniumgroup.space.core.dimensions.DimensionRecord;
 import fr.eriniumgroup.space.core.dimensions.DimensionRegistry;
 import fr.eriniumgroup.space.core.dimensions.Origin;
 import fr.eriniumgroup.space.core.dimensions.Phase;
+import fr.eriniumgroup.space.core.storage.CachedStore;
+import fr.eriniumgroup.space.core.storage.Key;
+import fr.eriniumgroup.space.server.LevelSeeds;
 import fr.eriniumgroup.space.server.SpaceServer;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -25,6 +30,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -41,8 +47,11 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -51,6 +60,7 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.world.ForgeChunkManager;
+import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -181,6 +191,31 @@ public final class DimensionGameTests {
         }
     }
 
+    /** Une clé que l'API de Minecraft accepte et que le moteur doit refuser (ou une clé quelconque, telle quelle). */
+    private static ResourceKey<Level> raw(String namespace, String path) {
+        return ResourceKey.create(Registries.DIMENSION, new ResourceLocation(namespace, path));
+    }
+
+    /**
+     * Les enregistrements de mondes que le magasin n'a pas encore écrits sur le disque (table {@code dimensions}). Lu par
+     * réflexion : le magasin ne dit pas ce qu'il garde en attente. À lire dans une suite du futur, au tick même où la demande
+     * s'achève, avant que le tick suivant ne vide le magasin ; l'essai a son lot, rien d'autre n'écrit alors cette table.
+     */
+    @SuppressWarnings("unchecked")
+    private static List<String> unwrittenRecords() {
+        try {
+            CachedStore store = SpaceServer.get().simulation().store();
+            Field pending = CachedStore.class.getDeclaredField("pending");
+            pending.setAccessible(true);
+            synchronized (store) {
+                return ((LinkedHashMap<Key, byte[]>) pending.get(store)).keySet().stream()
+                        .filter(key -> key.table().equals("dimensions")).map(Key::id).toList();
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static long createdAndLoaded(MinecraftServer server) {
         return SpaceServer.get().dimensionRecords().all().stream().filter(record -> record.origin() == Origin.CREATED
                 && server.getLevel(ResourceKey.create(Registries.DIMENSION,
@@ -219,11 +254,18 @@ public final class DimensionGameTests {
         ResourceKey<Level> key = key("end_of_tick");
         CompletableFuture<ServerLevel>[] future = new CompletableFuture[1];
         int[] ticks = new int[2];
+        boolean[] inCaller = new boolean[1];
+        boolean[] completedInCaller = new boolean[1];
         helper.startSequence()
                 .thenExecute(guard(() -> {
                     ticks[0] = server.getTickCount();
+                    inCaller[0] = true;
                     future[0] = service.dimensions().create(key, sky(helper), 5L);
-                    future[0].whenComplete((level, error) -> ticks[1] = server.getTickCount());
+                    future[0].whenComplete((level, error) -> {
+                        completedInCaller[0] = inCaller[0];
+                        ticks[1] = server.getTickCount();
+                    });
+                    inCaller[0] = false;
                     check(helper, !future[0].isDone(), "the world was created in the stack of the caller");
                     check(helper, server.getLevel(key) == null, "the world exists before the end of the tick");
                     check(helper, recordOrNone(key).isEmpty(), "a record exists before the end of the tick");
@@ -232,7 +274,11 @@ public final class DimensionGameTests {
                 .thenExecute(guard(() -> {
                     ServerLevel level = get(future[0]);
                     check(helper, server.getLevel(key) == level, "the world is not the server's");
-                    check(helper, ticks[1] >= ticks[0], "completed at tick " + ticks[1] + " before it was asked (" + ticks[0] + ")");
+                    // « À la fin du tick » : l'achèvement n'est jamais dans la pile de l'appelant, et arrive au plus tard à la
+                    // fin du tick de la demande (le compteur de ticks se lit au début de ce tick-là, d'où une marge de un).
+                    check(helper, !completedInCaller[0], "the future completed in the stack of the caller");
+                    check(helper, ticks[1] > 0 && ticks[1] - ticks[0] <= 1, "the request of tick " + ticks[0]
+                            + " completed at tick " + ticks[1] + ": not at the end of the tick");
                     check(helper, level.getSeed() == 5L, "getSeed() reads " + level.getSeed());
                     DimensionInfo info = need(service.dimensions().info(key), "info of " + key.location());
                     check(helper, info.origin() == DimensionInfo.Origin.CREATED && info.phase() == DimensionInfo.Phase.LOADED
@@ -976,12 +1022,17 @@ public final class DimensionGameTests {
                 .thenSucceed();
     }
 
-    /** Un monde dont Minecraft refuse la construction ne laisse ni enregistrement ni monde, et la clé reste libre. */
-    @GameTest(template = "empty", batch = "dimLife", timeoutTicks = 400)
+    /**
+     * Une création qui échoue ne laisse ni monde, ni enregistrement (sur le disque aussi), ni graine, ni écouteur de bordure,
+     * et la clé reste libre. Deux échecs : un type de dimension non déclaré (refusé à l'appel), et une ouverture qui échoue
+     * <b>après</b> que le monde est dans la liste de Minecraft (un écouteur de {@code LevelEvent.Load} qui lève).
+     */
+    @GameTest(template = "empty", batch = "dimBorderFailed", timeoutTicks = 800)
     public static void aFailedCreationLeavesNoRecord(GameTestHelper helper) {
         MinecraftServer server = server(helper);
         SpaceService service = service(helper);
         ResourceKey<Level> key = key("failed");
+        ResourceKey<Level> exploding = key("load_throws");
         // Un type de dimension qui n'est pas déclaré : refusé à l'appel, car les clients ne le connaîtraient pas.
         LevelStem undeclared = new LevelStem(net.minecraft.core.Holder.direct(sky(helper).type().value()),
                 sky(helper).generator());
@@ -993,14 +1044,560 @@ public final class DimensionGameTests {
         }
         check(helper, refused, "a stem whose dimension type is not declared was accepted");
         check(helper, server.getLevel(key) == null && recordOrNone(key).isEmpty(), "the refusal left something");
-        CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 25L);
+        // Une ouverture qui échoue une fois le monde ajouté : un écouteur de LevelEvent.Load lève.
+        int borders = borderListeners(server);
+        List<String> loads = new ArrayList<>();
+        Consumer<LevelEvent.Load> explode = event -> {
+            if (event.getLevel() instanceof ServerLevel level && level.dimension() == exploding) {
+                loads.add(level.dimension().location().toString());
+                throw new IllegalStateException("test listener of LevelEvent.Load that fails");
+            }
+        };
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, LevelEvent.Load.class, explode);
+        CompletableFuture<ServerLevel> failing = service.dimensions().create(exploding, sky(helper), 28L);
+        List<String>[] unwritten = new List[1];
+        failing.whenComplete((level, error) -> unwritten[0] = unwrittenRecords());
+        CompletableFuture<ServerLevel>[] created = new CompletableFuture[1];
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, failing, "the failing creation")))
+                .thenExecute(guard(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(explode);
+                    check(helper, !loads.isEmpty(), "the listener of LevelEvent.Load was never called: nothing was tried");
+                    // Tous les constats ensemble : chacun a sa raison de tomber.
+                    List<String> problems = new ArrayList<>();
+                    Throwable failure = failing.isCompletedExceptionally() ? failure(helper, failing) : null;
+                    if (!(failure instanceof IllegalStateException)) {
+                        problems.add("the failure is " + failure);
+                    }
+                    if (server.getLevel(exploding) != null) {
+                        problems.add("the world is still in the server's list");
+                    }
+                    for (ServerLevel level : server.getAllLevels()) {
+                        if (level.dimension() == exploding) {
+                            problems.add("getAllLevels() still holds the world whose opening failed");
+                        }
+                    }
+                    if (server.forgeGetWorldMap().get(exploding) != null) {
+                        problems.add("Forge's map still holds the world");
+                    }
+                    if (recordOrNone(exploding).isPresent()) {
+                        problems.add("a record is left: " + recordOrNone(exploding));
+                    }
+                    if (LevelSeeds.of(exploding).isPresent()) {
+                        problems.add("the seed of the world is still there");
+                    }
+                    if (borderListeners(server) != borders) {
+                        problems.add("border listeners of the Overworld: " + borders + " before, " + borderListeners(server)
+                                + " after the failed creation");
+                    }
+                    if (unwritten[0] == null || !unwritten[0].isEmpty()) {
+                        problems.add("the undo was not written to disk when the future completed: " + unwritten[0]);
+                    }
+                    if (!problems.isEmpty()) {
+                        // Ne rien laisser aux essais suivants.
+                        service.dimensions().unload(exploding);
+                        service.dimensions().remove(exploding);
+                    }
+                    check(helper, problems.isEmpty(), String.join("; ", problems));
+                    created[0] = service.dimensions().create(exploding, sky(helper), 28L);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, created[0], "the creation without the listener")))
+                .thenExecute(guard(() -> {
+                    check(helper, get(created[0]) == server.getLevel(exploding), "the key was not free");
+                    service.dimensions().remove(exploding);
+                }))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
+    /** Une clé qui ne donne pas un dossier à elle est refusée à l'appel ; deux clés dont les dossiers s'imbriquent, par le futur. */
+    @GameTest(template = "empty", batch = "dimLife", timeoutTicks = 600)
+    public static void aHostileKeyIsRefused(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        // Ces clés sortent ou se confondent sous dimensions/ : sans le refus elles seraient créées, et retirées plus bas.
+        List<ResourceKey<Level>> hostile = List.of(raw(EriniumSpace.ID, "../escape_dotdot"),
+                raw(EriniumSpace.ID, "a/../escape_inner"), raw(EriniumSpace.ID, "./dot_segment"),
+                raw(EriniumSpace.ID, "double//slash"), raw(EriniumSpace.ID, "dotted."));
+        List<String> problems = new ArrayList<>();
+        List<ResourceKey<Level>> accepted = new ArrayList<>();
+        for (ResourceKey<Level> key : hostile) {
+            try {
+                service.dimensions().create(key, sky(helper), 41L);
+                accepted.add(key);
+                problems.add(key.location() + " was accepted");
+            } catch (IllegalArgumentException expected) {
+                // c'est le refus attendu
+            }
+        }
+        // ns:a et ns:a/b : l'un contient le dossier de l'autre, dans les deux ordres.
+        ResourceKey<Level> outer = key("nest");
+        ResourceKey<Level> inside = raw(EriniumSpace.ID, "dim_nest/inner");
+        ResourceKey<Level> deep = raw(EriniumSpace.ID, "dim_nest_b/inner");
+        ResourceKey<Level> shallow = key("nest_b");
+        CompletableFuture<ServerLevel> outerFuture = service.dimensions().create(outer, sky(helper), 42L);
+        CompletableFuture<ServerLevel> insideFuture = service.dimensions().create(inside, sky(helper), 43L);
+        CompletableFuture<ServerLevel> deepFuture = service.dimensions().create(deep, sky(helper), 44L);
+        CompletableFuture<ServerLevel> shallowFuture = service.dimensions().create(shallow, sky(helper), 45L);
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, shallowFuture, "the last creation")))
+                .thenExecute(guard(() -> {
+                    // « dim_nest » et « dim_nest_b/inner » se ressemblent par leur début, pas par leur dossier : permis.
+                    boolean outerOk = outerFuture.isDone() && !outerFuture.isCompletedExceptionally();
+                    boolean deepOk = deepFuture.isDone() && !deepFuture.isCompletedExceptionally();
+                    Throwable insideFailure = insideFuture.isCompletedExceptionally() ? failure(helper, insideFuture) : null;
+                    Throwable shallowFailure = shallowFuture.isCompletedExceptionally() ? failure(helper, shallowFuture) : null;
+                    for (ResourceKey<Level> key : List.of(outer, inside, deep, shallow)) {
+                        service.dimensions().remove(key);
+                    }
+                    for (ResourceKey<Level> key : accepted) {
+                        service.dimensions().remove(key);
+                    }
+                    check(helper, problems.isEmpty(), String.join(", ", problems));
+                    check(helper, outerOk && deepOk, "a world of its own folder was refused: " + outerFuture + " " + deepFuture);
+                    check(helper, insideFailure instanceof SpaceRefusedException refusedInside
+                            && refusedInside.reason().path().equals("in_use"),
+                            "a world inside the folder of another was not refused (in_use): " + insideFailure);
+                    check(helper, shallowFailure instanceof SpaceRefusedException refusedShallow
+                            && refusedShallow.reason().path().equals("in_use"),
+                            "a world whose folder holds another world's was not refused (in_use): " + shallowFailure);
+                }))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
+    /** Un monde créé ou rouvert reçoit les réglages de réapparition de créatures du serveur (ici : difficulté paisible). */
+    @GameTest(template = "empty", batch = "dimSpawn", timeoutTicks = 400)
+    public static void aCreatedWorldTakesTheSpawnSettingsOfTheServer(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ResourceKey<Level> key = key("spawn_settings");
+        Difficulty before = server.getWorldData().getDifficulty();
+        server.setDifficulty(Difficulty.PEACEFUL, true);
+        boolean peaceful = !server.isSpawningMonsters();
+        CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 46L);
+        CompletableFuture<Boolean>[] unloaded = new CompletableFuture[1];
+        CompletableFuture<Optional<ServerLevel>>[] reloaded = new CompletableFuture[1];
+        boolean[][] flags = new boolean[2][];
         helper.startSequence()
                 .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
                 .thenExecute(guard(() -> {
-                    check(helper, server.getLevel(key) != null, "the key was not free");
+                    flags[0] = spawnFlags(get(created));
+                    unloaded[0] = service.dimensions().unload(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, unloaded[0], "the unload")))
+                .thenExecute(guard(() -> reloaded[0] = service.dimensions().load(key)))
+                .thenWaitUntil(guard(() -> done(helper, reloaded[0], "the reload")))
+                .thenExecute(guard(() -> {
+                    flags[1] = spawnFlags(need(get(reloaded[0]), "world after the load"));
+                    server.setDifficulty(before, true);
+                    service.dimensions().remove(key);
+                    check(helper, peaceful, "premise: the server still spawns monsters under a peaceful difficulty");
+                    check(helper, !flags[0][0] && flags[0][1], "the created world spawns monsters " + flags[0][0]
+                            + " and animals " + flags[0][1] + ", the server says no and yes");
+                    check(helper, !flags[1][0] && flags[1][1], "the reopened world spawns monsters " + flags[1][0]
+                            + " and animals " + flags[1][1] + ", the server says no and yes");
+                }))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
+    /** {monstres, animaux} que le chunk source d'un monde laisse apparaître. */
+    private static boolean[] spawnFlags(ServerLevel level) {
+        try {
+            ServerChunkCache source = level.getChunkSource();
+            Field enemies = ServerChunkCache.class.getDeclaredField("spawnEnemies");
+            Field friendlies = ServerChunkCache.class.getDeclaredField("spawnFriendlies");
+            enemies.setAccessible(true);
+            friendlies.setAccessible(true);
+            return new boolean[] {enemies.getBoolean(source), friendlies.getBoolean(source)};
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Écrits avant que la demande ne s'achève : le passage à « chargé » (création, rechargement) est durable, pas en attente. */
+    @GameTest(template = "empty", batch = "dimDurable", timeoutTicks = 600)
+    public static void theLoadedPhaseIsWrittenBeforeTheFutureCompletes(GameTestHelper helper) {
+        SpaceService service = service(helper);
+        ResourceKey<Level> key = key("durable");
+        CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 47L);
+        List<String>[] afterCreation = new List[1];
+        created.whenComplete((level, error) -> afterCreation[0] = unwrittenRecords());
+        CompletableFuture<Boolean>[] unloaded = new CompletableFuture[1];
+        CompletableFuture<Optional<ServerLevel>>[] reloaded = new CompletableFuture[1];
+        List<String>[] afterReload = new List[1];
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenExecute(guard(() -> {
+                    check(helper, afterCreation[0] != null && afterCreation[0].isEmpty(),
+                            "the world was created but its record was still waiting to be written: " + afterCreation[0]);
+                    unloaded[0] = service.dimensions().unload(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, unloaded[0], "the unload")))
+                .thenExecute(guard(() -> {
+                    check(helper, get(unloaded[0]), "the unload was refused");
+                    reloaded[0] = service.dimensions().load(key);
+                    reloaded[0].whenComplete((level, error) -> afterReload[0] = unwrittenRecords());
+                }))
+                .thenWaitUntil(guard(() -> done(helper, reloaded[0], "the reload")))
+                .thenExecute(guard(() -> {
+                    check(helper, afterReload[0] != null && afterReload[0].isEmpty(),
+                            "the world was reloaded but its record was still waiting to be written: " + afterReload[0]);
                     service.dimensions().remove(key);
                 }))
                 .thenIdle(3)
+                .thenSucceed();
+    }
+
+    // Appels hors du fil du serveur
+
+    /** Les quatre appels refusent un autre fil que celui du serveur, sans rien demander. */
+    @GameTest(template = "empty", batch = "dimLife", timeoutTicks = 400)
+    public static void anOffThreadCallIsRefused(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ResourceKey<Level> key = key("off_thread");
+        LevelStem stem = sky(helper);
+        // Le service est pris ici, sur le fil du serveur (SpaceService.dimensions() refuse déjà un autre fil) : c'est la
+        // référence gardée par un mod, passée à un autre fil, que le service lui-même doit refuser.
+        DimensionService dimensions = service.dimensions();
+        List<String> results = new CopyOnWriteArrayList<>();
+        Thread caller = new Thread(() -> {
+            record Call(String name, Runnable run) {
+            }
+            for (Call call : List.of(new Call("create", () -> dimensions.create(key, stem, 48L)),
+                    new Call("load", () -> dimensions.load(key)),
+                    new Call("unload", () -> dimensions.unload(key)),
+                    new Call("remove", () -> dimensions.remove(key)))) {
+                try {
+                    call.run().run();
+                    results.add(call.name() + " was accepted off the server thread");
+                } catch (IllegalStateException expected) {
+                    // refusé : ce qu'on attend
+                } catch (RuntimeException other) {
+                    results.add(call.name() + " threw " + other);
+                }
+            }
+        }, "dimension-off-thread-test");
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    caller.start();
+                    try {
+                        caller.join(10_000);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    check(helper, !caller.isAlive(), "the calling thread did not finish");
+                }))
+                .thenIdle(3)
+                .thenExecute(guard(() -> {
+                    boolean created = server.getLevel(key) != null;
+                    boolean recorded = recordOrNone(key).isPresent();
+                    // Un monde créé par erreur est retiré avant de juger, pour ne rien laisser aux essais suivants.
+                    dimensions.remove(key);
+                    check(helper, results.isEmpty(), String.join("; ", results));
+                    check(helper, !created && !recorded, "an off-thread request was run anyway");
+                }))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
+    // Ce qui retient un monde : passage, parcelle, engin dont on ne sait rien
+
+    /** Un passage en cours qui part du monde ou y arrive l'empêche de se décharger et de se retirer. */
+    @GameTest(template = "empty", batch = "dimTransit", timeoutTicks = 1500)
+    public static void aPassageUnderWayKeepsTheWorld(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ResourceKey<Level> key = key("passage");
+        Chunks.Await await = new Chunks.Await(helper);
+        CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 49L);
+        boolean[] stays = {true, true};
+        ArmorStand[] stands = new ArmorStand[2];
+        CompletableFuture<Boolean>[] unload = new CompletableFuture[2];
+        CompletableFuture<Boolean>[] remove = new CompletableFuture[2];
+        CompletableFuture<Boolean>[] last = new CompletableFuture[1];
+        BlockPos arrival = new BlockPos(8, 70, 8);
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenWaitUntil(guard(() -> held(await, get(created))))
+                // Vers le monde créé : le passager part de l'Overworld.
+                .thenExecute(guard(() -> {
+                    BlockPos from = helper.absolutePos(new BlockPos(2, 2, 2));
+                    ArmorStand stand = new ArmorStand(helper.getLevel(), from.getX() + 0.5, from.getY(), from.getZ() + 0.5);
+                    stand.setNoGravity(true);
+                    helper.getLevel().addFreshEntity(stand);
+                    stands[0] = stand;
+                    service.transits().request(get(created), arrival).passengers(List.of(stand))
+                            .validIf(entity -> stays[0]).mover(who -> {
+                            }).start();
+                    check(helper, service.transits().pending(stand.getUUID()), "no passage started");
+                    unload[0] = service.dimensions().unload(key);
+                    remove[0] = service.dimensions().remove(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, remove[0], "the first removal")))
+                .thenExecute(guard(() -> {
+                    stays[0] = false; // le passage s'arrête de lui-même au prochain tick
+                    check(helper, !get(unload[0]), "a world a passage was heading to was unloaded");
+                    refusedWith(helper, remove[0], "in_use");
+                    check(helper, server.getLevel(key) == get(created), "the world was closed under the passage");
+                }))
+                .thenWaitUntil(guard(() -> check(helper, !service.transits().pending(stands[0].getUUID()),
+                        "the first passage is not over")))
+                .thenExecute(guard(() -> stands[0].discard()))
+                // Depuis le monde créé : le passager y est, et part vers l'Overworld.
+                .thenExecute(guard(() -> {
+                    ServerLevel level = get(created);
+                    ArmorStand stand = new ArmorStand(level, 8.5, 70, 8.5);
+                    stand.setNoGravity(true);
+                    level.addFreshEntity(stand);
+                    stands[1] = stand;
+                    service.transits().request(helper.getLevel(), helper.absolutePos(new BlockPos(3, 2, 3)))
+                            .passengers(List.of(stand)).validIf(entity -> stays[1]).mover(who -> {
+                            }).start();
+                    check(helper, service.transits().pending(stand.getUUID()), "no second passage started");
+                    unload[1] = service.dimensions().unload(key);
+                    remove[1] = service.dimensions().remove(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, remove[1], "the second removal")))
+                .thenExecute(guard(() -> {
+                    stays[1] = false;
+                    boolean unloaded = get(unload[1]);
+                    check(helper, !unloaded, "a world a passage was leaving was unloaded");
+                    refusedWith(helper, remove[1], "in_use");
+                }))
+                .thenWaitUntil(guard(() -> check(helper, !service.transits().pending(stands[1].getUUID()),
+                        "the second passage is not over")))
+                .thenExecute(guard(() -> {
+                    stands[1].discard();
+                    last[0] = service.dimensions().unload(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, last[0], "the unload once the passages are over")))
+                .thenExecute(guard(() -> {
+                    check(helper, get(last[0]), "the world stayed loaded after its passages were over");
+                    service.dimensions().remove(key);
+                }))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
+    /** Une parcelle rendue et pas encore vidée, dans le monde, l'empêche de se décharger et de se retirer. */
+    @GameTest(template = "empty", batch = "dimErase", timeoutTicks = 3000)
+    public static void aParcelBeingEmptiedKeepsTheWorld(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ResourceKey<Level> key = key("erasing"); // la dimension de l'espace de parcelles « test_created »
+        CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 50L);
+        Region[] region = new Region[1];
+        CompletableFuture<Boolean>[] unload = new CompletableFuture[1];
+        CompletableFuture<Boolean>[] remove = new CompletableFuture[1];
+        CompletableFuture<Boolean>[] poll = new CompletableFuture[1];
+        int[] refusals = {0};
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenExecute(guard(() -> {
+                    region[0] = service.regions().request(RegionGameTests.PLAIN)
+                            .inSpace(new Id(EriniumSpace.ID, "test_created"), 1, 1).create();
+                    check(helper, region[0].dimension().equals(id(key)), "the parcel is in " + region[0].dimension());
+                    // Rendue : plus aucune région, mais la parcelle attend son effacement, qui se fait au fil des ticks.
+                    service.regions().remove(region[0].id());
+                    unload[0] = service.dimensions().unload(key);
+                    remove[0] = service.dimensions().remove(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, remove[0], "the removal")))
+                .thenExecute(guard(() -> {
+                    check(helper, !get(unload[0]), "a world with a parcel to empty was unloaded");
+                    refusedWith(helper, remove[0], "in_use");
+                    check(helper, server.getLevel(key) == get(created), "the world was closed under the erasure");
+                }))
+                // Le balayage ne vide qu'une parcelle à la fois, par petits morceaux : celle-ci passe après toutes celles que
+                // d'autres essais ont rendues, dans le désordre. On la redemande tant que le service refuse, mais sans
+                // attendre ce que ces autres essais ont laissé : ce qui compte (le refus, le monde ouvert) est jugé plus haut.
+                .thenWaitUntil(guard(() -> {
+                    if (poll[0] == null || poll[0].isDone() && !get(poll[0])) {
+                        refusals[0] += poll[0] == null ? 0 : 1;
+                        poll[0] = service.dimensions().unload(key);
+                    }
+                    check(helper, refusals[0] >= 300 || poll[0].isDone() && poll[0].getNow(false),
+                            "the parcel is still being emptied (" + refusals[0] + " refusals)");
+                }))
+                .thenExecute(guard(() -> {
+                    EriniumSpace.LOGGER.info("dimension service: a freed parcel kept its world loaded for {} refused "
+                            + "requests; parcels waiting: {}", refusals[0], erasureReport(service));
+                    service.dimensions().remove(key);
+                }))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
+    /** Où en sont les parcelles rendues du service de régions : de quoi lire un blocage dans le message d'un essai. */
+    private static String erasureReport(SpaceService service) {
+        try {
+            java.lang.reflect.Method method = service.regions().getClass().getDeclaredMethod("erasureReport");
+            method.setAccessible(true);
+            return (String) method.invoke(service.regions());
+        } catch (ReflectiveOperationException e) {
+            return "(no report: " + e + ")";
+        }
+    }
+
+    /** Un AxionEngine qui ne sait pas énumérer ses engins ne laisse décharger ni retirer aucun monde (dans le doute, il reste). */
+    @GameTest(template = "empty", batch = "dimAxion", timeoutTicks = 800)
+    public static void anUnknownCraftListingKeepsTheWorld(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ResourceKey<Level> key = key("unknown_craft");
+        CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 51L);
+        Runnable[] restore = new Runnable[1];
+        CompletableFuture<Boolean>[] unload = new CompletableFuture[2];
+        CompletableFuture<Boolean>[] remove = new CompletableFuture[1];
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenExecute(guard(() -> {
+                    restore[0] = AxionBridge.listingForTests(level -> {
+                        throw new UnsupportedOperationException("test: this AxionEngine lists nothing");
+                    });
+                    unload[0] = service.dimensions().unload(key);
+                    remove[0] = service.dimensions().remove(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, remove[0], "the removal")))
+                .thenExecute(guard(() -> {
+                    restore[0].run();
+                    boolean unloaded = get(unload[0]);
+                    boolean stillThere = server.getLevel(key) == get(created) && record(key).phase() == Phase.LOADED;
+                    Throwable failure = remove[0].isCompletedExceptionally() ? failure(helper, remove[0]) : null;
+                    check(helper, !unloaded, "a world was unloaded although AxionEngine cannot list its craft");
+                    check(helper, failure instanceof SpaceRefusedException refused && refused.reason().path().equals("in_use"),
+                            "the removal was not refused (in_use): " + failure);
+                    check(helper, stillThere, "the world or its record changed");
+                    unload[1] = service.dimensions().unload(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, unload[1], "the unload once AxionEngine lists again")))
+                .thenExecute(guard(() -> {
+                    check(helper, get(unload[1]), "the world stayed loaded once the listing worked again");
+                    service.dimensions().remove(key);
+                }))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
+    // Fermeture, retrait repris
+
+    /**
+     * Un écouteur de {@code LevelEvent.Unload} qui lève n'empêche pas la fermeture du monde : ses fichiers ne restent pas
+     * tenus ouverts (le retrait qui suit peut mettre le dossier de côté), et l'erreur de l'écouteur arrive par le futur.
+     */
+    @GameTest(template = "empty", batch = "dimBorderUnload", timeoutTicks = 1500)
+    public static void anUnloadListenerThatThrowsStillClosesTheWorld(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ResourceKey<Level> key = key("unload_throws");
+        int borders = borderListeners(server);
+        Chunks.Await await = new Chunks.Await(helper);
+        List<String> unloads = new ArrayList<>();
+        Consumer<LevelEvent.Unload> explode = event -> {
+            if (event.getLevel() instanceof ServerLevel level && level.dimension() == key) {
+                unloads.add(level.dimension().location().toString());
+                throw new IllegalStateException("test listener of LevelEvent.Unload that fails");
+            }
+        };
+        CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 52L);
+        CompletableFuture<Boolean>[] unloaded = new CompletableFuture[1];
+        CompletableFuture<Boolean>[] removed = new CompletableFuture[1];
+        ServerLevel[] world = new ServerLevel[1];
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenWaitUntil(guard(() -> held(await, get(created))))
+                .thenExecute(guard(() -> {
+                    world[0] = get(created);
+                    check(helper, !chunkStorageClosed(world[0]), "the files of the world are closed before the unload");
+                    putGold(world[0]); // des fichiers de région à fermer
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, LevelEvent.Unload.class, explode);
+                    unloaded[0] = service.dimensions().unload(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, unloaded[0], "the unload")))
+                .thenExecute(guard(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(explode);
+                    check(helper, !unloads.isEmpty(), "the Unload listener was never called: nothing was tried");
+                    Throwable failure = failure(helper, unloaded[0]);
+                    check(helper, failure instanceof IllegalStateException
+                            && String.valueOf(failure.getMessage()).contains("LevelEvent.Unload"),
+                            "the error of the listener did not come back: " + failure);
+                    boolean closed = chunkStorageClosed(world[0]);
+                    check(helper, server.getLevel(key) == null, "the world is still in the server's list");
+                    check(helper, borderListeners(server) == borders, "border listeners of the Overworld: " + borders
+                            + " before, " + borderListeners(server) + " after");
+                    check(helper, LevelSeeds.of(key).isEmpty(), "the seed of the closed world is still there");
+                    removed[0] = service.dimensions().remove(key);
+                    check(helper, closed, "the files of the world were not closed: the listener's error skipped level.close()");
+                }))
+                .thenWaitUntil(guard(() -> done(helper, removed[0], "the removal")))
+                .thenExecute(guard(() -> {
+                    check(helper, get(removed[0]), "the removal answered false");
+                    check(helper, record(key).phase() == Phase.REMOVED, "the record says " + record(key).phase());
+                    check(helper, !Files.isDirectory(folderOf(server, key)), "the folder could not be set aside");
+                }))
+                .thenSucceed();
+    }
+
+    /** Vrai si le travailleur d'entrées-sorties des chunks du monde est fermé : {@code ServerLevel.close()} est passé par là. */
+    private static boolean chunkStorageClosed(ServerLevel level) {
+        try {
+            Field worker = net.minecraft.world.level.chunk.storage.ChunkStorage.class.getDeclaredField("worker");
+            worker.setAccessible(true);
+            Object io = worker.get(level.getChunkSource().chunkMap);
+            Field shutdown = net.minecraft.world.level.chunk.storage.IOWorker.class.getDeclaredField("shutdownRequested");
+            shutdown.setAccessible(true);
+            return ((java.util.concurrent.atomic.AtomicBoolean) shutdown.get(io)).get();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Un retrait repris après un échec, monde resté ouvert, refait les vérifications : un joueur y est venu. */
+    @GameTest(template = "empty", batch = "dimLife", timeoutTicks = 800)
+    public static void aResumedRemovalChecksAnOpenWorldAgain(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        SpaceServer space = SpaceServer.get();
+        ResourceKey<Level> key = key("resumed_open");
+        CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 53L);
+        ServerPlayer[] player = new ServerPlayer[1];
+        CompletableFuture<Boolean>[] first = new CompletableFuture[1];
+        CompletableFuture<Boolean>[] second = new CompletableFuture[1];
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenExecute(guard(() -> {
+                    // L'échec d'une sauvegarde ou d'un déplacement laisse « en retrait » un monde resté ouvert ; un joueur y arrive.
+                    space.dimensionRecords().put(record(key).withPhase(Phase.REMOVING)
+                            .withAside("eriniumspace/removed/eriniumspace/resumed_open-test"));
+                    player[0] = TestPlayers.connected(helper);
+                    player[0].teleportTo(get(created), 8.5, 70, 8.5, 0, 0);
+                    check(helper, player[0].level() == get(created), "the player is not in the world");
+                    first[0] = service.dimensions().remove(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, first[0], "the first removal")))
+                .thenExecute(guard(() -> {
+                    ServerLevel level = server.getLevel(key);
+                    Phase phase = record(key).phase();
+                    Throwable failure = first[0].isCompletedExceptionally() ? failure(helper, first[0]) : null;
+                    server.getPlayerList().remove(player[0]);
+                    check(helper, failure instanceof SpaceRefusedException refused && refused.reason().path().equals("in_use"),
+                            "the resumed removal was not refused (in_use): " + failure);
+                    check(helper, level == get(created) && phase == Phase.REMOVING,
+                            "the refused removal changed the world (" + level + ") or its phase (" + phase + ")");
+                    second[0] = service.dimensions().remove(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, second[0], "the second removal")))
+                .thenExecute(guard(() -> {
+                    check(helper, get(second[0]), "the removal was refused once the player was gone");
+                    check(helper, record(key).phase() == Phase.REMOVED && server.getLevel(key) == null,
+                            "the record says " + record(key).phase());
+                }))
                 .thenSucceed();
     }
 

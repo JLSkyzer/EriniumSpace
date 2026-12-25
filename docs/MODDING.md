@@ -308,9 +308,20 @@ at start (a data pack dimension, or the Nether and the End).
 `SpaceService.dimensions()` creates, unloads, reloads and removes worlds while the server runs. Each call returns a
 `CompletableFuture` that completes **at the end of the server tick**, never in the stack of the caller: Minecraft walks
 its list of worlds during a tick, and changing it then would break the walk. Two requests of one tick run in the order
-they were made. A refusal or a failure arrives **through the future** (`SpaceRefusedException` with a reason), not as an
-exception of the call. **Never `join()` such a future on the server thread**: it would wait for the end of the very tick it
+they were made. **Never `join()` such a future on the server thread**: it would wait for the end of the very tick it
 blocks. A future still waiting when the server stops is cancelled.
+
+Where an error arrives depends on what it is. An argument that can never be right is an **exception of the call**, at once
+and nothing is asked: `NullPointerException`, `IllegalArgumentException` (a key that has no folder of its own, a dimension
+type that is not declared, a stem that cannot be written), `IllegalStateException` (called off the server thread: these four
+calls are for the server thread only). Anything that depends on the state of the server **at the end of the tick** arrives
+**through the future**: a refusal (`SpaceRefusedException` with a reason) or a failure. We chose this split because the first
+kind is a programming error that retrying never fixes, and the second cannot be known when calling (two requests of one
+tick each see what the previous left).
+
+A key is a folder: a created world lives in `<world>/dimensions/<namespace>/<path>`, so the key refuses an empty segment,
+`.`, `..` and a segment ending with a dot (Windows drops the dot: `a.` and `a` would be one folder), and its folder never
+contains the folder of another world nor sits inside it (`ns:a` and `ns:a/b`: `in_use`).
 
 ```java
 LevelStem stem = new LevelStem(typeHolder, myGenerator);        // a declared dimension type, any generator
@@ -326,9 +337,18 @@ space.dimensions().remove(key);  // the folder is set aside, never deleted; in_u
   `ServerLevel.getSeed()`, so terrain, structures and clients use it. The stem is written with Minecraft's own codec: its
   dimension type must be declared (an inline one is refused at the call, `IllegalArgumentException`), its generator may
   be anything the codec writes, including inline noise settings that were never registered. The world gets its own spawn
-  point, `(0, sea level + 1, 0)`, and its own saved state (spawn point, and day and weather when a law drives them).
-- **`remove`**: `DimensionRemoveEvent` (cancelable). Refused with `in_use` while a region, a vehicle, a player or an
-  AxionEngine craft is in the world. The folder goes to `<world>/eriniumspace/removed/<namespace>/<name>-<date>`; the key
+  point, `(0, sea level + 1, 0)`, and its own saved state (spawn point, and day and weather when a law drives them). It
+  also gets the server's mob-spawning settings (`spawn-monsters`, `spawn-animals`, peaceful difficulty), as the worlds of
+  the startup do. `DimensionCreateEvent` is published **once per new world**: reopening a world the engine already has
+  (the same key, stem and seed again, `load`, the resume at startup) does not publish it. If the opening fails halfway
+  (Minecraft refuses, or a `LevelEvent.Load` listener throws), the world is closed again, nothing stays loaded and the key
+  stays free.
+- **`unload`** answers `false`, changing nothing, while a player or an AxionEngine craft is in the world (or AxionEngine
+  cannot say which craft are: when in doubt the world stays), while a passage (`TransitService`) leaves it or arrives in
+  it, and while a freed parcel of it is being emptied. A listener of `LevelEvent.Unload` that throws does not keep the
+  files open: the world is closed, then the listener's error comes back through the future.
+- **`remove`**: `DimensionRemoveEvent` (cancelable). Refused with `in_use` while a region, a vehicle, a player, an
+  AxionEngine craft, a passage or a parcel being emptied is in the world (a removal resumed after a failure checks again). The folder goes to `<world>/eriniumspace/removed/<namespace>/<name>-<date>`; the key
   may be created again, from scratch.
 - **Stopped in the middle**: the engine writes the phase of each world (creating, loaded, unloaded, removing, removed)
   to disk **before** the step it announces. At the next start a world that was loaded is opened again, a creation that

@@ -24,10 +24,25 @@ import net.minecraft.world.level.dimension.LevelStem;
  * <p>Ces quatre appels rendent un {@link CompletableFuture} qui s'achève <b>à la fin du tick</b> (à
  * {@code ServerTickEvent}, phase de fin), jamais dans la pile de l'appelant : Minecraft parcourt la liste de ses mondes
  * pendant un tick, et la changer à cet instant la casserait. Deux demandes faites dans un même tick s'exécutent dans
- * l'ordre où elles ont été faites. Un refus ({@link fr.eriniumgroup.space.api.SpaceRefusedException}) ou un échec arrive
- * par le futur, jamais par une exception de l'appel. <b>Un futur ne se {@code join()} jamais sur le fil du serveur</b> :
- * il ne s'achèverait qu'à la fin du tick que ce {@code join()} bloque. Un futur encore en attente à l'arrêt du serveur est
- * annulé.
+ * l'ordre où elles ont été faites. <b>Un futur ne se {@code join()} jamais sur le fil du serveur</b> : il ne s'achèverait
+ * qu'à la fin du tick que ce {@code join()} bloque. Un futur encore en attente à l'arrêt du serveur est annulé.
+ *
+ * <p><b>Où arrive une erreur.</b> Deux sortes, que le code distingue :
+ * <ul>
+ * <li><b>par une exception de l'appel</b>, tout de suite : ce qui est une erreur de programmation et ne dépend pas de
+ * l'état du serveur, donc ne changera jamais en réessayant. {@link NullPointerException} (argument absent),
+ * {@link IllegalArgumentException} (clé qui n'a pas de dossier à elle, type de dimension non déclaré, stem qui ne
+ * s'écrit pas), {@link IllegalStateException} (appel hors du fil du serveur : ces quatre appels et leurs files ne sont
+ * pas faits pour plusieurs fils). Rien n'est alors demandé ;</li>
+ * <li><b>par le futur</b>, à la fin du tick : tout ce qui dépend de l'état du serveur à ce moment-là, un refus
+ * ({@link fr.eriniumgroup.space.api.SpaceRefusedException}) ou un échec. Deux demandes d'un même tick se jugent chacune
+ * sur l'état laissé par la précédente, ce qu'un appelant ne peut pas savoir d'avance.</li>
+ * </ul>
+ *
+ * <p><b>Une clé est un dossier.</b> Un monde créé a son dossier sous {@code <monde>/dimensions/<espace de noms>/<chemin>} :
+ * la clé ne peut donc avoir ni segment vide, ni {@code .} ni {@code ..}, ni segment qui finit par un point (Windows le
+ * retire : {@code a.} et {@code a} seraient un même dossier), et son dossier ne peut ni contenir celui d'un autre monde ni
+ * être dans le sien ({@code ns:a} et {@code ns:a/b}).
  *
  * <p>Seuls les mondes que le moteur a lui-même créés se déchargent et se retirent : un monde de data pack est inscrit
  * dans le fichier du monde de Minecraft, qui ne se relirait plus sans lui. Un monde créé garde son dossier de fichiers,
@@ -86,19 +101,31 @@ public interface DimensionService {
      * <ul>
      * <li>{@code CANCELLED} : un écouteur a annulé l'événement, ou a levé ;</li>
      * <li>{@code IN_USE} : la clé est celle d'un monde de data pack, ou d'un monde créé avec un autre stem ou une autre
-     * graine ; ou le monde est en cours de retrait ;</li>
+     * graine ; ou le monde est en cours de retrait ; ou son dossier est imbriqué avec celui d'un autre monde
+     * ({@code ns:a} et {@code ns:a/b}) ou contient des fichiers que le moteur ne connaît pas ;</li>
      * <li>{@code LIMIT_REACHED} : {@code dimensions.maxCreated} ou {@code dimensions.maxLoaded} est atteint ;</li>
      * <li>une {@link IllegalStateException} si Minecraft refuse de construire le monde (le journal dit pourquoi) ; rien
      * n'est alors gardé et la clé reste libre.</li>
      * </ul>
      *
+     * <p>Le moteur ne laisse rien derrière une création qui échoue : si Minecraft ou un écouteur de
+     * {@code LevelEvent.Load} lève pendant l'ouverture, le monde est refermé, retiré de la liste des mondes, et sa clé
+     * reste libre.
+     *
      * <p>La graine se lit dans {@code ServerLevel.getSeed()}, que le terrain, les structures et les clients utilisent :
      * elle est propre à ce monde. Le monde reçoit un point d'apparition propre, {@code (0, niveau de la mer + 1, 0)}.
+     *
+     * <p>Le monde reçoit aussi les réglages de réapparition de créatures du serveur ({@code spawn-monsters},
+     * {@code spawn-animals}, difficulté paisible), comme ceux du démarrage.
      *
      * @param key  la clé du monde, qui ne change plus
      * @param stem son type de dimension (déjà déclaré) et son générateur ; copié, il est écrit avec le codec de Minecraft
      * @param seed sa graine
      * @return un futur qui s'achève à la fin du tick
+     * @throws NullPointerException     si un argument est absent
+     * @throws IllegalArgumentException si la clé n'a pas de dossier à elle, si le type de dimension du stem n'est pas
+     *                                  déclaré, ou si le stem ne s'écrit pas
+     * @throws IllegalStateException    hors du fil du serveur
      */
     CompletableFuture<ServerLevel> create(ResourceKey<Level> key, LevelStem stem, long seed);
 
@@ -111,6 +138,8 @@ public interface DimensionService {
      *
      * @param key sa clé
      * @return un futur qui s'achève à la fin du tick
+     * @throws NullPointerException  si la clé est absente
+     * @throws IllegalStateException hors du fil du serveur
      */
     CompletableFuture<Optional<ServerLevel>> load(ResourceKey<Level> key);
 
@@ -121,7 +150,9 @@ public interface DimensionService {
      * absent.
      *
      * <p>Le futur rend {@code false}, sans rien changer, si le monde ne peut pas se décharger : un joueur y est, un
-     * engin d'AxionEngine y est, la clé est inconnue ou celle d'un monde de data pack (jamais déchargé). Il rend
+     * engin d'AxionEngine y est (ou AxionEngine ne sait pas dire s'il y en a : dans le doute, le monde reste), un passage
+     * ({@code TransitService}) part du monde ou y arrive, une parcelle rendue y est en train d'être vidée, la clé est
+     * inconnue ou celle d'un monde de data pack (jamais déchargé). Il rend
      * {@code true} si le monde est déchargé après l'appel, y compris s'il l'était déjà.
      *
      * <p><b>Mémoire.</b> Décharger un monde l'ôte de la liste des mondes de Minecraft ; sa libération par le
@@ -133,6 +164,8 @@ public interface DimensionService {
      *
      * @param key sa clé
      * @return un futur qui s'achève à la fin du tick
+     * @throws NullPointerException  si la clé est absente
+     * @throws IllegalStateException hors du fil du serveur
      */
     CompletableFuture<Boolean> unload(ResourceKey<Level> key);
 
@@ -142,11 +175,15 @@ public interface DimensionService {
      * effacé : un opérateur peut le reprendre), et écrit le monde retiré. La clé peut resservir.
      *
      * <p>Le futur rend {@code true} si le monde est retiré, {@code false} si la clé est inconnue, déjà retirée ou celle
-     * d'un monde de data pack, et échoue avec {@code IN_USE} tant qu'une région, un véhicule, un joueur ou un engin
-     * d'AxionEngine y est (rien n'est alors changé), ou avec {@code CANCELLED} si un écouteur annule.
+     * d'un monde de data pack, et échoue avec {@code IN_USE} tant qu'une région, un véhicule, un joueur, un engin
+     * d'AxionEngine (ou AxionEngine qui ne sait pas dire s'il y en a), un passage en cours ou une parcelle en train d'être
+     * vidée y est (rien n'est alors changé), ou avec {@code CANCELLED} si un écouteur annule. Un retrait repris après un
+     * échec (sauvegarde, déplacement du dossier) refait ces vérifications : le monde est resté ouvert entre-temps.
      *
      * @param key sa clé
      * @return un futur qui s'achève à la fin du tick
+     * @throws NullPointerException  si la clé est absente
+     * @throws IllegalStateException hors du fil du serveur
      */
     CompletableFuture<Boolean> remove(ResourceKey<Level> key);
 }

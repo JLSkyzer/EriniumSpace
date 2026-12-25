@@ -631,6 +631,36 @@ final class RegionServiceImpl implements RegionService {
     }
 
     /**
+     * Vrai si une parcelle de ce monde est rendue et pas encore vidée, ou en train de l'être : le monde ne se décharge ni
+     * ne se retire tant que le balayage y tient des morceaux (billets) ou doit encore y revenir. Une parcelle d'un monde
+     * déchargé attend qu'il soit rechargé.
+     */
+    boolean erasesIn(Id dimension) {
+        boolean waiting = cells.toErase().values().stream().anyMatch(freed -> cells.frozen(freed.space())
+                .map(geometry -> geometry.dimension().equals(dimension)).orElse(false));
+        return waiting || erasures.values().stream()
+                .anyMatch(erasure -> erasure.level != null && Convert.dimension(erasure.level).equals(dimension));
+    }
+
+    /** Où en sont les parcelles rendues, pour un message d'essai ou de journal : celles qui attendent et leur balayage. */
+    String erasureReport() {
+        StringBuilder report = new StringBuilder();
+        cells.toErase().forEach((id, freed) -> {
+            CellSpace geometry = cells.frozen(freed.space()).orElse(null);
+            ServerLevel level = geometry == null ? null : Convert.level(space.server(), geometry.dimension());
+            Erasure erasure = erasures.get(id);
+            report.append("[").append(freed.space()).append(" x=").append(freed.x()).append(" z=").append(freed.z())
+                    .append(" ").append(freed.width()).append("x").append(freed.depth())
+                    .append(geometry == null ? " no geometry" : " in " + geometry.dimension())
+                    .append(level == null ? ", world not loaded" : ", world loaded")
+                    .append(erasure == null ? ", not started"
+                            : ", at chunk " + erasure.next + ", awaiting " + erasure.awaited.size())
+                    .append("] ");
+        });
+        return report.toString();
+    }
+
+    /**
      * Vide, quelques morceaux par tic, les parcelles rendues ; elles ne resservent qu'ensuite. Ce qu'une région
      * couvre entre-temps est laissé, et une parcelle où quelqu'un se tient attend son départ.
      */
