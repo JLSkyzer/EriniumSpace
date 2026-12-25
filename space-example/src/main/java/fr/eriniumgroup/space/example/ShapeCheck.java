@@ -12,6 +12,7 @@ import fr.eriniumgroup.space.api.environment.EnvironmentProvider;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.Access;
+import fr.eriniumgroup.space.api.regions.MachineOwners;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.scheduling.ScheduledTask;
@@ -98,6 +99,7 @@ final class ShapeCheck {
         event.regionType(new Claim());
         event.eventType(new Storm());
         event.ownershipProvider(new Guild());
+        event.machineOwner(new Quarries());
         event.clockPolicy(new Frozen());
         event.storageBackend(id("memory"), Memory.FACTORY);
         event.tableMigration(new Ledger());
@@ -154,6 +156,9 @@ final class ShapeCheck {
         space.regions().keepLoaded(UUID.randomUUID(), false);
         space.regions().keepLoaded(player, UUID.randomUUID(), true);
         space.regions().mayKeepLoaded(player, UUID.randomUUID());
+        // Une machine demande avant d'agir ; les trémies ont leur cause.
+        space.regions().mayChange(level, BlockPos.ZERO, RegionType.MACHINE, player);
+        space.regions().mayChange(level, BlockPos.ZERO, RegionType.ITEMS, null, BlockPos.ZERO.above());
         space.seed();
     }
 
@@ -324,6 +329,18 @@ final class ShapeCheck {
         public CompoundTag upgrade(CompoundTag data, int fromVersion) {
             data.putInt("mass", 1);
             return data;
+        }
+    }
+
+    private static final class Quarries implements MachineOwners {
+        @Override
+        public Id id() {
+            return ShapeCheck.id("quarries");
+        }
+
+        @Override
+        public java.util.Optional<fr.eriniumgroup.space.core.Owner> ownerOf(ServerPlayer machine) {
+            return java.util.Optional.of(fr.eriniumgroup.space.core.Owner.player(machine.getUUID()));
         }
     }
 

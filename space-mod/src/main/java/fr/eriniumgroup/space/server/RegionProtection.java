@@ -4,14 +4,18 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.event.RegionProtectionEvent;
 import fr.eriniumgroup.space.api.ownership.Actions;
 import fr.eriniumgroup.space.api.regions.Access;
+import fr.eriniumgroup.space.api.regions.MachineOwners;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.regions.RegionImpl;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -30,6 +34,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.util.BlockSnapshot;
+import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.entity.EntityMobGriefingEvent;
 import net.minecraftforge.event.entity.ProjectileImpactEvent;
 import net.minecraftforge.event.entity.living.LivingDestroyBlockEvent;
@@ -40,7 +45,7 @@ import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.event.level.ExplosionEvent;
 import net.minecraftforge.event.level.PistonEvent;
 import net.minecraftforge.eventbus.api.Event;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 
 /**
  * La protection des régions, dans toutes les dimensions. La plus intérieure décide ; un opérateur passe toujours. Hors
@@ -48,17 +53,78 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
  * {@code protection.enabled}) et les autres mondes sont ce que Minecraft en fait. Un refus ne dit rien au joueur : un
  * mod qui veut le lui dire écoute l'événement de Forge annulé.
  *
- * <p>La propagation du feu, l'écoulement des liquides, les distributeurs et les blocs tombants n'ont pas d'événement chez
- * Forge : des mixins ciblés ({@code fr.eriniumgroup.space.mixin}) les interrogent ici.
+ * <p>La propagation du feu, l'écoulement des liquides, les distributeurs, les trémies et les blocs tombants n'ont pas
+ * d'événement chez Forge : des mixins ciblés ({@code fr.eriniumgroup.space.mixin}) les interrogent ici.
+ *
+ * <p><b>Machines.</b> Un faux joueur de Forge ({@link FakePlayer}) est la machine d'un autre mod : il n'est jamais jugé
+ * comme un joueur (ni droits de bâtir, ni opérateur) mais par la règle des mécanismes du type de la région
+ * ({@code mayAffect}, cause {@link RegionType#MACHINE}), plus les droits de son propriétaire quand un
+ * {@link MachineOwners} le désigne.
+ *
+ * <p><b>Ordre avec les autres mods.</b> Les écouteurs sont abonnés au démarrage du serveur, au rang du réglage
+ * {@code protection.priority}, et jamais pour un événement qu'un autre mod a déjà annulé : son refus ou sa revendication
+ * l'emporte, rien ici ne le défait. Un mod qui autorise de force ({@code Event.Result.ALLOW}) avant nous ne lève pas un
+ * refus de région : on pose le refus après lui. Un mod qui passe après nous et autorise le fait ; seul le rang
+ * {@code LOWEST} (réglage) donne le dernier mot sur ces résultats.
  */
 public final class RegionProtection {
+
+    /** Les écouteurs abonnés, pour les retirer. */
+    private static final List<Consumer<?>> LISTENERS = new ArrayList<>();
+    private static EventPriority priority = EventPriority.NORMAL;
+
+    /**
+     * Abonne la protection aux événements de Forge, au rang du réglage {@code protection.priority} lu maintenant ; ce qui
+     * était abonné est d'abord retiré. À appeler quand le serveur démarre (les réglages sont lus alors) ; un essai qui
+     * change le réglage la rappelle. Les écouteurs ne reçoivent jamais un événement qu'un autre mod a annulé.
+     */
+    public static synchronized void subscribe() {
+        unsubscribe();
+        priority = SpaceConfig.PROTECTION_PRIORITY.get();
+        RegionProtection protection = new RegionProtection();
+        listen(BlockEvent.BreakEvent.class, protection::broke);
+        listen(BlockEvent.EntityPlaceEvent.class, protection::placed);
+        listen(PlayerInteractEvent.RightClickBlock.class, protection::rightClicked);
+        listen(BlockEvent.FarmlandTrampleEvent.class, protection::trampled);
+        listen(ProjectileImpactEvent.class, protection::shot);
+        listen(PlayerInteractEvent.RightClickItem.class, protection::rightClickedAir);
+        listen(FillBucketEvent.class, protection::bucket);
+        listen(AttackEntityEvent.class, protection::attacked);
+        listen(PlayerInteractEvent.EntityInteract.class, protection::interacted);
+        listen(PlayerInteractEvent.EntityInteractSpecific.class, protection::interactedAt);
+        listen(ExplosionEvent.Detonate.class, protection::exploded);
+        listen(PistonEvent.Pre.class, protection::piston);
+        listen(BlockEvent.FluidPlaceBlockEvent.class, protection::flowed);
+        listen(LivingDestroyBlockEvent.class, protection::destroyed);
+        listen(EntityMobGriefingEvent.class, protection::griefing);
+    }
+
+    /** Retire les écouteurs : à l'arrêt du serveur, le suivant les reprend avec son réglage. */
+    public static synchronized void unsubscribe() {
+        LISTENERS.forEach(MinecraftForge.EVENT_BUS::unregister);
+        LISTENERS.clear();
+    }
+
+    /** {@return le rang auquel les écouteurs sont abonnés} */
+    public static synchronized EventPriority priority() {
+        return priority;
+    }
+
+    private static <T extends Event> void listen(Class<T> type, Consumer<T> listener) {
+        MinecraftForge.EVENT_BUS.addListener(priority, false, type, listener);
+        LISTENERS.add(listener);
+    }
 
     /** Côté serveur seulement : en solo ces événements passent aussi sur le fil du client. */
     private static Optional<ServerLevel> server(LevelAccessor level) {
         return level instanceof ServerLevel world ? Optional.of(world) : Optional.empty();
     }
 
-    private record Attempt(Id action, ServerLevel level, BlockPos pos, @Nullable BlockPos from,
+    /**
+     * Un geste tenté. {@code right} n'est dit que pour un faux joueur, jugé comme machine ({@code action} vaut alors
+     * {@link RegionType#MACHINE}) : c'est le droit que son propriétaire doit avoir, bâtir ou utiliser.
+     */
+    private record Attempt(Id action, @Nullable Id right, ServerLevel level, BlockPos pos, @Nullable BlockPos from,
             @Nullable BlockState block, @Nullable Entity entity, @Nullable Entity cause) implements Access {
         @Override
         public Optional<BlockPos> origin() {
@@ -96,7 +162,9 @@ public final class RegionProtection {
             return !closed(dimension);
         }
         Player player = attempt.cause() instanceof Player known ? known : null;
-        boolean operator = player instanceof ServerPlayer real && space.isOperator(real);
+        // Un faux joueur est une machine : ni opérateur, ni joueur, quels que soient son profil et son nom.
+        FakePlayer machine = player instanceof FakePlayer fake ? fake : null;
+        boolean operator = machine == null && player instanceof ServerPlayer real && space.isOperator(real);
         List<RegionImpl> here = space.regions().recordsAt(dimension, attempt.pos());
         if (here.isEmpty()) {
             return operator || !SpaceConfig.PROTECTION.get() || !closed(dimension);
@@ -107,6 +175,9 @@ public final class RegionProtection {
         Region region = RegionServiceImpl.view(here.get(0));
         RegionType type = EriniumSpace.registrations().regionTypes.get(region.type()).orElse(null);
         boolean allowed = type != null && ModCalls.allows("protection rule of " + region.type(), () -> {
+            if (machine != null) {
+                return type.mayAffect(region, attempt) || ownerMayAct(space, attempt, region, machine);
+            }
             if (player instanceof ServerPlayer real) {
                 return attempt.action().equals(Actions.BUILD) ? type.mayModify(real, region, attempt)
                         : type.mayInteract(real, region, attempt);
@@ -123,10 +194,50 @@ public final class RegionProtection {
         return event.allowed();
     }
 
+    /**
+     * La machine a les droits de son propriétaire, quand un résolveur le connaît : celui de la région, ou un joueur à qui
+     * le propriétaire de la région donne le droit demandé (bâtir, ou utiliser). Une région sans propriétaire n'est qu'aux
+     * opérateurs.
+     */
+    private static boolean ownerMayAct(SpaceServer space, Attempt attempt, Region region, ServerPlayer machine) {
+        Optional<Owner> land = region.owner();
+        Optional<Owner> owner = machineOwner(machine);
+        if (land.isEmpty() || owner.isEmpty()) {
+            return false;
+        }
+        if (owner.get().equals(land.get())) {
+            return true;
+        }
+        if (!owner.get().provider().equals(Owner.PLAYER)) {
+            return false;
+        }
+        try {
+            Id right = attempt.right() == null ? Actions.BUILD : attempt.right();
+            return space.ownership().may(land.get(), UUID.fromString(owner.get().key()), right);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /** À qui est cette machine : le premier résolveur qui la connaît ; un résolveur qui lève ne la connaît pas. */
+    private static Optional<Owner> machineOwner(ServerPlayer machine) {
+        for (MachineOwners resolver : EriniumSpace.registrations().machineOwners.all()) {
+            Optional<Owner> answer = ModCalls.ask("machine owner of " + resolver.id(), Optional.<Owner>empty(),
+                    () -> resolver.ownerOf(machine));
+            if (answer.isPresent()) {
+                return answer;
+            }
+        }
+        return Optional.empty();
+    }
+
     private static boolean player(Player player, LevelAccessor level, Id action, BlockPos pos,
             @Nullable BlockState state, @Nullable Entity target) {
-        return server(level).map(world -> decide(new Attempt(action, world, pos.immutable(), null, state, target,
-                player))).orElse(true);
+        // Un faux joueur est une machine : le geste est le sien, jugé par la règle des mécanismes ; le droit qu'il
+        // faudrait à son propriétaire est celui du geste.
+        boolean machine = player instanceof FakePlayer;
+        return server(level).map(world -> decide(new Attempt(machine ? RegionType.MACHINE : action,
+                machine ? action : null, world, pos.immutable(), null, state, target, player))).orElse(true);
     }
 
     /** Vrai si le joueur peut poser ou casser ici. */
@@ -141,7 +252,22 @@ public final class RegionProtection {
     /** Ce qu'aucun joueur ne fait lui-même : mécanisme ou créature. */
     private static boolean affects(ServerLevel level, Id cause, BlockPos pos, @Nullable BlockPos origin,
             @Nullable Entity actor, @Nullable Entity target) {
-        return decide(new Attempt(cause, level, pos.immutable(), origin, level.getBlockState(pos), target, actor));
+        return decide(new Attempt(cause, null, level, pos.immutable(), origin, level.getBlockState(pos), target, actor));
+    }
+
+    /**
+     * La voie coopérative ({@code RegionService.mayChange}) : le même jugement qu'un événement de Forge pour ce geste, avec
+     * le même {@code RegionProtectionEvent}.
+     */
+    public static boolean mayChange(ServerLevel level, BlockPos pos, Id cause, @Nullable Entity actor,
+            @Nullable BlockPos origin) {
+        BlockPos at = pos.immutable();
+        BlockState state = level.getBlockState(at);
+        if (actor instanceof FakePlayer) {
+            Id right = Actions.INTERACT.equals(cause) ? Actions.INTERACT : Actions.BUILD;
+            return decide(new Attempt(RegionType.MACHINE, right, level, at, origin, state, null, actor));
+        }
+        return decide(new Attempt(cause, null, level, at, origin, state, null, actor));
     }
 
     /** Un liquide veut passer de {@code from} à {@code to}. Appelé par le mixin. */
@@ -157,6 +283,14 @@ public final class RegionProtection {
     /** Le distributeur ou le dropper de {@code from} veut agir sur {@code to}. Appelé par le mixin. */
     public static boolean mayDispense(ServerLevel level, BlockPos from, BlockPos to) {
         return spreads(level, RegionType.MACHINE, from, to);
+    }
+
+    /**
+     * La trémie en {@code from} (bloc ou wagonnet) veut prendre des objets en {@code to} ou en verser dedans. Appelé par le
+     * mixin : la cible décide, l'origine est la trémie.
+     */
+    public static boolean mayMoveItems(ServerLevel level, BlockPos from, BlockPos to) {
+        return spreads(level, RegionType.ITEMS, from, to);
     }
 
     /** Un bloc parti de {@code from} veut se poser en {@code to}. Appelé par le mixin. */
@@ -177,7 +311,6 @@ public final class RegionProtection {
         });
     }
 
-    @SubscribeEvent
     public void broke(BlockEvent.BreakEvent event) {
         if (!mayModify(event.getPlayer(), event.getLevel(), event.getPos())) {
             event.setCanceled(true);
@@ -186,7 +319,6 @@ public final class RegionProtection {
         }
     }
 
-    @SubscribeEvent
     public void placed(BlockEvent.EntityPlaceEvent event) {
         Entity placer = event.getEntity();
         ServerLevel world = server(event.getLevel()).orElse(null);
@@ -219,7 +351,6 @@ public final class RegionProtection {
      * Qui n'a pas le droit d'utiliser ne se sert ni du bloc ni de l'objet tenu : ni TNT, ni levier, ni coffre. Poser
      * reste jugé par {@link #placed}.
      */
-    @SubscribeEvent
     public void rightClicked(PlayerInteractEvent.RightClickBlock event) {
         if (mayUse(event.getEntity(), event.getLevel(), event.getPos())) {
             // Utiliser le bloc n'autorise pas à s'y servir d'un objet ; poser un bloc est jugé à part.
@@ -235,7 +366,6 @@ public final class RegionProtection {
         event.setUseBlock(Event.Result.DENY);
     }
 
-    @SubscribeEvent
     public void trampled(BlockEvent.FarmlandTrampleEvent event) {
         ServerLevel world = server(event.getLevel()).orElse(null);
         if (world == null) {
@@ -249,7 +379,6 @@ public final class RegionProtection {
     }
 
     /** Les flèches d'un intrus n'allument rien et épargnent ce qu'il n'a pas le droit de frapper. */
-    @SubscribeEvent
     public void shot(ProjectileImpactEvent event) {
         Projectile projectile = event.getProjectile();
         ServerLevel world = server(projectile.level()).orElse(null);
@@ -270,7 +399,6 @@ public final class RegionProtection {
         }
     }
 
-    @SubscribeEvent
     public void rightClickedAir(PlayerInteractEvent.RightClickItem event) {
         if (event.getItemStack().getItem() instanceof BucketItem
                 && !mayModify(event.getEntity(), event.getLevel(), event.getEntity().blockPosition())) {
@@ -278,7 +406,6 @@ public final class RegionProtection {
         }
     }
 
-    @SubscribeEvent
     public void bucket(FillBucketEvent event) {
         if (event.getTarget() instanceof BlockHitResult hit && hit.getType() == BlockHitResult.Type.BLOCK) {
             BlockPos beside = hit.getBlockPos().relative(hit.getDirection());
@@ -296,28 +423,24 @@ public final class RegionProtection {
                 && !player(player, target.level(), Actions.INTERACT, target.blockPosition(), null, target);
     }
 
-    @SubscribeEvent
     public void attacked(AttackEntityEvent event) {
         if (spares(event.getEntity(), event.getTarget())) {
             event.setCanceled(true);
         }
     }
 
-    @SubscribeEvent
     public void interacted(PlayerInteractEvent.EntityInteract event) {
         if (spares(event.getEntity(), event.getTarget())) {
             event.setCanceled(true);
         }
     }
 
-    @SubscribeEvent
     public void interactedAt(PlayerInteractEvent.EntityInteractSpecific event) {
         if (spares(event.getEntity(), event.getTarget())) {
             event.setCanceled(true);
         }
     }
 
-    @SubscribeEvent
     public void exploded(ExplosionEvent.Detonate event) {
         ServerLevel world = server(event.getLevel()).orElse(null);
         if (world == null) {
@@ -339,7 +462,6 @@ public final class RegionProtection {
     }
 
     /** Un piston ne pousse rien là où la région ne le laisse pas. */
-    @SubscribeEvent
     public void piston(PistonEvent.Pre event) {
         ServerLevel world = server(event.getLevel()).orElse(null);
         if (world == null) {
@@ -363,7 +485,6 @@ public final class RegionProtection {
     }
 
     /** Ce qu'un liquide fait apparaître : pierre, obsidienne. */
-    @SubscribeEvent
     public void flowed(BlockEvent.FluidPlaceBlockEvent event) {
         ServerLevel world = server(event.getLevel()).orElse(null);
         if (world != null && !affects(world, RegionType.FLUID, event.getPos(), event.getLiquidPos(), null, null)) {
@@ -371,7 +492,6 @@ public final class RegionProtection {
         }
     }
 
-    @SubscribeEvent
     public void destroyed(LivingDestroyBlockEvent event) {
         ServerLevel world = server(event.getEntity().level()).orElse(null);
         if (world != null && !(event.getEntity() instanceof Player)
@@ -381,7 +501,6 @@ public final class RegionProtection {
     }
 
     /** Endermen, creepers et autres : refusé d'après le bloc où ils sont. */
-    @SubscribeEvent
     public void griefing(EntityMobGriefingEvent event) {
         Entity entity = event.getEntity();
         if (entity == null || entity instanceof Player) {

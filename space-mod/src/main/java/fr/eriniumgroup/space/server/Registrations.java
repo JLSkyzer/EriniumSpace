@@ -9,6 +9,7 @@ import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
+import fr.eriniumgroup.space.api.regions.MachineOwners;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
@@ -56,6 +57,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<VesselBodyProvider> bodyProviders = new Registry<>("vessel body provider");
     final Registry<SpaceObjectType> objectTypes = new Registry<>("object type");
     final Registry<RegionType> regionTypes = new Registry<>("region type");
+    final Registry<MachineOwners> machineOwners = new Registry<>("machine owner resolver");
     final Registry<SpaceEventType> eventTypes = new Registry<>("event type");
     final Registry<OwnershipProvider> ownershipProviders = new Registry<>("ownership provider");
     final Registry<ClockPolicy> clockPolicies = new Registry<>("clock policy");
@@ -131,7 +133,7 @@ public final class Registrations extends RegisterSpaceEvent {
     private List<Registry<?>> registries() {
         return new ArrayList<>(List.of(systems, bodies, motionTypes, components, vesselTypes, destinationTypes,
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
-                regionTypes, eventTypes, ownershipProviders, clockPolicies, storageBackends, migrations));
+                regionTypes, machineOwners, eventTypes, ownershipProviders, clockPolicies, storageBackends, migrations));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -219,6 +221,11 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void regionType(RegionType type) {
         regionTypes.add(type.id(), type, mod());
+    }
+
+    @Override
+    public void machineOwner(MachineOwners resolver) {
+        machineOwners.add(resolver.id(), resolver, mod());
     }
 
     @Override

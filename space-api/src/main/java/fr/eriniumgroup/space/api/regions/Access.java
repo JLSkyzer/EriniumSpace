@@ -7,6 +7,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraftforge.common.util.FakePlayer;
 
 /**
  * Ce qui est tenté dans une région : ce que reçoivent les règles de son type. Fourni par le moteur, valable pendant
@@ -44,5 +45,15 @@ public interface Access {
     /** {@return qui agit, si c'est un joueur, faux joueurs compris} */
     default Optional<ServerPlayer> player() {
         return actor().filter(ServerPlayer.class::isInstance).map(ServerPlayer.class::cast);
+    }
+
+    /**
+     * {@return vrai si c'est un faux joueur de Forge ({@code FakePlayer}) qui agit : la machine d'un mod (déployeur,
+     * mineur, éleveur…)} Elle n'est pas jugée comme un joueur : {@link #action()} vaut alors
+     * {@link RegionType#MACHINE} et {@link RegionType#mayAffect} décide, sans {@code mayModify} ni
+     * {@code mayInteract}.
+     */
+    default boolean fakePlayer() {
+        return actor().filter(FakePlayer.class::isInstance).isPresent();
     }
 }

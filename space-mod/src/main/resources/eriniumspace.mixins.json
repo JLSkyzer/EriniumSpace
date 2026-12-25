@@ -11,6 +11,7 @@
     "FallingBlockMixin",
     "FireBlockMixin",
     "FlowingFluidMixin",
+    "HopperBlockEntityMixin",
     "ServerLevelMixin"
   ],
   "injectors": {

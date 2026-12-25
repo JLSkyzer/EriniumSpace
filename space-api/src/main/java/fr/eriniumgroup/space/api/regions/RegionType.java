@@ -34,10 +34,20 @@ public interface RegionType extends DataType {
     Id MOB = new Id("eriniumspace", "mob");
     /** Cause de {@link #mayAffect} : projectile. */
     Id PROJECTILE = new Id("eriniumspace", "projectile");
-    /** Cause de {@link #mayAffect} : distributeur, dropper ou machine d'un mod. */
+    /**
+     * Cause de {@link #mayAffect} : distributeur, dropper, ou machine d'un mod, c'est-à-dire un faux joueur de Forge
+     * ({@link Access#fakePlayer()}). Un faux joueur n'a pas les droits d'un joueur : ni {@link #mayModify} ni
+     * {@link #mayInteract} ne sont demandés pour lui.
+     */
     Id MACHINE = new Id("eriniumspace", "machine");
     /** Cause de {@link #mayAffect} : bloc tombant qui se pose. L'origine est là d'où il est parti. */
     Id FALL = new Id("eriniumspace", "fall");
+    /**
+     * Cause de {@link #mayAffect} : une trémie (bloc ou wagonnet) qui prend des objets dans un conteneur ou une entité
+     * d'objet, ou en verse dans un conteneur. Le bloc touché est celui qui contient les objets ou qui les reçoit ;
+     * l'origine est la trémie.
+     */
+    Id ITEMS = new Id("eriniumspace", "item_transfer");
 
     /**
      * {@return {@code true} si ce joueur peut y poser ou casser ce bloc} Par défaut : le droit {@link Actions#BUILD}
@@ -68,6 +78,11 @@ public interface RegionType extends DataType {
      * par un mécanisme parti de l'intérieur ({@link Access#origin()}), pour que les pistons, l'eau ou les distributeurs
      * d'une base y marchent. Ce qui vient de dehors, et ce qu'une entité fait ou porte (créature, projectile,
      * explosif amorcé), est refusé.
+     *
+     * <p>C'est aussi la seule règle demandée pour une machine, un faux joueur de Forge ({@link Access#fakePlayer()},
+     * cause {@link #MACHINE}) : de lui-même il n'a aucun propriétaire. Le moteur laisse en plus passer la machine dont
+     * le propriétaire a le droit de bâtir ici, quand un résolveur ({@link MachineOwners}) le désigne ; un type qui veut
+     * d'autres machines répond oui ici.
      *
      * @param region la région
      * @param access ce qui est tenté

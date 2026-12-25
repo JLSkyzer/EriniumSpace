@@ -512,6 +512,8 @@ public final class SpaceServer {
             // Rien ne doit rester du serveur d'avant : une graine de la table change le terrain d'un monde.
             LevelSeeds.install(Map.of());
             ChunkHolds.forget();
+            // Les réglages sont lus : la protection s'abonne, même si le reste dort (rien n'est fermé sans régions).
+            RegionProtection.subscribe();
             if (!SpaceConfig.ENABLED.get()) {
                 EriniumSpace.LOGGER.info("Erinium Space is disabled by configuration; saved data is left untouched");
                 return;
@@ -653,6 +655,7 @@ public final class SpaceServer {
             SpaceServer stopped = current;
             current = null;
             ChunkHolds.forget();
+            RegionProtection.unsubscribe();
             AxionBridge.unfollow();
             if (stopped != null) {
                 stopped.background.shutdown();

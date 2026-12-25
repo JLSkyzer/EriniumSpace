@@ -16,6 +16,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 
 /**
  * Les régions du serveur. Les méthodes qui changent une région lèvent {@link IllegalArgumentException} si elle n'existe
@@ -146,6 +147,44 @@ public interface RegionService {
      * @param player le joueur
      */
     void release(ServerPlayer player);
+
+    /**
+     * La voie coopérative des machines : « puis-je poser ou casser ici ? », à demander avant d'agir. Les règles sont celles
+     * de la protection, jusqu'à l'événement {@code RegionProtectionEvent} que les autres mods peuvent renverser : la
+     * réponse est celle qu'aurait eue un événement de Forge pour le même geste. Le moteur ne peut pas arrêter ce qui pose
+     * ou casse sans événement ({@code setBlock} direct, tuyaux, convoyeurs d'un autre mod) : le mod qui le fait appelle
+     * cette méthode d'abord, et renonce si elle répond non.
+     *
+     * <p>Selon {@code actor} : un joueur ordinaire est jugé par ses droits ({@link RegionType#mayModify} pour
+     * {@code Actions.BUILD}, {@link RegionType#mayInteract} pour le reste) ; un faux joueur de Forge est une machine
+     * ({@link RegionType#MACHINE}, {@link RegionType#mayAffect}, et son propriétaire s'il est connu de
+     * {@link MachineOwners}) ; sans acteur ou avec une autre entité, {@code cause} dit ce qui agit et c'est
+     * {@code mayAffect} qui décide. Un opérateur (joueur ordinaire) passe toujours. Hors de toute région, la réponse est
+     * celle de la protection : oui, sauf dans un espace à parcelles fermé.
+     *
+     * @param level  le monde
+     * @param pos    le bloc que l'on veut changer
+     * @param cause  ce qui agit : {@code Actions.BUILD} ou {@code Actions.INTERACT} pour un joueur ou une machine, sinon
+     *               une des causes de {@link RegionType} ({@link RegionType#MACHINE}, {@link RegionType#ITEMS}…) ou celle
+     *               d'un mod
+     * @param actor  qui agit, {@code null} si ce n'est pas une entité
+     * @param origin le bloc d'où part l'effet d'un mécanisme, la machine elle-même ; {@code null} si l'on n'en a pas.
+     *               Sans origine, la règle par défaut d'un type ({@link RegionType#mayAffect}) refuse
+     * @return vrai si le geste est permis
+     */
+    boolean mayChange(ServerLevel level, BlockPos pos, Id cause, @Nullable Entity actor, @Nullable BlockPos origin);
+
+    /**
+     * {@return comme {@link #mayChange(ServerLevel, BlockPos, Id, Entity, BlockPos)}, sans lieu d'origine}
+     *
+     * @param level le monde
+     * @param pos   le bloc que l'on veut changer
+     * @param cause ce qui agit
+     * @param actor qui agit, {@code null} si ce n'est pas une entité
+     */
+    default boolean mayChange(ServerLevel level, BlockPos pos, Id cause, @Nullable Entity actor) {
+        return mayChange(level, pos, cause, actor, null);
+    }
 
     /**
      * Tient chargés les chunks de cette région sans qu'aucun joueur ne soit près : une prise

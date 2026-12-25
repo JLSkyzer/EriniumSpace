@@ -10,7 +10,6 @@ import fr.eriniumgroup.space.server.Definitions;
 import fr.eriniumgroup.space.server.Registrations;
 import fr.eriniumgroup.space.server.SpaceCommands;
 import fr.eriniumgroup.space.server.SpaceServer;
-import fr.eriniumgroup.space.server.RegionProtection;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.AddReloadListenerEvent;
 import net.minecraftforge.fml.ModLoader;
@@ -46,7 +45,6 @@ public final class EriniumSpace {
         MinecraftForge.EVENT_BUS.addListener((AddReloadListenerEvent event) -> event.addListener(new Definitions()));
         MinecraftForge.EVENT_BUS.register(new SpaceServer.Events());
         MinecraftForge.EVENT_BUS.register(new SpaceCommands.Events());
-        MinecraftForge.EVENT_BUS.register(new RegionProtection());
     }
 
     /** Ce que les mods ont déclaré. */

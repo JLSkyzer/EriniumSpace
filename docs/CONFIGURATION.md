@@ -57,6 +57,7 @@ only matter once it is awake.
 | `chunks.allowTicking` | `true` | `false`: a hold that gives its chunks their full chunk ticks (random ticks, spawning) with no player near is refused with `not_allowed`; holds that only keep chunks loaded stay possible |
 | `chunks.laidPerTick` | `4` | Chunk tickets laid per server tick for the holds asked for, from 1 to 10000. Forge loads a chunk completely at the instant its ticket is laid, so a big hold laid at once would freeze the tick. A starting value, not measured on a real server |
 | `protection.enabled` | `true` | Keep closed parcel spaces to operators outside regions |
+| `protection.priority` | `NORMAL` | Priority (`HIGHEST`, `HIGH`, `NORMAL`, `LOW`, `LOWEST`) of the engine's listeners on Forge's events (breaking, placing, using, pistons, explosions, projectiles, mob griefing...), read when the server starts. The engine registers them when the server starts, so at the same priority it runs after the mods that registered at load. A listener never receives an event another mod has cancelled: that refusal or claim stands. A mod that allows by force (`Event.Result.ALLOW`) **before** the engine does not lift a region's refusal, the engine sets `DENY` after it; one that runs **after** the engine does lift it. `LOWEST` makes the engine the last word on these results (but it then sees the events of mods at every other priority, and a mod also at `LOWEST` and registered later still wins); `HIGHEST` the first. Not measured with a real claim mod |
 
 ## Worlds created during play
 

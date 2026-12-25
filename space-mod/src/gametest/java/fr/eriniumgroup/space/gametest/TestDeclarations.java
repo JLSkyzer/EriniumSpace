@@ -128,6 +128,7 @@ public final class TestDeclarations {
         event.regionType(RegionGameTests.type(RegionGameTests.BROKEN));
         event.regionType(RegionGameTests.type(RegionGameTests.CLOSED));
         event.regionType(RegionGameTests.type(RegionGameTests.SHARED));
+        MachineProtectionGameTests.declare(event);
         event.levelClock(LevelLawGameTests.clock());
         event.levelClock(LevelLawGameTests.brokenClock());
         event.levelWeather(LevelLawGameTests.weather());

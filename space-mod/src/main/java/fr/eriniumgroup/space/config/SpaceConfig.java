@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.config;
 
 import net.minecraftforge.common.ForgeConfigSpec;
+import net.minecraftforge.eventbus.api.EventPriority;
 
 /**
  * {@code serverconfig/eriniumspace-server.toml} : réglages d'un monde, envoyés aux clients. Rien n'est lu avant que
@@ -37,6 +38,7 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.ConfigValue<String> CLOCK_POLICY;
 
     public static final ForgeConfigSpec.BooleanValue PROTECTION;
+    public static final ForgeConfigSpec.EnumValue<EventPriority> PROTECTION_PRIORITY;
 
     public static final ForgeConfigSpec.IntValue CLOCK_TICKS;
     public static final ForgeConfigSpec.IntValue WEATHER_TICKS;
@@ -195,6 +197,13 @@ public final class SpaceConfig {
         PROTECTION = builder.comment("Keep closed parcel spaces (dimensions of eriniumspace/spaces/*.json) to "
                 + "operators outside regions.")
                 .define("enabled", true);
+        PROTECTION_PRIORITY = builder.comment("Priority of the engine's listeners on Forge's events (breaking, placing, using,",
+                "pistons, explosions, ...): HIGHEST, HIGH, NORMAL, LOW or LOWEST. Read when the server starts.",
+                "A listener that runs earlier decides first; one that cancels an event stops the listeners after it",
+                "(the engine ignores an event another mod has cancelled), and the last one to set an allow or deny",
+                "result has the last word. NORMAL: the engine runs after the mods that registered before it.",
+                "LOWEST: after everyone, so a region's refusal cannot be lifted by another mod's allow.")
+                .defineEnum("priority", EventPriority.NORMAL);
         builder.pop();
 
         builder.push("dimensions");

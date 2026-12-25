@@ -434,6 +434,88 @@ space.regions().keepLoaded(player, region.id(), true);       // for a player: NO
 - **Cost**: a chunk that only loads costs memory; one that gets full ticks costs those ticks too. The defaults (256 per owner, 1024 in all)
   are starting values, not measured limits.
 
+## Protecting regions from machines and claims
+
+A region's type decides what happens inside it (`RegionType`). The engine asks it for every gesture Forge reports: breaking,
+placing, using a block or an item, hitting or using an entity, pistons, explosions, fire, flowing liquids, dispensers,
+falling blocks, projectiles, mobs that grief, and the **hoppers** (below). It posts a `RegionProtectionEvent` for each
+answer, so another mod can change it.
+
+### What is protected, and what is not
+
+| Protected by the engine | Not protected (the engine cannot see it) |
+|---|---|
+| Everything Forge reports as an event (list above) | Pipes, conveyors, cables, item or fluid transport of other mods |
+| Hoppers and hopper minecarts (cause `RegionType.ITEMS`) | `Level.setBlock` called directly by a mod, with no event |
+| Dispensers, fire, fluids, falling blocks (targeted mixins) | Contraptions that move blocks themselves (Create-like), or growth that comes from outside the region |
+| Fake players (machines) of mods that follow the rule below | A mod that does not ask, whatever it is |
+
+This is a **documented limit, not a universal interception**: a mod that moves blocks without an event can only be held back
+by that mod asking the engine first (`RegionService.mayChange`, below). A hopper is stopped by a mixin that applies only
+while no other mod has replaced the same code: if it did not apply, the engine says so once in the log (`Another mod replaced
+code of ... (eriniumspace$eject did not apply)`) and hoppers are then free.
+
+### Machines are fake players
+
+Forge's `FakePlayer` is how most mods act as "someone" without a player. The engine never judges one as a player: it is not an
+operator, it has no build right of its own, and the type of the region sees **cause `RegionType.MACHINE`** with
+`Access.fakePlayer()` true, answered by `RegionType.mayAffect(region, access)` (the rule of mechanisms; the default lets in
+what starts inside the region). One more way in: a mod that knows whose machine it is registers a `MachineOwners`.
+
+```java
+event.machineOwner(new MachineOwners() {
+    public Id id() { return new Id("mymod", "quarry_owner"); }
+    public Optional<Owner> ownerOf(ServerPlayer fakePlayer) {      // empty: "I don't know this one"
+        return Quarries.ownerOf(fakePlayer.getUUID()).map(Owner::player);
+    }
+});
+```
+
+The machine then has the rights of that owner, **in a region that has an owner**: the same owner, or a player to whom the owner
+of the region gives the right (`OwnershipProvider.may`, build or use). An operator's rights do not pass to a machine, a region
+without an owner stays closed to machines, and a resolver that throws counts as "I don't know" (the next is asked).
+
+### A mod that moves blocks asks first
+
+```java
+if (space.regions().mayChange(level, pos, RegionType.MACHINE, fakePlayer)) { level.setBlock(pos, state, 3); }
+```
+
+`RegionService.mayChange(level, pos, cause, actor[, origin])` answers as the engine would for an event of that cause (same
+rules, same `RegionProtectionEvent`). With a fake player as `actor` it judges the machine as above; with a real player and
+`Actions.BUILD` / `Actions.INTERACT` it judges the player; with another cause (`RegionType.PISTON`, `FLUID`, ...) it applies
+`mayAffect`, `origin` being where the move starts. Server thread only.
+
+### Order with claim mods (FTB Chunks and the like)
+
+- The engine's listeners are subscribed **when the server starts**, at the priority of the setting `protection.priority`
+  (default `NORMAL`, see CONFIGURATION), and never receive an event that another mod already cancelled: **a refusal or a
+  claim of another mod stands, the engine does not undo it.**
+- A region's refusal always applies after what ran before it: if another mod allowed by force (`Event.Result.ALLOW`) first,
+  the engine still refuses. A mod that runs **after** the engine can still lift it: that is the price of `NORMAL`; set
+  `LOWEST` to make the engine the last word (then it also sees everything another mod cancelled at a higher priority, and
+  stays silent about it).
+- `RegionProtectionEvent` is posted for each judgement: a claim mod can add its own refusal there, or the engine's answer can be
+  read to explain a refusal.
+- Not checked against a real claim mod (none is in the test pack): what is tested is the order with listeners of our own
+  at every priority.
+
+### Fake players leak: give them back
+
+A fake player kept after its world is closed holds the world in memory. Measured on 25/12 (the engine's test
+`aFakePlayerKeepsAClosedWorldUntilItIsGivenBack`): a world that had a fake player judged in it was still reachable 8 s
+after its close, through `PlayerList.advancements` (the map, keyed by the fake player's UUID, that
+`ServerPlayer`'s constructor fills) -> `PlayerAdvancements` -> the `FakePlayer` -> its `ServerLevel`; a world that never had
+one was collected in 0.3 to 3.6 s (depending on the run), and the first one was collected 130 to 215 ms after the fake player was given back. AxionEngine's
+note (ADR-226) names two more holds that the test does not isolate one by one: the `CriteriaTriggers` listen to the fake
+player's `PlayerAdvancements` until `getAdvancements().stopListening()` is called, and Forge's static
+`FakePlayer$FakePlayerNetHandler.DUMMY_CONNECTION` keeps the packet listener of the last one.
+
+The engine builds no fake player, so it has nothing to give back: **a mod that builds one gives it back itself** when its
+machine or world goes away: `stopListening()`, remove its UUID from the maps of `PlayerList` (`advancements`, `stats`), and
+forget the dummy connection's listener. The engine's test helper `FakeMachines.forget` is a working recipe (it does all three
+by reflection; a mod should prefer an access transformer).
+
 ## Your first flying vessel
 
 This walks through the example's skiff: a two-seat craft with a fuel tank, a battery, a rope socket and a controller,

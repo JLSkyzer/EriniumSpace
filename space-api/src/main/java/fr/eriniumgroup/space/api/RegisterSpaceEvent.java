@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
+import fr.eriniumgroup.space.api.regions.MachineOwners;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
@@ -140,6 +141,13 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param type le type
      */
     public abstract void regionType(RegionType type);
+
+    /**
+     * Déclare un résolveur de propriétaire de machine : à qui est le faux joueur d'un mod. Facultatif.
+     *
+     * @param resolver le résolveur
+     */
+    public abstract void machineOwner(MachineOwners resolver);
 
     /**
      * Déclare un type d'événement spatial.

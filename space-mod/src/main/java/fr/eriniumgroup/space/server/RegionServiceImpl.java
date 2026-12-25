@@ -50,6 +50,7 @@ import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -488,6 +489,16 @@ final class RegionServiceImpl implements RegionService {
             ModCalls.publish(new RegionRemoveEvent(view(region), false));
             drop(region);
         }
+    }
+
+    @Override
+    public boolean mayChange(ServerLevel level, BlockPos pos, Id cause, @Nullable Entity actor,
+            @Nullable BlockPos origin) {
+        onServerThread();
+        Objects.requireNonNull(level, "level");
+        Objects.requireNonNull(pos, "pos");
+        Objects.requireNonNull(cause, "cause");
+        return RegionProtection.mayChange(level, pos, cause, actor, origin);
     }
 
     @Override
