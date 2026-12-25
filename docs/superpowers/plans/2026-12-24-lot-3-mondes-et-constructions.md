@@ -613,8 +613,8 @@ AxionEngine a livré D8 (ADR-226, commit 1ecadc0e : `AssemblyRuntime.levelClosed
 
 | Essai | Résultat mesuré le 25/12 (mini PC, instantané `130226`) |
 |---|---|
-| `aWorldClosedWithACraftInsideIsCollectedAndReopensWithIt` | monde fermé avec un engin dedans (un pilote assis l'a lancé à 10 m/s, puis est retiré) : ramassé **978 ms** après la fermeture (460 ms dans un autre lancement) ; monde rouvert, l'engin est là, à **0,0 bloc** d'où il était à la fermeture |
-| `aWorldWhereACraftFlewIsCollectedOnceUnloaded` | `DimensionService.unload` après un vol (engin retiré d'abord : un engin dedans fait refuser `unload`, `in_use`) : ramassé **89 ms** après ; `load` rouvre le monde sans erreur |
+| `aWorldClosedWithACraftInsideIsCollectedAndReopensWithIt` | monde fermé avec un engin dedans (un pilote assis l'a lancé à 10 m/s, puis est retiré) : ramassé **978 ms** après la fermeture dans le premier lancement (460, 337 puis 325 ms dans les suivants) ; monde rouvert, l'engin est là, à **0,0 bloc** d'où il était à la fermeture |
+| `aWorldWhereACraftFlewIsCollectedOnceUnloaded` | `DimensionService.unload` après un vol (engin retiré d'abord : un engin dedans fait refuser `unload`, `in_use`) : ramassé **89 ms** après (119 et 115 ms en passe complète) ; `load` rouvre le monde sans erreur |
 
 AxionEngine annonce 127 à 157 ms avec un engin ; nos chiffres sont des mesures, pas des seuils : les essais échouent si le monde est encore retenu 20 s après (`DimensionProbeGameTests.awaitCollected`). Ce que l'essai de réouverture a appris : `ServerLevel.setChunkForced(…, true)` ne fait rien pour un chunk déjà dans la liste enregistrée des chunks forcés, donc l'essai défait (`false`) puis refait (`true`) les chunks forcés du monde rouvert, comme `Worlds.open` le fait en production par `reinstatePersistentChunks`.
 
