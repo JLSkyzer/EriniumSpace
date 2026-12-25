@@ -742,11 +742,17 @@ final class RegionServiceImpl implements RegionService {
                 || level.getChunkSource().chunkMap.read(at).join().isPresent();
     }
 
+    /**
+     * Vrai si ce porteur tient en mémoire un morceau entier. On le lit par {@code getLastAvailable} et non par
+     * {@code getChunkToSave} : quand un voisin fait remonter un morceau qui allait être déchargé, Minecraft rechaîne la
+     * sauvegarde de celui-ci pendant une dizaine de tics, et {@code getChunkToSave().getNow(null)} y rend {@code null}
+     * alors que le morceau, ses blocs et ses entités sont bien là, pas encore écrits.
+     */
     private static boolean held(@Nullable ChunkHolder holder) {
         if (holder == null) {
             return false;
         }
-        ChunkAccess chunk = holder.getChunkToSave().getNow(null);
+        ChunkAccess chunk = holder.getLastAvailable();
         return chunk instanceof LevelChunk || chunk instanceof ImposterProtoChunk;
     }
 

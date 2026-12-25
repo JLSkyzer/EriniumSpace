@@ -1,6 +1,9 @@
 package fr.eriniumgroup.space.gametest;
 
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.server.level.ChunkHolder;
+import net.minecraft.world.level.chunk.LevelChunk;
+import fr.eriniumgroup.space.mixin.ChunkMapAccessor;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import java.util.Map;
 import java.util.ArrayList;
@@ -346,6 +349,74 @@ public final class RegionGameTests {
                     helper.assertTrue(!survived, "the entity of the freed parcel survived");
                 })
                 .thenSucceed();
+    }
+
+    /**
+     * Un morceau qu'un voisin fait remonter au moment d'être déchargé garde en mémoire ses blocs et ses entités, mais
+     * Minecraft rechaîne alors sa sauvegarde pendant une dizaine de tics : le vidage doit le voir quand même (il ne
+     * regarde que ce que le morceau tient, en mémoire ou sur le disque). Rouge avant : un morceau pas encore écrit
+     * échappait au balayage, et ses entités survivaient à la parcelle rendue (voir {@link #freedCellsLoseTheirEntitiesToo}).
+     * L'essai attend cet état ; s'il n'y entre jamais il échoue, car il ne prouverait rien.
+     */
+    @GameTest(template = "empty", batch = "regions_erase_back", timeoutTicks = 600)
+    public static void aChunkBroughtBackByItsNeighbourIsStillSeenByTheErasure(GameTestHelper helper) {
+        RegionService regions = regions(helper);
+        Region[] cell = new Region[1];
+        ServerLevel[] space = new ServerLevel[1];
+        ChunkPos[] chunk = new ChunkPos[1];
+        ChunkPos[] neighbour = new ChunkPos[1];
+        int[] entered = new int[1];
+        int[] missed = new int[1];
+        helper.startSequence()
+                .thenExecute(() -> {
+                    cell[0] = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
+                    space[0] = level(helper, cell[0].dimension());
+                    BlockPos at = centre(cell[0]).offset(96, 0, 96);
+                    chunk[0] = new ChunkPos(at);
+                    neighbour[0] = new ChunkPos(chunk[0].x - 1, chunk[0].z - 1);
+                    space[0].setChunkForced(chunk[0].x, chunk[0].z, true);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(space[0].areEntitiesLoaded(chunk[0].toLong()), "not read yet"))
+                .thenExecute(() -> {
+                    BlockPos at = chunk[0].getWorldPosition().offset(8, 100, 8);
+                    space[0].setBlockAndUpdate(at, Blocks.GOLD_BLOCK.defaultBlockState());
+                    space[0].setChunkForced(chunk[0].x, chunk[0].z, false);
+                })
+                .thenIdle(2)
+                // Le morceau est en route vers le déchargement : un voisin le fait remonter.
+                .thenExecute(() -> space[0].setChunkForced(neighbour[0].x, neighbour[0].z, true))
+                .thenWaitUntil(() -> {
+                    ChunkHolder holder = ((ChunkMapAccessor) space[0].getChunkSource().chunkMap)
+                            .eriniumspace$visible(chunk[0].toLong());
+                    boolean inside = holder != null && holder.getLastAvailable() instanceof LevelChunk
+                            && !holder.getChunkToSave().isDone();
+                    if (inside) {
+                        entered[0]++;
+                        if (!chunkExists(space[0], chunk[0])) {
+                            missed[0]++;
+                        }
+                    }
+                    helper.assertTrue(entered[0] > 0 && !inside, entered[0] == 0 ? "the chunk is not being brought back"
+                            : "the chunk is still being brought back");
+                })
+                .thenExecute(() -> {
+                    space[0].setChunkForced(neighbour[0].x, neighbour[0].z, false);
+                    regions.remove(cell[0].id());
+                    helper.assertTrue(missed[0] == 0, "the erasure did not see, for " + missed[0] + " of " + entered[0]
+                            + " ticks, a chunk held in memory, not written yet, being brought back");
+                })
+                .thenSucceed();
+    }
+
+    private static boolean chunkExists(ServerLevel level, ChunkPos chunk) {
+        try {
+            Method method = Class.forName("fr.eriniumgroup.space.server.RegionServiceImpl")
+                    .getDeclaredMethod("exists", ServerLevel.class, ChunkPos.class);
+            method.setAccessible(true);
+            return (boolean) method.invoke(null, level, chunk);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Ni une boîte ni une région redessinée ne se pose sur une parcelle qui attend d'être vidée. */
