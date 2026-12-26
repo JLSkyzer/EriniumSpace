@@ -100,7 +100,7 @@ public final class PassageGameTests {
                 .thenWaitUntil(() -> helper.assertTrue("conducteur".equals(trip.seat(pilot[0])), "pilot not seated"))
                 .thenExecute(() -> {
                     before.addAll(Trip.contents(trip.assembly()));
-                    trip.climbOutAndStay();
+                    trip.climbOut();
                 })
                 .thenWaitUntil(() -> trip.expectFlying())
                 .thenWaitUntil(() -> helper.assertTrue(pilot[0].level() == trip.zone
@@ -1622,7 +1622,6 @@ public final class PassageGameTests {
                     .map(seat -> seat.name()).findFirst().orElse(null);
         }
 
-        /** Au-dessus de l'altitude de sortie, en montant. */
         /** L'entité de l'engin d'un véhicule de cet essai, pour reconnaître ses passages. */
         @javax.annotation.Nullable
         UUID entityOf(UUID vessel) {
@@ -1631,26 +1630,13 @@ public final class PassageGameTests {
                     .orElse(null);
         }
 
+        /** Au-dessus de l'altitude de sortie, en montant vite : ce qui est debout dessus doit le suivre (D9, corrigée par AxionEngine). */
         void climbOut() {
             PilotableBody body = body();
             WorldPos at = body.location();
             body.moveTo(new WorldPos(at.dimension(),
                     new Vec3d(at.position().x(), 510, at.position().z()), at.orientation()), false);
             body.setMotion(new Vec3d(0, 30, 0), Vec3d.ZERO);
-        }
-
-        /**
-         * Monte au-dessus de l'altitude de sortie et y reste immobile (l'engin est tenu) : ce qui est debout dessus ne le
-         * quitte pas par la physique avant le passage, et l'essai juge ce que le passage emmène, pas ce que le portage
-         * d'AxionEngine garde d'un engin qui tombe ou qui s'élance. Sans cela, l'engin, dont la vitesse imposée au tick de
-         * sa téléportation est remise à zéro par elle, retombe pendant le voile, et ce qui est debout dessus s'en détache.
-         */
-        void climbOutAndStay() {
-            PilotableBody body = body();
-            WorldPos at = body.location();
-            body.moveTo(new WorldPos(at.dimension(),
-                    new Vec3d(at.position().x(), 510, at.position().z()), at.orientation()), false);
-            body.hold(Id.parse("eriniumspace:test_climb"));
         }
 
         /** Un joueur à côté de ce corps de mod, qui le porte. */

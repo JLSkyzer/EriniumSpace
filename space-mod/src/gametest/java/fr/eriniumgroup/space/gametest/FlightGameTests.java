@@ -294,8 +294,13 @@ public final class FlightGameTests {
                     EriniumSpace.LOGGER.info("flight unforced: {} m in 120 ticks at 600 m/s, speed {}, ticking {}",
                             made, sky.body(id).velocity().length(),
                             sky.level.isPositionEntityTicking(Sky.block(sky.at(id))));
-                    // Six secondes lancé à 600 m/s, freiné par l'air : bien plus que ce que ferait un engin arrêté net.
-                    helper.assertTrue(made > 1000, "120 ticks at 600 m/s made only " + made + " m: " + sky.seen(id));
+                    // Six secondes lancé à 600 m/s, freiné par l'air : bien plus que ce que ferait un engin arrêté net
+                    // (figé à la limite des chunks, il ferait quelques dizaines de mètres). Mesuré le 26/12 : 1544,7 m
+                    // à chaud, identique à la décimale sur 9 répétitions ; 1245 m au premier lancement à froid ; 836 à
+                    // 1124 m en passe complète, l'engin volant toujours (258 m/s) : la distance en un nombre fixe de
+                    // ticks baisse quand la machine est chargée, ce n'est pas un défaut de chunks. Le seuil juge donc
+                    // « l'engin n'est pas figé », pas une distance.
+                    helper.assertTrue(made > 500,"120 ticks at 600 m/s made only " + made + " m: " + sky.seen(id));
                     helper.assertTrue(sky.level.isPositionEntityTicking(Sky.block(sky.at(id))),
                             "it flew out of the ticking chunks: " + sky.seen(id));
                     helper.assertTrue(sky.body(id).velocity().length() > 150, "it is no longer flying: " + sky.seen(id));

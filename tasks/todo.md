@@ -47,6 +47,14 @@ Exécution en autonomie, lot par lot.
 | 7 | Constructions : format `.bp` (`core/blueprint`), capture étalée verrouillant la zone (`CaptureJob`, `StructureLocks`), import et export des NBT vanilla, `/space structure`, `structures.*`, `RegionType.mayCapture` fait le 26/12 : 67 essais JUnit du cœur (rouges avec des coquilles : 61 en échec, puis verts), 12 essais `CaptureGameTests` (le rouge côté jeu n'a pas été vu, le code étant écrit avec les essais ; premier lancement 8 verts et 4 en échec, dont un vrai défaut corrigé : note de plan refusée seulement à l'écriture) ; `build listTemporary` vert (4 `@Temporary`), cœur 324 essais, moteur 263 sur 263, exemple 15, `-Palone` 3 ; **`-PaxionOff` : 262 sur 263**, `MachineProtectionGameTests.priorityIsConfigurable` (tâche 6) tombé une fois (« the priority was not taken: HIGHEST »), 20 sur 20 rejoué seul, passe complète non rejouée (lanceur en file plus d'une heure) : à rejouer ; écarts dans « Tâche 7 » du plan : engins refusés (coque hors zone non vue), vide ≠ air, réglages `structures.*` non mesurés, `blocksPerTick`/`jobsPerOwner`/`maxQueued` et la cause `eriniumspace:structure_job` à la tâche 8 |
 | 8 à 11 | Pose et déplacement de constructions, univers procédural, surfaces, exemple et film | à faire |
 
+Décisions de Killian le 26/12 (questions des tâches 5 et 6, toutes trois conformes à ce qui est livré) :
+`protection.priority` reste `NORMAL` (la valeur n'est toujours pas mesurée avec un vrai mod de claims) ; un monde qui porte des
+chunks tenus ne se décharge pas (`DimensionService.unload` refusé, `remove` les libère) ; les faux joueurs d'un mod de machines
+sont rendus par ce mod, le moteur n'en fabrique pas et le documente.
+
+À rejouer (tâche 7) : passe complète `-PaxionOff`, où `MachineProtectionGameTests.priorityIsConfigurable` a échoué une fois
+sur 263 (« the priority was not taken: HIGHEST », vert seul ×20).
+
 ## Constaté
 
 - Le serveur GameTest de 1.20.1 charge les dimensions de datapack (`eriniumspace:space`), constaté le 17/12.
