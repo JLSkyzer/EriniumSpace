@@ -22,6 +22,11 @@ public class SpaceRefusedException extends RuntimeException {
     /** La donnée en place vient d'une version plus récente du mod : elle ne sera pas écrasée. */
     public static final Id NEWER_DATA = new Id("eriniumspace", "newer_data");
 
+    /** La demande dépasse une taille permise : une zone ou un plan trop grand, trop d'entités. */
+    public static final Id TOO_LARGE = new Id("eriniumspace", "too_large");
+    /** Le fichier ou la donnée est abîmé, ou n'est pas ce qu'il devrait être. */
+    public static final Id UNREADABLE = new Id("eriniumspace", "unreadable");
+
     /** Le véhicule est une épave : il faut la réparer d'abord. */
     public static final Id WRECKED = new Id("eriniumspace", "wrecked");
 

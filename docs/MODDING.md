@@ -434,6 +434,76 @@ space.regions().keepLoaded(player, region.id(), true);       // for a player: NO
 - **Cost**: a chunk that only loads costs memory; one that gets full ticks costs those ticks too. The defaults (256 per owner, 1024 in all)
   are starting values, not measured limits.
 
+## Capturing constructions
+
+`SpaceService.structures()` turns a piece of the world into a **plan** (a `.bp` file), reads and writes Minecraft's own
+structure files, and tracks the jobs that take more than one tick. Placing and moving a plan come with the next step of lot
+3; this is the half that reads.
+
+```java
+StructureJob<BlueprintInfo> job = space.structures().capture(new Id("mymod", "station/hangar"), dimension)
+        .box(new Box(0, 64, 0, 31, 80, 31))        // or .region(regionId): only the boxes of the region, gaps stay empty
+        .anchor("door", new BlockPos(0, 64, 16))   // a named block a later placement can hook onto
+        .meta("name", "Hangar")                    // what the author says: any text, 256 entries, 4096 characters each
+        .withEntities(true)                        // the default
+        .overwrite(false)                          // the default: an existing plan of that name is IN_USE
+        .actor(player)                             // null (the default) is trusted code
+        .submit();                                 // every refusal is thrown HERE, before anything is read or locked
+job.result().thenAccept(info -> ...);              // completes on the server thread; job.notes() says what was left out
+
+space.structures().importResource(new Id("minecraft", "village/plains/houses/plains_small_house_1"));
+space.structures().exportVanilla(id, path);        // a structure block can load it
+```
+
+- **The zone is locked while the job runs.** `RegionProtection` refuses every gesture that falls in it, for everyone, operators
+  and machines included, and `RegionService.mayChange` answers `false` there. The lock judges the **target** of a change: a liquid, a piston or a machine that
+  acts *into* the zone is refused, while a liquid that flows *out* of the zone onto a place outside it is not (nothing in the zone
+  is written by that). The chunks of the zone are held (a `ChunkHold`
+  whose reason starts with `eriniumspace:structure capture`), so a player leaving does not unload them. A job that ends
+  (done, failed, cancelled) gives both back; a restart releases the holds a stopped capture left. What the engine cannot see
+  is not stopped: a direct `setBlock` of another mod, a pipe, a conveyor change a block under the capture's eyes.
+- **Refusals** (`SpaceRefusedException`, thrown by `submit()`, nothing changed): `TOO_LARGE` (over `structures.maxVolume`, or
+  more than `structures.maxEntities` entities), `UNREACHABLE` (world not loaded, zone outside the world, a chunk of the zone
+  or its entities not loaded), `NOT_ALLOWED` (a region of the zone refuses `RegionType.mayCapture`), `IN_USE` (the plan exists
+  and you did not ask to overwrite it, **or an AxionEngine craft is in the zone**), `BUSY` (another capture is writing that
+  name), `LIMIT_REACHED` (the chunk holds do not fit `chunks.maxPerOwner` / `chunks.maxTotal`). Bad requests are
+  `IllegalArgumentException` (an anchor outside the zone, a name that cannot be a file on every system: empty or `.`/`..`
+  segments, a trailing dot, a Windows reserved name, over 32 characters of namespace or 192 of path) or `IllegalStateException`
+  (no zone, a request used twice, a call off the server thread).
+- **Rights.** With an `actor` who is not an operator, `RegionType.mayCapture(player, region, access)` is asked of **every region
+  the zone touches** (`access.action()` is `eriniumspace:capture`); the default is `mayInteract`, so whoever may use what is in
+  a region may capture it. `RegionProtectionEvent` is posted for each answer. An operator passes; a call without an actor is trusted. There is no
+  client packet that captures: `/space structure capture` (permission level 3) calls the same service.
+- **What a plan keeps**: block states (written as Minecraft writes them, `minecraft:oak_door[facing=north,half=lower]`, properties
+  in alphabetical order), the data of block entities (chests with their items, signs, beds…) without their position, and the
+  entities of the zone without identity (`UUID`, `Pos`). A place a region mask leaves out is **empty** (`eriniumspace:void`),
+  which is not air: a placement lays air on air and leaves an empty place alone.
+- **What a plan leaves out, and says so in `job.notes()`**: players, always; entities that do not save; the data of a block
+  over 1 MiB (its state is kept). Entities that are passengers are saved with their vehicle. A leash, an item frame's own
+  block position, or any other reference to a place in the world is **kept as it was written** and not rewritten: placement
+  will have to deal with it.
+- **AxionEngine crafts are refused, not copied.** AxionEngine cannot copy a craft yet (its M10); a plan holding half of one
+  would be worse than none, so a capture with a craft in the zone is `IN_USE`, and one where a craft enters during the job
+  fails. **Limit**: AxionEngine does not say how big a craft is, so only a craft whose entity touches the zone is seen; a hull
+  that reaches into the zone from a craft whose entity is outside it is not.
+- **Structure files.** `importResource` reads `data/<ns>/structures/<path>.nbt` through the data packs; `importFile(path, id)`
+  reads any file (code decides the path; no command takes one). Blocks and their data are kept; a place the file does not
+  write, and `minecraft:structure_void`, become empty places; entities are kept. A structure with several palettes imports the
+  first. `exportVanilla` writes the empty places as absent blocks, which is how structure blocks save them; **anchors and
+  `meta` do not leave** (Minecraft has no field for them). Block ids of mods that are not installed pass through: it is
+  placement that will say it does not know them.
+- **A hostile or damaged file is a refusal and nothing else**: a plan file has a version, a length and a checksum, its sizes
+  are checked before anything is allocated, it is unpacked no further than its own announced size allows, and every count
+  and length in it is bounded (`BlueprintCodec`). A file written by a newer engine is refused as such, not read. A structure
+  file is read with a size bound on the unpacked data and the NBT reader's own quota.
+- **A restart** matches files and notices again: a file with no notice is read and listed, a notice with no file is dropped,
+  an unreadable file stays where it is and is reported (`/space check`), leftovers of a write (`*.bp.tmp`) are removed.
+- **Not measured**: `structures.maxVolume`, `maxEntities`, `maxFileBytes` and `nanosPerTick` are starting values, not
+  limits anyone measured.
+
+`fr.eriniumgroup.space.core.blueprint` (`Blueprint`, `BlueprintCodec`, `Transform`, `Mirror`) is part of the public core API
+and has no Minecraft in it: tools and tests can read, write and rotate plans without a server.
+
 ## Protecting regions from machines and claims
 
 A region's type decides what happens inside it (`RegionType`). The engine asks it for every gesture Forge reports: breaking,

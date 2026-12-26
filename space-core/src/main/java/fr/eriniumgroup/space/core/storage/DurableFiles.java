@@ -28,6 +28,19 @@ public final class DurableFiles {
     private DurableFiles() {
     }
 
+    /**
+     * Écrit un fichier entier, créant ses dossiers : écrit à côté sous le nom {@code <fichier>.tmp}, forcé jusqu'au
+     * disque, puis renommé d'un coup. Après une coupure on a l'ancien ou le nouveau, jamais un fichier à moitié écrit
+     * (un {@code .tmp} peut rester : il est sans valeur).
+     *
+     * @param file    le fichier
+     * @param content tout son contenu
+     * @throws IOException si l'écriture échoue
+     */
+    public static void write(Path file, byte[] content) throws IOException {
+        replace(file, content);
+    }
+
     /** Remplace un fichier entier : après une coupure il est soit l'ancien, soit le nouveau. */
     static void replace(Path file, byte[] content) throws IOException {
         Files.createDirectories(file.getParent());
@@ -57,7 +70,8 @@ public final class DurableFiles {
         retrying(() -> Files.move(from, to, ATOMIC_MOVE));
     }
 
-    static void delete(Path file) throws IOException {
+    /** Supprime un fichier ; {@link NoSuchFileException} s'il n'existe pas. */
+    public static void delete(Path file) throws IOException {
         retrying(() -> Files.delete(file));
     }
 

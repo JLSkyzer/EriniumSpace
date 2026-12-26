@@ -1,0 +1,74 @@
+package fr.eriniumgroup.space.server;
+
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.coordinates.Box;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Les zones verrouillées par les travaux de construction en cours : tant qu'un travail est dans sa zone, rien n'y change
+ * (la protection des régions refuse tout geste qui y tombe, d'un joueur, d'une machine ou d'un opérateur). Vide tant
+ * qu'aucun travail n'est en cours. Fil du serveur seulement.
+ */
+public final class StructureLocks {
+    private record Lock(UUID job, Id dimension, Box box) {
+    }
+
+    private final List<Lock> locks = new ArrayList<>();
+
+    /**
+     * Verrouille une zone pour la durée d'un travail.
+     *
+     * @param job       le travail
+     * @param dimension le monde
+     * @param box       la zone, bornes comprises
+     */
+    public void lock(UUID job, Id dimension, Box box) {
+        locks.add(new Lock(job, dimension, box));
+    }
+
+    /**
+     * Rend les zones d'un travail.
+     *
+     * @param job le travail
+     */
+    public void unlock(UUID job) {
+        locks.removeIf(lock -> lock.job.equals(job));
+    }
+
+    /** {@return vrai si rien n'est verrouillé} */
+    public boolean isEmpty() {
+        return locks.isEmpty();
+    }
+
+    /**
+     * {@return le travail qui verrouille ce bloc, s'il y en a un}
+     *
+     * @param dimension le monde
+     * @param x         x du bloc
+     * @param y         y du bloc
+     * @param z         z du bloc
+     */
+    public Optional<UUID> at(Id dimension, int x, int y, int z) {
+        for (Lock lock : locks) {
+            if (lock.dimension.equals(dimension) && lock.box.contains(x, y, z)) {
+                return Optional.of(lock.job);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * {@return vrai si ce bloc est dans une zone verrouillée}
+     *
+     * @param dimension le monde
+     * @param x         x du bloc
+     * @param y         y du bloc
+     * @param z         z du bloc
+     */
+    public boolean locked(Id dimension, int x, int y, int z) {
+        return !locks.isEmpty() && at(dimension, x, y, z).isPresent();
+    }
+}

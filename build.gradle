@@ -15,7 +15,7 @@ plugins {
 // Ce que les mods voient du cœur. Une seule liste pour le jar de l'API, la javadoc et la vérification de l'exemple ;
 // tous les types à la racine du cœur en font partie, avec ces paquets et ces quelques types de stockage.
 ext {
-    publicCorePackages = ['bodies', 'coordinates', 'motion', 'orbits', 'vessels']
+    publicCorePackages = ['blueprint', 'bodies', 'coordinates', 'motion', 'orbits', 'vessels']
     publicCoreStorage = ['Key', 'Transaction', 'StorageBackend']
 }
 

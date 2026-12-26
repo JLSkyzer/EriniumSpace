@@ -159,6 +159,26 @@ final class ShapeCheck {
         // Une machine demande avant d'agir ; les trémies ont leur cause.
         space.regions().mayChange(level, BlockPos.ZERO, RegionType.MACHINE, player);
         space.regions().mayChange(level, BlockPos.ZERO, RegionType.ITEMS, null, BlockPos.ZERO.above());
+        // Des constructions : capturer une zone, suivre le travail, relire, importer et exporter.
+        fr.eriniumgroup.space.api.structures.StructureJob<fr.eriniumgroup.space.api.structures.BlueprintInfo> capture =
+                space.structures().capture(id("house"), id("rock"))
+                        .box(new fr.eriniumgroup.space.core.coordinates.Box(0, 64, 0, 9, 70, 9)).withEntities(true)
+                        .anchor("door", BlockPos.ZERO).meta("name", "A house").overwrite(true).actor(player).submit();
+        space.structures().capture(id("hall"), id("rock")).region(UUID.randomUUID()).actor(null).submit();
+        capture.state().name();
+        capture.progress();
+        capture.failure().ifPresent(String::length);
+        capture.notes().forEach(String::length);
+        capture.result().thenApply(info -> info.volume() + info.blocks() + info.bytes() + info.meta().size());
+        capture.cancel();
+        space.structures().blueprint(id("house")).map(info -> info.sizeX() + info.sizeY() + info.sizeZ());
+        space.structures().blueprints().forEach(info -> info.id());
+        space.structures().importResource(id("village_house"));
+        space.structures().importFile(java.nio.file.Path.of("house.nbt"), id("village_house"));
+        space.structures().exportVanilla(id("house"), java.nio.file.Path.of("house.nbt"));
+        space.structures().delete(id("house"));
+        space.structures().job(capture.id()).ifPresent(job -> job.state());
+        space.structures().jobs().forEach(job -> job.id());
         space.seed();
     }
 

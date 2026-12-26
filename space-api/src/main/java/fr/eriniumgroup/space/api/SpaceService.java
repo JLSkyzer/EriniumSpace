@@ -8,6 +8,7 @@ import fr.eriniumgroup.space.api.ownership.OwnershipService;
 import fr.eriniumgroup.space.api.regions.RegionService;
 import fr.eriniumgroup.space.api.spaceevents.EventService;
 import fr.eriniumgroup.space.api.storage.SpaceStorage;
+import fr.eriniumgroup.space.api.structures.StructureService;
 import fr.eriniumgroup.space.api.transit.TransitService;
 import fr.eriniumgroup.space.api.transit.ViewpointService;
 import fr.eriniumgroup.space.api.vessels.VesselService;
@@ -95,6 +96,9 @@ public interface SpaceService {
 
     /** {@return les chunks tenus chargés sans joueur} */
     ChunkHoldService chunks();
+
+    /** {@return les constructions : plans, capture, import et export des structures de Minecraft} */
+    StructureService structures();
 
     /**
      * {@return la graine de l'univers, écrite une fois à la création du monde de jeu ; les graines des mondes en sont

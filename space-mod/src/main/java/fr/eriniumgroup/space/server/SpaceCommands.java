@@ -34,6 +34,7 @@ import java.util.function.ToIntBiFunction;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.CompoundTagArgument;
+import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.commands.arguments.UuidArgument;
 import net.minecraft.core.registries.Registries;
@@ -118,6 +119,25 @@ public final class SpaceCommands {
                         .executes(context -> run(context, SpaceCommands::holds))
                         .then(Commands.literal("release").then(Commands.argument("id", UuidArgument.uuid())
                                 .executes(context -> run(context, SpaceCommands::releaseHold)))))
+                .then(Commands.literal("structure").requires(Permissions.command("structure", 3))
+                        .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::plans)))
+                        .then(Commands.literal("jobs").executes(context -> run(context, SpaceCommands::structureJobs)))
+                        .then(Commands.literal("capture").then(Commands.argument("id", ResourceLocationArgument.id())
+                                .then(Commands.argument("from", BlockPosArgument.blockPos())
+                                        .then(Commands.argument("to", BlockPosArgument.blockPos())
+                                                .executes(context -> run(context, SpaceCommands::capture))
+                                                .then(Commands.literal("overwrite")
+                                                        .executes(context -> run(context, SpaceCommands::capture)))))))
+                        .then(Commands.literal("delete").then(Commands.argument("id", ResourceLocationArgument.id())
+                                .suggests(SpaceCommands::suggestPlans)
+                                .executes(context -> run(context, SpaceCommands::deletePlan))))
+                        .then(Commands.literal("import").then(Commands.argument("structure", ResourceLocationArgument.id())
+                                .executes(context -> run(context, SpaceCommands::importStructure))))
+                        .then(Commands.literal("export").then(Commands.argument("id", ResourceLocationArgument.id())
+                                .suggests(SpaceCommands::suggestPlans)
+                                .executes(context -> run(context, SpaceCommands::exportPlan))))
+                        .then(Commands.literal("cancel").then(Commands.argument("job", UuidArgument.uuid())
+                                .executes(context -> run(context, SpaceCommands::cancelJob)))))
                 .then(Commands.literal("stats").requires(Permissions.command("stats", 0))
                         .executes(context -> run(context, SpaceCommands::stats)))
                 .then(Commands.literal("check").requires(Permissions.command("check", 0))
@@ -456,6 +476,127 @@ public final class SpaceCommands {
         return 1;
     }
 
+    // Constructions
+
+    private static java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> suggestPlans(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        SpaceServer space = SpaceServer.get();
+        if (space != null) {
+            space.structures().blueprints().forEach(plan -> builder.suggest(plan.id().toString()));
+        }
+        return builder.buildFuture();
+    }
+
+    private static Id planId(CommandContext<CommandSourceStack> context, String name) {
+        ResourceLocation location = ResourceLocationArgument.getId(context, name);
+        return new Id(location.getNamespace(), location.getPath());
+    }
+
+    /** Refus et mauvaises demandes se disent à celui qui a tapé la commande, sans trace dans le journal. */
+    private static int structureCall(CommandContext<CommandSourceStack> context,
+            java.util.function.IntSupplier call) {
+        try {
+            return call.getAsInt();
+        } catch (SpaceRefusedException e) {
+            context.getSource().sendFailure(Component.literal("Refused (" + e.reason() + "): " + e.getMessage()));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            context.getSource().sendFailure(Component.literal(e.getMessage()));
+        }
+        return 0;
+    }
+
+    private static int plans(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        var all = space.structures().blueprints();
+        all.forEach(plan -> reply(context, plan.id() + ": " + plan.sizeX() + " x " + plan.sizeY() + " x " + plan.sizeZ()
+                + ", " + plan.blocks() + " block(s), " + plan.entities() + " entit(ies), " + plan.bytes() + " bytes"
+                + (plan.meta().isEmpty() ? "" : ", " + plan.meta())));
+        reply(context, all.size() + " plan(s)");
+        return all.size();
+    }
+
+    private static int structureJobs(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        var all = space.structures().jobs();
+        all.forEach(job -> reply(context, job.id() + ": " + job.state() + String.format(Locale.ROOT, " %.0f%%",
+                100 * job.progress()) + job.failure().map(failure -> ", " + failure).orElse("")));
+        reply(context, all.size() + " job(s)");
+        return all.size();
+    }
+
+    private static int capture(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return structureCall(context, () -> {
+            net.minecraft.core.BlockPos from;
+            net.minecraft.core.BlockPos to;
+            try {
+                from = BlockPosArgument.getLoadedBlockPos(context, "from");
+                to = BlockPosArgument.getLoadedBlockPos(context, "to");
+            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+                throw new IllegalArgumentException(e.getMessage());
+            }
+            boolean overwrite = context.getNodes().stream().anyMatch(node -> node.getNode().getName().equals("overwrite"));
+            CommandSourceStack source = context.getSource();
+            Id id = planId(context, "id");
+            var job = space.structures().capture(id, Convert.dimension(source.getLevel()))
+                    .box(fr.eriniumgroup.space.core.coordinates.Box.between(from.getX(), from.getY(), from.getZ(),
+                            to.getX(), to.getY(), to.getZ()))
+                    .overwrite(overwrite).actor(source.getEntity() instanceof ServerPlayer player ? player : null).submit();
+            reply(context, "Capturing " + id + ": job " + job.id() + " (see /space structure jobs)");
+            job.result().whenComplete((info, error) -> {
+                job.notes().forEach(note -> source.sendSuccess(() -> Component.literal("  " + note), false));
+                if (error == null) {
+                    source.sendSuccess(() -> Component.literal("Captured " + info.id() + ": " + info.blocks()
+                            + " block(s), " + info.entities() + " entit(ies), " + info.bytes() + " bytes"), true);
+                } else if (!(error instanceof java.util.concurrent.CancellationException)) {
+                    source.sendFailure(Component.literal("The capture of " + id + " failed: " + job.failure().orElse(
+                            String.valueOf(error))));
+                }
+            });
+            return 1;
+        });
+    }
+
+    private static int deletePlan(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return structureCall(context, () -> {
+            Id id = planId(context, "id");
+            if (space.structures().blueprint(id).isEmpty()) {
+                context.getSource().sendFailure(Component.literal("No plan named " + id));
+                return 0;
+            }
+            space.structures().delete(id);
+            reply(context, "Deleted the plan " + id);
+            return 1;
+        });
+    }
+
+    private static int importStructure(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return structureCall(context, () -> {
+            Id id = space.structures().importResource(planId(context, "structure"));
+            reply(context, "Imported the structure as the plan " + id);
+            return 1;
+        });
+    }
+
+    private static int exportPlan(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return structureCall(context, () -> {
+            Id id = planId(context, "id");
+            java.nio.file.Path file = space.structures().exportPath(id);
+            space.structures().exportVanilla(id, file);
+            reply(context, "Wrote " + file);
+            return 1;
+        });
+    }
+
+    private static int cancelJob(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        UUID id = UuidArgument.getUuid(context, "job");
+        var job = space.structures().job(id);
+        if (job.isEmpty()) {
+            context.getSource().sendFailure(Component.literal("No job " + id));
+            return 0;
+        }
+        job.get().cancel();
+        reply(context, "Job " + id + ": " + job.get().state());
+        return 1;
+    }
+
     private static int stats(CommandContext<CommandSourceStack> context, SpaceServer space) {
         reply(context, String.format(Locale.ROOT, "tick %.3f ms (average of the last second), free objects %d,"
                         + " bodies %d", space.averageTickMillis(), space.objects().all().size(),
@@ -471,6 +612,7 @@ public final class SpaceCommands {
         List<String> problems = new ArrayList<>(space.simulation().verify());
         space.simulation().writeFailures().ifPresent(problems::add);
         problems.addAll(space.regions().problems());
+        problems.addAll(space.structures().problems());
         if (problems.isEmpty()) {
             reply(context, "Space data: no problem found");
         }

@@ -58,6 +58,10 @@ only matter once it is awake.
 | `chunks.laidPerTick` | `4` | Chunk tickets laid per server tick for the holds asked for, from 1 to 10000. Forge loads a chunk completely at the instant its ticket is laid, so a big hold laid at once would freeze the tick. A starting value, not measured on a real server |
 | `protection.enabled` | `true` | Keep closed parcel spaces to operators outside regions |
 | `protection.priority` | `NORMAL` | Priority (`HIGHEST`, `HIGH`, `NORMAL`, `LOW`, `LOWEST`) of the engine's listeners on Forge's events (breaking, placing, using, pistons, explosions, projectiles, mob griefing...), read when the server starts. The engine registers them when the server starts, so at the same priority it runs after the mods that registered at load. A listener never receives an event another mod has cancelled: that refusal or claim stands. A mod that allows by force (`Event.Result.ALLOW`) **before** the engine does not lift a region's refusal, the engine sets `DENY` after it; one that runs **after** the engine does lift it. `LOWEST` makes the engine the last word on these results (but it then sees the events of mods at every other priority, and a mod also at `LOWEST` and registered later still wins); `HIGHEST` the first. Not measured with a real claim mod |
+| `structures.maxVolume` | `1000000` | Most places (blocks of the box, air and empty ones included) a capture or an import may cover, from 1 to 67108864. Beyond it: `too_large`. A starting value, not measured |
+| `structures.maxEntities` | `1000` | Most entities a plan may hold, captured or imported, from 0 to 100000. Beyond it: `too_large`. A starting value, not measured |
+| `structures.maxFileBytes` | `67108864` | Biggest plan file written or structure file imported, in bytes (64 MiB), from 1024. A structure file is read no further than this once unpacked. Beyond it: `too_large`. A starting value, not measured |
+| `structures.nanosPerTick` | `2000000` | Nanoseconds of each server tick a capture spends reading blocks, from 100000 to 50000000. A bigger zone just takes more ticks. A starting value: no cost per block has been measured |
 
 ## Worlds created during play
 
@@ -104,6 +108,37 @@ registry entry without a ticket (a stop in the other order, a world folder resto
   suspended: they are laid again when the world opens.
 - `/space holds` lists them, with the owner, the zone, whether it ticks and until when (permission level 3).
 - A server that stops the engine (`enabled = false`) leaves the tickets as they are: it does not judge what it cannot read.
+
+## Constructions: plans, capture, structure files
+
+A **plan** (`.bp`) is a piece of world kept as a file: the blocks of a box with their states and their block-entity data
+(chests, signs, beds…), the entities, named anchors. `eriniumspace/blueprints/<namespace>/<path>.bp` in the world folder, written
+whole (a stop leaves the old file or the new one, never half of one), listed in the engine's storage. A capture reads a
+zone over many ticks, takes the entities, and writes the file off the server thread. The zone is **locked** while it
+does: nothing may change in it (a player, an operator, a machine, a piston, a liquid, fire), and the chunks are held loaded.
+
+The four `structures.*` settings are in the table at the top of this page.
+
+**None of the `structures.*` settings is measured**: they are starting values. `nanosPerTick` has no measured cost per block behind it (the
+GameTests check that the lock holds over several ticks, not how fast a zone is read). Raise `maxVolume` knowing the plan is
+built in memory (two bytes per place, more with data) and that every chunk of the zone is held loaded for the duration: a
+capture of more chunks than `chunks.maxPerOwner` / `chunks.maxTotal` allow is refused `limit_reached`.
+
+- `/space structure list | jobs | capture <id> <from> <to> [overwrite] | delete <id> | import <structure> | export <id> |
+  cancel <job>` (permission level 3). `export` writes `eriniumspace/exports/<namespace>/<path>.nbt` in the world folder and
+  never anywhere else; `import` reads a structure of a data pack (`data/<ns>/structures/<path>.nbt`), the same files a
+  structure block saves. `/space check` lists plans the engine could not match (a file with no notice, a notice with no file,
+  a file it cannot read).
+- **Refused, before anything is done or locked**: a zone over `maxVolume` or more than `maxEntities` entities (`too_large`),
+  a chunk that is not loaded or a zone outside the world (`unreachable`), a name already used without `overwrite`
+  (`in_use`), a region of the zone that refuses the player (`not_allowed`; operators pass), **an AxionEngine craft in the
+  zone** (`in_use`: AxionEngine cannot copy a craft yet, so a plan would hold half of it; this changes with its M10).
+- **Never captured**: players; the entities that do not save (they are named in the job's notes); a block whose data is over
+  1 MiB keeps its state, not its data.
+- **A craft that enters the zone during the capture** makes the capture fail (nothing is written), and **a craft whose hull
+  reaches the zone but whose entity is outside it is not seen** (AxionEngine does not say how big a craft is).
+- A restart: files and notices are matched again at startup, and a capture that was stopped leaves its chunk holds released at
+  the next start.
 
 ## Regions and parcel spaces
 

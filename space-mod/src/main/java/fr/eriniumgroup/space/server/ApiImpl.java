@@ -177,6 +177,12 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
+    public fr.eriniumgroup.space.api.structures.StructureService structures() {
+        onServerThread();
+        return space.structures();
+    }
+
+    @Override
     public long seed() {
         onServerThread();
         return space.simulation().worldSeed();

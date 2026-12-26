@@ -53,6 +53,11 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.BooleanValue HOLD_ALLOW_TICKING;
     public static final ForgeConfigSpec.IntValue HOLD_LAID_PER_TICK;
 
+    public static final ForgeConfigSpec.IntValue STRUCTURES_MAX_VOLUME;
+    public static final ForgeConfigSpec.IntValue STRUCTURES_MAX_ENTITIES;
+    public static final ForgeConfigSpec.IntValue STRUCTURES_MAX_FILE_BYTES;
+    public static final ForgeConfigSpec.IntValue STRUCTURES_NANOS_PER_TICK;
+
     public static final ForgeConfigSpec.IntValue OBJECT_SECTOR_SIZE;
     public static final ForgeConfigSpec.IntValue SYNC_INTERVAL_TICKS;
     public static final ForgeConfigSpec.IntValue REQUESTS_PER_SECOND;
@@ -237,6 +242,20 @@ public final class SpaceConfig {
                 "completely the moment its ticket is laid, so a big hold laid at once would freeze the tick.",
                 "Not measured on a real server: a starting value.")
                 .defineInRange("laidPerTick", 4, 1, 10_000);
+        builder.pop();
+
+        builder.push("structures");
+        STRUCTURES_MAX_VOLUME = builder.comment("Most places (blocks of the box, air and empty ones included) a capture or an import",
+                "may cover. Refused beyond: too_large. The format itself holds 67 108 864. Not measured: a starting value.")
+                .defineInRange("maxVolume", 1_000_000, 1, 1 << 26);
+        STRUCTURES_MAX_ENTITIES = builder.comment("Most entities a plan may hold, captured or imported. Refused beyond:",
+                "too_large. Not measured: a starting value.").defineInRange("maxEntities", 1000, 0, 100_000);
+        STRUCTURES_MAX_FILE_BYTES = builder.comment("Biggest plan file, or structure file to import, in bytes (a structure",
+                "file is also read no further than this many bytes once unpacked). Refused beyond: too_large.",
+                "Not measured: a starting value (64 MiB).").defineInRange("maxFileBytes", 64 << 20, 1024, Integer.MAX_VALUE);
+        STRUCTURES_NANOS_PER_TICK = builder.comment("Nanoseconds of each server tick a capture may spend reading blocks, so that",
+                "a big zone is read over many ticks. Not measured: a starting value (2 ms).")
+                .defineInRange("nanosPerTick", 2_000_000, 100_000, 50_000_000);
         builder.pop();
 
         SPEC = builder.build();

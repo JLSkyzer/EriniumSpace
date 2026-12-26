@@ -133,6 +133,28 @@ public final class AxionBridge {
     }
 
     /**
+     * Le nombre d'engins d'AxionEngine dont l'entité touche cette zone ; 0 sans AxionEngine, {@link #UNKNOWN} s'il ne sait
+     * pas les énumérer. Un engin dont l'entité est hors de la zone mais dont la coque y entre n'est <b>pas</b> vu :
+     * AxionEngine ne donne pas l'étendue d'un engin. Fil du serveur.
+     */
+    public static int assembliesIn(ServerLevel level, net.minecraft.world.phys.AABB zone) {
+        if (!ready()) {
+            return 0;
+        }
+        try {
+            int found = 0;
+            for (Assembly assembly : AxionApi.get().assemblies().all(level)) {
+                if (assembly.isValid() && assembly.entity().getBoundingBox().intersects(zone)) {
+                    found++;
+                }
+            }
+            return found;
+        } catch (UnsupportedOperationException | LinkageError e) {
+            return UNKNOWN;
+        }
+    }
+
+    /**
      * Pour les essais : remplace la lecture des engins d'un monde (par une qui lève, par exemple).
      *
      * @param replacement la lecture à employer

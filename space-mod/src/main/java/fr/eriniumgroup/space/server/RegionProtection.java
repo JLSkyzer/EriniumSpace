@@ -161,6 +161,11 @@ public final class RegionProtection {
             // Espace coupé ou illisible : ce qui est fermé le reste.
             return !closed(dimension);
         }
+        // Une zone qu'un travail de construction lit ou écrit ne change pas, pour personne : pas même un opérateur.
+        BlockPos at = attempt.pos();
+        if (space.structureLocks().locked(dimension, at.getX(), at.getY(), at.getZ())) {
+            return false;
+        }
         Player player = attempt.cause() instanceof Player known ? known : null;
         // Un faux joueur est une machine : ni opérateur, ni joueur, quels que soient son profil et son nom.
         FakePlayer machine = player instanceof FakePlayer fake ? fake : null;

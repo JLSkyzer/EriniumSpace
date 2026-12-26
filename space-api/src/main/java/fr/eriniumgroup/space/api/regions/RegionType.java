@@ -74,6 +74,19 @@ public interface RegionType extends DataType {
     }
 
     /**
+     * {@return {@code true} si ce joueur peut capturer en plan ce que contient la région} Par défaut : comme
+     * {@link #mayInteract} (voir le contenu, c'est pouvoir l'utiliser). Un opérateur passe toujours. Une capture sans
+     * joueur (code d'un mod, serveur) n'est pas jugée.
+     *
+     * @param player le joueur
+     * @param region la région
+     * @param access ce qui est tenté : l'action est {@code eriniumspace:capture}
+     */
+    default boolean mayCapture(ServerPlayer player, Region region, Access access) {
+        return mayInteract(player, region, access);
+    }
+
+    /**
      * {@return {@code true} si la région peut être changée quand aucun joueur n'agit directement} Par défaut : seulement
      * par un mécanisme parti de l'intérieur ({@link Access#origin()}), pour que les pistons, l'eau ou les distributeurs
      * d'une base y marchent. Ce qui vient de dehors, et ce qu'une entité fait ou porte (créature, projectile,

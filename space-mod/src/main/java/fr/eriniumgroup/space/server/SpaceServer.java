@@ -96,6 +96,8 @@ public final class SpaceServer {
     private final Levels levels;
     private final DimensionServiceImpl dimensions;
     private final ChunkHolds holds;
+    private final StructureLocks structureLocks = new StructureLocks();
+    private final fr.eriniumgroup.space.server.structures.StructureServiceImpl structures;
     private long levelsNanos;
     private long levelsCalls;
     private int ticks;
@@ -136,6 +138,9 @@ public final class SpaceServer {
         this.flights = new Flights(this);
         // Avant les mondes : une prise relue y est reposée dès que son monde s'ouvre.
         this.holds = new ChunkHolds(this, server, simulation.store());
+        this.structures = new fr.eriniumgroup.space.server.structures.StructureServiceImpl(server, api,
+                simulation.store(), background, server.getWorldPath(DIRECTORY), structureLocks,
+                type -> EriniumSpace.registrations().regionTypes.get(type).orElse(null));
         this.levels = new Levels(this, new DimensionRegistry(simulation.store()));
         this.dimensions = new DimensionServiceImpl(this, levels);
         // Avant le premier tick : les mondes que le moteur a créés se rouvrent, une création ou un retrait interrompus s'achèvent.
@@ -235,6 +240,14 @@ public final class SpaceServer {
 
     ChunkHolds holds() {
         return holds;
+    }
+
+    StructureLocks structureLocks() {
+        return structureLocks;
+    }
+
+    fr.eriniumgroup.space.server.structures.StructureServiceImpl structures() {
+        return structures;
     }
 
     /** Le registre des chunks tenus : de quoi écrire une prise à la main, comme un arrêt brutal la laisserait. */
@@ -431,6 +444,7 @@ public final class SpaceServer {
         // Les mondes demandés pendant le tick qui finit : la liste des mondes de Minecraft n'est plus parcourue.
         guard("world lifecycle", dimensions::runDeferred);
         guard("chunk holds", holds::tick);
+        guard("structure jobs", structures::tick);
         guard("storage", () -> simulation.tick(0.05));
         guard("world time and weather", () -> {
             long began = System.nanoTime();
