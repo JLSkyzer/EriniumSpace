@@ -1,0 +1,159 @@
+package fr.eriniumgroup.space.server.structures;
+
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.coordinates.Box;
+import fr.eriniumgroup.space.core.structures.UndoJournal;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.state.BlockState;
+
+/**
+ * Le retour arrière d'un travail : remet, tranche par tranche, du journal le plus récent au plus ancien, ce que le travail a
+ * écrasé. Il sert à un travail qui échoue ou qu'on annule, et au démarrage qui retrouve un journal sans marque « fini ».
+ *
+ * <p><b>Idempotent</b> : il remet des états d'origine, qu'ils aient été modifiés ou non ; il ne recrée une entité retirée
+ * que si elle manque, et ne retire une entité créée que si elle est là. Un arrêt pendant le retour arrière se rattrape en le
+ * refaisant en entier.
+ */
+final class Undo {
+    private final StructureServiceImpl service;
+    private final List<Id> dimensions;
+    private final List<Box> boxes;
+    private final List<UndoJournal.Batch> batches;
+    private final Map<Id, Cells.Parser> parsers = new HashMap<>();
+    private final List<String> problems = new ArrayList<>();
+    private int batch;
+    private int stage;
+    private int cursor;
+    private int blocked;
+
+    /**
+     * @param service    le service
+     * @param dimensions le monde de chaque zone de l'en-tête
+     * @param boxes      la boîte de chaque zone
+     * @param batches    les tranches à défaire, la plus récente d'abord
+     */
+    Undo(StructureServiceImpl service, List<Id> dimensions, List<Box> boxes, List<UndoJournal.Batch> batches) {
+        this.service = service;
+        this.dimensions = dimensions;
+        this.boxes = boxes;
+        this.batches = batches;
+    }
+
+    /** {@return ce qui n'a pas pu être remis, en clair} */
+    List<String> problems() {
+        return problems;
+    }
+
+    /** {@return le nombre de ticks consécutifs où le retour arrière a attendu un monde ou des chunks} */
+    int blockedTicks() {
+        return blocked;
+    }
+
+    /** {@return la part faite, de 0 à 1} */
+    double progress() {
+        return batches.isEmpty() ? 1 : (double) batch / batches.size();
+    }
+
+    /**
+     * Défait pendant le temps donné.
+     *
+     * @param deadline l'heure ({@link System#nanoTime}) où s'arrêter
+     * @return vrai quand tout est défait
+     */
+    boolean step(long deadline) {
+        while (batch < batches.size()) {
+            UndoJournal.Batch current = batches.get(batch);
+            ServerLevel level = current.zone() < dimensions.size() ? service.level(dimensions.get(current.zone())) : null;
+            if (level == null || !ready(level, boxes.get(current.zone()), true)) {
+                blocked++;
+                return false;
+            }
+            blocked = 0;
+            if (!apply(level, dimensions.get(current.zone()), current, deadline)) {
+                return false;
+            }
+            batch++;
+            stage = 0;
+            cursor = 0;
+            if (System.nanoTime() >= deadline && batch < batches.size()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Vrai si les chunks de cette zone sont chargés, et leurs entités si on le demande. */
+    static boolean ready(ServerLevel level, Box box, boolean withEntities) {
+        for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) {
+            for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
+                if (!level.hasChunk(cx, cz) || withEntities && !level.areEntitiesLoaded(ChunkPos.asLong(cx, cz))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private boolean apply(ServerLevel level, Id dimension, UndoJournal.Batch current, long deadline) {
+        if (stage == 0) {
+            // Ce que la tranche avait créé s'en va d'abord, du dernier au premier.
+            for (int i = current.created().size() - 1; i >= 0; i--) {
+                Entity entity = level.getEntity(current.created().get(i));
+                if (entity != null) {
+                    entity.discard();
+                }
+            }
+            stage = 1;
+        }
+        if (stage == 1) {
+            Cells.Parser parser = parsers.computeIfAbsent(dimension, id -> new Cells.Parser(level));
+            List<UndoJournal.Cell> cells = current.cells();
+            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+            while (cursor < cells.size()) {
+                UndoJournal.Cell cell = cells.get(cursor++);
+                BlockState state = parser.parse(cell.state());
+                if (state == null) {
+                    problems.add("the block " + cell.state() + " at " + cell.x() + " " + cell.y() + " " + cell.z()
+                            + " is unknown to this server: not put back");
+                } else {
+                    try {
+                        pos.set(cell.x(), cell.y(), cell.z());
+                        Cells.put(level, pos, state, cell.data());
+                    } catch (RuntimeException e) {
+                        problems.add("the block at " + cell.x() + " " + cell.y() + " " + cell.z() + " could not be put back: "
+                                + e);
+                    }
+                }
+                if ((cursor & 63) == 0 && System.nanoTime() >= deadline) {
+                    return false;
+                }
+            }
+            stage = 2;
+        }
+        // Ce que la tranche avait retiré revient, s'il manque.
+        for (byte[] bytes : current.removed()) {
+            try {
+                CompoundTag tag = Nbts.tag(bytes);
+                Entity entity = EntityType.loadEntityRecursive(tag, level, e -> e);
+                if (entity == null) {
+                    problems.add("an entity of type " + tag.getString("id") + " is unknown to this server: not put back");
+                } else {
+                    // Refusé si l'une de ses identités est déjà dans le monde : elle est là, rien à remettre.
+                    level.tryAddFreshEntityWithPassengers(entity);
+                }
+            } catch (RuntimeException e) {
+                problems.add("an entity could not be put back: " + e);
+            }
+        }
+        return true;
+    }
+}

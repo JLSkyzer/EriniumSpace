@@ -22,7 +22,8 @@ final class Settings {
             SpaceConfig.SLEEP_SKIPS_CLOCKED_NIGHTS, SpaceConfig.MAX_CREATED, SpaceConfig.MAX_LOADED,
             SpaceConfig.HOLD_MAX_PER_OWNER, SpaceConfig.HOLD_MAX_TOTAL, SpaceConfig.HOLD_ALLOW_TICKING,
             SpaceConfig.HOLD_LAID_PER_TICK, SpaceConfig.PROTECTION_PRIORITY, SpaceConfig.STRUCTURES_MAX_VOLUME,
-            SpaceConfig.STRUCTURES_MAX_ENTITIES, SpaceConfig.STRUCTURES_NANOS_PER_TICK);
+            SpaceConfig.STRUCTURES_MAX_ENTITIES, SpaceConfig.STRUCTURES_NANOS_PER_TICK,
+            SpaceConfig.STRUCTURES_BLOCKS_PER_TICK, SpaceConfig.STRUCTURES_JOBS_PER_OWNER, SpaceConfig.STRUCTURES_MAX_QUEUED);
     private static final Map<ForgeConfigSpec.ConfigValue<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean listening;
 
@@ -52,6 +53,14 @@ final class Settings {
 
     static <T> void release(ForgeConfigSpec.ConfigValue<T> value) {
         hold(value, value.getDefault());
+    }
+
+    /**
+     * Tous les réglages voulus sont en place. Un essai qui change un réglage attend ce point (et un tick de plus) avant d'agir :
+     * agir dans le tick même du changement, c'est risquer la relecture qui redonne l'ancienne valeur.
+     */
+    static boolean settled() {
+        return WANTED.entrySet().stream().allMatch(entry -> entry.getValue().equals(entry.getKey().get()));
     }
 
     @SuppressWarnings("unchecked")

@@ -61,7 +61,10 @@ only matter once it is awake.
 | `structures.maxVolume` | `1000000` | Most places (blocks of the box, air and empty ones included) a capture or an import may cover, from 1 to 67108864. Beyond it: `too_large`. A starting value, not measured |
 | `structures.maxEntities` | `1000` | Most entities a plan may hold, captured or imported, from 0 to 100000. Beyond it: `too_large`. A starting value, not measured |
 | `structures.maxFileBytes` | `67108864` | Biggest plan file written or structure file imported, in bytes (64 MiB), from 1024. A structure file is read no further than this once unpacked. Beyond it: `too_large`. A starting value, not measured |
-| `structures.nanosPerTick` | `2000000` | Nanoseconds of each server tick a capture spends reading blocks, from 100000 to 50000000. A bigger zone just takes more ticks. A starting value: no cost per block has been measured |
+| `structures.nanosPerTick` | `2000000` | Nanoseconds of each server tick that the running construction jobs (captures, placements, moves, undoing) spend together, from 100000 to 50000000: each job gets its share, never less than 50 microseconds. A bigger zone just takes more ticks. A starting value: no cost per block has been measured |
+| `structures.blocksPerTick` | `4096` | Most places one placement or move writes in a server tick, from 1 to 1000000. Beyond the time budget, this is the other brake: a job's batch never goes above it. A starting value, **not measured** |
+| `structures.jobsPerOwner` | `4` | Most placements and moves one player may have running at once, from 0 to 1000, `0` for no limit. Beyond it: `limit_reached`. Code without a player is not counted. A starting value, **not measured** |
+| `structures.maxQueued` | `16` | Most placements and moves running on the server at once, all owners together, from 0 to 100000, `0` for no limit. Beyond it: `limit_reached`. A starting value, **not measured** |
 
 ## Worlds created during play
 
@@ -117,10 +120,10 @@ whole (a stop leaves the old file or the new one, never half of one), listed in 
 zone over many ticks, takes the entities, and writes the file off the server thread. The zone is **locked** while it
 does: nothing may change in it (a player, an operator, a machine, a piston, a liquid, fire), and the chunks are held loaded.
 
-The four `structures.*` settings are in the table at the top of this page.
+The `structures.*` settings are in the table at the top of this page.
 
-**None of the `structures.*` settings is measured**: they are starting values. `nanosPerTick` has no measured cost per block behind it (the
-GameTests check that the lock holds over several ticks, not how fast a zone is read). Raise `maxVolume` knowing the plan is
+**None of the `structures.*` settings is measured**: they are starting values. `nanosPerTick` and `blocksPerTick` have no measured cost per block behind them (the
+GameTests check that the lock holds over several ticks and that a batch never goes above `blocksPerTick`, not how fast a zone is read or written; the measure of one 100 000-place placement is in the plan of lot 3, task 8). Raise `maxVolume` knowing the plan is
 built in memory (two bytes per place, more with data) and that every chunk of the zone is held loaded for the duration: a
 capture of more chunks than `chunks.maxPerOwner` / `chunks.maxTotal` allow is refused `limit_reached`.
 
@@ -139,6 +142,33 @@ capture of more chunks than `chunks.maxPerOwner` / `chunks.maxTotal` allow is re
   reaches the zone but whose entity is outside it is not seen** (AxionEngine does not say how big a craft is).
 - A restart: files and notices are matched again at startup, and a capture that was stopped leaves its chunk holds released at
   the next start.
+
+### Placing and moving
+
+A placement writes a plan into the world, a move copies a zone and then erases it; both go over many ticks, in batches, and
+**all or nothing**: before each batch is written to the world, what it is about to replace (blocks, block data, entities) is
+appended to an **undo journal** (`eriniumspace/jobs/<job>.undo`, in the world folder) and forced to disk, off the server
+thread. A job that fails, is cancelled by code or by a listener, or is cut short by a crash or a stop of the server, is undone
+from that journal: the zone gets back its blocks, its block data and its entities, and a container is neither duplicated nor
+emptied. At the next start the engine undoes every job that did not reach its commit; a move that was cut between its two
+phases is undone **on both sides** (never "neither", never "both"). The job's own zone is locked, and its chunks held, until
+it is over.
+
+- `structures.blocksPerTick`, `jobsPerOwner` and `maxQueued` are the three settings of this step (table at the top). **They
+  are starting values that nobody measured.** `nanosPerTick` is shared between the jobs running together.
+- Beside the setting, a request may ask for a gentler `pace(blocksPerSecond)`; it never goes above what the settings allow.
+- The disk is checked before anything is written (a rough estimate, itself not measured); a refusal says `limit_reached`.
+- Writes are made like Minecraft's `/place`: blocks update their clients and their own shape, **neighbours are not told**
+  (no update pass: a torch whose wall was replaced, a plant on a replaced block, a hanging entity whose support was replaced
+  may stay or pop off). Entities are recreated with **new identifiers**.
+- A plan block this server does not know is **never placed**; each such block id is named in the result's `skipped`.
+  `eriniumspace:void` (a place the plan leaves empty) is never written; air erases only if `replaceNonAir` is true.
+- **Limits**: a leash is not carried (the entity is placed, the leash is dropped and named in `skipped`); a position written
+  inside a block's or entity's data (a command block, a spawner's target, a lodestone) is **not** rewritten for a rotation or a
+  move; an entity that walks into a move's source after it was read is neither copied nor erased; **an AxionEngine craft in
+  the zone refuses the job** (`in_use`, until AxionEngine's M10).
+- A job that cannot finish undoing because a world does not come back is left to the next start, with its journal; a journal
+  the engine cannot read or fully undo is kept as `*.undo.incomplete` and logged as an error.
 
 ## Regions and parcel spaces
 

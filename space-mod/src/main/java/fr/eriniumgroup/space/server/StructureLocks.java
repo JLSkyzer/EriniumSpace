@@ -13,7 +13,7 @@ import java.util.UUID;
  * qu'aucun travail n'est en cours. Fil du serveur seulement.
  */
 public final class StructureLocks {
-    private record Lock(UUID job, Id dimension, Box box) {
+    private record Lock(UUID job, Id dimension, Box box, boolean writes) {
     }
 
     private final List<Lock> locks = new ArrayList<>();
@@ -26,7 +26,37 @@ public final class StructureLocks {
      * @param box       la zone, bornes comprises
      */
     public void lock(UUID job, Id dimension, Box box) {
-        locks.add(new Lock(job, dimension, box));
+        lock(job, dimension, box, false);
+    }
+
+    /**
+     * Verrouille une zone pour la durée d'un travail, en disant s'il y écrit.
+     *
+     * @param job       le travail
+     * @param dimension le monde
+     * @param box       la zone, bornes comprises
+     * @param writes    vrai si le travail modifie la zone (pose, déplacement, retour arrière) : aucun autre travail n'y est
+     *                  admis ; faux s'il ne fait que la lire (capture)
+     */
+    public void lock(UUID job, Id dimension, Box box, boolean writes) {
+        locks.add(new Lock(job, dimension, box, writes));
+    }
+
+    /**
+     * {@return vrai si un travail verrouille déjà une part de cette zone} Un travail qui écrit ne s'y admet pas ; un travail
+     * qui lit seulement ne se heurte qu'à ceux qui écrivent.
+     *
+     * @param dimension le monde
+     * @param box       la zone
+     * @param writes    vrai si le travail qui la demande y écrit
+     */
+    public boolean conflicts(Id dimension, Box box, boolean writes) {
+        for (Lock lock : locks) {
+            if (lock.dimension.equals(dimension) && lock.box.intersects(box) && (writes || lock.writes)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

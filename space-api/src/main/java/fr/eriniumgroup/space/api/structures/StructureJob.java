@@ -6,8 +6,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Un travail de construction qui s'étale sur plusieurs ticks : la capture d'une zone aujourd'hui, la pose et le
- * déplacement ensuite. La zone du travail est verrouillée pour sa durée ({@link StructureService}). Fil du serveur.
+ * Un travail de construction qui s'étale sur plusieurs ticks : la capture d'une zone, la pose d'un plan et le
+ * déplacement d'une zone. La zone du travail est verrouillée pour sa durée ({@link StructureService}). Fil du serveur.
  *
  * @param <T> ce que le travail rend quand il réussit
  */
@@ -54,7 +54,9 @@ public interface StructureJob<T> {
 
     /**
      * Demande l'arrêt du travail. Un travail fini, échoué ou déjà annulé n'est pas changé. Un travail dont le fichier est en
-     * cours d'écriture va jusqu'au bout.
+     * cours d'écriture va jusqu'au bout. Une pose ou un déplacement qui a déjà écrit dans le monde passe à
+     * {@link State#ROLLING_BACK} : tout ce qu'il a écrit est défait sur les ticks qui suivent, puis il est
+     * {@link State#CANCELLED} ; une pose qui a fini d'écrire et force sa dernière marque n'est plus annulable.
      */
     void cancel();
 }

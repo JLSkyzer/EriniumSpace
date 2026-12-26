@@ -10,6 +10,8 @@ import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.structures.BlueprintInfo;
 import fr.eriniumgroup.space.api.structures.CaptureRequest;
+import fr.eriniumgroup.space.api.structures.MoveRequest;
+import fr.eriniumgroup.space.api.structures.PlacementRequest;
 import fr.eriniumgroup.space.api.structures.StructureJob;
 import fr.eriniumgroup.space.api.structures.StructureService;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
@@ -22,6 +24,9 @@ import fr.eriniumgroup.space.core.storage.CachedStore;
 import fr.eriniumgroup.space.core.storage.DurableFiles;
 import fr.eriniumgroup.space.core.structures.BlueprintEntry;
 import fr.eriniumgroup.space.core.structures.BlueprintIndex;
+import fr.eriniumgroup.space.core.structures.Coverage;
+import fr.eriniumgroup.space.core.structures.UndoJournal;
+import fr.eriniumgroup.space.server.RegionProtection;
 import fr.eriniumgroup.space.server.StructureLocks;
 import java.io.IOException;
 import java.io.InputStream;
@@ -39,6 +44,7 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.stream.Stream;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
@@ -66,6 +72,8 @@ public final class StructureServiceImpl implements StructureService {
     private static final int FINISHED_KEPT = 256;
     /** Début de la raison des prises de chunks d'une capture : un redémarrage retrouve ainsi celles qu'il a laissées. */
     private static final String HOLD_REASON = "eriniumspace:structure capture ";
+    /** Début de la raison de toutes les prises de chunks des constructions : un redémarrage relâche celles qu'il trouve. */
+    private static final String HOLD_PREFIX = "eriniumspace:structure ";
     /** Secondes d'univers : un filet, la prise est relâchée à la fin du travail. */
     private static final double HOLD_SECONDS = 3600;
 
@@ -78,8 +86,10 @@ public final class StructureServiceImpl implements StructureService {
     private final StructureLocks locks;
     private final Function<Id, RegionType> regionTypes;
     private final Path exports;
-    private final List<CaptureJob> active = new ArrayList<>();
-    private final Deque<CaptureJob> finished = new ArrayDeque<>();
+    private final Path directory;
+    private final Placements placements = new Placements(this);
+    private final List<Work> active = new ArrayList<>();
+    private final Deque<Work> finished = new ArrayDeque<>();
     private final List<String> problems = new ArrayList<>();
 
     /**
@@ -99,6 +109,7 @@ public final class StructureServiceImpl implements StructureService {
         this.background = background;
         this.locks = locks;
         this.regionTypes = regionTypes;
+        this.directory = directory;
         this.index = new BlueprintIndex(store);
         this.files = new BlueprintStore(directory.resolve("blueprints"), index, store);
         this.exports = directory.resolve("exports").toAbsolutePath().normalize();
@@ -106,6 +117,7 @@ public final class StructureServiceImpl implements StructureService {
         problems.addAll(files.reconcile());
         problems.forEach(problem -> EriniumSpace.LOGGER.error("Space plans: {}", problem));
         releaseLeftovers();
+        recover();
     }
 
     /** Ce que le registre et les fichiers ne savent pas dire d'un plan, relevé au démarrage. */
@@ -116,10 +128,10 @@ public final class StructureServiceImpl implements StructureService {
     /** Une capture interrompue par un arrêt a laissé ses chunks tenus : ils sont relâchés. */
     private void releaseLeftovers() {
         for (ChunkHold hold : api.chunks().all()) {
-            if (hold.reason().startsWith(HOLD_REASON)) {
+            if (hold.reason().startsWith(HOLD_PREFIX)) {
                 try {
                     api.chunks().release(hold.id());
-                    EriniumSpace.LOGGER.info("Space plans: released the chunks a stopped capture still held ({})", hold.id());
+                    EriniumSpace.LOGGER.info("Space plans: released the chunks a stopped job still held ({})", hold.id());
                 } catch (RuntimeException e) {
                     EriniumSpace.LOGGER.error("Space plans: cannot release the hold {}", hold.id(), e);
                 }
@@ -157,12 +169,127 @@ public final class StructureServiceImpl implements StructureService {
         store.batch(true, () -> index.put(entry));
     }
 
-    void ended(CaptureJob job, UUID id, UUID hold) {
+    /** Un travail est fini : sa zone est rendue, ses chunks relâchés. */
+    void ended(UUID id, List<UUID> holds) {
         locks.unlock(id);
+        for (UUID hold : holds) {
+            release(hold);
+        }
+    }
+
+    void release(UUID hold) {
         try {
             api.chunks().release(hold);
         } catch (RuntimeException e) {
-            EriniumSpace.LOGGER.error("Space plans: cannot release the chunks of the capture {}", id, e);
+            EriniumSpace.LOGGER.error("Space plans: cannot release the chunk hold {}", hold, e);
+        }
+    }
+
+    /** Tient les chunks de cette zone pour ce travail. */
+    ChunkHold holdFor(UUID job, Id dimension, Box zone, String what, double seconds) {
+        return api.chunks().request(dimension).box(zone).owner(job).lifetime(seconds)
+                .reason(HOLD_PREFIX + what + " " + job).hold();
+    }
+
+    ChunkHold holdFor(UUID job, Id dimension, Box zone, String what) {
+        return holdFor(job, dimension, zone, what, HOLD_SECONDS);
+    }
+
+    StructureLocks locks() {
+        return locks;
+    }
+
+    void add(Work job) {
+        active.add(job);
+    }
+
+    /** {@return les poses et déplacements en cours} */
+    List<PlacementJob> placements() {
+        return active.stream().filter(work -> work instanceof PlacementJob && !work.ended())
+                .map(work -> (PlacementJob) work).toList();
+    }
+
+    /** Le fichier de journal d'un travail : sous {@code <monde>/eriniumspace/jobs}. */
+    Path journalFile(UUID job) {
+        return directory.resolve("jobs").resolve(job + ".undo");
+    }
+
+    /**
+     * Le temps d'un tick que chaque travail en cours peut prendre : {@code structures.nanosPerTick} se partage entre eux
+     * (au moins 50 µs chacun, pour que tous avancent).
+     */
+    long share() {
+        long running = active.stream().filter(work -> !work.ended()).count();
+        return Math.max(50_000, SpaceConfig.STRUCTURES_NANOS_PER_TICK.get() / Math.max(1, running));
+    }
+
+    /** Lit le fichier d'un plan. */
+    Blueprint readPlan(Id id) {
+        if (index.get(id).isEmpty()) {
+            throw new SpaceRefusedException(SpaceRefusedException.UNREACHABLE, "no plan named " + id);
+        }
+        try {
+            return BlueprintCodec.read(files.read(id), Blueprint.MAX_VOLUME);
+        } catch (IOException | IllegalArgumentException e) {
+            throw new SpaceRefusedException(SpaceRefusedException.UNREADABLE, "the plan " + id + " cannot be read: "
+                    + e.getMessage());
+        }
+    }
+
+    /** Le disque doit avoir de quoi tenir le journal d'un travail de cette taille. */
+    void checkDisk(long places) {
+        try {
+            Path jobs = directory.resolve("jobs");
+            Files.createDirectories(jobs);
+            long free = Files.getFileStore(jobs).getUsableSpace();
+            long need = places * 24 + (1 << 20);
+            if (free < need) {
+                throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED, "the disk has " + free
+                        + " bytes free, the undo journal of this job may need " + need);
+            }
+        } catch (IOException e) {
+            throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED, "the folder of the undo journals cannot be "
+                    + "used: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Au démarrage : tout journal sans marque « fini » est un travail que l'arrêt a interrompu. Sa zone est verrouillée tout
+     * de suite, le travail la remet comme elle était, puis supprime le journal.
+     */
+    private void recover() {
+        Path jobs = directory.resolve("jobs");
+        if (!Files.isDirectory(jobs)) {
+            return;
+        }
+        List<Path> journals;
+        try (Stream<Path> list = Files.list(jobs)) {
+            journals = list.filter(file -> file.getFileName().toString().endsWith(".undo")).sorted().toList();
+        } catch (IOException e) {
+            problems.add("the folder " + jobs + " cannot be read: " + e.getMessage());
+            EriniumSpace.LOGGER.error("Space plans: {}", problems.get(problems.size() - 1));
+            return;
+        }
+        for (Path file : journals) {
+            try {
+                UndoJournal.Contents contents = UndoJournal.read(file);
+                switch (contents.outcome()) {
+                    case EMPTY, COMMITTED -> Files.deleteIfExists(file);
+                    case UNDO -> {
+                        RecoveryJob job = new RecoveryJob(this, file, contents);
+                        for (int i = 0; i < job.dimensions().size(); i++) {
+                            locks.lock(job.id(), job.dimensions().get(i), job.boxes().get(i), true);
+                        }
+                        active.add(job);
+                        EriniumSpace.LOGGER.warn("Space plans: the job {} was interrupted by a stop: it is undone", job.id());
+                    }
+                }
+            } catch (IOException | IllegalArgumentException e) {
+                String problem = "the undo journal " + file.getFileName() + " cannot be used (" + e.getMessage()
+                        + "): left as it is";
+                problems.add(problem);
+                EriniumSpace.LOGGER.error("Space plans: {}", problem);
+            }
         }
     }
 
@@ -187,14 +314,14 @@ public final class StructureServiceImpl implements StructureService {
     /** Un pas de chaque travail ; à appeler à chaque tick du serveur. */
     public void tick() {
         sweep();
-        for (CaptureJob job : List.copyOf(active)) {
+        for (Work job : List.copyOf(active)) {
             job.step();
         }
         sweep();
     }
 
     private void sweep() {
-        for (CaptureJob job : List.copyOf(active)) {
+        for (Work job : List.copyOf(active)) {
             if (job.ended()) {
                 active.remove(job);
                 finished.addFirst(job);
@@ -228,8 +355,9 @@ public final class StructureServiceImpl implements StructureService {
     public List<StructureJob<?>> jobs() {
         onServerThread();
         sweep();
-        List<StructureJob<?>> all = new ArrayList<>(active);
-        all.addAll(finished);
+        List<StructureJob<?>> all = new ArrayList<>();
+        active.forEach(work -> all.add(work.job()));
+        finished.forEach(work -> all.add(work.job()));
         return List.copyOf(all);
     }
 
@@ -239,7 +367,8 @@ public final class StructureServiceImpl implements StructureService {
     public void delete(Id id) {
         onServerThread();
         BlueprintStore.checkId(Objects.requireNonNull(id, "id"));
-        if (active.stream().anyMatch(job -> job.writing() && job.blueprint().equals(id))) {
+        if (active.stream().anyMatch(job -> job instanceof CaptureJob capture && capture.writing()
+                && capture.blueprint().equals(id))) {
             throw new SpaceRefusedException(SpaceRefusedException.BUSY, "a capture is writing the plan " + id);
         }
         try {
@@ -359,6 +488,21 @@ public final class StructureServiceImpl implements StructureService {
     public Path exportPath(Id blueprint) {
         BlueprintStore.checkId(blueprint);
         return exports.resolve(blueprint.namespace()).resolve(blueprint.path() + ".nbt").normalize();
+    }
+
+    // Poses et déplacements
+
+    @Override
+    public PlacementRequest place(Id blueprint) {
+        onServerThread();
+        BlueprintStore.checkId(Objects.requireNonNull(blueprint, "blueprint"));
+        return placements.place(blueprint);
+    }
+
+    @Override
+    public MoveRequest move() {
+        onServerThread();
+        return placements.move();
     }
 
     // Captures
@@ -518,9 +662,14 @@ public final class StructureServiceImpl implements StructureService {
         }
         request.meta.forEach(builder::meta);
         builder.dataVersion(net.minecraft.SharedConstants.getCurrentVersion().getDataVersion().getVersion());
-        if (active.stream().anyMatch(job -> !job.ended() && job.blueprint().equals(request.blueprint))) {
+        if (active.stream().anyMatch(job -> job instanceof CaptureJob capture && !capture.ended()
+                && capture.blueprint().equals(request.blueprint))) {
             throw new SpaceRefusedException(SpaceRefusedException.BUSY, "a capture is already writing "
                     + request.blueprint);
+        }
+        if (locks.conflicts(request.dimension, zone, false)) {
+            throw new SpaceRefusedException(SpaceRefusedException.OVERLAP,
+                    "a placement or a move is writing a part of the zone");
         }
         if (files.exists(request.blueprint) && !request.overwrite) {
             throw new SpaceRefusedException(SpaceRefusedException.IN_USE, "a plan named " + request.blueprint
@@ -568,7 +717,7 @@ public final class StructureServiceImpl implements StructureService {
         return job;
     }
 
-    private void checkLoaded(ServerLevel level, Box zone, boolean withEntities) {
+    void checkLoaded(ServerLevel level, Box zone, boolean withEntities) {
         for (int cx = zone.minX() >> 4; cx <= zone.maxX() >> 4; cx++) {
             for (int cz = zone.minZ() >> 4; cz <= zone.maxZ() >> 4; cz++) {
                 if (!level.hasChunk(cx, cz)) {
@@ -583,11 +732,24 @@ public final class StructureServiceImpl implements StructureService {
         }
     }
 
-    /** Un opérateur passe ; tout autre doit avoir {@code mayCapture} de chaque région que la zone touche. */
     private void checkRights(ServerPlayer actor, ServerLevel level, Id dimension, Box zone) {
+        checkRights(actor, level, dimension, zone, false);
+    }
+
+    /**
+     * Un opérateur passe ; pour poser ou déplacer, tout autre doit avoir {@code mayModify} de chaque région que la zone
+     * touche, et dans un espace fermé la zone doit être entièrement couverte par de telles régions. Pour capturer :
+     * {@code mayCapture}.
+     */
+    void checkBuild(ServerPlayer actor, ServerLevel level, Id dimension, Box zone) {
+        checkRights(actor, level, dimension, zone, true);
+    }
+
+    private void checkRights(ServerPlayer actor, ServerLevel level, Id dimension, Box zone, boolean build) {
         if (api.ownership().isOperator(actor)) {
             return;
         }
+        List<Box> covers = new ArrayList<>();
         for (Region region : api.regions().all()) {
             if (!region.dimension().equals(dimension)) {
                 continue;
@@ -598,14 +760,15 @@ public final class StructureServiceImpl implements StructureService {
             }
             BlockPos at = new BlockPos(Math.max(zone.minX(), touched.minX()), Math.max(zone.minY(), touched.minY()),
                     Math.max(zone.minZ(), touched.minZ()));
-            Access access = new CaptureAccess(level, at, actor);
+            Access access = new CaptureAccess(level, at, actor, build ? JOB : CAPTURE);
             RegionType type = regionTypes.apply(region.type());
             boolean allowed = false;
             if (type != null) {
                 try {
-                    allowed = type.mayCapture(actor, region, access);
+                    allowed = build ? type.mayModify(actor, region, access) : type.mayCapture(actor, region, access);
                 } catch (RuntimeException e) {
-                    EriniumSpace.LOGGER.error("The region type {} failed on a capture: refused", region.type(), e);
+                    EriniumSpace.LOGGER.error("The region type {} failed on a {}: refused", region.type(),
+                            build ? "placement" : "capture", e);
                 }
             }
             RegionProtectionEvent event = new RegionProtectionEvent(region, access, allowed);
@@ -613,21 +776,28 @@ public final class StructureServiceImpl implements StructureService {
                 MinecraftForge.EVENT_BUS.post(event);
                 allowed = event.allowed();
             } catch (RuntimeException e) {
-                EriniumSpace.LOGGER.error("A listener of RegionProtectionEvent failed on a capture: refused", e);
+                EriniumSpace.LOGGER.error("A listener of RegionProtectionEvent failed on a {}: refused",
+                        build ? "placement" : "capture", e);
                 allowed = false;
             }
             if (!allowed) {
                 throw new SpaceRefusedException(SpaceRefusedException.NOT_ALLOWED, "the region " + region.id() + " ("
-                        + region.type() + ") does not let you capture what it holds");
+                        + region.type() + ") does not let you " + (build ? "build" : "capture") + " there");
             }
+            covers.addAll(region.boxes());
+        }
+        if (build && SpaceConfig.PROTECTION.get() && RegionProtection.closed(dimension)
+                && !Coverage.uncovered(zone, covers).isEmpty()) {
+            throw new SpaceRefusedException(SpaceRefusedException.NOT_ALLOWED, "this world is closed outside its regions: "
+                    + "the zone must lie in regions you may build in");
         }
     }
 
-    /** Ce que reçoit {@code RegionType.mayCapture}. */
-    private record CaptureAccess(ServerLevel level, BlockPos pos, ServerPlayer who) implements Access {
+    /** Ce que reçoit {@code RegionType.mayCapture} ou, pour une pose, {@code RegionType.mayModify}. */
+    private record CaptureAccess(ServerLevel level, BlockPos pos, ServerPlayer who, Id what) implements Access {
         @Override
         public Id action() {
-            return CAPTURE;
+            return what;
         }
 
         @Override

@@ -148,7 +148,7 @@ public final class RegionProtection {
     }
 
     /** Vrai si cette dimension est celle d'un espace à parcelles fermé hors de ses régions. */
-    static boolean closed(Id dimension) {
+    public static boolean closed(Id dimension) {
         return Definitions.spaces().values().stream()
                 .anyMatch(cells -> cells.closed() && cells.dimension().equals(dimension));
     }

@@ -437,8 +437,8 @@ space.regions().keepLoaded(player, region.id(), true);       // for a player: NO
 ## Capturing constructions
 
 `SpaceService.structures()` turns a piece of the world into a **plan** (a `.bp` file), reads and writes Minecraft's own
-structure files, and tracks the jobs that take more than one tick. Placing and moving a plan come with the next step of lot
-3; this is the half that reads.
+structure files, and tracks the jobs that take more than one tick. This section is the half that reads; placing and moving are
+in the next one.
 
 ```java
 StructureJob<BlueprintInfo> job = space.structures().capture(new Id("mymod", "station/hangar"), dimension)
@@ -481,7 +481,7 @@ space.structures().exportVanilla(id, path);        // a structure block can load
 - **What a plan leaves out, and says so in `job.notes()`**: players, always; entities that do not save; the data of a block
   over 1 MiB (its state is kept). Entities that are passengers are saved with their vehicle. A leash, an item frame's own
   block position, or any other reference to a place in the world is **kept as it was written** and not rewritten: placement
-  will have to deal with it.
+  drops a leash (named in `skipped`) and leaves the other positions as they are (see the next section).
 - **AxionEngine crafts are refused, not copied.** AxionEngine cannot copy a craft yet (its M10); a plan holding half of one
   would be worse than none, so a capture with a craft in the zone is `IN_USE`, and one where a craft enters during the job
   fails. **Limit**: AxionEngine does not say how big a craft is, so only a craft whose entity touches the zone is seen; a hull
@@ -503,6 +503,57 @@ space.structures().exportVanilla(id, path);        // a structure block can load
 
 `fr.eriniumgroup.space.core.blueprint` (`Blueprint`, `BlueprintCodec`, `Transform`, `Mirror`) is part of the public core API
 and has no Minecraft in it: tools and tests can read, write and rotate plans without a server.
+
+## Placing and moving constructions
+
+```java
+StructureJob<StructureResult> job = space.structures().place(new Id("mymod", "station/hangar"))
+        .at(dimension, new BlockPos(100, 70, 100)) // where the plan's origin (or the named anchor) goes
+        .anchor("door")                            // optional: this anchor goes at `at`
+        .rotation(1)                               // quarter turns, 0..3
+        .mirror(Mirror.NONE)
+        .pace(200)                                 // optional: at most 200 places a second; 0 = the settings only
+        .replaceNonAir(false)                      // the default: a place that is not free is OVERLAP, before anything
+        .actor(player)                             // null (the default) is trusted code
+        .submit();                                 // every refusal is thrown HERE, before anything is written
+
+space.structures().move()                          // copies a zone, then erases the source
+        .from(dimension, new Box(0, 64, 0, 31, 80, 31))
+        .to(dimension, new BlockPos(100, 70, 100))
+        .submit();
+job.result().thenAccept(result -> ...);            // StructureResult(placed, replaced, entities, skipped)
+job.cancel();                                      // ROLLING_BACK, then CANCELLED: everything is undone
+```
+
+- **All or nothing, even across a crash.** What a batch is about to replace is appended to a journal and forced to disk
+  **before** the batch is written. A failure, a cancel, a listener that cancels, or a crash undoes the zone: blocks, block
+  data, entities, containers. At the next start, `Recovery` undoes every job that never committed; the job it creates ends
+  `FAILED` with the failure "interrupted by a stop of the server". A move is undone on **both** sides: its source gets its
+  blocks and entities back, its target is cleared as before. Details and the settings are in `docs/CONFIGURATION.md`.
+- **Events** (on `MinecraftForge.EVENT_BUS`, server thread): `StructureStartEvent` (cancelable; before the first write, a
+  cancel is `SpaceRefusedException(CANCELLED)` from `submit()`), `StructureProgressEvent` (cancelable; after each batch, a
+  cancel undoes everything and the job ends `FAILED`), `StructureEndEvent` (final state: `DONE`, `FAILED`, `CANCELLED`). All
+  three carry the job, the kind (`PLACE` or `MOVE`), the dimension and the box actually written. A listener that throws is a
+  cancel.
+- **Cause.** The BUILD-rights check of a placement or move is asked with the action `StructureService.JOB`
+  (`eriniumspace:structure_job`) on **every region the written box touches**; with a closed dimension, the box must be covered
+  by regions the actor may build in. The job's own writes are not refused by `RegionProtection` (the zone is locked to
+  everyone else). An operator passes; a call without an actor is trusted.
+- **Refusals** (thrown by `submit()`, nothing changed): `TOO_LARGE` (over `structures.maxVolume`, or taller than the
+  world), `UNREACHABLE` (world, chunk or plan missing, zone outside the world), `UNREADABLE` (a damaged plan), `OVERLAP` (a
+  place that is not free without `replaceNonAir`; a zone another job holds; a move whose source and target overlap, counted
+  after the rotation), `IN_USE` (an AxionEngine craft in the zone), `NOT_ALLOWED`, `LIMIT_REACHED`
+  (`structures.jobsPerOwner`, `structures.maxQueued`, the chunk holds, the disk), `CANCELLED`.
+- **Semantics.** `replaceNonAir(false)`: air in the plan changes nothing; a block needs a free place (air, or something
+  Minecraft lets be replaced, like grass). `true`: air in the plan erases, every block is replaced, and what was there is
+  kept in the journal, not dropped on the ground. `eriniumspace:void` is never written. A block id of a mod that is not
+  installed is not placed and is named in `StructureResult.skipped()`. Entities get new identifiers; rotation and mirror turn
+  blocks (like Minecraft's structure blocks) and entities (position, facing, hanging blocks).
+- **What it does not do** (limits, not bugs): neighbours are not updated (blocks are written like `/place`); a leash is dropped
+  and named in `skipped`; positions written inside block or entity data (command blocks, lodestones, spawner targets) are not
+  rewritten; an entity that entered a move's source after it was read stays; a hanging entity whose support is replaced may pop
+  off. An AxionEngine craft in a zone is refused until AxionEngine's M10.
+- **Not measured**: `structures.blocksPerTick`, `jobsPerOwner`, `maxQueued` and the disk estimate are starting values.
 
 ## Protecting regions from machines and claims
 

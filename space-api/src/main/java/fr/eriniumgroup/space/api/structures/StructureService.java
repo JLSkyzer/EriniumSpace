@@ -7,8 +7,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Les constructions (lot 3, L20) : des plans que l'on capture dans le monde, que l'on importe de structures de Minecraft
- * et que l'on exporte pour les outils. Fil du serveur.
+ * Les constructions (lot 3, L20, L29) : des plans que l'on capture dans le monde, que l'on importe de structures de
+ * Minecraft et que l'on exporte pour les outils, que l'on <b>pose</b> et que l'on <b>déplace</b>. Fil du serveur.
  *
  * <p>Un plan est un fichier {@code .bp} dans {@code <monde>/eriniumspace/blueprints/<espace>/<chemin>.bp}, écrit d'un seul
  * coup (jamais à moitié : après une coupure on a l'ancien ou le nouveau), et noté dans un registre. Le format, versionné,
@@ -29,8 +29,48 @@ import java.util.UUID;
  * <li><b>Un fichier hostile ne fait rien de pire qu'être refusé</b> : taille annoncée bornée avant toute allocation,
  * corps décompressé borné, somme de contrôle, version plus récente refusée.</li>
  * </ul>
+ *
+ * <h2>Poser et déplacer : tout ou rien à l'arrivée</h2>
+ * <p>{@link #place} et {@link #move} sont des travaux étalés sur plusieurs ticks ({@code structures.nanosPerTick},
+ * {@code structures.blocksPerTick}, ou le {@code pace} demandé). Il n'y a <b>pas d'isolation pendant le travail</b> (un joueur
+ * peut voir la pose avancer), mais un <b>tout ou rien à la fin</b> :
+ * <ul>
+ * <li><b>Le journal d'abord.</b> Avant chaque tranche de blocs, ce qu'elle va écraser (états, données de blocs, entités
+ * retirées, identifiants des entités qui vont naître) est écrit dans {@code <monde>/eriniumspace/jobs/<id>.undo} et
+ * <b>forcé jusqu'au disque</b>, puis la tranche est écrite. Les blocs à données sont vidés sans rien lâcher au sol : leur
+ * contenu vit dans le journal.</li>
+ * <li><b>Fin</b> : la marque « fini » est forcée, puis le journal est supprimé. <b>Échec, annulation ({@link StructureJob#cancel}),
+ * refus d'un écouteur de {@link StructureProgressEvent}</b> : le travail est défait, tranche par tranche, à partir du journal
+ * (état {@code ROLLING_BACK}, puis {@code FAILED} ou {@code CANCELLED}).</li>
+ * <li><b>Arrêt brutal</b> : au démarrage suivant, un journal sans la marque « fini » est défait avant tout autre usage de la
+ * zone (elle est verrouillée) ; un déplacement défait sa source <b>et</b> sa cible. Après le retour arrière le monde est
+ * comme avant le travail, jamais « ni la source ni la cible », jamais « les deux ». Défaire est idempotent : un second
+ * arrêt pendant le retour arrière se rattrape de la même façon.</li>
+ * <li><b>Zone verrouillée</b> pendant tout le travail, comme pour une capture, et chunks tenus ({@code ChunkHoldService}).</li>
+ * <li><b>Entités recréées avec un nouvel identifiant</b> (jamais celui du plan ni de la source) ; un contenu de coffre
+ * est copié par une pose (un plan est une copie), déplacé par un déplacement.</li>
+ * </ul>
+ *
+ * <h2>Ce que le moteur ne fait pas</h2>
+ * <ul>
+ * <li><b>Les engins d'AxionEngine</b> : une zone qui en contient un est refusée ({@code IN_USE}) jusqu'à ce qu'AxionEngine sache
+ * les copier et les déplacer (son M10) ; ils ne sont jamais copiés à moitié.</li>
+ * <li><b>Les blocs et entités d'un type que le serveur ne connaît pas</b> (un mod absent) ne sont <em>pas</em> posés ; le
+ * résultat les nomme ({@link StructureResult#skipped()}).</li>
+ * <li><b>Les positions absolues</b> écrites dans les données d'un bloc ou d'une entité (bloc de commande, bloc de structure,
+ * ruche, mémoire des villageois, destination d'un portail) <b>ne sont pas réécrites</b> : elles gardent le monde et les
+ * coordonnées d'origine. <b>Les laisses ne sont pas portées</b> : la créature est posée libre, et le résultat le dit.</li>
+ * <li>Un bloc que le moteur ne peut pas poser sans le <i>vide</i> du plan ({@code eriniumspace:void}) : le vide n'est pas de
+ * l'air, la pose n'y touche pas.</li>
+ * </ul>
  */
 public interface StructureService {
+    /**
+     * La cause des écritures d'un travail de construction, telle que la voient les règles de région et leurs écouteurs
+     * ({@code Access.action()} du contrôle des droits d'une pose ou d'un déplacement). Les écritures du travail lui-même ne
+     * repassent pas par la protection : la zone qu'il écrit est verrouillée, et c'est son propre verrou.
+     */
+    Id JOB = new Id("eriniumspace", "structure_job");
 
     /**
      * {@return une demande de capture, à compléter}
@@ -41,6 +81,17 @@ public interface StructureService {
      * @throws IllegalArgumentException si l'identifiant ne peut pas être un nom de fichier
      */
     CaptureRequest capture(Id blueprint, Id dimension);
+
+    /**
+     * {@return une demande de pose, à compléter} Voir la description de ce service pour ce que la pose garantit.
+     *
+     * @param blueprint le plan à poser, qui doit exister (sinon {@link PlacementRequest#submit} refuse)
+     * @throws IllegalArgumentException si l'identifiant ne peut pas être un nom de fichier
+     */
+    PlacementRequest place(Id blueprint);
+
+    /** {@return une demande de déplacement, à compléter} Voir {@link MoveRequest}. */
+    MoveRequest move();
 
     /**
      * Importe une structure de Minecraft d'un data pack ({@code data/<espace>/structures/<chemin>.nbt}) en plan de même

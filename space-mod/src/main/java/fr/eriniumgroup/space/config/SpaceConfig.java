@@ -57,6 +57,9 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue STRUCTURES_MAX_ENTITIES;
     public static final ForgeConfigSpec.IntValue STRUCTURES_MAX_FILE_BYTES;
     public static final ForgeConfigSpec.IntValue STRUCTURES_NANOS_PER_TICK;
+    public static final ForgeConfigSpec.IntValue STRUCTURES_BLOCKS_PER_TICK;
+    public static final ForgeConfigSpec.IntValue STRUCTURES_JOBS_PER_OWNER;
+    public static final ForgeConfigSpec.IntValue STRUCTURES_MAX_QUEUED;
 
     public static final ForgeConfigSpec.IntValue OBJECT_SECTOR_SIZE;
     public static final ForgeConfigSpec.IntValue SYNC_INTERVAL_TICKS;
@@ -253,9 +256,18 @@ public final class SpaceConfig {
         STRUCTURES_MAX_FILE_BYTES = builder.comment("Biggest plan file, or structure file to import, in bytes (a structure",
                 "file is also read no further than this many bytes once unpacked). Refused beyond: too_large.",
                 "Not measured: a starting value (64 MiB).").defineInRange("maxFileBytes", 64 << 20, 1024, Integer.MAX_VALUE);
-        STRUCTURES_NANOS_PER_TICK = builder.comment("Nanoseconds of each server tick a capture may spend reading blocks, so that",
-                "a big zone is read over many ticks. Not measured: a starting value (2 ms).")
+        STRUCTURES_NANOS_PER_TICK = builder.comment("Nanoseconds of each server tick that captures, placements and moves may spend together (shared between the jobs",
+                "running), so that a big zone is handled over many ticks. Not measured: a starting value (2 ms).")
                 .defineInRange("nanosPerTick", 2_000_000, 100_000, 50_000_000);
+        STRUCTURES_BLOCKS_PER_TICK = builder.comment("Most places a placement or a move writes in one server tick (each job, whatever",
+                "structures.nanosPerTick leaves it). Not measured: a starting value.")
+                .defineInRange("blocksPerTick", 4096, 1, 1_000_000);
+        STRUCTURES_JOBS_PER_OWNER = builder.comment("Most placements and moves one player may have going at once, 0 for no limit.",
+                "Refused beyond: limit_reached. Code that asks without a player is not counted. Not measured: a starting value.")
+                .defineInRange("jobsPerOwner", 4, 0, 10_000);
+        STRUCTURES_MAX_QUEUED = builder.comment("Most placements and moves going at once, all owners together, 0 for no limit.",
+                "Refused beyond: limit_reached. Not measured: a starting value.")
+                .defineInRange("maxQueued", 16, 0, 100_000);
         builder.pop();
 
         SPEC = builder.build();
