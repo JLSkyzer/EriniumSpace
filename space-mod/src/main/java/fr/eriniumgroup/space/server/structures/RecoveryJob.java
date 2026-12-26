@@ -8,28 +8,31 @@ import fr.eriniumgroup.space.api.structures.StructureResult;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.structures.UndoJournal;
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Un travail que l'arrêt du serveur a interrompu : son journal n'a pas la marque « fini ». Il est défait avant tout autre usage
- * de sa zone (elle est verrouillée dès le démarrage), puis le journal est supprimé. Un déplacement défait sa source <b>et</b>
- * sa cible : jamais « ni l'une ni l'autre », jamais « les deux ».
+ * Un travail que l'arrêt du serveur a interrompu, ou dont le retour arrière n'a pas pu aboutir : son journal n'a pas la marque
+ * « fini ». Il est défait avant tout autre usage de sa zone (elle est verrouillée dès le démarrage), puis le journal est clos
+ * une fois les mondes sauvegardés. Un déplacement défait sa source <b>et</b> sa cible : jamais « ni l'une ni l'autre », jamais
+ * « les deux ».
  *
  * <p>Les mondes créés en cours de partie reprennent après le service : le travail attend que le sien soit là, tient ses
- * chunks, attend qu'ils soient chargés, puis défait. Il ne renonce pas : une zone qu'on n'a pas pu remettre reste verrouillée.
+ * chunks, attend qu'ils soient chargés, puis défait. <b>Il ne renonce pas, et ne rend jamais une zone qu'il n'a pas remise
+ * comme elle était</b> : ce qui est défait (les mondes présents) est rendu au fur et à mesure, ce qui ne l'est pas (un monde
+ * absent, une erreur) reste verrouillé, le journal est gardé, et le travail le dit ({@link #failure()}, journal du serveur,
+ * {@code /space structure jobs}) puis retente.
  */
 final class RecoveryJob implements StructureJob<StructureResult>, Work {
-    /** Tous les combien de ticks un travail qui attend le dit dans le journal du serveur. */
+    /** Tous les combien de ticks un travail qui attend le dit dans le journal. */
     private static final int REPORT_TICKS = 1200;
-    /** Tous les combien de ticks on retente de tenir les chunks, quand la demande a été refusée. */
+    /** Tous les combien de ticks on retente de tenir les chunks, ou un retour arrière qui a échoué. */
     private static final int RETRY_TICKS = 100;
 
     private final StructureServiceImpl service;
@@ -38,16 +41,20 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
     private final List<Id> dimensions = new ArrayList<>();
     private final List<Box> boxes = new ArrayList<>();
     private final List<UndoJournal.Batch> batches;
-    private final List<UUID> holds = new ArrayList<>();
+    /** La prise de chaque zone, ou {@code null} tant qu'elle n'est pas tenue (ou une fois rendue). */
+    private final List<UUID> zoneHolds = new ArrayList<>();
+    private final List<RecoveryJob> earlier = new ArrayList<>();
     private final List<String> notes = new ArrayList<>();
     private final CompletableFuture<StructureResult> result = new CompletableFuture<>();
     private final boolean damaged;
+    private final String base;
+    private final Set<Id> handedBack = new LinkedHashSet<>();
     private State state = State.ROLLING_BACK;
     private boolean ended;
-    private boolean held;
     private int waited;
     private int retryIn;
     private int refusals;
+    private int failures;
     private Undo undo;
     private String failure;
 
@@ -58,13 +65,15 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
         for (UndoJournal.Zone zone : contents.header().zones()) {
             dimensions.add(Id.parse(zone.dimension()));
             boxes.add(zone.box());
+            zoneHolds.add(null);
         }
         this.batches = contents.undoOrder();
         this.damaged = contents.damaged();
         if (contents.damaged()) {
             notes.add("the journal is damaged in the middle: what could be read is undone");
         }
-        failure = "interrupted by a stop of the server: " + contents.header().kind() + " undone at the start";
+        this.base = "interrupted by a stop of the server: " + contents.header().kind() + " undone from its journal";
+        this.failure = base;
     }
 
     /** Les zones et leurs mondes, pour que le service les verrouille avant tout. */
@@ -74,6 +83,23 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
 
     List<Box> boxes() {
         return boxes;
+    }
+
+    /** Vrai si l'une des zones de cette reprise recouvre l'une des miennes, dans le même monde. */
+    boolean overlaps(RecoveryJob other) {
+        for (int i = 0; i < dimensions.size(); i++) {
+            for (int j = 0; j < other.dimensions.size(); j++) {
+                if (dimensions.get(i).equals(other.dimensions.get(j)) && boxes.get(i).intersects(other.boxes.get(j))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Cette reprise attend que celle-ci, d'un travail plus récent sur les mêmes zones, soit finie : on défait le plus récent d'abord. */
+    void after(RecoveryJob newer) {
+        earlier.add(newer);
     }
 
     @Override
@@ -126,49 +152,64 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
         if (ended) {
             return;
         }
+        if (earlier.stream().anyMatch(job -> !job.ended)) {
+            failure = base + "; waiting for a more recent job on the same zone to be undone first";
+            return;
+        }
         try {
-            if (!held && !hold()) {
+            if (retryIn > 0) {
+                retryIn--;
+                return;
+            }
+            if (!hold()) {
                 return;
             }
             if (undo == null) {
                 undo = new Undo(service, dimensions, boxes, batches);
             }
-            if (undo.step(System.nanoTime() + service.share())) {
+            boolean all = undo.step(System.nanoTime() + service.share());
+            handBack();
+            if (all) {
                 finish();
-            } else if (undo.blockedTicks() > 0 && undo.blockedTicks() % REPORT_TICKS == 0) {
-                EriniumSpace.LOGGER.warn("Space plans: the undo of the job {} still waits for its chunks", id);
+                return;
+            }
+            Set<Id> missing = undo.missingDimensions();
+            if (!missing.isEmpty()) {
+                failure = base + "; waiting for the world " + String.join(", ", missing.stream().map(Id::toString).toList())
+                        + ": the rest is undone, its zone stays locked and the journal is kept";
+                if (++waited % REPORT_TICKS == 1) {
+                    EriniumSpace.LOGGER.warn("Space plans: the undo of the job {} waits for the world {}", id, missing);
+                }
+            } else {
+                failure = base;
+                if (undo.blockedTicks() > 0 && undo.blockedTicks() % REPORT_TICKS == 0) {
+                    EriniumSpace.LOGGER.warn("Space plans: the undo of the job {} still waits for its chunks", id);
+                }
             }
         } catch (RuntimeException e) {
-            EriniumSpace.LOGGER.error("Space plans: the undo of the job {} failed, it is retried at the next start", id, e);
-            failure = "the undo failed: " + e;
-            state = State.FAILED;
-            end();
-            result.completeExceptionally(new IllegalStateException(failure, e));
+            // Une erreur n'est pas une raison de rendre la zone : le journal est gardé, les verrous aussi, le retour arrière
+            // est refait en entier (il est sans effet sur ce qui est déjà remis) un peu plus tard.
+            if (failures++ % (REPORT_TICKS / RETRY_TICKS) == 0) {
+                EriniumSpace.LOGGER.error("Space plans: the undo of the job {} failed, it is retried: the zone stays locked and "
+                        + "the journal is kept", id, e);
+            }
+            failure = base + "; the undo failed (" + e + "): retried, the zone stays locked and the journal is kept";
+            undo = null;
+            retryIn = RETRY_TICKS;
         }
     }
 
-    /** Tient les chunks de chaque zone, quand son monde est là. */
+    /** Tient les chunks de chaque zone dont le monde est là et n'est pas encore rendu ; faux si le moteur de chunks refuse. */
     private boolean hold() {
-        for (Id dimension : dimensions) {
-            if (service.level(dimension) == null) {
-                if (++waited % REPORT_TICKS == 1) {
-                    EriniumSpace.LOGGER.info("Space plans: the undo of the job {} waits for the world {}", id, dimension);
-                }
-                return false;
-            }
-        }
-        if (retryIn > 0) {
-            retryIn--;
-            return false;
-        }
         for (int i = 0; i < dimensions.size(); i++) {
+            if (zoneHolds.get(i) != null || handedBack.contains(dimensions.get(i)) || service.level(dimensions.get(i)) == null) {
+                continue;
+            }
             try {
                 ChunkHold hold = service.holdFor(id, dimensions.get(i), boxes.get(i), "recovery");
-                holds.add(hold.id());
+                zoneHolds.set(i, hold.id());
             } catch (SpaceRefusedException e) {
-                // Le moteur de chunks n'en veut pas maintenant : ce qui est tenu est rendu, on retente plus tard.
-                holds.forEach(service::release);
-                holds.clear();
+                // Le moteur de chunks n'en veut pas maintenant : on retente plus tard.
                 retryIn = RETRY_TICKS;
                 if (refusals++ % (REPORT_TICKS / RETRY_TICKS) == 0) {
                     EriniumSpace.LOGGER.warn("Space plans: the undo of the job {} cannot hold its chunks: {}", id,
@@ -177,25 +218,40 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
                 return false;
             }
         }
-        held = true;
         return true;
+    }
+
+    /** Rend la zone de chaque monde dont tout est défait : seul ce qui reste à défaire reste verrouillé et tenu. */
+    private void handBack() {
+        Set<Id> pending = undo.pendingDimensions();
+        for (int i = 0; i < dimensions.size(); i++) {
+            Id dimension = dimensions.get(i);
+            if (pending.contains(dimension) || handedBack.contains(dimension)) {
+                continue;
+            }
+            handedBack.add(dimension);
+            service.locks().unlock(id, dimension);
+            if (zoneHolds.get(i) != null) {
+                service.release(zoneHolds.get(i));
+                zoneHolds.set(i, null);
+            }
+        }
     }
 
     private void finish() {
         List<String> problems = undo.problems();
         notes.addAll(problems);
-        try {
-            if (problems.isEmpty() && !damaged) {
-                Files.deleteIfExists(file);
-            } else {
-                Files.move(file, file.resolveSibling(file.getFileName() + ".incomplete"), StandardCopyOption.REPLACE_EXISTING);
-                EriniumSpace.LOGGER.error("Space plans: the job {} is undone, with problems ({}): the journal is kept as {}",
-                        id, problems.isEmpty() ? "damaged journal" : problems, file.getFileName() + ".incomplete");
-            }
-        } catch (IOException e) {
-            EriniumSpace.LOGGER.warn("Space plans: cannot delete the journal {}: {}", file, e.toString());
+        boolean clean = problems.isEmpty() && !damaged;
+        if (!clean) {
+            EriniumSpace.LOGGER.error("Space plans: the job {} is undone, with problems ({}): the journal is kept as {}", id,
+                    problems.isEmpty() ? "damaged journal" : problems, file.getFileName() + ".incomplete");
         }
         EriniumSpace.LOGGER.info("Space plans: the job {} that a stop had interrupted is undone", id);
+        // Défait en mémoire ; le journal n'est clos qu'une fois les mondes sauvegardés : un nouvel arrêt rejoue le retour
+        // arrière, qui ne change rien à ce qui est déjà remis.
+        service.awaitSave(id, file, dimensions, clean ? StructureServiceImpl.Settle.DELETE
+                : StructureServiceImpl.Settle.KEEP_INCOMPLETE);
+        failure = base;
         state = State.FAILED;
         end();
         result.completeExceptionally(new IllegalStateException(failure));
@@ -203,7 +259,7 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
 
     private void end() {
         ended = true;
-        service.ended(id, holds);
+        service.ended(id, zoneHolds.stream().filter(java.util.Objects::nonNull).toList());
     }
 
     @Override

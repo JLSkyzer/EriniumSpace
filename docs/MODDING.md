@@ -530,8 +530,22 @@ job.cancel();                                      // ROLLING_BACK, then CANCELL
   data, entities, containers. At the next start, `Recovery` undoes every job that never committed; the job it creates ends
   `FAILED` with the failure "interrupted by a stop of the server". A move is undone on **both** sides: its source gets its
   blocks and entities back, its target is cleared as before. Details and the settings are in `docs/CONFIGURATION.md`.
+- **The journal outlives the job until every world of its zones is saved.** When a job ends in memory its zone is handed back
+  and its chunks are released, but its undo journal stays on disk, still undoable, until each world it touched has received a
+  Minecraft save event **after** the end (`StructureServiceImpl.saved`, called by the engine's `LevelEvent.Save` handler); a crash
+  before that undoes the whole job at the next start. **Residual window**: the save event is posted once the chunks are
+  serialized and queued, not once the region files are written (Minecraft's I/O worker is asynchronous; only a stop and
+  `/save-all flush` wait for the disk), so a power cut in the instant between the event and the real write can still lose the
+  job's last writes with the journal already gone. Its length is the I/O worker's latency, not measured.
+- **A rollback that cannot finish is never abandoned**: the zone stays locked, the journal kept, and a recovery job with the
+  same identifier undoes what the present worlds allow (a world that is missing is waited for; its part is undone when it
+  comes back), then retries. `/space structure jobs` shows it and says which world it waits for.
+- **A move never moves or discards a player**: players in the zone stay, a player riding a moved entity is set down (named in
+  `skipped`). A move whose block data cannot be carried (over 1 MiB, or not savable) **fails before writing anything**. Its
+  entities are taken one batch at a time, alive, and copied and removed in the same step: one that is gone by then is not
+  copied. An entity too big to journal is left where it is and named.
 - **Events** (on `MinecraftForge.EVENT_BUS`, server thread): `StructureStartEvent` (cancelable; before the first write, a
-  cancel is `SpaceRefusedException(CANCELLED)` from `submit()`), `StructureProgressEvent` (cancelable; after each batch, a
+  cancel is `SpaceRefusedException(CANCELLED)` from `submit()`; the zones are already locked when it is posted: a listener that submits another job on them gets `OVERLAP`, and one that calls `job.cancel()` on the job or throws leaves nothing locked), `StructureProgressEvent` (cancelable; after each batch, a
   cancel undoes everything and the job ends `FAILED`), `StructureEndEvent` (final state: `DONE`, `FAILED`, `CANCELLED`). All
   three carry the job, the kind (`PLACE` or `MOVE`), the dimension and the box actually written. A listener that throws is a
   cancel.
@@ -551,8 +565,9 @@ job.cancel();                                      // ROLLING_BACK, then CANCELL
   blocks (like Minecraft's structure blocks) and entities (position, facing, hanging blocks).
 - **What it does not do** (limits, not bugs): neighbours are not updated (blocks are written like `/place`); a leash is dropped
   and named in `skipped`; positions written inside block or entity data (command blocks, lodestones, spawner targets) are not
-  rewritten; an entity that entered a move's source after it was read stays; a hanging entity whose support is replaced may pop
-  off. An AxionEngine craft in a zone is refused until AxionEngine's M10.
+  rewritten; an entity that enters a move's source after its transfer started stays (the entities are taken at their turn, not
+  all at the start); one tick separates the journal's record of a batch from its write; a hanging entity whose support is replaced
+  may pop off. An AxionEngine craft in a zone is refused until AxionEngine's M10.
 - **Not measured**: `structures.blocksPerTick`, `jobsPerOwner`, `maxQueued` and the disk estimate are starting values.
 
 ## Protecting regions from machines and claims

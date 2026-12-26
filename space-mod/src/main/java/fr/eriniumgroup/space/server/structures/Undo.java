@@ -5,8 +5,10 @@ import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.structures.UndoJournal;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -22,14 +24,20 @@ import net.minecraft.world.level.block.state.BlockState;
  * <p><b>Idempotent</b> : il remet des états d'origine, qu'ils aient été modifiés ou non ; il ne recrée une entité retirée
  * que si elle manque, et ne retire une entité créée que si elle est là. Un arrêt pendant le retour arrière se rattrape en le
  * refaisant en entier.
+ *
+ * <p>Une tranche dont le monde n'est pas là (un mod retiré, un monde pas encore recréé) est mise de côté : le reste se défait
+ * sans l'attendre, et la tranche est reprise quand son monde revient ({@link #missingDimensions}).
  */
 final class Undo {
     private final StructureServiceImpl service;
     private final List<Id> dimensions;
     private final List<Box> boxes;
-    private final List<UndoJournal.Batch> batches;
+    private final List<UndoJournal.Batch> queue;
+    private final List<UndoJournal.Batch> deferred = new ArrayList<>();
+    private final int total;
     private final Map<Id, Cells.Parser> parsers = new HashMap<>();
     private final List<String> problems = new ArrayList<>();
+    private int completed;
     private int batch;
     private int stage;
     private int cursor;
@@ -45,7 +53,8 @@ final class Undo {
         this.service = service;
         this.dimensions = dimensions;
         this.boxes = boxes;
-        this.batches = batches;
+        this.queue = new ArrayList<>(batches);
+        this.total = batches.size();
     }
 
     /** {@return ce qui n'a pas pu être remis, en clair} */
@@ -60,7 +69,36 @@ final class Undo {
 
     /** {@return la part faite, de 0 à 1} */
     double progress() {
-        return batches.isEmpty() ? 1 : (double) batch / batches.size();
+        return total == 0 ? 1 : (double) completed / total;
+    }
+
+    /** {@return les mondes dont il reste des tranches à défaire (ceux qu'il faut garder verrouillés)} */
+    Set<Id> pendingDimensions() {
+        Set<Id> pending = new LinkedHashSet<>();
+        for (int i = batch; i < queue.size(); i++) {
+            pending.add(dimensionOf(queue.get(i)));
+        }
+        deferred.forEach(each -> pending.add(dimensionOf(each)));
+        return pending;
+    }
+
+    /** {@return les mondes absents dont des tranches attendent le retour} */
+    Set<Id> missingDimensions() {
+        Set<Id> missing = new LinkedHashSet<>();
+        for (UndoJournal.Batch each : deferred) {
+            if (levelOf(each) == null) {
+                missing.add(dimensionOf(each));
+            }
+        }
+        return missing;
+    }
+
+    private Id dimensionOf(UndoJournal.Batch each) {
+        return dimensions.get(Math.min(each.zone(), dimensions.size() - 1));
+    }
+
+    private ServerLevel levelOf(UndoJournal.Batch each) {
+        return each.zone() < dimensions.size() ? service.level(dimensions.get(each.zone())) : null;
     }
 
     /**
@@ -70,10 +108,27 @@ final class Undo {
      * @return vrai quand tout est défait
      */
     boolean step(long deadline) {
-        while (batch < batches.size()) {
-            UndoJournal.Batch current = batches.get(batch);
-            ServerLevel level = current.zone() < dimensions.size() ? service.level(dimensions.get(current.zone())) : null;
-            if (level == null || !ready(level, boxes.get(current.zone()), true)) {
+        while (true) {
+            if (batch >= queue.size()) {
+                if (deferred.isEmpty()) {
+                    return true;
+                }
+                if (deferred.stream().noneMatch(each -> levelOf(each) != null)) {
+                    blocked++;
+                    return false;
+                }
+                queue.addAll(deferred);
+                deferred.clear();
+                continue;
+            }
+            UndoJournal.Batch current = queue.get(batch);
+            ServerLevel level = levelOf(current);
+            if (level == null) {
+                // Ce monde n'est pas là : le reste se défait sans lui, cette tranche attend son retour.
+                deferred.add(queue.remove(batch));
+                continue;
+            }
+            if (!ready(level, boxes.get(current.zone()), true)) {
                 blocked++;
                 return false;
             }
@@ -82,13 +137,13 @@ final class Undo {
                 return false;
             }
             batch++;
+            completed++;
             stage = 0;
             cursor = 0;
-            if (System.nanoTime() >= deadline && batch < batches.size()) {
+            if (System.nanoTime() >= deadline && (batch < queue.size() || !deferred.isEmpty())) {
                 return false;
             }
         }
-        return true;
     }
 
     /** Vrai si les chunks de cette zone sont chargés, et leurs entités si on le demande. */

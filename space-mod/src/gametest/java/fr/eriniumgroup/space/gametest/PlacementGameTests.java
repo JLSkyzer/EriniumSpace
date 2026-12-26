@@ -31,6 +31,8 @@ import fr.eriniumgroup.space.server.structures.PlacementJob;
 import fr.eriniumgroup.space.server.structures.StructureServiceImpl;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -86,6 +88,7 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -394,10 +397,20 @@ public final class PlacementGameTests {
 
     /** Un plan de cette taille, par le chemin de l'import ; {@code blocks} dit chaque bloc : x, y, z, état de la palette. */
     private static Id vanilla(GameTestHelper helper, Id id, int sx, int sy, int sz, List<String> names, int[][] blocks) {
+        return vanilla(helper, id, sx, sy, sz, names, blocks, new CompoundTag[blocks.length]);
+    }
+
+    /** Comme ci-dessus, avec les données du bloc {@code i} (ou {@code null}) : un coffre, un panneau. */
+    private static Id vanilla(GameTestHelper helper, Id id, int sx, int sy, int sz, List<String> names, int[][] blocks,
+            CompoundTag[] data) {
         CompoundTag tag = skeleton(sx, sy, sz, names);
         ListTag list = new ListTag();
-        for (int[] block : blocks) {
+        for (int i = 0; i < blocks.length; i++) {
+            int[] block = blocks[i];
             CompoundTag entry = new CompoundTag();
+            if (data[i] != null) {
+                entry.put("nbt", data[i]);
+            }
             ListTag position = new ListTag();
             position.add(IntTag.valueOf(block[0]));
             position.add(IntTag.valueOf(block[1]));
@@ -448,6 +461,37 @@ public final class PlacementGameTests {
 
     private static <T extends net.minecraftforge.eventbus.api.Event> void listen(Class<T> type, Consumer<T> listener) {
         MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, type, listener);
+    }
+
+    /**
+     * Le monde est sauvegardé : l'événement que Minecraft poste à chaque sauvegarde (automatique, {@code /save-all}, arrêt).
+     * Le journal d'un travail fini attend cet événement pour chacun de ses mondes avant de disparaître.
+     */
+    private static void saved(GameTestHelper helper) {
+        MinecraftForge.EVENT_BUS.post(new LevelEvent.Save(helper.getLevel()));
+    }
+
+    private static StructureServiceImpl impl(GameTestHelper helper) {
+        return (StructureServiceImpl) structures(helper);
+    }
+
+    /**
+     * Le journal d'un travail fini est encore là, défaisable (pas « fini »), tant que le monde n'est pas sauvegardé ; une
+     * sauvegarde d'un autre monde n'y change rien ; celle du monde le supprime.
+     */
+    private static void journalSettles(GameTestHelper helper, StructureJob<?> job) {
+        Path file = placement(job).journal();
+        helper.assertTrue(Files.exists(file), "the journal of the finished job was removed before its world was saved");
+        UndoJournal.Contents contents = journal(placement(job));
+        helper.assertTrue(contents != null && contents.outcome() == UndoJournal.Outcome.UNDO,
+                "the journal of the finished job is " + (contents == null ? "unreadable" : contents.outcome())
+                        + ", not undoable");
+        helper.assertTrue(impl(helper).awaitsSave(job.id()), "the service does not wait for the save of the job's world");
+        impl(helper).saved(new Id("test", "another_world"));
+        helper.assertTrue(Files.exists(file), "the save of another world removed the journal");
+        saved(helper);
+        helper.assertTrue(!Files.exists(file), "the journal is still there once the world is saved");
+        helper.assertTrue(!impl(helper).awaitsSave(job.id()), "the service still waits for the job's world");
     }
 
     // La pose reproduit la capture
@@ -508,9 +552,9 @@ public final class PlacementGameTests {
                     helper.assertTrue(apples(level, zone) == 5 && apples(level, target) == 5, "the chests hold "
                             + apples(level, zone) + " and " + apples(level, target) + " apples");
                     helper.assertTrue(events[1] != null && events[1].equals("end DONE"), "the end event: " + events[1]);
-                    helper.assertTrue(!Files.exists(placement(job[0]).journal()), "the journal is still there");
                     helper.assertTrue(holdsOf(helper, job[0]) == 0, "the job still holds chunks");
                     helper.assertTrue(RegionProtection.mayModify(player, level, to), "the target is still locked");
+                    journalSettles(helper, job[0]);
                     helper.assertTrue(structures(helper).jobs().stream().anyMatch(known -> known.id().equals(job[0].id())),
                             "the finished job is not listed");
                     structures(helper).delete(id);
@@ -806,6 +850,22 @@ public final class PlacementGameTests {
             captured[0] = capture(helper, id, zone);
         }));
         sequence.thenWaitUntil(guard(() -> succeeded(helper, captured[0])));
+        // Les entités des chunks tenus se chargent quelques ticks après les blocs : la pose les exige, on les attend.
+        List<BlockPos> corners = new ArrayList<>();
+        for (int number = 1; number <= 3; number++) {
+            for (int dx = 0; dx <= 40; dx += 8) {
+                for (int dz = 0; dz <= 50; dz += 8) {
+                    corners.add(at.offset(48 * number + Math.min(dx, 39), 0, Math.min(dz, 49)));
+                }
+            }
+        }
+        sequence.thenWaitUntil(guard(() -> {
+            for (BlockPos corner : corners) {
+                helper.assertTrue(level.hasChunkAt(corner) && level.areEntitiesLoaded(
+                        net.minecraft.world.level.ChunkPos.asLong(corner.getX() >> 4, corner.getZ() >> 4)),
+                        "the entities of " + corner + " are not loaded yet");
+            }
+        }));
         sequence.thenExecute(guard(() -> lines.add(String.format(Locale.ROOT, "MEASURE100K capture: %d places in %.0f ms "
                 + "wall clock, plan file %d bytes", size[0] * size[1] * size[2], (System.nanoTime() - started[0]) / 1e6,
                 get(captured[0].result()).bytes()))));
@@ -829,7 +889,7 @@ public final class PlacementGameTests {
                         number, stats.ticks(), stats.batches(), stats.maxBatch(), stats.workNanos() / 1e6 / stats.ticks(),
                         stats.maxStepNanos() / 1e6, stats.maxStepPhase(), stats.workNanos() / 1e6, (System.nanoTime() - started[1]) / 1e6,
                         stats.journalBytes()));
-                helper.assertTrue(!Files.exists(stats.journal()), "the journal is still there");
+                journalSettles(helper, job[0]);
                 helper.assertTrue(level.getBlockState(to[0].offset(39, 49, 49)).is(Blocks.GOLD_BLOCK), "the far corner is not there");
             }));
         }
@@ -850,7 +910,7 @@ public final class PlacementGameTests {
             lines.add(String.format(Locale.ROOT, "MEASURE100K cancel at 50%%: the job had written %d batches; undone in %d server ticks, "
                     + "%.0f ms wall clock, longest step %.2f ms (%s)", stats.batches(), level.getGameTime() - cancelAt[0],
                     (System.nanoTime() - started[1]) / 1e6, stats.maxStepNanos() / 1e6, stats.maxStepPhase()));
-            helper.assertTrue(!Files.exists(stats.journal()), "the journal is still there");
+            journalSettles(helper, job[0]);
             helper.assertTrue(level.getBlockState(to[0].offset(0, 0, 0)).isAir() && level.getBlockState(to[0].offset(39, 49, 49))
                     .isAir(), "the rollback left blocks");
         }));
@@ -884,6 +944,42 @@ public final class PlacementGameTests {
             service(helper).chunks().release(held[0]);
             structures(helper).delete(id);
             wipe(level, new Box(at.getX(), at.getY(), at.getZ(), at.getX() + 5 * 48 + 40, at.getY() + 49, at.getZ() + 49));
+        }));
+        sequence.thenSucceed();
+    }
+
+    /**
+     * Mesure ce que coûte, sur le fil du serveur, de tenir puis relâcher une prise de chunks (le registre est écrit sur le disque
+     * et forcé à chaque fois). Les chiffres sortent sur la sortie standard, lignes {@code MEASUREHOLD} ; l'essai ne juge que
+     * l'invariant (la prise relâchée n'est plus tenue), jamais un temps.
+     */
+    @GameTest(template = "empty", batch = "placement_hold_cost", timeoutTicks = 600)
+    public static void measureAChunkHoldRelease(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        int cx = origin.getX() >> 4;
+        int cz = origin.getZ() >> 4;
+        long[] request = new long[40];
+        long[] release = new long[40];
+        var sequence = helper.startSequence();
+        sequence.thenExecute(guard(() -> {
+            for (int i = 0; i < request.length; i++) {
+                long before = System.nanoTime();
+                UUID hold = service(helper).chunks().request(OVERWORLD).chunks(cx, cz, cx, cz).owner(UUID.randomUUID())
+                        .lifetime(60).reason("eriniumspace:structure measure").hold().id();
+                request[i] = System.nanoTime() - before;
+                before = System.nanoTime();
+                service(helper).chunks().release(hold);
+                release[i] = System.nanoTime() - before;
+                helper.assertTrue(service(helper).chunks().all().stream().noneMatch(each -> each.id().equals(hold)),
+                        "the released hold is still held");
+            }
+            // La première est à froid : on la sépare des autres.
+            System.out.println(String.format(Locale.ROOT, "MEASUREHOLD release: first %.2f ms, then mean %.2f ms, max %.2f ms "
+                    + "(%d runs); request: first %.2f ms, then mean %.2f ms, max %.2f ms", release[0] / 1e6,
+                    java.util.Arrays.stream(release).skip(1).average().orElse(0) / 1e6,
+                    java.util.Arrays.stream(release).skip(1).max().orElse(0) / 1e6, release.length - 1, request[0] / 1e6,
+                    java.util.Arrays.stream(request).skip(1).average().orElse(0) / 1e6,
+                    java.util.Arrays.stream(request).skip(1).max().orElse(0) / 1e6));
         }));
         sequence.thenSucceed();
     }
@@ -970,7 +1066,7 @@ public final class PlacementGameTests {
                     helper.assertTrue(items(level, target) == 0, "the rollback dropped items");
                     helper.assertTrue(apples(level, target) == 7, "the chests hold " + apples(level, target) + " apples");
                     helper.assertTrue("end FAILED".equals(events[0]), "the end event: " + events[0]);
-                    helper.assertTrue(!Files.exists(placement(job[0]).journal()), "the journal is still there");
+                    journalSettles(helper, job[0]);
                     helper.assertTrue(RegionProtection.mayModify(player, level, to), "the target is still locked");
                     helper.assertTrue(left(helper).equals(left[0]) && service(helper).chunks().all().size() == holds[0],
                             "the job left something behind: " + left(helper));
@@ -1025,7 +1121,7 @@ public final class PlacementGameTests {
                     helper.assertTrue(print(level, target).equals(before[0]), "the target is not what it was:\n" + before[0]
                             + "\n--\n" + print(level, target));
                     helper.assertTrue(items(level, target) == 0, "the rollback dropped items");
-                    helper.assertTrue(!Files.exists(placement(job[0]).journal()), "the journal is still there");
+                    journalSettles(helper, job[0]);
                     Settings.release(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK);
                     structures(helper).delete(id);
                     discard(zone, level);
@@ -1049,6 +1145,9 @@ public final class PlacementGameTests {
         StructureJob<StructureResult>[] job = new StructureJob[1];
         StructureJob<StructureResult>[] done = new StructureJob[1];
         String[] before = new String[1];
+        // Ce qui est tombé au sol est noté à chaque tick et jugé à la fin : une attente qui échoue est rejouée, et le dernier
+        // message (le travail est fini) cacherait le premier (le coffre a lâché son contenu).
+        String[] dropped = new String[1];
         helper.startSequence()
                 .thenExecute(guard(() -> captured[0] = capture(helper, id, zone)))
                 .thenWaitUntil(guard(() -> succeeded(helper, captured[0])))
@@ -1064,13 +1163,17 @@ public final class PlacementGameTests {
                     job[0] = structures(helper).place(id).at(OVERWORLD, to).replaceNonAir(true).submit();
                 }))
                 .thenWaitUntil(guard(() -> {
-                    helper.assertTrue(items(level, target) == 0, "a replaced chest dropped its contents");
+                    if (items(level, target) != 0 && dropped[0] == null) {
+                        dropped[0] = "a replaced chest dropped its contents (" + items(level, target) + " items) at batch "
+                                + placement(job[0]).batches();
+                    }
                     helper.assertTrue(placement(job[0]).batches() >= 4 && !finished(job[0]), "the job has written "
                             + placement(job[0]).batches() + " batches, state " + job[0].state());
                 }))
                 .thenExecute(guard(() -> job[0].cancel()))
                 .thenWaitUntil(guard(() -> ended(helper, job[0], StructureJob.State.CANCELLED)))
                 .thenExecute(guard(() -> {
+                    helper.assertTrue(dropped[0] == null, dropped[0]);
                     helper.assertTrue(print(level, target).equals(before[0]), "the target is not what it was");
                     helper.assertTrue(apples(level, target) == 7 && apples(level, zone) == 5, "the chests hold "
                             + apples(level, target) + " and " + apples(level, zone) + " apples after the rollback");
@@ -1080,10 +1183,13 @@ public final class PlacementGameTests {
                     done[0] = structures(helper).place(id).at(OVERWORLD, to).replaceNonAir(true).submit();
                 }))
                 .thenWaitUntil(guard(() -> {
-                    helper.assertTrue(items(level, target) == 0, "a replaced chest dropped its contents");
+                    if (items(level, target) != 0 && dropped[0] == null) {
+                        dropped[0] = "a replaced chest dropped its contents while the placement ran";
+                    }
                     succeeded(helper, done[0]);
                 }))
                 .thenExecute(guard(() -> {
+                    helper.assertTrue(dropped[0] == null, dropped[0]);
                     helper.assertTrue(apples(level, target) == 5 && apples(level, zone) == 5, "the chests hold "
                             + apples(level, target) + " and " + apples(level, zone) + " apples after the placement");
                     helper.assertTrue(items(level, target) == 0, "the placement dropped items");
@@ -1102,7 +1208,7 @@ public final class PlacementGameTests {
         final ExecutorService background = Executors.newSingleThreadExecutor();
         final Path folder;
         final Path records;
-        final StructureLocks locks = new StructureLocks();
+        StructureLocks locks = new StructureLocks();
         CachedStore store;
         StructureServiceImpl service;
 
@@ -1120,8 +1226,9 @@ public final class PlacementGameTests {
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
+            locks = new StructureLocks();
             service = new StructureServiceImpl(server(helper), PlacementGameTests.service(helper), store, background, folder,
-                    new StructureLocks(), type -> null);
+                    locks, type -> null);
             return service;
         }
 
@@ -1197,6 +1304,8 @@ public final class PlacementGameTests {
                     helper.assertTrue(print(level, target).equals(before[0]), "the target is not what it was:\n" + before[0]
                             + "\n--\n" + print(level, target));
                     helper.assertTrue(items(level, target) == 0, "the recovery dropped items");
+                    helper.assertTrue(Files.exists(placement(job[0]).journal()), "the journal went before the world was saved");
+                    second[0].saved(OVERWORLD);
                     helper.assertTrue(!Files.exists(placement(job[0]).journal()), "the journal is still there");
                     helper.assertTrue(second[0].blueprint(id).isPresent(), "the plan is gone");
                     // Un troisième démarrage n'a plus rien à défaire.
@@ -1225,6 +1334,9 @@ public final class PlacementGameTests {
         String empty = print(level, target);
         StructureJob<StructureResult>[] job = new StructureJob[1];
         int[] seen = new int[2];
+        // Ce qui est vu à chaque tick est noté ici et jugé à la fin : une assertion levée dans l'attente est rejouée au tick
+        // suivant (et oubliée) quand le monde change.
+        List<String> violations = new ArrayList<>();
         helper.startSequence()
                 .thenExecute(guard(() -> {
                     Settings.hold(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK, 12);
@@ -1235,18 +1347,24 @@ public final class PlacementGameTests {
                     job[0] = structures(helper).move().from(OVERWORLD, zone).to(OVERWORLD, to).submit();
                 }))
                 .thenWaitUntil(guard(() -> {
-                    // À aucun moment il n'y a moins de cinq pommes ni de dix : rien n'est perdu, ni le contenu doublé de façon
-                    // durable (les deux copies coexistent entre les deux phases).
+                    // À aucun moment il n'y a moins de cinq pommes ni de dix : rien n'est perdu, ni doublé au-delà de ce que
+                    // le déplacement doit montrer entre ses deux phases (les deux copies coexistent).
                     int count = apples(level, zone) + apples(level, target);
-                    helper.assertTrue(count >= 5 && count <= 10, "the move shows " + count + " apples");
+                    if (count < 5 || count > 10) {
+                        violations.add("the move shows " + count + " apples");
+                    }
                     if (count == 10) {
                         seen[0]++;
                     }
-                    helper.assertTrue(items(level, zone) == 0 && items(level, target) == 0, "the move dropped items");
+                    if (items(level, zone) != 0 || items(level, target) != 0) {
+                        violations.add("the move dropped items");
+                    }
                     seen[1] = Math.max(seen[1], placement(job[0]).batches());
                     succeeded(helper, job[0]);
                 }))
                 .thenExecute(guard(() -> {
+                    helper.assertTrue(violations.isEmpty(), "the move broke an invariant: " + violations);
+                    helper.assertTrue(seen[0] > 0, "the check never saw both copies together: it did not watch the move");
                     StructureResult result = get(job[0].result());
                     helper.assertTrue(print(level, target).equals(original), "the target is not the source:\n" + original
                             + "\n--\n" + print(level, target));
@@ -1262,7 +1380,7 @@ public final class PlacementGameTests {
                     helper.assertTrue(result.entities() == 2, "the result counts " + result.entities() + " entities");
                     helper.assertTrue(result.skipped().isEmpty(), "the move skipped " + result.skipped());
                     helper.assertTrue(items(level, zone) == 0 && items(level, target) == 0, "the move dropped items");
-                    helper.assertTrue(!Files.exists(placement(job[0]).journal()), "the journal is still there");
+                    journalSettles(helper, job[0]);
                     helper.assertTrue(seen[1] >= 4, "the move had " + seen[1] + " batches");
                     Settings.release(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK);
                     discard(zone, level);
@@ -1329,6 +1447,7 @@ public final class PlacementGameTests {
                     helper.assertTrue(apples(level, zone) == 5 && apples(level, target) == 0, "the chests hold "
                             + apples(level, zone) + " and " + apples(level, target) + " apples");
                     helper.assertTrue(items(level, zone) == 0 && items(level, target) == 0, "the recovery dropped items");
+                    second[0].saved(OVERWORLD);
                     helper.assertTrue(!Files.exists(placement(job[0]).journal()), "the journal is still there");
                     Settings.release(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK);
                     rig.close();
@@ -1914,6 +2033,966 @@ public final class PlacementGameTests {
                     structures(helper).delete(id);
                     fill(level, box(to, 3, 7, 3), Blocks.AIR.defaultBlockState());
                     fill(level, zone, Blocks.AIR.defaultBlockState());
+                }))
+                .thenSucceed();
+    }
+
+    // Relecture de la tâche 8 : le journal ne disparaît qu'une fois ses mondes sauvegardés
+
+    @GameTest(template = "empty", batch = "placement_journal", timeoutTicks = 900)
+    public static void aFinishedJobKeepsItsJournalUntilItsWorldsAreSaved(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 34);
+        BlockPos to = at.offset(8, 0, 0);
+        Box zone = box(at, 4, 2, 3);
+        Box target = box(to, 4, 2, 3);
+        Id id = plan("journal");
+        house(level, at);
+        stockedTarget(level, to);
+        ServerPlayer player = TestPlayers.connected(helper);
+        StructureJob<BlueprintInfo>[] captured = new StructureJob[1];
+        StructureJob<StructureResult>[] done = new StructureJob[1];
+        StructureJob<StructureResult>[] cancelled = new StructureJob[1];
+        BlockPos farther = to.offset(12, 0, 0);
+        Box second = box(farther, 4, 2, 3);
+        helper.startSequence()
+                .thenExecute(guard(() -> captured[0] = capture(helper, id, zone)))
+                .thenWaitUntil(guard(() -> succeeded(helper, captured[0])))
+                .thenExecute(guard(() -> done[0] = structures(helper).place(id).at(OVERWORLD, to).replaceNonAir(true)
+                        .actor(player).submit()))
+                .thenWaitUntil(guard(() -> succeeded(helper, done[0])))
+                .thenExecute(guard(() -> {
+                    // Le travail est fini : sa zone est rendue et ses chunks relâchés, mais le monde n'a pas été sauvegardé :
+                    // un arrêt brutal ici perdrait ce que le monde n'a pas encore écrit, et seul le journal sait le défaire.
+                    helper.assertTrue(RegionProtection.mayModify(player, level, to), "the target is still locked");
+                    helper.assertTrue(holdsOf(helper, done[0]) == 0, "the job still holds chunks");
+                    journalSettles(helper, done[0]);
+                    // Une place par tick : la maison n'a que neuf blocs, et l'annulation vient un tick après qu'on a vu
+                    // trois tranches ; avec quatre places elle était déjà finie.
+                    Settings.hold(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK, 1);
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> cancelled[0] = structures(helper).place(id).at(OVERWORLD, farther).submit()))
+                .thenWaitUntil(guard(() -> helper.assertTrue(placement(cancelled[0]).batches() >= 2 && !finished(cancelled[0]),
+                        "the job has written " + placement(cancelled[0]).batches() + " batches, state "
+                                + cancelled[0].state())))
+                .thenExecute(guard(() -> cancelled[0].cancel()))
+                .thenWaitUntil(guard(() -> ended(helper, cancelled[0], StructureJob.State.CANCELLED)))
+                .thenExecute(guard(() -> {
+                    // Un retour arrière fini garde son journal aussi : ce qu'il a remis n'est pas encore sur le disque.
+                    helper.assertTrue(print(level, second).lines().allMatch(line -> line.contains("minecraft:air")),
+                            "the rollback left blocks in the second target");
+                    journalSettles(helper, cancelled[0]);
+                    Settings.release(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK);
+                    structures(helper).delete(id);
+                    discard(zone, level);
+                    discard(target, level);
+                    discard(second, level);
+                    leave(helper, player);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "placement_journal_recovery", timeoutTicks = 900)
+    public static void aRecoveredJobKeepsItsJournalUntilItsWorldsAreSaved(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 35);
+        BlockPos to = at.offset(8, 0, 0);
+        Box zone = box(at, 4, 2, 3);
+        Box target = box(to, 4, 2, 3);
+        Id id = plan("recovered");
+        house(level, at);
+        stockedTarget(level, to);
+        Rig rig = new Rig(server(helper));
+        StructureServiceImpl[] first = new StructureServiceImpl[1];
+        StructureServiceImpl[] second = new StructureServiceImpl[1];
+        StructureJob<BlueprintInfo>[] captured = new StructureJob[1];
+        StructureJob<StructureResult>[] job = new StructureJob[1];
+        String[] before = new String[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    first[0] = rig.open(helper);
+                    captured[0] = first[0].capture(id, OVERWORLD).box(zone).submit();
+                }))
+                .thenWaitUntil(guard(() -> {
+                    first[0].tick();
+                    succeeded(helper, captured[0]);
+                }))
+                .thenExecute(guard(() -> Settings.hold(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK, 8)))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> {
+                    before[0] = print(level, target);
+                    job[0] = first[0].place(id).at(OVERWORLD, to).replaceNonAir(true).submit();
+                }))
+                .thenWaitUntil(guard(() -> {
+                    first[0].tick();
+                    helper.assertTrue(journaledBatches(journal(placement(job[0]))) >= 3 && !finished(job[0]),
+                            "the journal has " + journaledBatches(journal(placement(job[0]))) + " batches");
+                }))
+                .thenIdle(5)
+                .thenExecute(guard(() -> second[0] = rig.open(helper)))
+                .thenWaitUntil(guard(() -> {
+                    second[0].tick();
+                    helper.assertTrue(finished(second[0].jobs().get(0)), "the recovery is " + second[0].jobs().get(0).state());
+                }))
+                .thenExecute(guard(() -> {
+                    UUID recovered = second[0].jobs().get(0).id();
+                    Path file = placement(job[0]).journal();
+                    helper.assertTrue(print(level, target).equals(before[0]), "the target is not what it was");
+                    // Défait en mémoire, pas encore sur le disque : le journal reste jusqu'à la sauvegarde du monde, pour
+                    // qu'un nouvel arrêt rejoue le retour arrière.
+                    helper.assertTrue(Files.exists(file), "the journal went before the world was saved");
+                    helper.assertTrue(second[0].awaitsSave(recovered), "the recovery does not wait for the save of the world");
+                    second[0].saved(new Id("test", "another_world"));
+                    helper.assertTrue(Files.exists(file), "the save of another world removed the journal");
+                    second[0].saved(OVERWORLD);
+                    helper.assertTrue(!Files.exists(file), "the journal is still there once the world is saved");
+                    Settings.release(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK);
+                    rig.close();
+                    discard(zone, level);
+                    discard(target, level);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "placement_crash_unsaved", timeoutTicks = 900)
+    public static void aMoveWhoseTargetWasNotWrittenIsUndoneAtStart(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 36);
+        BlockPos to = at.offset(8, 0, 0);
+        Box zone = box(at, 4, 2, 3);
+        Box target = box(to, 4, 2, 3);
+        house(level, at);
+        String original = print(level, zone);
+        String empty = print(level, target);
+        Rig rig = new Rig(server(helper));
+        StructureServiceImpl[] first = new StructureServiceImpl[1];
+        StructureServiceImpl[] second = new StructureServiceImpl[1];
+        StructureJob<StructureResult>[] job = new StructureJob[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    first[0] = rig.open(helper);
+                    job[0] = first[0].move().from(OVERWORLD, zone).to(OVERWORLD, to).submit();
+                }))
+                .thenWaitUntil(guard(() -> {
+                    first[0].tick();
+                    succeeded(helper, job[0]);
+                }))
+                .thenExecute(guard(() -> {
+                    // Le déplacement est fini en mémoire. Sur le disque : le chunk de la source est écrit (vide), celui de la
+                    // cible ne l'est pas (elle est telle qu'avant). Le processus s'arrête avant la sauvegarde de la cible.
+                    helper.assertTrue(print(level, zone).lines().noneMatch(line -> line.contains("chest")), "the source is not empty");
+                    wipe(level, target);
+                    helper.assertTrue(print(level, target).equals(empty), "the target was not emptied");
+                    second[0] = rig.open(helper);
+                    helper.assertTrue(second[0].jobs().size() == 1, "the start found " + second[0].jobs().size()
+                            + " jobs: the journal of the finished move went before its worlds were saved");
+                }))
+                .thenWaitUntil(guard(() -> {
+                    second[0].tick();
+                    helper.assertTrue(finished(second[0].jobs().get(0)), "the recovery is " + second[0].jobs().get(0).state());
+                }))
+                .thenExecute(guard(() -> {
+                    // Ni source vide et cible vide, ni les deux : le déplacement est défait en entier.
+                    helper.assertTrue(print(level, zone).equals(original), "the source is not what it was:\n" + original
+                            + "\n--\n" + print(level, zone));
+                    helper.assertTrue(print(level, target).equals(empty), "the target is not empty:\n" + print(level, target));
+                    helper.assertTrue(apples(level, zone) == 5 && apples(level, target) == 0, "the chests hold "
+                            + apples(level, zone) + " and " + apples(level, target) + " apples");
+                    second[0].saved(OVERWORLD);
+                    rig.close();
+                    discard(zone, level);
+                    discard(target, level);
+                }))
+                .thenSucceed();
+    }
+
+    // Relecture : une tranche dont l'écriture lève est défaite aussi
+
+    @GameTest(template = "empty", batch = "placement_throw_entities", timeoutTicks = 600)
+    public static void aThrowingWriteIsUndoneToo(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 37);
+        BlockPos to = at.offset(8, 0, 0);
+        Box zone = box(at, 4, 2, 3);
+        Box target = box(to, 4, 2, 3);
+        Id id = plan("throwing");
+        house(level, at);
+        StructureJob<BlueprintInfo>[] captured = new StructureJob[1];
+        StructureJob<StructureResult>[] job = new StructureJob[1];
+        boolean[] armed = new boolean[1];
+        int[] joined = new int[1];
+        String[] before = new String[1];
+        // Un écouteur qui lève pour la deuxième entité du plan : la première est déjà dans le monde, la tranche est à moitié
+        // écrite.
+        Consumer<net.minecraftforge.event.entity.EntityJoinLevelEvent> bomb = event -> {
+            BlockPos at2 = event.getEntity().blockPosition();
+            if (armed[0] && event.getLevel() == level && target.contains(at2.getX(), at2.getY(), at2.getZ())
+                    && ++joined[0] == 2) {
+                throw new IllegalStateException("a listener refuses the second entity");
+            }
+        };
+        listen(net.minecraftforge.event.entity.EntityJoinLevelEvent.class, bomb);
+        helper.startSequence()
+                .thenExecute(guard(() -> captured[0] = capture(helper, id, zone)))
+                .thenWaitUntil(guard(() -> succeeded(helper, captured[0])))
+                .thenExecute(guard(() -> {
+                    before[0] = print(level, target);
+                    armed[0] = true;
+                    job[0] = structures(helper).place(id).at(OVERWORLD, to).submit();
+                }))
+                .thenWaitUntil(guard(() -> ended(helper, job[0], StructureJob.State.FAILED)))
+                .thenExecute(guard(() -> {
+                    armed[0] = false;
+                    MinecraftForge.EVENT_BUS.unregister(bomb);
+                    helper.assertTrue(joined[0] >= 2, "the listener never refused an entity (" + joined[0] + " joined)");
+                    helper.assertTrue(job[0].failure().orElse("").contains("second entity"), "the failure is "
+                            + job[0].failure());
+                    helper.assertTrue(entitiesIn(level, target) == 0, "the rollback left " + entitiesIn(level, target)
+                            + " entities of the plan in the target");
+                    helper.assertTrue(print(level, target).equals(before[0]), "the target is not what it was:\n" + before[0]
+                            + "\n--\n" + print(level, target));
+                    structures(helper).delete(id);
+                    discard(zone, level);
+                    discard(target, level);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "placement_throw_blocks", timeoutTicks = 600)
+    public static void aThrowingBlockWriteIsUndoneToo(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 38);
+        BlockPos to = at.offset(8, 0, 0);
+        Box target = box(to, 4, 2, 3);
+        Id id = plan("throwing_block");
+        stockedTarget(level, to);
+        // Une pierre, un coffre dont le nom n'est pas du JSON (son chargement lève), une pierre : la tranche est à moitié
+        // écrite quand le coffre lève.
+        CompoundTag broken = new CompoundTag();
+        broken.putString("id", "minecraft:chest");
+        broken.putString("CustomName", "{");
+        CompoundTag[] data = new CompoundTag[3];
+        data[1] = broken;
+        vanilla(helper, id, 3, 1, 1, List.of("minecraft:stone", "minecraft:chest"),
+                new int[][] {{0, 0, 0, 0}, {1, 0, 0, 1}, {2, 0, 0, 0}}, data);
+        StructureJob<StructureResult>[] job = new StructureJob[1];
+        String[] before = new String[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    before[0] = print(level, target);
+                    job[0] = structures(helper).place(id).at(OVERWORLD, to).replaceNonAir(true).submit();
+                }))
+                .thenWaitUntil(guard(() -> ended(helper, job[0], StructureJob.State.FAILED)))
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(job[0].failure().isPresent(), "a failed job says nothing");
+                    helper.assertTrue(print(level, target).equals(before[0]), "the target is not what it was:\n" + before[0]
+                            + "\n--\n" + print(level, target));
+                    helper.assertTrue(apples(level, target) == 7, "the chests hold " + apples(level, target) + " apples");
+                    helper.assertTrue(items(level, target) == 0, "the rollback dropped items");
+                    structures(helper).delete(id);
+                    discard(target, level);
+                }))
+                .thenSucceed();
+    }
+
+    // Relecture : ce qu'un déplacement fait des joueurs, de ce qu'il ne sait pas porter, de ce qui bouge pendant qu'il travaille
+
+    @GameTest(template = "empty", batch = "placement_move_player", timeoutTicks = 400)
+    public static void aMoveNeverDiscardsAPassengerPlayer(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 39);
+        BlockPos to = at.offset(8, 0, 0);
+        Box zone = box(at, 2, 1, 2);
+        Box target = box(to, 2, 1, 2);
+        level.setBlock(at, Blocks.STONE.defaultBlockState(), 2);
+        Pig pig = new Pig(net.minecraft.world.entity.EntityType.PIG, level);
+        pig.setNoAi(true);
+        pig.moveTo(at.getX() + 1.5, at.getY(), at.getZ() + 1.5);
+        level.addFreshEntity(pig);
+        ServerPlayer player = TestPlayers.connected(helper);
+        StructureJob<StructureResult>[] job = new StructureJob[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    player.teleportTo(level, pig.getX(), pig.getY(), pig.getZ(), 0, 0);
+                    helper.assertTrue(player.startRiding(pig, true), "the player cannot ride the pig");
+                    job[0] = structures(helper).move().from(OVERWORLD, zone).to(OVERWORLD, to).submit();
+                }))
+                .thenWaitUntil(guard(() -> succeeded(helper, job[0])))
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(!player.isRemoved(), "the move discarded the player who rode the pig");
+                    helper.assertTrue(server(helper).getPlayerList().getPlayer(player.getUUID()) == player,
+                            "the player is gone from the player list");
+                    helper.assertTrue(!pig.isAlive() && entitiesIn(level, zone) == 0, "the pig is still in the source");
+                    helper.assertTrue(entitiesIn(level, target) == 1, "the target has " + entitiesIn(level, target) + " entities");
+                    helper.assertTrue(player.getVehicle() == null, "the player still rides the old pig");
+                    helper.assertTrue(job[0].notes().stream().anyMatch(note -> note.contains("player") && note.contains("riding")),
+                            "the move does not say what it did to the player: " + job[0].notes());
+                    leave(helper, player);
+                    discard(zone, level);
+                    discard(target, level);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "placement_move_big", timeoutTicks = 400)
+    public static void aMoveRefusesWhatItCannotCarry(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 40);
+        BlockPos to = at.offset(8, 0, 0);
+        Box zone = box(at, 1, 0, 1);
+        Box target = box(to, 1, 0, 1);
+        // Un coffre dont les données (1,2 Mo) dépassent ce qu'un plan peut porter (1 Mio).
+        level.setBlock(at, Blocks.CHEST.defaultBlockState(), 2);
+        ChestBlockEntity chest = (ChestBlockEntity) level.getBlockEntity(at);
+        ItemStack heavy = new ItemStack(Items.DIAMOND, 3);
+        CompoundTag tag = new CompoundTag();
+        tag.putByteArray("noise", new byte[1_200_000]);
+        heavy.setTag(tag);
+        chest.setItem(0, heavy);
+        StructureJob<StructureResult>[] job = new StructureJob[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> job[0] = structures(helper).move().from(OVERWORLD, zone).to(OVERWORLD, to).submit()))
+                .thenWaitUntil(guard(() -> helper.assertTrue(finished(job[0]), "the job is " + job[0].state())))
+                .thenExecute(guard(() -> {
+                    // Un déplacement qui ne peut pas tout porter n'efface rien : il échoue avant d'écrire.
+                    helper.assertTrue(job[0].state() == StructureJob.State.FAILED, "the move ended " + job[0].state()
+                            + ": it erased a source whose data it could not carry");
+                    helper.assertTrue(level.getBlockEntity(at) instanceof ChestBlockEntity kept
+                            && kept.getItem(0).is(Items.DIAMOND) && kept.getItem(0).getCount() == 3
+                            && kept.getItem(0).getTag() != null && kept.getItem(0).getTag().getByteArray("noise").length == 1_200_000,
+                            "the source chest lost its content");
+                    helper.assertTrue(level.getBlockState(to).isAir(), "the target was written");
+                    helper.assertTrue(job[0].failure().orElse("").contains("bytes"), "the failure does not say why: "
+                            + job[0].failure());
+                    level.removeBlockEntity(at);
+                    level.setBlock(at, Blocks.AIR.defaultBlockState(), 2 | 16);
+                    discard(zone, level);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "placement_move_item", timeoutTicks = 600)
+    public static void aMoveDoesNotDuplicateWhatLeavesTheSource(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 34);
+        BlockPos to = at.offset(8, 0, 0);
+        Box zone = box(at, 4, 1, 4);
+        Box target = box(to, 4, 1, 4);
+        fill(level, box(at, 4, 0, 4), Blocks.STONE.defaultBlockState());
+        ItemEntity pile = new ItemEntity(level, at.getX() + 2.5, at.getY() + 1.0, at.getZ() + 2.5, new ItemStack(Items.DIAMOND, 64));
+        pile.setNoGravity(true);
+        pile.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+        pile.setUnlimitedLifetime();
+        pile.setNeverPickUp();
+        level.addFreshEntity(pile);
+        ServerPlayer player = TestPlayers.connected(helper);
+        StructureJob<StructureResult>[] job = new StructureJob[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> Settings.hold(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK, 4)))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> job[0] = structures(helper).move().from(OVERWORLD, zone).to(OVERWORLD, to).submit()))
+                .thenWaitUntil(guard(() -> helper.assertTrue(placement(job[0]).batches() >= 2 && !finished(job[0]),
+                        "the move has written " + placement(job[0]).batches() + " batches, state " + job[0].state())))
+                .thenExecute(guard(() -> {
+                    // À mi-travail, un joueur prend l'objet dans la source.
+                    helper.assertTrue(pile.isAlive(), "the pile is gone before the player takes it");
+                    pile.discard();
+                    helper.assertTrue(player.getInventory().add(new ItemStack(Items.DIAMOND, 64)), "the inventory is full");
+                }))
+                .thenWaitUntil(guard(() -> succeeded(helper, job[0])))
+                .thenExecute(guard(() -> {
+                    int diamonds = player.getInventory().countItem(Items.DIAMOND);
+                    AABB around = new AABB(at.getX() - 4, at.getY() - 2, at.getZ() - 4, at.getX() + 16, at.getY() + 4, at.getZ() + 8);
+                    for (ItemEntity found : level.getEntitiesOfClass(ItemEntity.class, around)) {
+                        if (found.getItem().is(Items.DIAMOND)) {
+                            diamonds += found.getItem().getCount();
+                        }
+                    }
+                    helper.assertTrue(diamonds == 64, "there are " + diamonds + " diamonds, the player took 64 from the source");
+                    Settings.release(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK);
+                    leave(helper, player);
+                    discard(zone, level);
+                    discard(target, level);
+                }))
+                .thenSucceed();
+    }
+
+    // Relecture : un monde absent à la reprise, un retour arrière qui n'aboutit pas
+
+    @GameTest(template = "empty", batch = "placement_gone_world", timeoutTicks = 600)
+    public static void aRecoveryWithAGoneWorldUndoesWhatItCan(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 35);
+        Box target = box(at, 1, 0, 1);
+        Id gone = new Id("test", "gone_world");
+        Box lost = new Box(0, 70, 0, 1, 70, 1);
+        fill(level, target, Blocks.STONE.defaultBlockState());
+        Rig rig = new Rig(server(helper));
+        UUID jobId = UUID.randomUUID();
+        // Le journal d'un déplacement que l'arrêt a interrompu : la cible est dans le monde d'essai, la source dans un monde
+        // que ce serveur n'a plus (un mod retiré). La cible est restée de pierre ; la source est dans le monde absent.
+        UndoJournal.Header header = new UndoJournal.Header(jobId, UndoJournal.Kind.MOVE, System.currentTimeMillis() / 1000.0,
+                List.of(new UndoJournal.Zone(OVERWORLD.toString(), target), new UndoJournal.Zone(gone.toString(), lost)));
+        List<UndoJournal.Cell> near = new ArrayList<>();
+        for (int x = target.minX(); x <= target.maxX(); x++) {
+            for (int z = target.minZ(); z <= target.maxZ(); z++) {
+                near.add(new UndoJournal.Cell(x, target.minY(), z, "minecraft:air", null));
+            }
+        }
+        UndoJournal.Batch nearBatch = new UndoJournal.Batch(0, near, List.of(), List.of());
+        UndoJournal.Batch lostBatch = new UndoJournal.Batch(1, List.of(new UndoJournal.Cell(0, 70, 0, "minecraft:stone", null)),
+                List.of(), List.of());
+        Path journalFile = rig.folder.resolve("jobs").resolve(jobId + ".undo");
+        StructureServiceImpl[] opened = new StructureServiceImpl[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    try {
+                        byte[] prefix = UndoJournal.prefix(header);
+                        byte[] first = UndoJournal.frame(nearBatch);
+                        byte[] all = new byte[prefix.length + first.length];
+                        System.arraycopy(prefix, 0, all, 0, prefix.length);
+                        System.arraycopy(first, 0, all, prefix.length, first.length);
+                        UndoJournal.append(journalFile, all);
+                        UndoJournal.append(journalFile, UndoJournal.frame(lostBatch));
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                    opened[0] = rig.open(helper);
+                    helper.assertTrue(opened[0].jobs().size() == 1, "the start found " + opened[0].jobs().size() + " jobs");
+                }))
+                .thenWaitUntil(guard(() -> {
+                    opened[0].tick();
+                    // La part du monde qui est là est défaite, sans attendre celle qui n'y est pas.
+                    helper.assertTrue(level.getBlockState(at).isAir() && level.getBlockState(at.offset(1, 0, 1)).isAir(),
+                            "the part of the job in a world that is here was not undone");
+                }))
+                .thenIdle(5)
+                .thenExecute(guard(() -> {
+                    opened[0].tick();
+                    StructureJob<?> recovery = opened[0].jobs().get(0);
+                    helper.assertTrue(!finished(recovery), "the recovery ended " + recovery.state() + " with a world missing");
+                    helper.assertTrue(Files.exists(journalFile), "the journal was removed before the whole job was undone");
+                    helper.assertTrue(rig.locks.locked(gone, 0, 70, 0), "the zone in the missing world is not locked");
+                    helper.assertTrue(!rig.locks.locked(OVERWORLD, at.getX(), at.getY(), at.getZ()),
+                            "the zone that was undone is still locked");
+                    String said = recovery.failure().orElse("") + recovery.notes();
+                    helper.assertTrue(said.contains(gone.toString()), "the recovery does not say which world it waits for: " + said);
+                    rig.close();
+                    discard(target, level);
+                }))
+                .thenSucceed();
+    }
+
+    /**
+     * Un journal dont l'en-tête est abîmé (alors que d'autres enregistrements le suivent) ne dit plus où est sa zone : il ne
+     * verrouille rien, mais il n'est pas supprimé non plus, car ce qu'il dit des lots n'est pas perdu pour qui voudra le lire.
+     * Il est gardé sous le nom {@code .incomplete}, et le dit dans la liste des problèmes.
+     */
+    @GameTest(template = "empty", batch = "placement_damaged_header", timeoutTicks = 200)
+    public static void aJournalWithADamagedHeaderIsKept(GameTestHelper helper) {
+        Settings.reset();
+        Rig rig = new Rig(server(helper));
+        UUID jobId = UUID.randomUUID();
+        UndoJournal.Header header = new UndoJournal.Header(jobId, UndoJournal.Kind.PLACE, System.currentTimeMillis() / 1000.0,
+                List.of(new UndoJournal.Zone(OVERWORLD.toString(), new Box(0, 70, 0, 1, 70, 1))));
+        Path journalFile = rig.folder.resolve("jobs").resolve(jobId + ".undo");
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    byte[] prefix = UndoJournal.prefix(header);
+                    // Un octet du corps de l'en-tête change : sa somme ne tient plus, et un enregistrement valide le suit.
+                    prefix[prefix.length - 6] ^= 0x55;
+                    byte[] after = UndoJournal.frame(new UndoJournal.PhaseDone(0));
+                    byte[] all = new byte[prefix.length + after.length];
+                    System.arraycopy(prefix, 0, all, 0, prefix.length);
+                    System.arraycopy(after, 0, all, prefix.length, after.length);
+                    try {
+                        UndoJournal.append(journalFile, all);
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                    UndoJournal.Contents read;
+                    try {
+                        read = UndoJournal.read(journalFile);
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                    helper.assertTrue(read.header() == null && read.damaged(), "the fixture is not a damaged header: header "
+                            + read.header() + ", damaged " + read.damaged());
+                    StructureServiceImpl opened = rig.open(helper);
+                    Path kept = journalFile.resolveSibling(journalFile.getFileName() + ".incomplete");
+                    helper.assertTrue(!Files.exists(journalFile) && Files.exists(kept), "the damaged journal was "
+                            + (Files.exists(journalFile) ? "left in place" : "deleted"));
+                    helper.assertTrue(opened.problems().stream().anyMatch(problem -> problem.contains("damaged header")),
+                            "the problems do not mention it: " + opened.problems());
+                    helper.assertTrue(opened.jobs().isEmpty() && rig.locks.isEmpty(), "a job or a lock came from a journal that "
+                            + "says nothing of its zone");
+                    rig.close();
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "placement_abandon", timeoutTicks = 900)
+    public static void aRollbackThatCannotFinishKeepsTheZoneLocked(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 36);
+        BlockPos to = at.offset(8, 0, 0);
+        Box zone = box(at, 4, 2, 3);
+        Box target = box(to, 4, 2, 3);
+        Id id = plan("abandon");
+        // Vingt porte-armure : plus qu'une tranche d'entités (seize), pour que le travail ne soit pas déjà à son terme quand
+        // les premiers sont posés.
+        for (int i = 0; i < 20; i++) {
+            ArmorStand stand = new ArmorStand(level, at.getX() + 0.5 + i % 5, at.getY(), at.getZ() + 0.5 + i / 5);
+            stand.setNoGravity(true);
+            level.addFreshEntity(stand);
+        }
+        ServerPlayer player = TestPlayers.connected(helper);
+        StructureJob<BlueprintInfo>[] captured = new StructureJob[1];
+        StructureJob<StructureResult>[] job = new StructureJob[1];
+        boolean[] armed = new boolean[1];
+        boolean[] cancelled = new boolean[1];
+        int[] thrown = new int[1];
+        String[] before = new String[1];
+        // Un écouteur qui lève quand le retour arrière retire une entité posée : le retour arrière échoue, une fois.
+        Consumer<net.minecraftforge.event.entity.EntityLeaveLevelEvent> bomb = event -> {
+            BlockPos here = event.getEntity().blockPosition();
+            if (armed[0] && event.getLevel() == level && target.contains(here.getX(), here.getY(), here.getZ())) {
+                armed[0] = false;
+                thrown[0]++;
+                throw new IllegalStateException("a listener refuses to let an entity leave");
+            }
+        };
+        listen(net.minecraftforge.event.entity.EntityLeaveLevelEvent.class, bomb);
+        helper.startSequence()
+                .thenExecute(guard(() -> captured[0] = capture(helper, id, zone)))
+                .thenWaitUntil(guard(() -> succeeded(helper, captured[0])))
+                // Quatre places par tranche : vingt entités font cinq tranches, on en annule le travail entre la deuxième et la
+                // dernière (avec dix par tranche, deux tranches suffisaient et le travail était fini avant l'annulation).
+                .thenExecute(guard(() -> Settings.hold(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK, 4)))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> {
+                    before[0] = print(level, target);
+                    job[0] = structures(helper).place(id).at(OVERWORLD, to).submit();
+                }))
+                .thenWaitUntil(guard(() -> {
+                    if (!cancelled[0]) {
+                        // Les premières tranches d'entités sont posées, pas les dernières : on annule à ce moment.
+                        helper.assertTrue(entitiesIn(level, target) >= 8 && !finished(job[0]),
+                                "no entity placed yet: " + entitiesIn(level, target) + ", state " + job[0].state());
+                        cancelled[0] = true;
+                        armed[0] = true;
+                        job[0].cancel();
+                    }
+                    helper.assertTrue(thrown[0] == 1 && finished(job[0]), "the rollback did not fail: " + job[0].state()
+                            + ", thrown " + thrown[0]);
+                }))
+                .thenExecute(guard(() -> {
+                    // Le retour arrière n'a pas abouti : la cible n'est pas rendue, son journal est gardé, et la zone reste
+                    // verrouillée tant qu'elle n'est pas remise comme avant.
+                    helper.assertTrue(Files.exists(placement(job[0]).journal()), "the journal of the failed undo is gone");
+                    helper.assertTrue(!RegionProtection.mayModify(player, level, to),
+                            "the zone was handed back although it was not undone");
+                    helper.assertTrue(job[0].failure().orElse("").contains("undo"), "the failure is " + job[0].failure());
+                }))
+                .thenWaitUntil(guard(() -> {
+                    // L'écouteur ne lève plus : la reprise retente et rend la zone.
+                    helper.assertTrue(RegionProtection.mayModify(player, level, to), "the zone is still locked");
+                }))
+                .thenExecute(guard(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(bomb);
+                    helper.assertTrue(entitiesIn(level, target) == 0, "the retry left " + entitiesIn(level, target)
+                            + " entities in the target");
+                    helper.assertTrue(print(level, target).equals(before[0]), "the target is not what it was:\n" + before[0]
+                            + "\n--\n" + print(level, target));
+                    saved(helper);
+                    helper.assertTrue(!Files.exists(placement(job[0]).journal()), "the journal is still there after the retry");
+                    Settings.release(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK);
+                    structures(helper).delete(id);
+                    leave(helper, player);
+                    discard(zone, level);
+                    discard(target, level);
+                }))
+                .thenSucceed();
+    }
+
+    // Relecture : un plan lâché de la mémoire à la fin
+
+    private static List<WeakReference<Object>> planReferences(PlacementJob job) {
+        List<WeakReference<Object>> refs = new ArrayList<>();
+        try {
+            for (String name : List.of("plan", "cells", "palette", "reader", "readerBuilder")) {
+                Field field = PlacementJob.class.getDeclaredField(name);
+                field.setAccessible(true);
+                Object value = field.get(job);
+                if (value != null && !(value instanceof short[] array && array.length == 0)
+                        && !(value instanceof Object[] objects && objects.length == 0)) {
+                    refs.add(new WeakReference<>(value));
+                }
+            }
+            Field done = PlacementJob.class.getDeclaredField("done");
+            done.setAccessible(true);
+            for (Object batch : (List<?>) done.get(job)) {
+                refs.add(new WeakReference<>(batch));
+            }
+            Field spec = PlacementJob.class.getDeclaredField("spec");
+            spec.setAccessible(true);
+            Object value = spec.get(job);
+            java.lang.reflect.Method plan = value.getClass().getDeclaredMethod("plan");
+            plan.setAccessible(true);
+            Object blueprint = plan.invoke(value);
+            if (blueprint != null) {
+                refs.add(new WeakReference<>(blueprint));
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+        return refs;
+    }
+
+    @GameTest(template = "empty", batch = "placement_retention", timeoutTicks = 900)
+    public static void aFinishedJobDoesNotKeepItsPlan(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 37);
+        BlockPos to = at.offset(8, 0, 0);
+        Box zone = box(at, 4, 2, 3);
+        Box target = box(to, 4, 2, 3);
+        BlockPos again = at.offset(16, 0, 0);
+        Id id = plan("retention");
+        house(level, at);
+        StructureJob<BlueprintInfo>[] captured = new StructureJob[1];
+        StructureJob<StructureResult>[] placed = new StructureJob[1];
+        StructureJob<StructureResult>[] moved = new StructureJob[1];
+        List<List<WeakReference<Object>>> refs = new ArrayList<>();
+        boolean[] followed = new boolean[2];
+        int[] tries = new int[1];
+        String[] why = new String[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> captured[0] = capture(helper, id, zone)))
+                .thenWaitUntil(guard(() -> succeeded(helper, captured[0])))
+                .thenExecute(guard(() -> Settings.hold(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK, 4)))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> placed[0] = structures(helper).place(id).at(OVERWORLD, to).submit()))
+                .thenWaitUntil(guard(() -> {
+                    // Tant que le travail va, on suit ce qu'il tient : on ne garde que des références faibles.
+                    if (!followed[0]) {
+                        helper.assertTrue(placement(placed[0]).batches() >= 1 && !finished(placed[0]), "the placement has "
+                                + placement(placed[0]).batches() + " batches, state " + placed[0].state());
+                        refs.add(planReferences(placement(placed[0])));
+                        followed[0] = true;
+                    }
+                    succeeded(helper, placed[0]);
+                }))
+                .thenExecute(guard(() -> moved[0] = structures(helper).move().from(OVERWORLD, box(to, 4, 2, 3))
+                        .to(OVERWORLD, again).submit()))
+                .thenWaitUntil(guard(() -> {
+                    if (!followed[1]) {
+                        helper.assertTrue(placement(moved[0]).batches() >= 1 && !finished(moved[0]), "the move has "
+                                + placement(moved[0]).batches() + " batches, state " + moved[0].state());
+                        refs.add(planReferences(placement(moved[0])));
+                        followed[1] = true;
+                    }
+                    succeeded(helper, moved[0]);
+                }))
+                .thenExecute(guard(() -> {
+                    for (List<WeakReference<Object>> group : refs) {
+                        helper.assertTrue(group.size() >= 4, "the test follows " + group.size() + " objects of a job");
+                    }
+                }))
+                .thenWaitUntil(guard(() -> {
+                    // Le service garde les travaux finis (256) pour qu'on les interroge : ce qu'ils ont servi à écrire
+                    // (plan, tranches du journal, cases, palette, lecteur de zone) n'a plus rien à faire en mémoire.
+                    // Le test se rejoue tant qu'il échoue : la recherche du chemin de rétention (lente) n'est faite qu'une fois.
+                    System.gc();
+                    int alive = 0;
+                    Object first = null;
+                    for (List<WeakReference<Object>> group : refs) {
+                        for (WeakReference<Object> ref : group) {
+                            Object left = ref.get();
+                            if (left != null) {
+                                alive++;
+                                first = first == null ? left : first;
+                            }
+                        }
+                    }
+                    if (alive > 0) {
+                        if (++tries[0] == 3) {
+                            why[0] = Retention.describe(server(helper), first);
+                        }
+                        helper.fail("a finished job still holds " + alive + " object(s), such as a "
+                                + first.getClass().getSimpleName() + (why[0] == null ? "" : ": " + why[0]));
+                    }
+                }))
+                .thenExecute(guard(() -> {
+                    Settings.release(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK);
+                    structures(helper).delete(id);
+                    discard(zone, level);
+                    discard(target, level);
+                    discard(box(again, 4, 2, 3), level);
+                }))
+                .thenSucceed();
+    }
+
+    // Relecture : un écouteur du début qui annule le travail, ou qui en soumet un autre
+
+    @GameTest(template = "empty", batch = "placement_start_listener", timeoutTicks = 400)
+    public static void aStartListenerThatCancelsTheJobLeavesNothingLocked(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 38);
+        Id id = plan("listener_cancel");
+        vanilla(helper, id, 2, 1, 1, List.of("minecraft:stone"), new int[][] {{0, 0, 0, 0}, {1, 0, 0, 0}});
+        BlockPos to = at.offset(4, 0, 0);
+        ServerPlayer player = TestPlayers.connected(helper);
+        boolean[] armed = new boolean[1];
+        Consumer<StructureStartEvent> cancel = event -> {
+            if (armed[0]) {
+                event.job().cancel();
+            }
+        };
+        listen(StructureStartEvent.class, cancel);
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    String before = left(helper);
+                    armed[0] = true;
+                    try {
+                        refusedWith(helper, SpaceRefusedException.CANCELLED, () -> structures(helper).place(id).at(OVERWORLD, to)
+                                .submit());
+                    } finally {
+                        armed[0] = false;
+                        MinecraftForge.EVENT_BUS.unregister(cancel);
+                    }
+                    helper.assertTrue(RegionProtection.mayModify(player, level, to),
+                            "the zone of a job its own listener cancelled is locked for good");
+                    helper.assertTrue(left(helper).equals(before), "the cancelled job left something behind: " + left(helper));
+                    structures(helper).delete(id);
+                    leave(helper, player);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "placement_start_listener_nested", timeoutTicks = 400)
+    public static void aStartListenerThatSubmitsAJobOnTheSameZoneIsRefused(GameTestHelper helper) {
+        Settings.reset();
+        BlockPos at = corner(helper, 39);
+        Id id = plan("listener_nested");
+        vanilla(helper, id, 2, 1, 1, List.of("minecraft:stone"), new int[][] {{0, 0, 0, 0}, {1, 0, 0, 0}});
+        BlockPos to = at.offset(4, 0, 0);
+        int[] depth = new int[1];
+        Id[] reason = new Id[1];
+        StructureJob<?>[] other = new StructureJob[1];
+        Consumer<StructureStartEvent> nested = event -> {
+            if (depth[0] == 0) {
+                depth[0]++;
+                try {
+                    other[0] = structures(helper).place(id).at(OVERWORLD, to).submit();
+                } catch (SpaceRefusedException e) {
+                    reason[0] = e.reason();
+                } finally {
+                    depth[0]--;
+                }
+            }
+        };
+        listen(StructureStartEvent.class, nested);
+        StructureJob<StructureResult>[] first = new StructureJob[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    try {
+                        first[0] = structures(helper).place(id).at(OVERWORLD, to).submit();
+                    } finally {
+                        MinecraftForge.EVENT_BUS.unregister(nested);
+                    }
+                    if (other[0] != null) {
+                        other[0].cancel();
+                    }
+                    first[0].cancel();
+                    helper.assertTrue(other[0] == null && SpaceRefusedException.OVERLAP.equals(reason[0]),
+                            "a job submitted on the zone of a starting job was " + (other[0] != null ? "accepted"
+                                    : "refused for " + reason[0]) + ": two jobs would write the same places");
+                    structures(helper).delete(id);
+                }))
+                .thenSucceed();
+    }
+
+    // Relecture : les droits sur la source d'un déplacement, un monde fermé, une reprise interrompue
+
+    @GameTest(template = "empty", batch = "placement", timeoutTicks = 400)
+    public static void aMoveNeedsTheRightOnTheSourceToo(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 25);
+        Box zone = box(at, 2, 1, 2);
+        BlockPos to = at.offset(8, 0, 0);
+        fill(level, zone, Blocks.GOLD_BLOCK.defaultBlockState());
+        UUID ownerId = UUID.randomUUID();
+        // La région est sur la SOURCE (celle d'un autre) ; la cible est libre.
+        Region region = region(helper, Owner.player(ownerId), List.of(zone));
+        ServerPlayer owner = TestPlayers.connected(helper, ownerId);
+        ServerPlayer stranger = TestPlayers.connected(helper);
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    String before = left(helper);
+                    String print = print(level, zone);
+                    refusedWith(helper, SpaceRefusedException.NOT_ALLOWED, () -> structures(helper).move()
+                            .from(OVERWORLD, zone).to(OVERWORLD, to).actor(stranger).submit());
+                    helper.assertTrue(left(helper).equals(before) && print(level, zone).equals(print),
+                            "a refusal left something behind: " + left(helper));
+                    // Le propriétaire de la source, lui, déplace.
+                    StructureJob<StructureResult> mine = structures(helper).move().from(OVERWORLD, zone).to(OVERWORLD, to)
+                            .actor(owner).submit();
+                    mine.cancel();
+                    helper.assertTrue(mine.state() == StructureJob.State.CANCELLED, "the owner's move is " + mine.state());
+                    service(helper).regions().remove(region.id());
+                    leave(helper, owner, stranger);
+                    fill(level, zone, Blocks.AIR.defaultBlockState());
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "placement_closed", timeoutTicks = 600)
+    public static void aPlacementInAClosedWorldNeedsCoverage(GameTestHelper helper) {
+        Settings.reset();
+        Id cells = new Id(EriniumSpace.ID, "test");
+        UUID ownerId = UUID.randomUUID();
+        Region region = service(helper).regions().request(RegionGameTests.PLAIN).inSpace(cells, 1, 1)
+                .owner(Owner.player(ownerId)).create();
+        ServerLevel space = server(helper).getLevel(net.minecraft.resources.ResourceKey.create(
+                net.minecraft.core.registries.Registries.DIMENSION,
+                ResourceLocation.fromNamespaceAndPath(region.dimension().namespace(), region.dimension().path())));
+        Box cell = region.boxes().get(0);
+        Id id = plan("closed");
+        vanilla(helper, id, 2, 1, 1, List.of("minecraft:stone"), new int[][] {{0, 0, 0, 0}, {1, 0, 0, 0}});
+        BlockPos inside = new BlockPos((cell.minX() + cell.maxX()) / 2, 100, (cell.minZ() + cell.maxZ()) / 2);
+        BlockPos outside = new BlockPos(cell.maxX() + 700, 100, cell.minZ() + 10);
+        BlockPos straddling = new BlockPos(cell.maxX(), 100, cell.minZ() + 10);
+        ServerPlayer owner = TestPlayers.connected(helper, ownerId);
+        ServerPlayer stranger = TestPlayers.connected(helper);
+        Chunks.Await chunks = new Chunks.Await(helper);
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(space != null, "the cell space has no world");
+                    // Un monde créé n'a rien de chargé : on tient le chunk pour la durée de l'essai.
+                    space.setChunkForced(inside.getX() >> 4, inside.getZ() >> 4, true);
+                }))
+                .thenWaitUntil(guard(() -> chunks.until(space, List.of(inside, inside.offset(1, 0, 0)))))
+                .thenExecute(guard(() -> {
+                    Id dimension = region.dimension();
+                    String before = left(helper);
+                    // Dans un monde fermé, hors de toute région : refusé, même au propriétaire d'une région voisine.
+                    SpaceRefusedException far = refused(() -> structures(helper).place(id).at(dimension, outside)
+                            .actor(owner).submit());
+                    helper.assertTrue(far.reason().equals(SpaceRefusedException.NOT_ALLOWED), "outside every region: refused for "
+                            + far.reason() + " (" + far.getMessage() + ")");
+                    helper.assertTrue(far.getMessage().contains("closed"), "the refusal does not say the world is closed: "
+                            + far.getMessage());
+                    // À cheval sur le bord de sa région : la moitié n'est couverte par rien.
+                    refusedWith(helper, SpaceRefusedException.NOT_ALLOWED, () -> structures(helper).place(id)
+                            .at(dimension, straddling).actor(owner).submit());
+                    // Un autre dans la région : refusé par la région.
+                    refusedWith(helper, SpaceRefusedException.NOT_ALLOWED, () -> structures(helper).place(id)
+                            .at(dimension, inside).actor(stranger).submit());
+                    helper.assertTrue(left(helper).equals(before), "a refusal left something behind: " + left(helper));
+                    // Son propriétaire, dans sa région : accepté.
+                    StructureJob<StructureResult> mine = structures(helper).place(id).at(dimension, inside).actor(owner).submit();
+                    mine.cancel();
+                    helper.assertTrue(mine.state() == StructureJob.State.CANCELLED, "the owner's placement is " + mine.state());
+                    space.setChunkForced(inside.getX() >> 4, inside.getZ() >> 4, false);
+                    service(helper).regions().remove(region.id());
+                    structures(helper).delete(id);
+                    leave(helper, owner, stranger);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "placement_crash_twice", timeoutTicks = 1200)
+    public static void aRecoveryInterruptedThenReplayedIsUndone(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 40);
+        BlockPos to = at.offset(8, 0, 0);
+        Box zone = box(at, 4, 2, 3);
+        Box target = box(to, 4, 2, 3);
+        Id id = plan("twice");
+        house(level, at);
+        stockedTarget(level, to);
+        Rig rig = new Rig(server(helper));
+        StructureServiceImpl[] services = new StructureServiceImpl[3];
+        StructureJob<BlueprintInfo>[] captured = new StructureJob[1];
+        StructureJob<StructureResult>[] job = new StructureJob[1];
+        String[] before = new String[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    services[0] = rig.open(helper);
+                    captured[0] = services[0].capture(id, OVERWORLD).box(zone).submit();
+                }))
+                .thenWaitUntil(guard(() -> {
+                    services[0].tick();
+                    succeeded(helper, captured[0]);
+                }))
+                // Peu de places par tranche : de quoi avoir beaucoup de tranches à défaire.
+                .thenExecute(guard(() -> Settings.hold(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK, 2)))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> {
+                    before[0] = print(level, target);
+                    job[0] = services[0].place(id).at(OVERWORLD, to).replaceNonAir(true).submit();
+                }))
+                .thenWaitUntil(guard(() -> {
+                    services[0].tick();
+                    helper.assertTrue(journaledBatches(journal(placement(job[0]))) >= 12 && !finished(job[0]),
+                            "the journal has " + journaledBatches(journal(placement(job[0]))) + " batches");
+                }))
+                .thenIdle(5)
+                .thenExecute(guard(() -> {
+                    // Premier redémarrage : la reprise est arrêtée au bout d'un tick à budget réduit, comme par un second arrêt
+                    // du serveur.
+                    Settings.hold(SpaceConfig.STRUCTURES_NANOS_PER_TICK, 1);
+                    services[1] = rig.open(helper);
+                    helper.assertTrue(services[1].jobs().size() == 1, "the start has " + services[1].jobs().size() + " jobs");
+                    services[1].tick();
+                    helper.assertTrue(!finished(services[1].jobs().get(0)), "the recovery finished in one tick of a tiny budget");
+                    helper.assertTrue(Files.exists(placement(job[0]).journal()), "the journal went with an unfinished recovery");
+                    Settings.release(SpaceConfig.STRUCTURES_NANOS_PER_TICK);
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenExecute(guard(() -> {
+                    // Second redémarrage : le journal est intact, la reprise est refaite en entier.
+                    services[2] = rig.open(helper);
+                    helper.assertTrue(services[2].jobs().size() == 1, "the second start has " + services[2].jobs().size()
+                            + " jobs");
+                }))
+                .thenWaitUntil(guard(() -> {
+                    services[2].tick();
+                    helper.assertTrue(finished(services[2].jobs().get(0)), "the recovery is " + services[2].jobs().get(0).state());
+                }))
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(print(level, target).equals(before[0]), "the target is not what it was:\n" + before[0]
+                            + "\n--\n" + print(level, target));
+                    helper.assertTrue(items(level, target) == 0, "the recovery dropped items");
+                    services[2].saved(OVERWORLD);
+                    helper.assertTrue(!Files.exists(placement(job[0]).journal()), "the journal is still there");
+                    // Les prises que le premier redémarrage tenait ont été rendues au second.
+                    helper.assertTrue(service(helper).chunks().all().stream().noneMatch(hold -> hold.reason()
+                            .startsWith("eriniumspace:structure ")), "a hold of the stopped services is still there");
+                    Settings.release(SpaceConfig.STRUCTURES_BLOCKS_PER_TICK);
+                    rig.close();
+                    discard(zone, level);
+                    discard(target, level);
                 }))
                 .thenSucceed();
     }

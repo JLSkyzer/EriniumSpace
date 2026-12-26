@@ -164,6 +164,13 @@ class BlueprintCodecTest {
         assertTrue(e.getMessage().contains(mention), "the refusal does not say '" + mention + "': " + e.getMessage());
     }
 
+    @Test
+    void aPlanOverTheVolumeIsRefusedAsTooBigBeforeAnyAllocation() {
+        byte[] file = BlueprintCodec.write(full());
+        BlueprintCodec.TooBig e = assertThrows(BlueprintCodec.TooBig.class, () -> BlueprintCodec.read(file, 2));
+        assertTrue(e.getMessage().contains("at most 2"), e.getMessage());
+    }
+
     // Aller-retour
 
     @Test

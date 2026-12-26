@@ -412,18 +412,27 @@ final class Placements {
     /** Tout est accepté : le début est annoncé, puis les chunks sont tenus et les zones verrouillées. */
     private StructureJob<StructureResult> start(PlacementJob.Spec spec, long places) {
         PlacementJob job = new PlacementJob(service, spec);
+        // Les zones sont verrouillées <b>avant</b> d'annoncer le début : un écouteur qui soumet un travail sur la même zone s'y
+        // heurte, et un écouteur qui annule le travail (ou le fait lever) ne laisse rien de verrouillé.
+        service.locks().lock(job.id(), spec.dimension(), spec.target(), true);
+        if (spec.source() != null) {
+            service.locks().lock(job.id(), spec.sourceDimension(), spec.source(), true);
+        }
         StructureStartEvent event = new StructureStartEvent(job, spec.kind() == UndoJournal.Kind.MOVE
                 ? StructureEvent.Kind.MOVE : StructureEvent.Kind.PLACE, spec.dimension(), spec.target());
         boolean cancelled;
         try {
             cancelled = MinecraftForge.EVENT_BUS.post(event);
         } catch (RuntimeException e) {
+            service.locks().unlock(job.id());
             EriniumSpace.LOGGER.error("A listener of StructureStartEvent failed: the job is refused", e);
             throw new SpaceRefusedException(SpaceRefusedException.CANCELLED, "a listener of StructureStartEvent failed: "
                     + e);
         }
-        if (cancelled) {
-            throw new SpaceRefusedException(SpaceRefusedException.CANCELLED, "a listener cancelled the job");
+        if (cancelled || job.ended()) {
+            service.locks().unlock(job.id());
+            throw new SpaceRefusedException(SpaceRefusedException.CANCELLED, cancelled ? "a listener cancelled the job"
+                    : "a listener cancelled the job while it was starting");
         }
         double seconds = 3600 + (double) places / Math.max(1, spec.pace() > 0 ? spec.pace() : 50);
         List<UUID> holds = new ArrayList<>();
@@ -434,13 +443,10 @@ final class Placements {
             }
         } catch (RuntimeException e) {
             holds.forEach(service::release);
+            service.locks().unlock(job.id());
             throw e;
         }
         holds.forEach(job::hold);
-        service.locks().lock(job.id(), spec.dimension(), spec.target(), true);
-        if (spec.source() != null) {
-            service.locks().lock(job.id(), spec.sourceDimension(), spec.source(), true);
-        }
         service.add(job);
         return job;
     }

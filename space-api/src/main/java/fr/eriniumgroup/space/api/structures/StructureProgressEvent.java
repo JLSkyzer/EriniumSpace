@@ -7,8 +7,9 @@ import net.minecraftforge.eventbus.api.Cancelable;
 /**
  * Le travail a avancé d'une tranche (au plus un par tick et par travail), tant qu'il écrit. <b>L'annuler défait le
  * travail</b> : tout ce qui a été écrit est remis comme avant, et le travail finit à l'état {@code FAILED}, avec pour
- * {@link StructureJob#failure()} le refus de l'écouteur. Un écouteur qui lève fait de même. Pas d'événement pendant le
- * retour arrière ni une fois la dernière écriture faite.
+ * {@link StructureJob#failure()} le refus de l'écouteur. Un écouteur qui lève fait de même. L'événement suit chaque tranche
+ * écrite, <b>la dernière comprise</b> : l'annuler à ce moment défait encore tout, le travail n'étant fini qu'au tick suivant.
+ * Aucun événement une fois la fin décidée, ni pendant le retour arrière.
  */
 @Cancelable
 public class StructureProgressEvent extends StructureEvent {

@@ -33,14 +33,19 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -73,7 +78,7 @@ public final class StructureServiceImpl implements StructureService {
     /** Début de la raison des prises de chunks d'une capture : un redémarrage retrouve ainsi celles qu'il a laissées. */
     private static final String HOLD_REASON = "eriniumspace:structure capture ";
     /** Début de la raison de toutes les prises de chunks des constructions : un redémarrage relâche celles qu'il trouve. */
-    private static final String HOLD_PREFIX = "eriniumspace:structure ";
+    public static final String HOLD_PREFIX = "eriniumspace:structure ";
     /** Secondes d'univers : un filet, la prise est relâchée à la fin du travail. */
     private static final double HOLD_SECONDS = 3600;
 
@@ -91,6 +96,20 @@ public final class StructureServiceImpl implements StructureService {
     private final List<Work> active = new ArrayList<>();
     private final Deque<Work> finished = new ArrayDeque<>();
     private final List<String> problems = new ArrayList<>();
+    private final List<Awaiting> awaiting = new ArrayList<>();
+
+    /** Ce que devient le journal d'un travail fini quand tous ses mondes sont sauvegardés. */
+    enum Settle {
+        /** Le travail est fini : la marque « fini » est écrite, puis le fichier supprimé. */
+        COMMIT,
+        /** Le travail est défait : le fichier est supprimé. */
+        DELETE,
+        /** Le travail est défait avec des restes : le fichier est gardé sous le nom {@code .incomplete}. */
+        KEEP_INCOMPLETE
+    }
+
+    private record Awaiting(UUID job, Path file, List<Id> dimensions, Set<Id> unsaved, Settle how) {
+    }
 
     /**
      * @param server      le serveur
@@ -169,6 +188,121 @@ public final class StructureServiceImpl implements StructureService {
         store.batch(true, () -> index.put(entry));
     }
 
+    /**
+     * Le journal d'un travail fini attend que chaque monde de ses zones soit sauvegardé <b>après</b> sa fin : tant qu'un
+     * seul ne l'est pas, un arrêt brutal perdrait une part de ce que le travail a écrit, et le journal est ce qui permet de
+     * tout défaire. Un monde absent est tenu pour sauvegardé (il l'a été en se fermant).
+     *
+     * @param job        le travail
+     * @param file       son journal
+     * @param dimensions les mondes de ses zones
+     * @param how        ce que devient le journal quand tous sont sauvegardés
+     */
+    void awaitSave(UUID job, Path file, List<Id> dimensions, Settle how) {
+        Set<Id> unsaved = new LinkedHashSet<>();
+        for (Id dimension : dimensions) {
+            if (level(dimension) != null) {
+                unsaved.add(dimension);
+            }
+        }
+        awaiting.add(new Awaiting(job, file, List.copyOf(dimensions), unsaved, how));
+        settle();
+    }
+
+    /**
+     * Un monde vient d'être sauvegardé (l'événement de sauvegarde de Minecraft : automatique, {@code /save-all}, arrêt). Les
+     * journaux qui n'attendaient plus que lui sont clos.
+     *
+     * @param dimension le monde
+     */
+    public void saved(Id dimension) {
+        for (Awaiting each : awaiting) {
+            each.unsaved().remove(dimension);
+        }
+        settle();
+    }
+
+    /** {@return vrai si le journal de ce travail attend encore la sauvegarde de ses mondes} */
+    public boolean awaitsSave(UUID job) {
+        return awaiting.stream().anyMatch(each -> each.job().equals(job));
+    }
+
+    /** {@return le nombre de journaux de travaux finis qui attendent la sauvegarde de leurs mondes} */
+    public int pendingJournals() {
+        return awaiting.size();
+    }
+
+    /**
+     * Clôt, dans l'ordre, les journaux dont tous les mondes sont sauvegardés. Un journal ne se clôt pas avant un plus ancien qui
+     * touche l'un de ses mondes : sinon un arrêt rejouerait le retour arrière du plus ancien par-dessus le travail du plus
+     * récent.
+     */
+    private void settle() {
+        Set<Id> held = new HashSet<>();
+        for (Awaiting each : List.copyOf(awaiting)) {
+            boolean blocked = each.dimensions().stream().anyMatch(held::contains);
+            if (each.unsaved().isEmpty() && !blocked) {
+                awaiting.remove(each);
+                close(each);
+            } else {
+                held.addAll(each.dimensions());
+            }
+        }
+    }
+
+    private void close(Awaiting each) {
+        try {
+            switch (each.how()) {
+                case COMMIT -> {
+                    try {
+                        UndoJournal.append(each.file(), UndoJournal.frame(new UndoJournal.Committed()));
+                    } catch (IOException e) {
+                        EriniumSpace.LOGGER.error("Space plans: cannot mark the journal {} as finished: if it cannot be "
+                                + "deleted either, the next start will undo a job that is done", each.file(), e);
+                    }
+                    Files.deleteIfExists(each.file());
+                }
+                case DELETE -> Files.deleteIfExists(each.file());
+                case KEEP_INCOMPLETE -> Files.move(each.file(), each.file().resolveSibling(each.file().getFileName()
+                        + ".incomplete"), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            EriniumSpace.LOGGER.warn("Space plans: cannot close the journal {}: {}", each.file(), e.toString());
+        }
+    }
+
+    /**
+     * Le retour arrière d'un travail n'a pas pu aboutir : sa zone reste verrouillée, son journal gardé, et une reprise, avec
+     * la même identité (donc les mêmes verrous), le défait dès que c'est possible. Rien n'est rendu avant.
+     *
+     * @param job   le travail
+     * @param file  son journal
+     * @param holds ses prises de chunks, rendues : la reprise tient les siennes
+     * @return la reprise, ou {@code null} si le journal ne dit plus rien à défaire (les verrous sont alors rendus)
+     */
+    @Nullable
+    RecoveryJob handOver(UUID job, Path file, List<UUID> holds) {
+        for (UUID hold : holds) {
+            release(hold);
+        }
+        try {
+            UndoJournal.Contents contents = UndoJournal.read(file);
+            if (contents.outcome() == UndoJournal.Outcome.UNDO) {
+                RecoveryJob recovery = new RecoveryJob(this, file, contents);
+                active.add(recovery);
+                EriniumSpace.LOGGER.warn("Space plans: the job {} could not be undone now: the zone stays locked, a recovery "
+                        + "retries", job);
+                return recovery;
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            EriniumSpace.LOGGER.error("Space plans: the journal {} of the job {} cannot be read: it is kept, the zone is "
+                    + "handed back", file, job, e);
+            problems.add("the undo journal " + file.getFileName() + " cannot be read (" + e.getMessage() + "): kept");
+        }
+        locks.unlock(job);
+        return null;
+    }
+
     /** Un travail est fini : sa zone est rendue, ses chunks relâchés. */
     void ended(UUID id, List<UUID> holds) {
         locks.unlock(id);
@@ -229,7 +363,12 @@ public final class StructureServiceImpl implements StructureService {
             throw new SpaceRefusedException(SpaceRefusedException.UNREACHABLE, "no plan named " + id);
         }
         try {
-            return BlueprintCodec.read(files.read(id), Blueprint.MAX_VOLUME);
+            // Le volume permis est vérifié dès l'en-tête, avant toute allocation : un plan plus grand que le réglage n'est
+            // jamais déplié.
+            return BlueprintCodec.read(files.read(id), Math.min(Blueprint.MAX_VOLUME, SpaceConfig.STRUCTURES_MAX_VOLUME.get()));
+        } catch (BlueprintCodec.TooBig e) {
+            throw new SpaceRefusedException(SpaceRefusedException.TOO_LARGE, "the plan " + id + " is too large: "
+                    + e.getMessage());
         } catch (IOException | IllegalArgumentException e) {
             throw new SpaceRefusedException(SpaceRefusedException.UNREADABLE, "the plan " + id + " cannot be read: "
                     + e.getMessage());
@@ -254,8 +393,10 @@ public final class StructureServiceImpl implements StructureService {
     }
 
     /**
-     * Au démarrage : tout journal sans marque « fini » est un travail que l'arrêt a interrompu. Sa zone est verrouillée tout
-     * de suite, le travail la remet comme elle était, puis supprime le journal.
+     * Au démarrage : tout journal sans marque « fini » est un travail que l'arrêt a interrompu, ou un travail fini dont les
+     * mondes n'étaient pas encore sauvegardés. Sa zone est verrouillée tout de suite, le travail la remet comme elle était, puis
+     * le journal est clos après la sauvegarde. Les reprises se font du travail le plus récent au plus ancien, et un travail
+     * attend les plus récents qui touchent les mêmes zones.
      */
     private void recover() {
         Path jobs = directory.resolve("jobs");
@@ -270,26 +411,52 @@ public final class StructureServiceImpl implements StructureService {
             EriniumSpace.LOGGER.error("Space plans: {}", problems.get(problems.size() - 1));
             return;
         }
+        record Found(Path file, UndoJournal.Contents contents) {
+        }
+        List<Found> found = new ArrayList<>();
         for (Path file : journals) {
             try {
                 UndoJournal.Contents contents = UndoJournal.read(file);
                 switch (contents.outcome()) {
-                    case EMPTY, COMMITTED -> Files.deleteIfExists(file);
-                    case UNDO -> {
-                        RecoveryJob job = new RecoveryJob(this, file, contents);
-                        for (int i = 0; i < job.dimensions().size(); i++) {
-                            locks.lock(job.id(), job.dimensions().get(i), job.boxes().get(i), true);
+                    case EMPTY -> {
+                        if (contents.damaged()) {
+                            // Pas d'en-tête lisible mais un fichier abîmé, pas seulement coupé : on ne sait pas ce qu'il
+                            // disait, il est gardé.
+                            Files.move(file, file.resolveSibling(file.getFileName() + ".incomplete"),
+                                    StandardCopyOption.REPLACE_EXISTING);
+                            String problem = "the undo journal " + file.getFileName() + " has a damaged header: kept as "
+                                    + file.getFileName() + ".incomplete";
+                            problems.add(problem);
+                            EriniumSpace.LOGGER.error("Space plans: {}", problem);
+                        } else {
+                            Files.deleteIfExists(file);
                         }
-                        active.add(job);
-                        EriniumSpace.LOGGER.warn("Space plans: the job {} was interrupted by a stop: it is undone", job.id());
                     }
+                    case COMMITTED -> Files.deleteIfExists(file);
+                    case UNDO -> found.add(new Found(file, contents));
                 }
             } catch (IOException | IllegalArgumentException e) {
                 String problem = "the undo journal " + file.getFileName() + " cannot be used (" + e.getMessage()
-                        + "): left as it is";
+                        + "): left as it is, its zone is NOT locked";
                 problems.add(problem);
                 EriniumSpace.LOGGER.error("Space plans: {}", problem);
             }
+        }
+        found.sort(Comparator.comparingDouble((Found each) -> each.contents().header().startedAt()).reversed());
+        List<RecoveryJob> started = new ArrayList<>();
+        for (Found each : found) {
+            RecoveryJob job = new RecoveryJob(this, each.file(), each.contents());
+            for (RecoveryJob earlier : started) {
+                if (job.overlaps(earlier)) {
+                    job.after(earlier);
+                }
+            }
+            for (int i = 0; i < job.dimensions().size(); i++) {
+                locks.lock(job.id(), job.dimensions().get(i), job.boxes().get(i), true);
+            }
+            started.add(job);
+            active.add(job);
+            EriniumSpace.LOGGER.warn("Space plans: the job {} was interrupted by a stop: it is undone", job.id());
         }
     }
 
@@ -313,6 +480,11 @@ public final class StructureServiceImpl implements StructureService {
 
     /** Un pas de chaque travail ; à appeler à chaque tick du serveur. */
     public void tick() {
+        if (!awaiting.isEmpty()) {
+            // Un monde qui n'est plus là a été sauvegardé en se fermant : il n'est plus attendu.
+            awaiting.forEach(each -> each.unsaved().removeIf(dimension -> level(dimension) == null));
+            settle();
+        }
         sweep();
         for (Work job : List.copyOf(active)) {
             job.step();
@@ -465,7 +637,11 @@ public final class StructureServiceImpl implements StructureService {
         }
         Blueprint plan;
         try {
-            plan = BlueprintCodec.read(files.read(blueprint), Blueprint.MAX_VOLUME);
+            plan = BlueprintCodec.read(files.read(blueprint), Math.min(Blueprint.MAX_VOLUME,
+                    SpaceConfig.STRUCTURES_MAX_VOLUME.get()));
+        } catch (BlueprintCodec.TooBig e) {
+            throw new SpaceRefusedException(SpaceRefusedException.TOO_LARGE, "the plan " + blueprint + " is too large: "
+                    + e.getMessage());
         } catch (IOException | IllegalArgumentException e) {
             throw new SpaceRefusedException(SpaceRefusedException.UNREADABLE,
                     "the plan " + blueprint + " cannot be read: " + e.getMessage());

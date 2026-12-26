@@ -63,7 +63,7 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
         this.dimension = dimension;
         this.zone = zone;
         this.builder = builder;
-        this.reader = new ZoneReader(zone, mask, withEntities, builder, this::note);
+        this.reader = new ZoneReader(zone, mask, withEntities, false, builder, this::note);
         this.hold = hold;
     }
 

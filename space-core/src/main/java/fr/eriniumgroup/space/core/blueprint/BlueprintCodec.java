@@ -37,6 +37,20 @@ import java.util.zip.GZIPOutputStream;
  * {@link IllegalArgumentException} qui dit pourquoi, jamais par une autre exception.
  */
 public final class BlueprintCodec {
+    /** Un plan qui annonce plus de places que la limite donnée : refusé avant toute allocation. */
+    public static final class TooBig extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+
+        /**
+         * Construit un refus.
+         *
+         * @param message ce que le plan annonce et ce qu'on accepte
+         */
+        TooBig(String message) {
+            super(message);
+        }
+    }
+
     /** La version du format que ce code écrit, et la plus récente qu'il lit. */
     public static final int FORMAT = 1;
     /** Les quatre premiers octets d'un fichier. */
@@ -159,8 +173,9 @@ public final class BlueprintCodec {
      * @param bytes     le fichier
      * @param maxVolume le plus de places qu'on accepte (jamais plus de {@link Blueprint#MAX_VOLUME})
      * @return le plan
-     * @throws IllegalArgumentException si le fichier n'est pas un plan, est abîmé, vient d'une version plus récente, ou
-     *                                  annonce plus que ce qu'on accepte
+     * @throws TooBig                   si le fichier annonce plus de places que {@code maxVolume} (vu dès l'en-tête, avant
+     *                                  toute allocation)
+     * @throws IllegalArgumentException si le fichier n'est pas un plan, est abîmé ou vient d'une version plus récente
      */
     public static Blueprint read(byte[] bytes, long maxVolume) {
         return read(bytes, maxVolume, DEFAULT_EXTRA);
@@ -174,8 +189,9 @@ public final class BlueprintCodec {
      * @param extraBytes ce que le corps décompressé peut peser en plus de trois octets par place (palette, données des
      *                   blocs, entités…) ; au-delà il est refusé sans être déplié
      * @return le plan
-     * @throws IllegalArgumentException si le fichier n'est pas un plan, est abîmé, vient d'une version plus récente, ou
-     *                                  annonce plus que ce qu'on accepte
+     * @throws TooBig                   si le fichier annonce plus de places que {@code maxVolume} (vu dès l'en-tête, avant
+     *                                  toute allocation)
+     * @throws IllegalArgumentException si le fichier n'est pas un plan, est abîmé ou vient d'une version plus récente
      */
     public static Blueprint read(byte[] bytes, long maxVolume, long extraBytes) {
         Objects.requireNonNull(bytes, "bytes");
@@ -307,7 +323,7 @@ public final class BlueprintCodec {
         }
         long plane = (long) sizeX * sizeY;
         if (plane > maxVolume || plane * sizeZ > maxVolume) {
-            throw new IllegalArgumentException("the plan announces " + sizeX + " x " + sizeY + " x " + sizeZ
+            throw new TooBig("the plan announces " + sizeX + " x " + sizeY + " x " + sizeZ
                     + " blocks, at most " + maxVolume + " places are accepted");
         }
         return plane * sizeZ;

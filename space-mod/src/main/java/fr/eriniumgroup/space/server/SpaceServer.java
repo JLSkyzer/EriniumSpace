@@ -641,6 +641,12 @@ public final class SpaceServer {
             }
             // Un monde sauvegardé : ce que dit la flotte d'un passage y est enfin écrit aussi.
             guard("passage notes", () -> current.passages.saved(Convert.dimension(level)));
+            // Et les journaux des constructions finies, qui n'attendaient que cette sauvegarde pour être clos.
+            guard("structure journals", () -> {
+                if (current.structures != null) {
+                    current.structures.saved(Convert.dimension(level));
+                }
+            });
         }
 
         /** Dormir ne fait pas passer la nuit dans un monde dont le moteur règle l'heure : il la reposerait aussitôt. */

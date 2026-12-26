@@ -63,7 +63,7 @@ only matter once it is awake.
 | `structures.maxFileBytes` | `67108864` | Biggest plan file written or structure file imported, in bytes (64 MiB), from 1024. A structure file is read no further than this once unpacked. Beyond it: `too_large`. A starting value, not measured |
 | `structures.nanosPerTick` | `2000000` | Nanoseconds of each server tick that the running construction jobs (captures, placements, moves, undoing) spend together, from 100000 to 50000000: each job gets its share, never less than 50 microseconds. A bigger zone just takes more ticks. A starting value: no cost per block has been measured |
 | `structures.blocksPerTick` | `4096` | Most places one placement or move writes in a server tick, from 1 to 1000000. Beyond the time budget, this is the other brake: a job's batch never goes above it. A starting value, **not measured** |
-| `structures.jobsPerOwner` | `4` | Most placements and moves one player may have running at once, from 0 to 1000, `0` for no limit. Beyond it: `limit_reached`. Code without a player is not counted. A starting value, **not measured** |
+| `structures.jobsPerOwner` | `4` | Most placements and moves one player may have running at once, from 0 to 10 000, `0` for no limit. Beyond it: `limit_reached`. Code without a player is not counted. A starting value, **not measured** |
 | `structures.maxQueued` | `16` | Most placements and moves running on the server at once, all owners together, from 0 to 100000, `0` for no limit. Beyond it: `limit_reached`. A starting value, **not measured** |
 
 ## Worlds created during play
@@ -167,8 +167,29 @@ it is over.
   inside a block's or entity's data (a command block, a spawner's target, a lodestone) is **not** rewritten for a rotation or a
   move; an entity that walks into a move's source after it was read is neither copied nor erased; **an AxionEngine craft in
   the zone refuses the job** (`in_use`, until AxionEngine's M10).
-- A job that cannot finish undoing because a world does not come back is left to the next start, with its journal; a journal
-  the engine cannot read or fully undo is kept as `*.undo.incomplete` and logged as an error.
+- **The journal outlives the job until its worlds are saved.** When a job ends in memory (done, cancelled, failed, or a recovery
+  that has undone everything), its zone is handed back and its chunks released at once, but its journal is **kept, still
+  undoable**, until **every world of its zones has received a Minecraft save event after the end**. Only then is it closed (a
+  finished job: the "finished" mark, then the file is deleted; an undone job: the file is deleted, or kept as
+  `*.undo.incomplete` if something could not be undone). A crash in that window undoes the whole job at the next start (all
+  or nothing). Journals close in order of age when their worlds overlap, so that a restart never replays an older undo over a
+  newer job. `/space structure jobs` says how many finished jobs still keep their journal.
+  **Residual window, not removed**: the save event (Forge `LevelEvent.Save`) is posted at the end of `ServerLevel.save`, after
+  the chunks were serialized and queued, **not** after the region files were written (Minecraft's I/O worker writes them
+  asynchronously; only a stop and `/save-all flush` wait for the disk). A power cut or a kill in the milliseconds to seconds
+  between the save event and the real write can still leave chunks older than the journal's deletion. The window is the I/O
+  worker's latency, **not measured**.
+- A job that cannot finish undoing (a world missing for 1200 ticks, an error) **keeps its zone locked and its journal**: a
+  recovery job with the same identity takes over, undoes what it can (the worlds that are there, each one's zone is handed back
+  as soon as it is undone), says in `/space structure jobs` and in the server log what it waits for ("waiting for the world
+  X"), and retries. A zone that was not put back as it was is never handed back. A journal the engine cannot read, or a
+  header it finds damaged, is kept (`*.undo.incomplete` for a damaged header or an undo with problems) and listed as a
+  problem in `/space structure jobs`; **a journal it cannot read does not lock its zone** (nothing says where it is).
+- A move **never moves a player**: a player in the zone stays where they are, a player riding a moved entity is set down
+  (noted in `skipped`). A move **refuses** a block whose data it cannot carry (over 1 MiB, or that cannot be saved): it fails
+  before writing anything. An entity too big or that does not save is left where it is, and named. Entities are taken at their
+  turn, alive, and copied and removed in the same step: what is gone by then is not copied. Limit: one tick separates the
+  journal's snapshot of a batch from its write.
 
 ## Regions and parcel spaces
 

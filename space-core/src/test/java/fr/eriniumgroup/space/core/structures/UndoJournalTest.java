@@ -22,6 +22,8 @@ import fr.eriniumgroup.space.core.structures.UndoJournal.Zone;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -145,6 +147,33 @@ class UndoJournalTest {
         assertSameBatch(batch, read.entries().get(0));
         UndoJournal.append(file, UndoJournal.frame(new Committed()));
         assertEquals(Outcome.COMMITTED, UndoJournal.read(file).outcome());
+    }
+
+    @Test
+    void aRetryAfterAnErrorInTheMiddleOfAWriteLeavesNoHalfRecord() throws IOException {
+        Path file = dir.resolve("retry").resolve(JOB + ".undo");
+        byte[] head = concat(UndoJournal.prefix(MOVE), UndoJournal.frame(batch()));
+        UndoJournal.append(file, head);
+        byte[] more = UndoJournal.frame(batch());
+        int[] calls = {0};
+        UndoJournal.append(file, more, (channel, bytes) -> {
+            if (calls[0]++ == 0) {
+                // La moitié de l'enregistrement part, puis le système de fichiers refuse : l'ajout est retenté en entier.
+                byte[] half = new byte[more.length / 2];
+                bytes.get(half);
+                channel.write(ByteBuffer.wrap(half));
+                throw new FileSystemException(file.toString(), null, "simulated");
+            }
+            while (bytes.hasRemaining()) {
+                channel.write(bytes);
+            }
+        });
+        assertEquals(2, calls[0], "the write was not retried");
+        assertArrayEquals(concat(head, more), Files.readAllBytes(file), "a half record stayed in the file");
+        Contents read = UndoJournal.read(file);
+        assertFalse(read.torn());
+        assertFalse(read.damaged());
+        assertEquals(2, read.entries().size());
     }
 
     private static byte[] concat(byte[] a, byte[] b) {

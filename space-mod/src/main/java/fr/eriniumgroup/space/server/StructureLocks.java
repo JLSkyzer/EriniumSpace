@@ -68,6 +68,16 @@ public final class StructureLocks {
         locks.removeIf(lock -> lock.job.equals(job));
     }
 
+    /**
+     * Rend les zones d'un travail dans un seul monde (une reprise qui a défait ce monde garde les autres).
+     *
+     * @param job       le travail
+     * @param dimension le monde dont on rend les zones
+     */
+    public void unlock(UUID job, Id dimension) {
+        locks.removeIf(lock -> lock.job.equals(job) && lock.dimension.equals(dimension));
+    }
+
     /** {@return vrai si rien n'est verrouillé} */
     public boolean isEmpty() {
         return locks.isEmpty();

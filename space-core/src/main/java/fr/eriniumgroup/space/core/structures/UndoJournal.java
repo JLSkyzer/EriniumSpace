@@ -402,14 +402,35 @@ public final class UndoJournal {
      * @throws IOException si l'écriture échoue
      */
     public static void append(Path file, byte[] bytes) throws IOException {
+        append(file, bytes, UndoJournal::writeAll);
+    }
+
+    /** Le geste d'écriture sur le canal, séparé pour que les essais puissent le faire échouer à mi-chemin. */
+    interface Writer {
+        void write(FileChannel channel, ByteBuffer bytes) throws IOException;
+    }
+
+    private static void writeAll(FileChannel channel, ByteBuffer bytes) throws IOException {
+        while (bytes.hasRemaining()) {
+            channel.write(bytes);
+        }
+    }
+
+    static void append(Path file, byte[] bytes, Writer writer) throws IOException {
         Files.createDirectories(file.toAbsolutePath().getParent());
+        // La taille du fichier avant cet ajout : une tentative qui échoue à mi-chemin peut avoir laissé une moitié
+        // d'enregistrement, que la suivante ne doit pas suivre (le CRC la dirait abîmée, et tout le journal derrière avec).
+        long size = -1;
         for (int attempt = 0; ; attempt++) {
             try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
                     StandardOpenOption.APPEND)) {
-                ByteBuffer buffer = ByteBuffer.wrap(bytes);
-                while (buffer.hasRemaining()) {
-                    channel.write(buffer);
+                if (size < 0) {
+                    size = channel.size();
+                } else if (channel.size() != size) {
+                    channel.truncate(size);
                 }
+                ByteBuffer buffer = ByteBuffer.wrap(bytes);
+                writer.write(channel, buffer);
                 channel.force(true);
                 return;
             } catch (FileSystemException e) {

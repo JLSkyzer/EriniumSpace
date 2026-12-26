@@ -18,7 +18,6 @@ import fr.eriniumgroup.space.core.structures.Pacing;
 import fr.eriniumgroup.space.core.structures.UndoJournal;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -40,6 +39,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.common.MinecraftForge;
@@ -49,8 +49,12 @@ import net.minecraftforge.common.MinecraftForge;
  * sur le disque), le suivant est préparé (ce qu'il va écraser est lu, puis ajouté au journal et forcé jusqu'au disque hors du
  * fil du serveur). Voir {@code StructureService} pour ce que cela garantit.
  *
- * <p>Un déplacement lit d'abord la source dans un plan, le pose à la cible, <b>puis</b> efface la source : les entités, puis
- * les blocs.
+ * <p>Un déplacement lit d'abord les blocs de la source dans un plan et les pose à la cible ; puis il <b>transfère</b> les
+ * entités (chacune est reprise, vivante, au moment de son tour : copiée à la cible et retirée de la source dans le même pas,
+ * de sorte qu'une entité prise entre-temps n'est jamais copiée) ; enfin il efface les blocs de la source.
+ *
+ * <p>À sa fin, le journal n'est pas supprimé : il reste, défaisable, jusqu'à ce que chaque monde de ses zones ait été
+ * sauvegardé ({@code StructureServiceImpl#awaitSave}).
  */
 public final class PlacementJob implements StructureJob<StructureResult>, Work {
     /** Au bout de ce nombre de ticks sans tous les chunks, le travail échoue : le serveur ne tient plus ce qu'il devait. */
@@ -58,24 +62,30 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     private static final int ENTITIES_PER_BATCH = 16;
     private static final int MIN_BATCH = 8;
     private static final int FIRST_BATCH = 64;
+    /** Le plus d'octets de données de blocs qu'une tranche prend (celles qu'elle remplace et celles qu'elle pose), au moins une place. */
+    private static final long MAX_BATCH_DATA = 4L << 20;
 
     private enum Phase {
-        READING, BLOCKS, ENTITIES, ERASING_ENTITIES, ERASING, COMMITTING, ROLLING_BACK, ENDED
+        READING, BLOCKS, ENTITIES, TRANSFER, ERASING, COMMITTING, ROLLING_BACK, ENDED
     }
 
     /** Un lot : ce qu'il va écraser est au journal (en route vers le disque), de quoi l'écrire dans le monde. */
-    private record Item(UndoJournal.Entry entry, Id dimension, Consumer<ServerLevel> apply, int positions,
+    private record Item(List<UndoJournal.Entry> entries, Id dimension, Consumer<ServerLevel> apply, int positions,
             CompletableFuture<Void> written) {
     }
 
     /** Ce que le service donne à un travail. */
     record Spec(UndoJournal.Kind kind, Id dimension, Box target, @Nullable Id sourceDimension, @Nullable Box source,
             @Nullable Blueprint plan, Transform transform, int[] origin, boolean replace, int pace, @Nullable UUID owner) {
+        /** Le même sans le plan : un travail fini n'a plus à le tenir. */
+        Spec withoutPlan() {
+            return new Spec(kind, dimension, target, sourceDimension, source, null, transform, origin, replace, pace, owner);
+        }
     }
 
     private final StructureServiceImpl service;
     private final UUID id = UUID.randomUUID();
-    private final Spec spec;
+    private Spec spec;
     private final Path file;
     private final List<UUID> holds = new ArrayList<>();
     private final List<String> skipped = new ArrayList<>();
@@ -91,7 +101,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     private Blueprint.Builder readerBuilder;
     @Nullable
     private Blueprint plan;
-    private List<UUID> toErase = List.of();
+    @Nullable
+    private List<UUID> toTransfer;
     private BlockState[] palette = new BlockState[0];
     private short[] cells = new short[0];
     private long volume;
@@ -100,7 +111,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     private long cursor;
     private int dataAt;
     private int entityAt;
-    private int eraseAt;
+    private int transferAt;
+    private int riders;
     private State state = State.QUEUED;
     private Phase phase;
     private State finalState = State.FAILED;
@@ -108,8 +120,6 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     private String failure;
     @Nullable
     private Item pending;
-    @Nullable
-    private CompletableFuture<Void> committing;
     @Nullable
     private Undo undo;
     private boolean journaled;
@@ -138,7 +148,7 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             this.readerBuilder = Blueprint.builder(source.maxX() - source.minX() + 1, source.maxY() - source.minY() + 1,
                     source.maxZ() - source.minZ() + 1);
             readerBuilder.dataVersion(net.minecraft.SharedConstants.getCurrentVersion().getDataVersion().getVersion());
-            this.reader = new ZoneReader(source, null, true, readerBuilder, this::note);
+            this.reader = new ZoneReader(source, null, false, true, readerBuilder, this::note);
         } else {
             this.phase = Phase.BLOCKS;
             enter(spec.plan());
@@ -162,8 +172,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         return switch (phase) {
             case READING -> 0.2 * reader.progress();
             case BLOCKS -> base() + share() * 0.9 * cursor / Math.max(1, volume);
-            case ENTITIES -> base() + share() * 0.9;
-            case ERASING_ENTITIES, ERASING -> 0.6 + 0.35 * eraseProgress();
+            case ENTITIES, TRANSFER -> base() + share() * 0.9;
+            case ERASING -> 0.6 + 0.35 * eraseProgress();
             case COMMITTING -> 0.97;
             case ROLLING_BACK -> undo == null ? 0 : 1 - undo.progress();
             case ENDED -> state == State.DONE ? 1.0 : 0;
@@ -291,7 +301,7 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             }
             switch (phase) {
                 case READING -> read();
-                case BLOCKS, ENTITIES, ERASING_ENTITIES, ERASING -> write();
+                case BLOCKS, ENTITIES, TRANSFER, ERASING -> write();
                 case COMMITTING -> commit();
                 case ROLLING_BACK -> rollback();
                 default -> {
@@ -342,8 +352,9 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         }
         long deadline = System.nanoTime() + service.share();
         if (reader.readBlocks(level, deadline)) {
+            // Les entités ne sont pas lues ici : elles sont transférées une à une, vivantes, plus tard. Ce passage vérifie
+            // seulement qu'aucun engin n'est entré dans la zone.
             reader.takeEntities(level);
-            toErase = List.copyOf(reader.taken());
             Blueprint read = readerBuilder.build();
             enter(read);
             phase = Phase.BLOCKS;
@@ -377,6 +388,10 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         if (!ready(level, zone, true)) {
             return;
         }
+        // Un transfert touche les deux zones dans le même pas.
+        if (phase == Phase.TRANSFER && !ready(require(spec.dimension()), spec.target(), true)) {
+            return;
+        }
         long start = System.nanoTime();
         int appliedNow = 0;
         if (pending != null) {
@@ -391,10 +406,14 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             }
             Item item = pending;
             pending = null;
-            item.apply().accept(require(item.dimension()));
-            if (item.entry() instanceof UndoJournal.Batch batch) {
-                done.add(batch);
+            // La tranche est comptée <b>avant</b> d'être écrite : si l'écriture lève à mi-chemin, ce qu'elle a déjà fait est
+            // défait avec le reste (le retour arrière est sans effet sur ce qui n'a pas été écrit).
+            for (UndoJournal.Entry entry : item.entries()) {
+                if (entry instanceof UndoJournal.Batch batch) {
+                    done.add(batch);
+                }
             }
+            item.apply().accept(require(item.dimension()));
             appliedNow = item.positions();
             batches++;
             maxBatch = Math.max(maxBatch, appliedNow);
@@ -466,8 +485,9 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
                     return item;
                 }
                 if (cursor >= volume) {
-                    phase = Phase.ENTITIES;
+                    phase = spec.kind() == UndoJournal.Kind.MOVE ? Phase.TRANSFER : Phase.ENTITIES;
                     entityAt = 0;
+                    transferAt = 0;
                 }
                 return null;
             }
@@ -477,23 +497,26 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
                     return item;
                 }
                 if (entityAt >= plan.entities().size()) {
-                    if (spec.kind() == UndoJournal.Kind.MOVE) {
-                        phase = Phase.ERASING_ENTITIES;
-                        eraseAt = 0;
-                        return journalOnly(new UndoJournal.PhaseDone(0));
-                    }
                     startCommit();
                 }
                 return null;
             }
-            case ERASING_ENTITIES -> {
-                Item item = prepareEraseEntities(level, Math.min(want, ENTITIES_PER_BATCH));
+            case TRANSFER -> {
+                if (toTransfer == null) {
+                    toTransfer = listTransferable(level);
+                }
+                Item item = prepareTransfer(level, Math.min(want, ENTITIES_PER_BATCH));
                 if (item != null) {
                     return item;
                 }
-                if (eraseAt >= toErase.size()) {
+                if (transferAt >= toTransfer.size()) {
                     phase = Phase.ERASING;
                     cursor = 0;
+                    if (riders > 0) {
+                        skipped.add(riders + " player(s) riding an entity of the zone were set down where they stood: a "
+                                + "player is never moved");
+                    }
+                    return journalOnly(new UndoJournal.PhaseDone(0));
                 }
                 return null;
             }
@@ -529,13 +552,14 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         List<byte[]> data = new ArrayList<>();
         int scanLimit = Math.max(256, want * 4);
         int scanned = 0;
+        long carried = 0;
         int newPlaced = 0;
         int newReplaced = 0;
         List<fr.eriniumgroup.space.core.blueprint.BlockData> blockData = plan.blockData();
         int[] origin = spec.origin();
         Transform transform = spec.transform();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        while (cursor < volume && originals.size() < want && scanned < scanLimit) {
+        while (cursor < volume && originals.size() < want && scanned < scanLimit && carried < MAX_BATCH_DATA) {
             int index = (int) cursor++;
             scanned++;
             int entry = cells[index] & 0xFFFF;
@@ -572,7 +596,9 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             if (old == rotated && newData == null && !rotated.hasBlockEntity()) {
                 continue;
             }
-            originals.add(new UndoJournal.Cell(pos.getX(), pos.getY(), pos.getZ(), name(old), Cells.dataOf(level, pos, old)));
+            byte[] was = Cells.dataOf(level, pos, old);
+            carried += (was == null ? 0 : was.length) + (newData == null ? 0 : newData.length);
+            originals.add(new UndoJournal.Cell(pos.getX(), pos.getY(), pos.getZ(), name(old), was));
             wanted.add(rotated);
             data.add(newData);
         }
@@ -621,12 +647,50 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         };
     }
 
+    /**
+     * Crée l'entité de ce plan à cette place du plan (hors de la zone d'arrivée : elle est tournée et retournée ici), ou
+     * {@code null} si ce serveur ne sait pas la créer. Retire la laisse, que rien ne porte, et le dit.
+     */
+    @Nullable
+    private Entity make(ServerLevel level, CompoundTag tag, double relX, double relY, double relZ) {
+        Transform transform = spec.transform();
+        int[] origin = spec.origin();
+        String type = tag.getString("id");
+        if (tag.contains("Leash")) {
+            tag.remove("Leash");
+            skipped.add("the leash of a " + type + " is not carried: the creature is placed free");
+        }
+        double[] moved = transform.apply(plan, relX, relY, relZ);
+        double x = origin[0] + moved[0];
+        double y = origin[1] + moved[1];
+        double z = origin[2] + moved[2];
+        ListTag position = new ListTag();
+        position.add(DoubleTag.valueOf(x));
+        position.add(DoubleTag.valueOf(y));
+        position.add(DoubleTag.valueOf(z));
+        tag.put("Pos", position);
+        Entity entity;
+        try {
+            entity = EntityType.loadEntityRecursive(tag, level, e -> e);
+        } catch (RuntimeException e) {
+            entity = null;
+        }
+        if (entity == null) {
+            return null;
+        }
+        // Le retournement d'abord, la rotation ensuite, comme pour les blocs ; la direction d'un cadre ou d'un tableau
+        // tourne avec eux.
+        float yaw = entity.getYRot();
+        float mirrored = entity.mirror(mirror(transform));
+        float turned = entity.rotate(rotation(transform));
+        entity.moveTo(x, y, z, turned + (mirrored - yaw), entity.getXRot());
+        return entity;
+    }
+
     private Item prepareEntities(ServerLevel level, int want) {
         List<Entity> fresh = new ArrayList<>();
         List<UUID> created = new ArrayList<>();
         var all = plan.entities();
-        Transform transform = spec.transform();
-        int[] origin = spec.origin();
         while (entityAt < all.size() && fresh.size() < want) {
             var data = all.get(entityAt++);
             CompoundTag tag;
@@ -636,36 +700,12 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
                 skipped.add("an entity of the plan cannot be read (" + e.getMessage() + "): not placed");
                 continue;
             }
-            String type = tag.getString("id");
-            if (tag.contains("Leash")) {
-                tag.remove("Leash");
-                skipped.add("the leash of a " + type + " is not carried: the creature is placed free");
-            }
-            double[] moved = transform.apply(plan, data.x(), data.y(), data.z());
-            double x = origin[0] + moved[0];
-            double y = origin[1] + moved[1];
-            double z = origin[2] + moved[2];
-            ListTag position = new ListTag();
-            position.add(DoubleTag.valueOf(x));
-            position.add(DoubleTag.valueOf(y));
-            position.add(DoubleTag.valueOf(z));
-            tag.put("Pos", position);
-            Entity entity;
-            try {
-                entity = EntityType.loadEntityRecursive(tag, level, e -> e);
-            } catch (RuntimeException e) {
-                entity = null;
-            }
+            Entity entity = make(level, tag, data.x(), data.y(), data.z());
             if (entity == null) {
-                skipped.add("an entity of type " + type + " is unknown to this server or cannot be created: not placed");
+                skipped.add("an entity of type " + tag.getString("id")
+                        + " is unknown to this server or cannot be created: not placed");
                 continue;
             }
-            // Le retournement d'abord, la rotation ensuite, comme pour les blocs ; la direction d'un cadre ou d'un tableau
-            // tourne avec eux.
-            float yaw = entity.getYRot();
-            float mirrored = entity.mirror(mirror(transform));
-            float turned = entity.rotate(rotation(transform));
-            entity.moveTo(x, y, z, turned + (mirrored - yaw), entity.getXRot());
             entity.getSelfAndPassengers().forEach(each -> created.add(each.getUUID()));
             fresh.add(entity);
         }
@@ -684,37 +724,113 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         });
     }
 
-    private Item prepareEraseEntities(ServerLevel level, int want) {
+    /**
+     * Les entités de la zone source au moment où le transfert commence : celles que le déplacement emporte. Chacune est reprise
+     * vivante à son tour, et ignorée si elle a disparu ou bougé hors de la zone d'ici là.
+     */
+    private List<UUID> listTransferable(ServerLevel source) {
+        Box zone = spec.source();
+        int max = SpaceConfig.STRUCTURES_MAX_ENTITIES.get();
+        List<UUID> found = new ArrayList<>();
+        int players = 0;
+        for (Entity entity : source.getEntities((Entity) null, StructureServiceImpl.aabb(zone), candidate -> true)) {
+            if (entity instanceof Player) {
+                players++;
+            } else if (!entity.isRemoved() && !entity.isPassenger() && StructureServiceImpl.inside(zone, null, entity)) {
+                if (found.size() >= max) {
+                    throw new IllegalStateException("more than " + max + " entities in the zone (structures.maxEntities)");
+                }
+                found.add(entity.getUUID());
+            }
+        }
+        if (players > 0) {
+            skipped.add(players + " player(s) in the zone are never moved");
+        }
+        return found;
+    }
+
+    /**
+     * Prend des entités de la source, vivantes, et prépare leur copie à la cible ; l'écriture ajoute la copie et retire
+     * l'original <b>dans le même pas</b>. Une entité qui a disparu entre-temps (un joueur l'a prise, un monstre est mort) n'est
+     * pas copiée. Les joueurs qui chevauchent une entité emportée sont posés à terre : un joueur n'est jamais déplacé ni retiré.
+     * Limite : un tick sépare l'instantané du journal de l'écriture ; ce qu'une entité fait pendant ce tick n'est pas repris.
+     */
+    private Item prepareTransfer(ServerLevel source, int want) {
+        Box zone = spec.source();
+        ServerLevel target = require(spec.dimension());
         List<byte[]> removed = new ArrayList<>();
         List<UUID> victims = new ArrayList<>();
-        while (eraseAt < toErase.size() && victims.size() < want) {
-            UUID uuid = toErase.get(eraseAt++);
-            Entity entity = level.getEntity(uuid);
-            if (entity == null || entity.isRemoved()) {
+        List<Entity> copies = new ArrayList<>();
+        List<UUID> created = new ArrayList<>();
+        while (transferAt < toTransfer.size() && victims.size() < want) {
+            UUID uuid = toTransfer.get(transferAt++);
+            Entity entity = source.getEntity(uuid);
+            if (entity == null || entity.isRemoved() || entity.isPassenger() || entity instanceof Player
+                    || !StructureServiceImpl.inside(zone, null, entity)) {
                 continue;
             }
+            String type = String.valueOf(EntityType.getKey(entity.getType()));
             CompoundTag tag = new CompoundTag();
             if (!entity.save(tag)) {
-                skipped.add("the entity " + EntityType.getKey(entity.getType()) + " does not save: left where it is");
+                skipped.add("the entity " + type + " does not save: left where it is");
                 continue;
             }
-            removed.add(Nbts.bytes(tag));
+            byte[] original = Nbts.bytes(tag);
+            if (original.length > Blueprint.MAX_NBT) {
+                skipped.add("the entity " + type + " is " + original.length + " bytes, over the " + Blueprint.MAX_NBT
+                        + " a journal can keep: left where it is");
+                continue;
+            }
+            CompoundTag fresh = tag.copy();
+            Nbts.forgetIdentity(fresh);
+            Entity copy = make(target, fresh, clamp(entity.getX() - zone.minX(), plan.sizeX()),
+                    clamp(entity.getY() - zone.minY(), plan.sizeY()), clamp(entity.getZ() - zone.minZ(), plan.sizeZ()));
+            if (copy == null) {
+                skipped.add("an entity of type " + type + " is unknown to this server or cannot be created: left where it is");
+                continue;
+            }
+            removed.add(original);
             victims.add(uuid);
+            copies.add(copy);
+            copy.getSelfAndPassengers().forEach(each -> created.add(each.getUUID()));
         }
         if (victims.isEmpty()) {
             return null;
         }
-        UndoJournal.Batch batch = new UndoJournal.Batch(1, List.of(), List.of(), removed);
-        return journaled(batch, spec.sourceDimension(), victims.size(), source -> {
-            for (UUID uuid : victims) {
-                Entity entity = source.getEntity(uuid);
-                if (entity != null) {
-                    for (Entity each : entity.getSelfAndPassengers().toList()) {
+        // Deux enregistrements dans un seul ajout : ce qui sera créé dans le monde de la cible, ce qui sera retiré de celui de la
+        // source.
+        List<UndoJournal.Entry> entries = List.of(new UndoJournal.Batch(0, List.of(), created, List.of()),
+                new UndoJournal.Batch(1, List.of(), List.of(), removed));
+        return journaled(entries, spec.dimension(), victims.size(), ignored -> {
+            ServerLevel from = require(spec.sourceDimension());
+            ServerLevel to = require(spec.dimension());
+            for (int i = 0; i < victims.size(); i++) {
+                Entity live = from.getEntity(victims.get(i));
+                if (live == null || live.isRemoved()) {
+                    continue;
+                }
+                if (!to.tryAddFreshEntityWithPassengers(copies.get(i))) {
+                    skipped.add("an entity of type " + EntityType.getKey(live.getType()) + " could not be added: left where it is");
+                    continue;
+                }
+                entities++;
+                for (Entity each : live.getSelfAndPassengers().toList()) {
+                    if (each instanceof Player player) {
+                        player.stopRiding();
+                        riders++;
+                    }
+                }
+                for (Entity each : live.getSelfAndPassengers().toList()) {
+                    if (!(each instanceof Player)) {
                         each.discard();
                     }
                 }
             }
         });
+    }
+
+    private static double clamp(double value, int size) {
+        return Math.max(0, Math.min(size, value));
     }
 
     private Item prepareErase(ServerLevel level, int want) {
@@ -725,8 +841,9 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         List<UndoJournal.Cell> originals = new ArrayList<>();
         int scanLimit = Math.max(256, want * 4);
         int scanned = 0;
+        long carried = 0;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        while (cursor < total && originals.size() < want && scanned < scanLimit) {
+        while (cursor < total && originals.size() < want && scanned < scanLimit && carried < MAX_BATCH_DATA) {
             long index = cursor++;
             scanned++;
             int x = (int) (index % width);
@@ -737,7 +854,9 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             if (old.isAir() && !old.hasBlockEntity()) {
                 continue;
             }
-            originals.add(new UndoJournal.Cell(pos.getX(), pos.getY(), pos.getZ(), name(old), Cells.dataOf(level, pos, old)));
+            byte[] was = Cells.dataOf(level, pos, old);
+            carried += was == null ? 0 : was.length;
+            originals.add(new UndoJournal.Cell(pos.getX(), pos.getY(), pos.getZ(), name(old), was));
         }
         if (originals.isEmpty()) {
             return null;
@@ -757,26 +876,22 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         });
     }
 
-    /** Ajoute le lot au journal, hors du fil du serveur, et le garde pour l'écrire quand le disque aura répondu. */
     private Item journaled(UndoJournal.Entry entry, Id dimension, int positions, Consumer<ServerLevel> apply) {
-        byte[] frame = UndoJournal.frame(entry);
+        return journaled(List.of(entry), dimension, positions, apply);
+    }
+
+    /** Ajoute le lot au journal, hors du fil du serveur, et le garde pour l'écrire quand le disque aura répondu. */
+    private Item journaled(List<UndoJournal.Entry> entries, Id dimension, int positions, Consumer<ServerLevel> apply) {
         boolean first = !journaled;
         journaled = true;
-        List<UndoJournal.Zone> zones = new ArrayList<>();
-        zones.add(new UndoJournal.Zone(spec.dimension().toString(), spec.target()));
-        if (spec.source() != null) {
-            zones.add(new UndoJournal.Zone(spec.sourceDimension().toString(), spec.source()));
-        }
-        UndoJournal.Header header = new UndoJournal.Header(id, spec.kind(), System.currentTimeMillis() / 1000.0, zones);
-        byte[] bytes;
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         if (first) {
-            byte[] prefix = UndoJournal.prefix(header);
-            bytes = new byte[prefix.length + frame.length];
-            System.arraycopy(prefix, 0, bytes, 0, prefix.length);
-            System.arraycopy(frame, 0, bytes, prefix.length, frame.length);
-        } else {
-            bytes = frame;
+            out.writeBytes(UndoJournal.prefix(header()));
         }
+        for (UndoJournal.Entry entry : entries) {
+            out.writeBytes(UndoJournal.frame(entry));
+        }
+        byte[] bytes = out.toByteArray();
         journalBytes += bytes.length;
         CompletableFuture<Void> written = service.async(() -> {
             try {
@@ -786,47 +901,40 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             }
             return null;
         });
-        return new Item(entry, dimension, apply, positions, written);
+        return new Item(entries, dimension, apply, positions, written);
+    }
+
+    private UndoJournal.Header header() {
+        List<UndoJournal.Zone> zones = new ArrayList<>();
+        zones.add(new UndoJournal.Zone(spec.dimension().toString(), spec.target()));
+        if (spec.source() != null) {
+            zones.add(new UndoJournal.Zone(spec.sourceDimension().toString(), spec.source()));
+        }
+        return new UndoJournal.Header(id, spec.kind(), System.currentTimeMillis() / 1000.0, zones);
+    }
+
+    /** Les mondes de ses zones, sans doublon. */
+    private List<Id> dimensions() {
+        List<Id> all = new ArrayList<>();
+        all.add(spec.dimension());
+        if (spec.sourceDimension() != null && !all.contains(spec.sourceDimension())) {
+            all.add(spec.sourceDimension());
+        }
+        return all;
     }
 
     // La fin
 
     private void startCommit() {
         phase = Phase.COMMITTING;
-        if (!journaled) {
-            return;
-        }
-        byte[] frame = UndoJournal.frame(new UndoJournal.Committed());
-        committing = service.async(() -> {
-            try {
-                UndoJournal.append(file, frame);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-            try {
-                Files.deleteIfExists(file);
-            } catch (IOException e) {
-                // La marque « fini » est au disque : le démarrage suivant n'a qu'à supprimer ce fichier.
-                EriniumSpace.LOGGER.warn("Space plans: cannot delete the journal {}: {}", file, e.toString());
-            }
-            return null;
-        });
     }
 
+    /**
+     * Tout est écrit dans le monde. Le travail est fini, sa zone rendue, ses chunks relâchés ; mais son journal reste, défaisable,
+     * jusqu'à ce que chaque monde de ses zones ait été sauvegardé : avant, un arrêt brutal pourrait laisser sur le disque une part
+     * de ce que le travail a écrit et pas l'autre (la source vidée, la cible pas encore écrite), et seul le journal sait le défaire.
+     */
     private void commit() {
-        if (committing == null) {
-            finish();
-            return;
-        }
-        if (!committing.isDone()) {
-            return;
-        }
-        try {
-            committing.join();
-        } catch (CompletionException e) {
-            throw new IllegalStateException("the end of the undo journal cannot be written: "
-                    + (e.getCause() != null ? e.getCause().getMessage() : e.getMessage()), e);
-        }
         finish();
     }
 
@@ -836,7 +944,11 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         state = State.DONE;
         phase = Phase.ENDED;
         service.ended(id, holds);
+        if (journaled) {
+            service.awaitSave(id, file, dimensions(), StructureServiceImpl.Settle.COMMIT);
+        }
         result.complete(new StructureResult(placed, replaced, entities, skipped));
+        release();
         post(State.DONE);
     }
 
@@ -844,7 +956,7 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         if (phase == Phase.ENDED || phase == Phase.ROLLING_BACK) {
             if (phase == Phase.ROLLING_BACK) {
                 EriniumSpace.LOGGER.error("The undo of the job {} failed: {}", id, cause.toString(), cause);
-                abandon("the undo failed (" + cause + "): the journal is kept, it is undone at the next start");
+                abandon("the undo failed (" + cause + "): the journal is kept, the zone stays locked, it is undone again");
             }
             return;
         }
@@ -865,7 +977,7 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             rollback();
         } catch (RuntimeException again) {
             EriniumSpace.LOGGER.error("The undo of the job {} failed: {}", id, again.toString(), again);
-            abandon("the undo failed (" + again + "): the journal is kept, it is undone at the next start");
+            abandon("the undo failed (" + again + "): the journal is kept, the zone stays locked, it is undone again");
         }
     }
 
@@ -890,9 +1002,6 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             }
             pending = null;
         }
-        if (committing != null && !committing.isDone()) {
-            return;
-        }
         if (undo == null) {
             List<UndoJournal.Batch> reversed = new ArrayList<>(done);
             Collections.reverse(reversed);
@@ -910,22 +1019,10 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         boolean finished = undo.step(deadline);
         if (!finished) {
             if (undo.blockedTicks() > UNLOADED_TICKS) {
-                abandon("the world could not be reached for " + UNLOADED_TICKS + " ticks: the journal is kept, the job is "
-                        + "undone at the next start");
+                abandon("the world could not be reached for " + UNLOADED_TICKS + " ticks: the journal is kept, the zone stays "
+                        + "locked, the job is undone as soon as it can be");
             }
             return;
-        }
-        if (journaled) {
-            try {
-                if (undo.problems().isEmpty()) {
-                    Files.deleteIfExists(file);
-                } else {
-                    Files.move(file, file.resolveSibling(file.getFileName() + ".incomplete"),
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                }
-            } catch (IOException e) {
-                EriniumSpace.LOGGER.warn("Space plans: cannot delete the journal {}: {}", file, e.toString());
-            }
         }
         skipped.addAll(undo.problems());
         undone();
@@ -936,23 +1033,53 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         state = finalState;
         phase = Phase.ENDED;
         service.ended(id, holds);
+        // Défait en mémoire : le journal reste jusqu'à la sauvegarde des mondes, pour qu'un arrêt brutal rejoue le retour arrière.
+        if (journaled) {
+            service.awaitSave(id, file, dimensions(), undo != null && !undo.problems().isEmpty()
+                    ? StructureServiceImpl.Settle.KEEP_INCOMPLETE : StructureServiceImpl.Settle.DELETE);
+        }
         if (finalState == State.CANCELLED) {
             state = State.CANCELLED;
             result.cancel(false);
         } else {
             result.completeExceptionally(new IllegalStateException(failure, null));
         }
+        release();
         post(state);
     }
 
-    /** Le retour arrière ne peut pas se faire maintenant : le journal reste, le démarrage suivant le fera. */
+    /**
+     * Le retour arrière ne peut pas se faire maintenant : le journal reste, <b>la zone reste verrouillée</b> (elle n'est pas
+     * remise comme elle était), et une reprise, avec la même identité, le défait dès que c'est possible. Si le travail n'a rien
+     * écrit, il n'y a rien à reprendre et la zone est rendue.
+     */
     private void abandon(String why) {
         failure = (failure == null ? "" : failure + "; ") + why;
         state = State.FAILED;
         phase = Phase.ENDED;
-        service.ended(id, holds);
+        if (journaled) {
+            service.handOver(id, file, holds);
+        } else {
+            service.ended(id, holds);
+        }
         result.completeExceptionally(new IllegalStateException(failure));
+        release();
         post(State.FAILED);
+    }
+
+    /** Un travail fini est gardé pour qu'on l'interroge : il ne garde plus ce qui lui a servi à écrire. */
+    private void release() {
+        plan = null;
+        cells = new short[0];
+        palette = new BlockState[0];
+        reader = null;
+        readerBuilder = null;
+        toTransfer = null;
+        pending = null;
+        undo = null;
+        done.clear();
+        names.clear();
+        spec = spec.withoutPlan();
     }
 
     private void post(State outcome) {

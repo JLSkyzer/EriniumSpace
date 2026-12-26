@@ -30,6 +30,7 @@ final class ZoneReader {
     @Nullable
     private final List<Box> mask;
     private final boolean withEntities;
+    private final boolean strict;
     private final Blueprint.Builder builder;
     private final Consumer<String> notes;
     private final Map<BlockState, String> names = new IdentityHashMap<>();
@@ -40,10 +41,16 @@ final class ZoneReader {
     private long cursor;
     private int players;
 
-    ZoneReader(Box zone, @Nullable List<Box> mask, boolean withEntities, Blueprint.Builder builder, Consumer<String> notes) {
+    /**
+     * @param strict vrai pour un déplacement, qui efface ce qu'il lit : des données de bloc qu'on ne sait pas porter (trop
+     *               grosses pour un plan, ou qui ne se sauvent pas) font échouer la lecture au lieu d'être laissées de côté
+     */
+    ZoneReader(Box zone, @Nullable List<Box> mask, boolean withEntities, boolean strict, Blueprint.Builder builder,
+            Consumer<String> notes) {
         this.zone = zone;
         this.mask = mask;
         this.withEntities = withEntities;
+        this.strict = strict;
         this.builder = builder;
         this.notes = notes;
         this.sizeX = zone.maxX() - zone.minX() + 1;
@@ -122,12 +129,27 @@ final class ZoneReader {
             tag.remove("z");
             byte[] bytes = Nbts.bytes(tag);
             if (bytes.length > Blueprint.MAX_NBT) {
+                if (strict) {
+                    throw new IllegalStateException("the data of " + name(block) + " at " + pos.toShortString() + " is "
+                            + bytes.length + " bytes, over the " + Blueprint.MAX_NBT + " of a plan: the move cannot carry "
+                            + "it, so nothing is moved");
+                }
                 notes.accept("the data of " + name(block) + " at " + pos.toShortString() + " is " + bytes.length
                         + " bytes, over the " + Blueprint.MAX_NBT + " of a plan: the block is kept, not its data");
                 return;
             }
             builder.data(x, y, z, bytes);
+        } catch (IllegalStateException e) {
+            if (strict) {
+                throw e;
+            }
+            notes.accept("the data of " + name(block) + " at " + pos.toShortString() + " could not be saved (" + e
+                    + "): the block is kept, not its data");
         } catch (RuntimeException e) {
+            if (strict) {
+                throw new IllegalStateException("the data of " + name(block) + " at " + pos.toShortString()
+                        + " could not be saved (" + e + "): the move cannot carry it, so nothing is moved", e);
+            }
             notes.accept("the data of " + name(block) + " at " + pos.toShortString() + " could not be saved (" + e
                     + "): the block is kept, not its data");
         }

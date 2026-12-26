@@ -41,6 +41,13 @@ import net.minecraftforge.common.world.ForgeChunkManager;
  * des autres mods ni à {@code /forceload}.
  */
 final class ChunkHolds implements ChunkHoldService {
+    /**
+     * Les prises dont la raison commence ainsi sont celles des travaux de constructions du moteur : leur relâchement n'est pas
+     * forcé jusqu'au disque (le registre s'écrit au prochain vidage), car un arrêt entre-temps les laisse tenues et le démarrage
+     * suivant les relâche ({@code StructureServiceImpl}). Les prises des autres ne changent pas.
+     */
+    private static final String TRANSIENT = fr.eriniumgroup.space.server.structures.StructureServiceImpl.HOLD_PREFIX;
+
     /** Le nom de mod sous lequel les billets sont posés. */
     static final String MOD = EriniumSpace.ID;
     /** Les chunks regardés au plus à chaque tick pour poser ou lever des billets, y compris ceux qui y sont déjà. */
@@ -212,8 +219,10 @@ final class ChunkHolds implements ChunkHoldService {
         if (hold == null) {
             return;
         }
-        // Le registre d'abord, sur le disque ; les billets quand le lot est acquis, jamais s'il est abandonné.
-        store.batch(true, () -> {
+        // Le registre d'abord, sur le disque ; les billets quand le lot est acquis, jamais s'il est abandonné. La prise d'un
+        // travail de constructions se relâche sans attendre le disque (voir TRANSIENT) : mesuré à 6 ms sur le fil du serveur par
+        // prise, et le démarrage suivant relâche de lui-même celles qu'un arrêt a laissées.
+        store.batch(!hold.reason().startsWith(TRANSIENT), () -> {
             ledger.remove(id);
             store.afterCommit(() -> unlay(hold));
         });

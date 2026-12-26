@@ -518,6 +518,11 @@ public final class SpaceCommands {
         var all = space.structures().jobs();
         all.forEach(job -> reply(context, job.id() + ": " + job.state() + String.format(Locale.ROOT, " %.0f%%",
                 100 * job.progress()) + job.failure().map(failure -> ", " + failure).orElse("")));
+        space.structures().problems().forEach(problem -> reply(context, "problem: " + problem));
+        int waiting = space.structures().pendingJournals();
+        if (waiting > 0) {
+            reply(context, waiting + " finished job(s) keep their undo journal until their worlds are saved");
+        }
         reply(context, all.size() + " job(s)");
         return all.size();
     }
