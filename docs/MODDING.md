@@ -751,6 +751,12 @@ that names it as the flight zone of a star system, `data/<ns>/eriniumspace/fligh
 engine sets that dimension's gravity and air to nothing. A craft entering an atmosphere again arrives at the surface's
 `entry_y`, falling at 20 m/s at most, nose level.
 
+Where the craft appears in space is yours to choose: the engine proposes a low orbit, 2.5 radii from the centre, and
+`AtmosphereExitEvent.setAnchor` replaces it. The example puts its skiff 1.3 radii straight above the body it left
+(`server/Events.leftAtmosphere`, `Motion.fixed(0, 1.3 * radius, 0)`): +Y in space is up in the flight zone and the craft
+keeps its velocity relative to that body, so the planet is under it and it keeps climbing away. An anchor closer than the
+entry threshold (`entryFactor`) is pushed out past it.
+
 **7. Try it.** In the example, as an operator: `/space skiff spawn` (on the nearest launch pad, else a few blocks ahead),
 `/space skiff board` (pilot) or `/space skiff board passenger`, then drive with the movement keys and the numeric keypad
 (pitch, roll, yaw), or let the autopilot fly: `/space skiff goto eriniumspace_example:moon`. `/space skiff dock` ties

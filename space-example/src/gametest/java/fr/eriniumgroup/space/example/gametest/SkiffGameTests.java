@@ -6,6 +6,7 @@ import dev.axion.api.assembly.Assembly;
 import dev.axion.api.content.DefinitionDescription;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.event.AtmosphereEntryEvent;
 import fr.eriniumgroup.space.api.vessels.DockResult;
 import fr.eriniumgroup.space.api.vessels.EnergyReading;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
@@ -13,9 +14,11 @@ import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselService;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Surface;
+import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.example.EriniumSpaceExample;
@@ -25,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
@@ -34,6 +38,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -120,6 +126,13 @@ public final class SkiffGameTests {
         Trip trip = new Trip(helper, 2);
         double[] fuel = new double[3];
         UUID[] craft = new UUID[1];
+        int[] takenBack = new int[1];
+        Consumer<AtmosphereEntryEvent> entries = event -> {
+            if (event.body().id().equals(HOME) && event.vessel().map(v -> v.id().equals(trip.id)).orElse(false)) {
+                takenBack[0]++;
+            }
+        };
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, AtmosphereEntryEvent.class, entries);
         helper.startSequence()
                 .thenWaitUntil(trip::loaded)
                 .thenExecute(trip::land)
@@ -141,6 +154,14 @@ public final class SkiffGameTests {
                     fuel[1] = trip.lowest();
                     helper.assertTrue(fuel[1] < fuel[0], "no fuel burnt on the way up: " + trip.report());
                     helper.assertTrue(trip.craft().key().orElseThrow().equals(craft[0]), "another craft in space");
+                    // The example puts it above the body it left, so that the planet is under it (+Y is up in space).
+                    Vec3d from = trip.fromCentre(HOME);
+                    double radius = trip.radius(HOME);
+                    EriniumSpaceExample.LOGGER.info("SKIFF EXIT: {} m from the centre of home, radius {}", from, radius);
+                    helper.assertTrue(from.y() > 0 && Math.hypot(from.x(), from.z()) < 0.1 * radius,
+                            "the planet is not under the skiff: it is " + from + " from its centre");
+                    helper.assertTrue(from.length() > 1.26 * radius && from.length() < 1.4 * radius,
+                            "the skiff is " + from.length() / radius + " radii from the centre");
                 })
                 .thenWaitUntil(() -> {
                     trip.progress();
@@ -154,6 +175,8 @@ public final class SkiffGameTests {
                     helper.assertTrue(trip.crafts() == 1, "there are " + trip.crafts() + " skiffs in the worlds");
                     helper.assertTrue(trip.vessel().crew().size() == 1, "the passenger was left behind");
                     helper.assertTrue(Skiffs.stores(trip.space, trip.vessel()).size() == 2, "stores lost");
+                    helper.assertTrue(takenBack[0] == 0, "the planet below took the skiff back " + takenBack[0] + " time(s)");
+                    MinecraftForge.EVENT_BUS.unregister(entries);
                     trip.close();
                 })
                 .thenSucceed();
@@ -365,6 +388,20 @@ public final class SkiffGameTests {
         double lowest() {
             fuel();
             return lowest;
+        }
+
+        /** Where the skiff is from the centre of a body, in metres, along the axes of the universe. */
+        Vec3d fromCentre(Id body) {
+            Pose craft = space.poseOf(Ref.vessel(id))
+                    .orElseThrow(() -> new GameTestAssertException("the skiff has no place in the universe"));
+            Pose centre = space.poseOf(Ref.body(body))
+                    .orElseThrow(() -> new GameTestAssertException(body + " has no place in the universe"));
+            return craft.position().relativeTo(centre.position());
+        }
+
+        double radius(Id body) {
+            return space.universe().body(body)
+                    .orElseThrow(() -> new GameTestAssertException("no body " + body)).radius();
         }
 
         boolean landedOnTheMoon() {

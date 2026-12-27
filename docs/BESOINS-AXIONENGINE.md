@@ -56,7 +56,7 @@ déjà dedans, et la fermeture pendant que l'engin est en mouvement avec plusieu
 | n° | Besoin | Forme attendue | État constaté |
 |---|---|---|---|
 | **D1** | L'échelle de distance doit voir tout voisin à moins de `near`, quelle que soit la grappe de simulation | le jugement de `near`/`far` sur toute la dimension | **livrée** (`dbbff3ae`) |
-| **D2** | Une échelle de distance par assembly (ou par ensemble attaché), en plus de celle de la dimension | `Assembly.setDistanceScale(scale, cause)` | par dimension seulement : deux engins éloignés doivent se tenir dans des cases distinctes d'un même monde de vol |
+| **D2** | Une échelle de distance par assembly (ou par ensemble attaché), en plus de celle de la dimension | `Assembly.setDistanceScale(scale, cause)` | **livrée** (`90f98ea4`, 18/12) : `Assembly.setDistanceScale(DistanceScale, String cause)`, `@Experimental`, qui remplace pour l'assembly l'échelle de sa dimension. Lu dans son code (27/12), ni essayé ni employé ici : les engins se tiennent encore dans des cases distinctes d'un même monde de vol (prévu à la tâche 6b du lot 4) |
 | **D3** | Un changement de siège dans la même assembly passe par les écouteurs des sièges | `allowSwitch`, `switched` | **livrée** (`dbbff3ae`) |
 | **D4** | Toute sortie d'une assembly d'un monde est signalée, déchargement ordinaire compris | `AssemblyListener.removed(UNLOADED)` au déchargement d'un chunk, à la fermeture d'un monde et à l'arrêt du serveur | **livrée** (`eee84441`, ADR-187 A180) : `removed` dit chaque sortie, une fois ; `DESTROYED`, `UNLOADED` ou `LEFT_DIMENSION`. Reste non dit : le monde d'arrivée d'un `LEFT_DIMENSION`, que le pont relit par `byId` |
 

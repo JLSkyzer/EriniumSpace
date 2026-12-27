@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.example.server;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.event.AtmosphereExitEvent;
 import fr.eriniumgroup.space.api.event.SpaceEventStartEvent;
 import fr.eriniumgroup.space.api.spaceevents.EventContext;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEvent;
@@ -33,8 +34,18 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
-/** La comète, la tempête solaire et l'épave, leurs annonces, et l'avertissement des ceintures de radiations. */
+/**
+ * La comète, la tempête solaire et l'épave, leurs annonces, l'avertissement des ceintures de radiations et la place où
+ * le skiff sort d'une atmosphère.
+ */
 public final class Events {
+    /**
+     * La distance au centre de l'astre, en rayons, où le skiff arrive dans l'espace : juste au-delà du seuil d'entrée par
+     * défaut (1,2 rayon, que le moteur repousse de toute façon s'il est plus haut). La planète occupe alors environ cent
+     * degrés sous lui.
+     */
+    private static final double EXIT_RADII = 1.3;
+
     /** Les astres dont chaque joueur est dans la ceinture, au dernier relevé. */
     private static final Map<UUID, Set<Id>> INSIDE = new HashMap<>();
 
@@ -131,6 +142,19 @@ public final class Events {
         if (started.type().namespace().equals(EriniumSpaceExample.ID)) {
             Game.running().ifPresent(space -> net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer()
                     .getPlayerList().broadcastSystemMessage(describe(space, started), false));
+        }
+    }
+
+    /**
+     * Le skiff qui sort d'une atmosphère arrive à l'aplomb de l'astre quitté, et non sur l'orbite basse du moteur : les
+     * axes de l'espace sont ceux du vaisseau (+Y en haut) et il monte encore, la planète est donc sous lui et il s'en
+     * éloigne. Priorité haute : un autre mod, à la priorité normale, garde le dernier mot.
+     */
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public void leftAtmosphere(AtmosphereExitEvent event) {
+        if (event.vessel().map(vessel -> vessel.type().equals(Ids.SKIFF)).orElse(false)) {
+            event.setAnchor(new Anchor(Ref.body(event.body().id()),
+                    Motion.fixed(0, event.body().radius() * EXIT_RADII, 0)));
         }
     }
 

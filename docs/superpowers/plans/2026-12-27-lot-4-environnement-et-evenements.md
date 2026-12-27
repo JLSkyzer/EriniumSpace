@@ -511,6 +511,19 @@ Voir `gradle.properties` et le commit `c1e1ee6`. `@Temporary` : **4** (Shuttles 
 
 **À faire aux tâches suivantes :** tâche 3, le moteur enregistre lui-même `BodyEnvironment.KEY` (cet enregistrement ne doit pas réveiller un moteur en sommeil), et ouvre aux mods l'enregistrement de leurs lois d'altitude (`RegisterSpaceEvent`) ; `EnvironmentQuery.dimension` est obligatoire comme dans la signature du plan : ce que `at(Pose)` y met reste à décider. La javadoc des nouveaux fichiers destinés aux mods est en anglais (consigne de la tâche) alors que celle du dépôt est très majoritairement en français : à harmoniser.
 
+### Tâche 2b : fond noir et planète sous le vaisseau (27/12, mini PC)
+
+Essai `SkiffGameTests.theSkiffReachesSpaceAndComesDownOnTheMoon` : rouge par assertion avant le code (« the planet is not
+under the skiff », skiff à (17 380, 6 162, 16 881) m du centre, soit 2,5 rayons), vert après (skiff à (0, 13 000, 0) m,
+rayon 10 000, puis posé sur la Lune sans avoir été repris par Terra). `SkiffGameTests` 5 sur 5, `build listTemporary` vert.
+
+| Écart | Raison |
+|---|---|
+| Fond noir : la condition est « le monde porte les effets de l'espace » (`level.effects()`), pas une liste qui ajoute `flight` | la dimension de vol déclare déjà ces effets ; une dimension ajoutée plus tard est couverte sans code |
+| « À l'aplomb de l'endroit quitté » : le skiff arrive au-dessus de l'astre selon +Y, quel que soit l'endroit du sol | le moteur n'a aucune correspondance entre un bloc d'une surface (plate) et un point du globe ; la position d'un véhicule posé est le centre de l'astre (`Flight.pose`) |
+| Seul le skiff est déplacé (`vessel.type()`), pas les véhicules d'autres mods | c'est le seul engin de l'exemple qui monte ; un véhicule sans zone de vol resterait immobile à cette place au lieu d'orbiter |
+| Aucun réglage du moteur | consigne ; à décider après avoir vu l'image |
+
 ### Passe complète de la tâche 1 et épingle (27/12, mini PC)
 
 | Étape | Résultat |

@@ -97,13 +97,16 @@ final class ExampleEffects extends DimensionSpecialEffects {
         }
     }
 
-    /** Le vide est noir : sans cela le jeu teinte le fond avec la couleur de ciel du biome. */
+    /**
+     * Le vide est noir : sans cela le jeu teinte le fond avec la couleur de ciel du biome. Vaut pour tout monde qui porte
+     * ce ciel, les stations comme la dimension de vol.
+     */
     @Mod.EventBusSubscriber(modid = EriniumSpaceExample.ID, value = Dist.CLIENT)
     static final class Darkness {
         @SubscribeEvent
         static void fog(ViewportEvent.ComputeFogColor event) {
             ClientLevel level = Minecraft.getInstance().level;
-            if (level != null && level.dimension() == Ids.SPACE_LEVEL) {
+            if (level != null && level.effects() instanceof ExampleEffects) {
                 event.setRed(0);
                 event.setGreen(0);
                 event.setBlue(0);

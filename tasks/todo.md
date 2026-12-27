@@ -65,7 +65,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 |---|---|---|
 | 1 | Sondes Minecraft/Forge (gravité des créatures, `LivingBreatheEvent`, objets, météorite vanilla) et AxionEngine à l'épingle (zones, plafond de 64, gravité par force) | **fait le 27/12** (voir « Écarts à l'exécution » du plan : P1 à P9, valeurs lues) ; deux corrections au plan (A4 : les zones d'un monde fermé restent chez AxionEngine ; tâche 10 : `hurtMarked` à chaque tic) ; aucun choix D1 à D11 contredit ; `@Temporary` toujours 4 |
 | 2 | Cœur : lois de gravité, atmosphère, température, radiation et doses, chaîne de couches, `BodyEnvironment` ; ajout du 27/12 : loi hauteur → altitude | **fait le 27/12** : 46 essais nouveaux (42 cœur, 4 API), tous vus rouges ; `space-core:test` 460 sur 460, `space-api:test` 4 sur 4, `build listTemporary` vert, `@Temporary` 4 ; aucun effet en jeu (rien ne lit encore ces lois) ; écarts au plan notés |
-| 2b | Espace lointain : fond noir en vol, planète sous le vaisseau à la sortie (exemple) | à faire |
+| 2b | Espace lointain : fond noir en vol, planète sous le vaisseau à la sortie (exemple) | **fait le 27/12** : skiff à 1,3 rayon à l'aplomb (13 000 m, essai rouge à 25 000 m sur le côté), 5 essais du skiff et `build` verts ; fond noir **jamais vu** (voir « À voir à la main ») ; D2 corrigée ; `@Temporary` 4 |
 | 2c | Espace lointain : recentrage symétrique, après sondes | à faire |
 | 3 | `EnvironmentService` et fournisseurs (L07, M01, M04, M05, M06), `/space environment` | à faire |
 | 4 | Zones (L23, M07) : registre, entrées et sorties joueur et engin, data pack | à faire |
@@ -249,6 +249,16 @@ Non filmé : clavier, clic sur coque et ailes, amarrage et remorquage, serveur d
 - Un monde retenu par un engin AxionEngine : pas d'essai propre (seulement la lecture `assembliesIn` des tâches 4 et 10).
 - Valeurs de départ non mesurées : `dimensions.unloadIdleSeconds` (600), `surfaces.prepareFactor` (3), `procedural.cellsPerTick`,
   `procedural.autoRadius`, `procedural.maxCells`, `protection.priority`.
+
+## Lot 4, tâche 2b : à voir à la main (27/12)
+
+- Fond noir dans la dimension de vol (`eriniumspace_example:flight`) : le code noircit désormais tout monde qui porte les
+  effets de l'espace ; aucun essai ne joue le rendu et rien n'a été filmé (le bleu (22, 30, 48) était mesuré sur le film).
+- Planète sous le skiff à la sortie d'atmosphère : la place est mesurée côté serveur, pas l'image (environ 100° de large,
+  maillage de la planète vu de près, halo d'air, continuité avec le voile de passage).
+- Au sol, les astres voisins tournent avec la rotation de l'astre (`ExampleSky.renderNeighbours`), pas dans l'espace : une
+  lune vue au zénith au décollage peut se retrouver ailleurs une fois en vol (lu dans le code, pas regardé ; antérieur à la
+  tâche 2b).
 
 ## Reste à vérifier
 
