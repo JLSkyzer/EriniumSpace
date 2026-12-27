@@ -24,7 +24,13 @@ repositories { mavenCentral() }
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
     compileOnly core
+    // Essais sans jeu des données et des codecs de l'API.
+    testImplementation core.sourceSets.main.output
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
 }
+
+tasks.named('test') { useJUnitPlatform() }
 
 tasks.named('javadoc', Javadoc) {
     options.encoding = 'UTF-8'

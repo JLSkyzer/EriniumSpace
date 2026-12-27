@@ -496,6 +496,21 @@ Aucune sonde ne contredit D1 à D11 ; corrections faites au plan avant la tâche
 
 Voir `gradle.properties` et le commit `c1e1ee6`. `@Temporary` : **4** (Shuttles M13, `AxionBody` D5 et M11, `VesselServiceImpl` D6), aucune fonction nouvelle : `git diff --stat 74260e14 995bc4ac -- java/axion-api` ne donne rien (aucun changement de source publique), donc rien de ce qu'attendent D5, D6, M11 et M13 n'est apparu ; ABI 79 et protocole AXION-40 inchangés (annonce de l'autre session, aucun écart dans les sources).
 
+### Tâche 2 : cœur des lois d'environnement (27/12)
+
+| Écart | Raison |
+|---|---|
+| `DoseLedger` est dans `core/doses`, pas `core/environment` | il écrit avec `core.internal` (`Blob`, `Wire`), qu'un paquet public du cœur ne peut pas utiliser (`compilePublicCore`) ; `core/environment` est public, `core/doses` non |
+| Essai du codec dans `space-api/src/test` (nouveau, JUnit ajouté à `space-api/build.gradle`) | `space-core` n'a pas de `Codec` : l'essai `bodyEnvironment…` ne pouvait pas y vivre |
+| `BodyEnvironment` porte aussi `altitude` (`Optional<LawRef>`) et `zeroY`, avec un constructeur pas à pas (`Builder`) et un codec écrit à la main, strict | DFU 6 : `optionalFieldOf` avale en silence une valeur invalide ; un champ inconnu ou mal typé est refusé |
+| `ThermalModel.equilibrium` prend une puissance en **watts** ; l'effet de serre est en **kelvins ajoutés** | `Body.luminosity` est relative : le réglage d'échelle (`environment.thermal.…`) est à poser à la tâche 3. Avec la vraie puissance du Soleil, les distances compressées de l'exemple donnent des températures absurdes : l'exemple devra déclarer ses températures de surface ou l'échelle |
+| `RadiationModel.flux` prend pour source un débit de dose à 1 m, soleil calme ; son échelle reste à la tâche 3 | même raison |
+| Constantes de départ **non mesurées** : écart jour/nuit 0,5, divisé par deux à 10 kPa, gain d'orage 1 | valeurs de départ, à régler en jeu |
+| Sous la surface (altitude négative), la pression reste celle de la surface, comme la gravité | pas de pression qui monte sous terre sans déclaration |
+| Décroissance des doses linéaire (Sv par heure) ; le plafond `maxDose` n'est pas dans le registre | tâche 6 |
+
+**À faire aux tâches suivantes :** tâche 3, le moteur enregistre lui-même `BodyEnvironment.KEY` (cet enregistrement ne doit pas réveiller un moteur en sommeil), et ouvre aux mods l'enregistrement de leurs lois d'altitude (`RegisterSpaceEvent`) ; `EnvironmentQuery.dimension` est obligatoire comme dans la signature du plan : ce que `at(Pose)` y met reste à décider. La javadoc des nouveaux fichiers destinés aux mods est en anglais (consigne de la tâche) alors que celle du dépôt est très majoritairement en français : à harmoniser.
+
 ### Passe complète de la tâche 1 et épingle (27/12, mini PC)
 
 | Étape | Résultat |

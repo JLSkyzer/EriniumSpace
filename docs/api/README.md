@@ -26,7 +26,7 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 | `api.client` | What this client knows, travel requests, passage veils | `client.ExampleSky`, `client.MapScreen`, `client.AtmosphereVeil`, `client.SkiffHud` |
 | `api.clock` | The rule for universe time when a server resumes | `ShapeCheck` (compile check only) |
 | `api.dimensions` | The day, the weather and the seed of each world, and worlds created during play (create, unload, load, remove, at the end of the tick): `LevelClock`, `LevelWeather`, `DimensionService` | `ShapeCheck` |
-| `api.environment` | Gravity, air, temperature at a point. Declared, no service yet (lot 4) | `ShapeCheck` |
+| `api.environment` | Gravity, air, temperature at a point. Declared, no service yet (lot 4). The data of a body, `BodyEnvironment` (component `eriniumspace:environment`), has its form and codec; the engine does not read it yet | `ShapeCheck` |
 | `api.event` | Forge events of the engine, cancelable before anything changes | `server.Shuttles`, `server.Areas`, `server.Events` |
 | `api.objects` | Free objects in space: debris, probes | `server.Commands` (probes) |
 | `api.ownership` | Who owns vehicles, objects and regions, and what each may do | `server.Areas`, `server.Shuttles` |
@@ -39,5 +39,7 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 | `api.vessels` | Vehicles: data that exists and travels without any loaded chunk, and their bodies, seats and crews in a world | `server.Shuttles`, `server.Places`, `skiff.Skiffs` (type, energy, dock), `skiff.Autopilot` |
 | `api.zones` | Volumes of space with an effect. Declared, not provided yet (lot 4) | `ShapeCheck` |
 
-The values these services exchange live in `core.bodies`, `core.coordinates`, `core.motion`, `core.orbits`,
-`core.vessels`, `core` and three storage types; they are immutable and part of the API jar.
+The values these services exchange live in `core.bodies`, `core.coordinates`, `core.environment`, `core.motion`,
+`core.orbits`, `core.vessels`, `core` and three storage types; they are immutable and part of the API jar.
+(`core.environment` also holds the pure environment laws the engine applies; the chain of layers in it is how the engine
+puts them together, mods change the environment with an `EnvironmentProvider`.)

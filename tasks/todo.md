@@ -64,7 +64,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | Tâche | Contenu | État |
 |---|---|---|
 | 1 | Sondes Minecraft/Forge (gravité des créatures, `LivingBreatheEvent`, objets, météorite vanilla) et AxionEngine à l'épingle (zones, plafond de 64, gravité par force) | **fait le 27/12** (voir « Écarts à l'exécution » du plan : P1 à P9, valeurs lues) ; deux corrections au plan (A4 : les zones d'un monde fermé restent chez AxionEngine ; tâche 10 : `hurtMarked` à chaque tic) ; aucun choix D1 à D11 contredit ; `@Temporary` toujours 4 |
-| 2 | Cœur : lois de gravité, atmosphère, température, radiation et doses, chaîne de couches, `BodyEnvironment` | à faire |
+| 2 | Cœur : lois de gravité, atmosphère, température, radiation et doses, chaîne de couches, `BodyEnvironment` ; ajout du 27/12 : loi hauteur → altitude | **fait le 27/12** : 46 essais nouveaux (42 cœur, 4 API), tous vus rouges ; `space-core:test` 460 sur 460, `space-api:test` 4 sur 4, `build listTemporary` vert, `@Temporary` 4 ; aucun effet en jeu (rien ne lit encore ces lois) ; écarts au plan notés |
 | 2b | Espace lointain : fond noir en vol, planète sous le vaisseau à la sortie (exemple) | à faire |
 | 2c | Espace lointain : recentrage symétrique, après sondes | à faire |
 | 3 | `EnvironmentService` et fournisseurs (L07, M01, M04, M05, M06), `/space environment` | à faire |
