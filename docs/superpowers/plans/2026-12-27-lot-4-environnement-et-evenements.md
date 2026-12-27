@@ -417,9 +417,40 @@ la voir ; pas d'empilement de dimensions). Killian : « Oui, ajoute-les ». Les 
 
 ---
 
+## Le ciel des planètes (demandé par Killian le 27/12 : « Oui, ajoute-les »)
+
+Aujourd'hui (mod d'exemple, lu dans le code, jamais vu sur un vrai client) : depuis un sol, les planètes et lunes
+voisines sont dessinées (`ExampleSky.renderNeighbours`), avec la même force de jour et de nuit ; ni astéroïdes, comètes,
+épaves, stations ni météorites lointaines ; le soleil et la lune de Minecraft restent dessinés (à vérifier en jeu).
+
+**Tâche 6c, après 6b.** Le moteur donne les données, l'exemple dessine.
+
+- **Visibilité du ciel** (cœur, pur) : `core/environment/{SkyVisibility, BuiltinSkyVisibility}.java`, loi nommée par `Id`,
+  remplaçable par un mod comme `AltitudeLaw`. Entrées : hauteur de l'étoile sur l'horizon local, pression à l'altitude
+  `A` (tâche 2), intensité de pluie, plancher de la classe d'objet. Sortie dans [0 ; 1] :
+  `1 − air · jour · (1 − plancher)`, puis `× (1 − pluie)`, avec `air = min(1, P / 101,325 kPa)` et `jour` un fondu lisse
+  de la hauteur de l'étoile entre −12° et +6°. Planchers de départ, réglables et non mesurés : 0,25 pour les planètes et
+  les lunes (pâles de jour), 0 pour les étoiles, astéroïdes, comètes et stations.
+- Essais : `noAirIsAlwaysFullyVisible`, `planetsArePaleByDayUnderThickAir`, `everythingIsFullAtNight`,
+  `twilightIsMonotone`, `rainHidesTheSky`, `badInputsAreNeutral`. **Sans `BodyEnvironment` : 1 partout**, comme aujourd'hui.
+- API client : la visibilité de la position du joueur, lisible par le mod qui dessine.
+- **Exemple** : planètes et lunes modulées par la visibilité ; astéroïdes proches, comètes, épaves et stations dessinés
+  aussi dans le ciel des planètes (mêmes directions, tournées avec l'astre) ; soleil et lune de Minecraft remplacés par
+  notre étoile et nos lunes (`DimensionSpecialEffects` des dimensions de l'exemple).
+- **Sonde avant de remplacer le soleil** : la direction de l'étoile dessinée doit suivre le même temps que la lumière du
+  monde (`dayTime`) ; sinon il ferait jour sans soleil. Le jour propre à chaque planète est un sujet à part (mixins, à
+  prototyper) : la tâche 6c ne le promet pas.
+- **Tâche 10** (météorites) : en plus du bloc qui tombe, le serveur annonce aux joueurs de la dimension une météorite en
+  vol (identifiant, départ, vitesse, tic) pour que l'exemple dessine sa **traînée de loin** ; octets envoyés mesurés,
+  réglage pour couper.
+- **Tâche 11** : le film montre le même ciel de jour et de nuit, avec et sans air.
+- Aucun `@Temporary` de plus.
+
+---
+
 ## Ordre et lancements
 
-`1 → 2 → 2b → 2c → 3 → 4 → 5 → 6 → 6b → 7 → 8 → 9 → 10 → 11`, **une tâche à la fois**. Le dépôt reste vert à chaque étape : la tâche 1 n'ajoute que des sondes ; la tâche 2 est du cœur sans effet ; la tâche 3 fournit `environment()` mais n'applique rien (D1 : `AUTO` sans déclaration) ; 4 précède 5 (le volume est une zone) et 7 (le pont pousse les zones) ; 6 précède 7 (la relecture de 6 évite de bâtir le pont sur un défaut d'application) ; **7 est placé après 3, 4, 5** parce qu'il traduit leur sortie, et **avant 9 et 10** qui ajoutent vent, pluie et météorites à ce qu'il pousse ; 8 précède 9 (conditions de l'activité solaire) et 10 (un scénario déclenche la pluie) ; 11 clôt.
+`1 → 2 → 2b → 2c → 3 → 4 → 5 → 6 → 6b → 6c → 7 → 8 → 9 → 10 → 11`, **une tâche à la fois**. Le dépôt reste vert à chaque étape : la tâche 1 n'ajoute que des sondes ; la tâche 2 est du cœur sans effet ; la tâche 3 fournit `environment()` mais n'applique rien (D1 : `AUTO` sans déclaration) ; 4 précède 5 (le volume est une zone) et 7 (le pont pousse les zones) ; 6 précède 7 (la relecture de 6 évite de bâtir le pont sur un défaut d'application) ; **7 est placé après 3, 4, 5** parce qu'il traduit leur sortie, et **avant 9 et 10** qui ajoutent vent, pluie et météorites à ce qu'il pousse ; 8 précède 9 (conditions de l'activité solaire) et 10 (un scénario déclenche la pluie) ; 11 clôt.
 
 **Verrouillage** : par le lanceur commun (skill `lancer-minecraft`), mini PC, un lancement par tâche de vérification **groupée** (`cmd /c "compilation & essais du cœur & essais en jeu ciblés"`). Les passes complètes (`build listTemporary --rerun-tasks`, moteur, `-PaxionOff`, exemple, exemple `-PaxionOff`, `-Palone`) **seulement à la tâche 11** ; les tâches 1 à 10 ne lancent que leurs essais ciblés. Le film et les mesures passent seuls (`-Sensible`). **Relectures indépendantes** après les tâches 6, 7 et 10 (agent frais, diff de la tâche seule), chaque défaut corrigé avec un essai rouge mesuré par neutralisation et consigné.
 
