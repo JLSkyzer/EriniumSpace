@@ -51,10 +51,17 @@ public final class ExplorationGameTests {
                 .post(new BlockEvent.BreakEvent(level, pos, level.getBlockState(pos), player));
     }
 
-    /** Un lieu se bâtit par le service de constructions, sur plusieurs ticks : on y arrive quand il est fini. */
-    private static boolean onASite(GameTestHelper helper, ServerPlayer player) {
-        return Trips.space(helper).regions().allAt((ServerLevel) player.level(), player.blockPosition()).stream()
+    /**
+     * Un lieu se bâtit par le service de constructions, sur plusieurs ticks : on y arrive quand il est fini. Charger les chunks
+     * prend du temps réel et les ticks d'essai s'enchaînent sans pause : un tick d'attente qui échoue laisse 50 ms au serveur.
+     */
+    private static void arrivesOnASite(GameTestHelper helper, ServerPlayer player, String what) {
+        boolean there = Trips.space(helper).regions().allAt((ServerLevel) player.level(), player.blockPosition()).stream()
                 .anyMatch(region -> region.type().equals(Ids.SITE));
+        if (!there) {
+            Chunks.pace(helper.getLevel().getServer());
+        }
+        helper.assertTrue(there, what);
     }
 
     private static Region regionAt(GameTestHelper helper, ServerLevel level, BlockPos pos, Id type) {
@@ -63,7 +70,7 @@ public final class ExplorationGameTests {
     }
 
     /** Un astéroïde devient un lieu quand on y sort, et permanent quand on y mine ; une épave a son butin. */
-    @GameTest(template = "empty", timeoutTicks = 600, batch = "exploration")
+    @GameTest(template = "empty", timeoutTicks = 3000, batch = "exploration")
     public static void asteroidsAndWrecksCanBeVisited(GameTestHelper helper) {
         Body sun = Trips.space(helper).universe().body(Ids.id("sun")).orElseThrow();
         AsteroidField belt = AsteroidField.of(sun).orElse(null);
@@ -88,7 +95,7 @@ public final class ExplorationGameTests {
         Trips.leave(helper, player, asteroid);
         helper.startSequence().thenWaitUntil(() -> Trips.arrived(helper, player))
                 .thenExecute(() -> Shuttles.airlockUsed(player, false))
-                .thenWaitUntil(() -> helper.assertTrue(onASite(helper, player), "the asteroid is not built yet"))
+                .thenWaitUntil(() -> arrivesOnASite(helper, player, "the asteroid is not built yet"))
                 .thenExecute(() -> {
             ServerLevel level = (ServerLevel) player.level();
             helper.assertTrue(level.dimension() == Ids.SPACE_LEVEL, "not in space");
@@ -119,7 +126,7 @@ public final class ExplorationGameTests {
                     .filter(d -> d.key().startsWith(key)).findFirst().orElseThrow());
         }).thenWaitUntil(() -> Trips.arrived(helper, player))
                 .thenExecute(() -> Shuttles.airlockUsed(player, false))
-                .thenWaitUntil(() -> helper.assertTrue(onASite(helper, player), "the wreck is not built yet"))
+                .thenWaitUntil(() -> arrivesOnASite(helper, player, "the wreck is not built yet"))
                 .thenExecute(() -> {
             ServerLevel level = (ServerLevel) player.level();
             helper.assertTrue(level.getBlockState(player.blockPosition().west()).is(ExampleContent.LAUNCH_PAD.get()),

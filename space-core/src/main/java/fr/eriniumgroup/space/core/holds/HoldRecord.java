@@ -15,7 +15,9 @@ import java.util.UUID;
  * @param maxX       plus grand x de chunk
  * @param maxZ       plus grand z de chunk
  * @param ticking    vrai si les chunks tournent (entités, blocs, machines), faux s'ils sont seulement chargés
- * @param expiresAt  l'heure d'univers de la fin, {@link Double#POSITIVE_INFINITY} si elle dure
+ * @param expiresAt  l'heure de la fin, en secondes du monde réel depuis 1970 (le registre ne compare qu'à l'heure qu'on lui
+ *                   donne), {@link Double#POSITIVE_INFINITY} si elle dure ; un enregistrement écrit avant le 27/12/2026
+ *                   portait une heure d'univers, qui n'a plus de sens ici (le plus souvent échue à la première vérification)
  * @param reason     pourquoi, pour ceux qui lisent la liste ({@value #MAX_REASON} caractères au plus)
  */
 public record HoldRecord(UUID id, UUID owner, Id dimension, int minX, int minZ, int maxX, int maxZ, boolean ticking,
@@ -70,7 +72,7 @@ public record HoldRecord(UUID id, UUID owner, Id dimension, int minX, int minZ, 
     /**
      * {@return la même prise, avec cette fin}
      *
-     * @param value l'heure d'univers de la fin
+     * @param value l'heure de la fin (monde réel)
      */
     public HoldRecord withExpiry(double value) {
         return new HoldRecord(id, owner, dimension, minX, minZ, maxX, maxZ, ticking, value, reason);

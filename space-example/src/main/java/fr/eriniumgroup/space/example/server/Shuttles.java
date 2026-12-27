@@ -585,7 +585,9 @@ public final class Shuttles {
         MinecraftServer server = player.server;
         Sites.whenReady(site, built -> {
             ServerPlayer there = server.getPlayerList().getPlayer(who);
-            if (there == null || boarded(there).filter(v -> v.id().equals(vessel.id())).isEmpty()) {
+            // Encore à bord de la même navette, restée au même endroit : sinon le joueur est parti pendant la pose.
+            if (there == null || boarded(there)
+                    .filter(v -> v.id().equals(vessel.id()) && v.state().equals(vessel.state())).isEmpty()) {
                 return;
             }
             if (!built) {

@@ -23,10 +23,13 @@ import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.example.common.Ids;
 import fr.eriniumgroup.space.example.common.Looks;
+import fr.eriniumgroup.space.example.common.SiteKey;
 import fr.eriniumgroup.space.example.skiff.Skiffs;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -56,6 +59,8 @@ public final class Commands {
         event.getDispatcher().register(literal("space")
                 .then(stations())
                 .then(bases())
+                .then(literal("site").requires(source -> source.hasPermission(2))
+                        .then(literal("build").executes(context -> run(context, Commands::buildSite))))
                 .then(Skiffs.commands())
                 .then(literal("goto").requires(source -> source.hasPermission(2))
                         .then(net.minecraft.commands.Commands.argument("id", ResourceLocationArgument.id())
@@ -72,6 +77,22 @@ public final class Commands {
                                 .executes(context -> run(context, Commands::addMoonlet))))
                         .then(literal("remove").then(moonletName()
                                 .executes(context -> run(context, Commands::removeMoonlet))))));
+    }
+
+    /**
+     * Visite le premier astéroïde de la ceinture du soleil, comme le fait une navette : le lieu se bâtit par le service de
+     * constructions du moteur (ou reprend, si un arrêt l'a coupé). Sert à la vérification du serveur dédié.
+     */
+    private static int buildSite(CommandContext<CommandSourceStack> context, SpaceService space) {
+        var server = context.getSource().getServer();
+        Body sun = space.universe().body(Ids.id("sun")).orElseThrow(() -> new IllegalArgumentException("There is no sun"));
+        String name = SiteKey.asteroid(sun.id(), 0);
+        SiteKey key = Sites.find(server, name).orElseThrow(() -> new IllegalArgumentException("There is no asteroid " + name));
+        Sites.Opened site = Sites.open(server, key.write())
+                .orElseThrow(() -> new IllegalArgumentException("The place " + name + " cannot be opened"));
+        reply(context, Sites.building(site) ? "Building " + name + "..." : name + " is already built");
+        Sites.whenReady(site, built -> reply(context, built ? name + " is built" : name + " could not be built"));
+        return 1;
     }
 
     /** Une sonde de plus en orbite basse autour de la planète de départ : un objet libre, sans joueur ni chunk. */
@@ -119,8 +140,29 @@ public final class Commands {
 
     // Les bases : un plan capturé dans un monde, posé dans un autre par le service de constructions du moteur
 
-    /** Les travaux lancés par ces commandes, pour pouvoir les annuler. */
-    private static final List<StructureJob<?>> BASE_JOBS = new ArrayList<>();
+    /** Les travaux lancés par ces commandes, par qui les a lancés (la console a le sien), pour que chacun annule les siens. */
+    private static final Map<UUID, List<StructureJob<?>>> BASE_JOBS = new HashMap<>();
+    private static final UUID CONSOLE = new UUID(0, 0);
+
+    private static UUID who(CommandSourceStack source) {
+        return source.getEntity() == null ? CONSOLE : source.getEntity().getUUID();
+    }
+
+    private static boolean running(StructureJob<?> job) {
+        return job.state() == StructureJob.State.QUEUED || job.state() == StructureJob.State.RUNNING;
+    }
+
+    /** Les travaux de cette source encore en cours (ceux qui sont finis sont oubliés au passage). */
+    private static List<StructureJob<?>> jobsOf(CommandSourceStack source) {
+        List<StructureJob<?>> jobs = BASE_JOBS.computeIfAbsent(who(source), key -> new ArrayList<>());
+        jobs.removeIf(job -> !running(job));
+        return jobs;
+    }
+
+    /** Le serveur s'arrête : les travaux, eux, sont défaits par le moteur au prochain démarrage. */
+    static void forget() {
+        BASE_JOBS.clear();
+    }
 
     private static LiteralArgumentBuilder<CommandSourceStack> bases() {
         return literal("base").requires(source -> source.hasPermission(2))
@@ -153,7 +195,7 @@ public final class Commands {
         Id plan = base(context);
         StructureJob<?> job = space.structures().capture(plan, dimension(context.getSource()))
                 .box(Box.between(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ())).submit();
-        BASE_JOBS.add(job);
+        jobsOf(context.getSource()).add(job);
         reply(context, "Capturing " + plan.path() + "...");
         job.result().whenComplete((info, failure) -> context.getSource().getServer().execute(() -> context.getSource()
                 .sendSystemMessage(Component.literal(failure == null ? "Captured " + plan.path() : "Capture failed: "
@@ -167,7 +209,7 @@ public final class Commands {
         int pace = IntegerArgumentType.getInteger(context, "pace");
         Id plan = base(context);
         StructureJob<?> job = space.structures().place(plan).at(dimension(context.getSource()), at).pace(pace).submit();
-        BASE_JOBS.add(job);
+        jobsOf(context.getSource()).add(job);
         reply(context, "Placing " + plan.path() + " at " + pace + " blocks per second...");
         job.result().whenComplete((result, failure) -> context.getSource().getServer().execute(() -> context.getSource()
                 .sendSystemMessage(Component.literal(failure == null ? "Placed " + plan.path() + ": " + result
@@ -176,14 +218,10 @@ public final class Commands {
     }
 
     private static int cancelBases(CommandContext<CommandSourceStack> context, SpaceService space) {
-        int cancelled = 0;
-        for (StructureJob<?> job : BASE_JOBS) {
-            if (job.state() == StructureJob.State.QUEUED || job.state() == StructureJob.State.RUNNING) {
-                job.cancel();
-                cancelled++;
-            }
-        }
-        BASE_JOBS.clear();
+        List<StructureJob<?>> mine = jobsOf(context.getSource());
+        int cancelled = mine.size();
+        mine.forEach(StructureJob::cancel);
+        mine.clear();
         reply(context, cancelled + " job(s) cancelled");
         return cancelled;
     }

@@ -17,6 +17,7 @@ import fr.eriniumgroup.space.api.structures.StructureResult;
 import fr.eriniumgroup.space.api.structures.StructureService;
 import fr.eriniumgroup.space.api.structures.StructureStartEvent;
 import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.server.SpaceServer;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.blueprint.Mirror;
@@ -615,6 +616,135 @@ public final class PlacementGameTests {
                     structures(helper).delete(id);
                     helper.assertTrue(structures(helper).blueprint(id).isEmpty(), "the plan is still registered");
                     wipe(level, box(at.offset(-2, -1, -1), 3, 2, 2));
+                }))
+                .thenSucceed();
+    }
+
+    /**
+     * {@code register} refuse ce qu'il ne saurait garder, avant d'écrire quoi que ce soit : un plan au-delà de
+     * {@code structures.maxVolume} ou de {@code structures.maxEntities} (TOO_LARGE), un nom qui ne peut pas être un fichier
+     * (IllegalArgumentException). Dans les trois cas rien n'est enregistré : ni notice au registre ni fichier, et le plan
+     * qu'on refuse n'empêche pas d'en enregistrer un autre ensuite.
+     */
+    @GameTest(template = "empty", batch = "registerLimits", timeoutTicks = 400)
+    public static void registerRefusesAPlanItCannotKeepAndWritesNothing(GameTestHelper helper) {
+        Id big = plan("toobig");
+        Id crowded = plan("crowded");
+        Id small = plan("small");
+        fr.eriniumgroup.space.core.blueprint.Blueprint flat = fr.eriniumgroup.space.core.blueprint.Blueprint.builder(10, 4, 4)
+                .block(0, 0, 0, "minecraft:stone").build();
+        CompoundTag stand = new CompoundTag();
+        stand.putString("id", "minecraft:armor_stand");
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try {
+            NbtIo.write(stand, new java.io.DataOutputStream(bytes));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        fr.eriniumgroup.space.core.blueprint.Blueprint withAStand = fr.eriniumgroup.space.core.blueprint.Blueprint
+                .builder(2, 2, 2).block(0, 0, 0, "minecraft:stone").entity(0.5, 0, 0.5, bytes.toByteArray()).build();
+        fr.eriniumgroup.space.core.blueprint.Blueprint tiny = fr.eriniumgroup.space.core.blueprint.Blueprint.builder(1, 1, 1)
+                .block(0, 0, 0, "minecraft:stone").build();
+        int[] before = new int[1];
+        String[] problem = new String[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    before[0] = structures(helper).blueprints().size();
+                    Settings.hold(SpaceConfig.STRUCTURES_MAX_VOLUME, 100);
+                    Settings.hold(SpaceConfig.STRUCTURES_MAX_ENTITIES, 0);
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> {
+                    try {
+                        refusedWith(helper, SpaceRefusedException.TOO_LARGE, () -> structures(helper).register(big, flat));
+                        refusedWith(helper, SpaceRefusedException.TOO_LARGE,
+                                () -> structures(helper).register(crowded, withAStand));
+                        helper.assertTrue(structures(helper).blueprint(big).isEmpty(), "the plan over maxVolume is registered");
+                        helper.assertTrue(structures(helper).blueprint(crowded).isEmpty(),
+                                "the plan over maxEntities is registered");
+                        helper.assertTrue(structures(helper).blueprints().size() == before[0],
+                                "a refused plan left a notice: " + structures(helper).blueprints().size() + " plans, "
+                                        + before[0] + " before");
+                        // Un nom qui ne peut pas être un fichier : refusé avant tout, comme pour une capture.
+                        for (Id bad : List.of(new Id("test", "placement/aux"), new Id("test", "placement/dot."))) {
+                            try {
+                                structures(helper).register(bad, tiny);
+                                helper.assertTrue(false, "the name " + bad + " was accepted");
+                            } catch (IllegalArgumentException expected) {
+                                // refusé : voulu
+                            }
+                            helper.assertTrue(structures(helper).blueprint(bad).isEmpty(), "the plan " + bad + " is registered");
+                        }
+                    } catch (GameTestAssertException e) {
+                        problem[0] = e.getMessage();
+                    }
+                    Settings.release(SpaceConfig.STRUCTURES_MAX_VOLUME);
+                    Settings.release(SpaceConfig.STRUCTURES_MAX_ENTITIES);
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not back yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(problem[0] == null, problem[0]);
+                    // Le refus n'a rien laissé : le même plan, une fois les limites rendues, s'enregistre.
+                    helper.assertTrue(structures(helper).register(big, flat).equals(big), "the plan was not registered after");
+                    structures(helper).delete(big);
+                    helper.assertTrue(structures(helper).register(small, tiny).equals(small), "the small plan was not registered");
+                    structures(helper).delete(small);
+                    helper.assertTrue(structures(helper).blueprints().size() == before[0], "the test left a plan behind");
+                }))
+                .thenSucceed();
+    }
+
+    /**
+     * Les prises d'une pose tiennent tant que la pose dure, que l'horloge de l'univers saute ou non : elles se comptent en
+     * secondes de la machine. (Comptées à l'heure de l'univers, un saut d'une heure ou une accélération les relâchait, et la
+     * pose perdait ses chunks.)
+     */
+    @GameTest(template = "empty", batch = "placementClock", timeoutTicks = 1200)
+    public static void aPlacementKeepsItsChunksWhenTheUniverseClockJumps(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 9);
+        Id id = plan("clock");
+        fr.eriniumgroup.space.core.blueprint.Blueprint.Builder builder = fr.eriniumgroup.space.core.blueprint.Blueprint
+                .builder(8, 4, 8);
+        for (int x = 0; x < 8; x++) {
+            for (int z = 0; z < 8; z++) {
+                builder.block(x, 0, z, "minecraft:stone");
+            }
+        }
+        StructureJob<StructureResult>[] job = new StructureJob[1];
+        String[] violation = new String[1];
+        int[] watched = new int[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    structures(helper).register(id, builder.build());
+                    job[0] = structures(helper).place(id).at(OVERWORLD, at).pace(20).submit();
+                    helper.assertTrue(holdsOf(helper, job[0]) > 0, "the job holds no chunk at its start");
+                }))
+                .thenIdle(2)
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(!finished(job[0]), "the job is already " + job[0].state() + ": nothing left to watch");
+                    // Plus que les 3 600 s que la pose demandait quand elles se comptaient en secondes d'univers.
+                    SpaceServer.get().simulation().clock().skip(7200);
+                }))
+                .thenWaitUntil(guard(() -> {
+                    // Une faute est notée au tick où elle a lieu : une attente qui échoue est rejouée, la faute se perdrait.
+                    if (!finished(job[0])) {
+                        watched[0]++;
+                        if (holdsOf(helper, job[0]) == 0 && violation[0] == null) {
+                            violation[0] = "the job runs (" + job[0].state() + ", " + job[0].progress()
+                                    + ") and holds no chunk after a jump of the universe clock, tick " + watched[0];
+                        }
+                    }
+                    succeeded(helper, job[0]);
+                }))
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(violation[0] == null, violation[0]);
+                    helper.assertTrue(watched[0] >= 2, "the job was watched " + watched[0] + " ticks: it proves nothing");
+                    helper.assertTrue(holdsOf(helper, job[0]) == 0, "the job ended and still holds chunks");
+                    structures(helper).delete(id);
+                    wipe(level, box(at, 7, 3, 7));
                 }))
                 .thenSucceed();
     }

@@ -178,6 +178,9 @@ final class ShapeCheck {
         space.structures().importResource(id("village_house"));
         space.structures().importFile(java.nio.file.Path.of("house.nbt"), id("village_house"));
         space.structures().exportVanilla(id("house"), java.nio.file.Path.of("house.nbt"));
+        // Un plan que le code construit : enregistré d'un coup, posé comme les autres, supprimé quand on n'en a plus besoin.
+        space.structures().register(id("tower"), fr.eriniumgroup.space.core.blueprint.Blueprint.builder(2, 2, 2)
+                .block(0, 0, 0, "minecraft:stone").anchor("door", 0, 1, 0).meta("name", "A tower").build());
         space.structures().delete(id("house"));
         space.structures().job(capture.id()).ifPresent(job -> job.state());
         space.structures().jobs().forEach(job -> job.id());

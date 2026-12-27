@@ -161,7 +161,7 @@ public final class HoldLedger {
     /**
      * {@return les prises dont la fin est arrivée ou passée}
      *
-     * @param time l'heure d'univers
+     * @param time l'heure à laquelle on compare (celle du monde réel pour le moteur)
      */
     public List<HoldRecord> due(double time) {
         return records.values().stream().filter(hold -> hold.expires() && hold.expiresAt() <= time).toList();

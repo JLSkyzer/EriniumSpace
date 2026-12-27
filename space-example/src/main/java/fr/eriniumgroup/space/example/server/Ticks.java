@@ -77,6 +77,7 @@ public final class Ticks {
     @SubscribeEvent
     public void stopped(net.minecraftforge.event.server.ServerStoppedEvent event) {
         Sites.reset();
+        Commands.forget();
     }
 
     @SubscribeEvent

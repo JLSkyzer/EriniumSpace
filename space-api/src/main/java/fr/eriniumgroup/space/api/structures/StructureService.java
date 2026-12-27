@@ -130,12 +130,24 @@ public interface StructureService {
      * {@code structures.maxFileBytes}). L'origine du plan ({@code meta "source"}) est notée {@code code} si le plan ne la
      * donne pas.
      *
+     * <p><b>Le plan dure :</b> il est un fichier, noté au registre, qui <b>survit au redémarrage</b> jusqu'à
+     * {@link #delete}. Un mod qui enregistre son plan au démarrage le retrouve donc au lancement suivant et le second
+     * {@code register} est refusé ({@code IN_USE}) : il écrit {@code if (blueprint(id).isPresent()) delete(id); register(id,
+     * plan);}, ou garde son plan et ne l'enregistre qu'une fois. Un plan que l'on n'a posé qu'une fois se supprime ensuite
+     * (un arrêt brutal entre les deux le laisse : c'est à qui l'a enregistré de le retrouver et de l'effacer).
+     *
+     * <p>Le plan est encodé, compressé et écrit (avec {@code fsync}) <b>sur le fil du serveur</b>, d'un seul coup : pour un
+     * grand plan, c'est le coût d'un tick.
+     *
      * @param blueprint l'identifiant du plan à écrire
      * @param plan      le plan
      * @return l'identifiant du plan
      * @throws fr.eriniumgroup.space.api.SpaceRefusedException {@code IN_USE} si un plan porte déjà ce nom, {@code TOO_LARGE}
-     *                                                         si le plan dépasse les limites
+     *                                                         si le plan dépasse les limites, {@code LIMIT_REACHED} si le
+     *                                                         fichier n'a pas pu être écrit (une {@code IOException} du
+     *                                                         disque devient ce refus : rien n'est noté au registre)
      * @throws IllegalArgumentException                        si l'identifiant ne peut pas être un nom de fichier
+     * @throws IllegalStateException                           si l'appel n'est pas fait sur le fil du serveur
      */
     Id register(Id blueprint, Blueprint plan);
 

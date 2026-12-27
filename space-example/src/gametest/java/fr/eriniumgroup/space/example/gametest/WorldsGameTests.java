@@ -28,7 +28,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -42,8 +41,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -287,50 +284,63 @@ public final class WorldsGameTests {
         int index = SiteKey.index(name, sun.id()).orElseThrow();
         Destination asteroid = new Destination(Ids.PLACE,
                 new SiteKey(name, sun.id(), belt.asteroid(sun.id(), index).orbit()).write());
-        List<StructureStartEvent> starts = new ArrayList<>();
-        Consumer<StructureStartEvent> listener = starts::add;
-        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, StructureStartEvent.class, listener);
+        // Un écouteur global ne juge que ce qui touche ce lieu (les essais d'un lot tournent ensemble sur un seul bus), et se retire
+        // toujours, même quand l'essai tombe.
+        StartLog log = new StartLog();
         int[] tick = new int[2];
+        long[] visit = new long[1];
+        String[] problem = new String[1];
         Trips.leave(helper, player, asteroid);
         helper.startSequence()
                 .thenWaitUntil(guard(() -> Trips.arrived(helper, player)))
                 .thenExecute(guard(() -> {
+                    long began = System.nanoTime();
                     Shuttles.airlockUsed(player, false);
+                    // The tick of the visit: the plan built, encoded, compressed and written (fsync) on the server thread.
+                    visit[0] = System.nanoTime() - began;
                     check(!onASite(space, player), "the player is already on the asteroid: it was not built by a job");
                     tick[0] = helper.getLevel().getServer().getTickCount();
                 }))
-                .thenWaitUntil(guard(() -> check(onASite(space, player), "the player is not on the asteroid yet")))
+                .thenWaitUntil(guard(() -> {
+                    if (!onASite(space, player)) {
+                        Chunks.pace(helper.getLevel().getServer());
+                    }
+                    check(onASite(space, player), "the player is not on the asteroid yet");
+                }))
                 .thenExecute(guard(() -> {
-                    MinecraftForge.EVENT_BUS.unregister(listener);
-                    tick[1] = helper.getLevel().getServer().getTickCount();
-                    ServerLevel level = (ServerLevel) player.level();
-                    check(level.dimension() == Ids.SPACE_LEVEL, "not in space");
-                    check(starts.size() == 1, "the structure service started " + starts.size() + " jobs for the asteroid");
-                    StructureStartEvent start = starts.get(0);
-                    check(start.kind() == fr.eriniumgroup.space.api.structures.StructureEvent.Kind.PLACE
-                            && start.dimension().equals(Ids.SPACE), "the job is " + start.kind() + " in " + start.dimension());
-                    check(start.job().state() == StructureJob.State.DONE, "the player arrived with the job "
-                            + start.job().state());
-                    BlockPos pad = player.blockPosition().west();
-                    check(level.getBlockState(pad).is(ExampleContent.LAUNCH_PAD.get()), "not next to the pad");
-                    check(!level.getBlockState(pad.below(5)).isAir(), "no rock under the pad");
-                    check(start.box().minX() <= pad.getX() && pad.getX() <= start.box().maxX()
-                            && start.box().minY() <= pad.getY() && pad.getY() <= start.box().maxY()
-                            && start.box().minZ() <= pad.getZ() && pad.getZ() <= start.box().maxZ(),
-                            "the pad is outside the zone the job wrote: " + start.box());
-                    check(space.structures().blueprints().stream().noneMatch(plan -> plan.id().path().startsWith("site/")),
-                            "the plan of the asteroid is still registered");
-                    EriniumSpaceExample.LOGGER.info("[worlds] the asteroid took {} ticks to build, {} blocks", tick[1] - tick[0],
-                            start.box());
+                    try {
+                        tick[1] = helper.getLevel().getServer().getTickCount();
+                        ServerLevel level = (ServerLevel) player.level();
+                        check(level.dimension() == Ids.SPACE_LEVEL, "not in space");
+                        BlockPos pad = player.blockPosition().west();
+                        List<StructureStartEvent> starts = log.placing(Ids.SPACE, pad);
+                        check(starts.size() == 1, "the structure service started " + starts.size() + " jobs for the asteroid");
+                        StructureStartEvent start = starts.get(0);
+                        check(start.job().state() == StructureJob.State.DONE, "the player arrived with the job "
+                                + start.job().state());
+                        check(level.getBlockState(pad).is(ExampleContent.LAUNCH_PAD.get()), "not next to the pad");
+                        check(!level.getBlockState(pad.below(5)).isAir(), "no rock under the pad");
+                        check(space.structures().blueprints().stream()
+                                        .noneMatch(plan -> plan.id().path().startsWith("site/")),
+                                "the plan of the asteroid is still registered");
+                        EriniumSpaceExample.LOGGER.info("[worlds] the asteroid took {} ticks to build, {}; the tick of the visit "
+                                + "(plan built, registered and written) took {} ms", tick[1] - tick[0], start.box(),
+                                String.format(java.util.Locale.ROOT, "%.1f", visit[0] / 1e6));
+                    } catch (GameTestAssertException e) {
+                        problem[0] = e.getMessage();
+                    }
+                    log.close();
                     helper.getLevel().getServer().getPlayerList().remove(player);
                 }))
+                .thenExecute(guard(() -> check(problem[0] == null, problem[0])))
                 .thenSucceed();
     }
 
     /**
      * What a surface made on demand costs, with the template of the example: the world made, unloaded, opened again, three
-     * times over (the first is cold, the next ones warm). One value each, printed as {@code [mesure]} lines: the run of the
-     * machine decides, so each line says the load it ran under.
+     * times over (the first is cold, the next ones warm). One value each, printed as {@code [mesure]} lines. The load of the machine
+     * is <b>not</b> measured (the CPU reading of the JVM returned 0 % on every run, which is false): the lines say so, and the
+     * machine is shared with other sessions. What the test made (the bodies, the world) is removed whatever happens.
      */
     @GameTest(template = "empty", batch = "worldsMeasure", timeoutTicks = 3000)
     public static void measureASurfaceOnDemand(GameTestHelper helper) {
@@ -342,14 +352,31 @@ public final class WorldsGameTests {
         Body planet = made.get(0).bodies().stream().filter(body -> !body.surfaces().isEmpty()).findFirst().orElseThrow();
         Surface surface = planet.surfaces().get(0);
         ResourceKey<Level> key = Ids.level(surface.dimension());
-        com.sun.management.OperatingSystemMXBean machine = (com.sun.management.OperatingSystemMXBean)
-                java.lang.management.ManagementFactory.getOperatingSystemMXBean();
         long[] started = new long[1];
         int[] startTick = new int[1];
         CompletableFuture<?>[] pending = new CompletableFuture[1];
         List<String> lines = new ArrayList<>();
-        java.util.function.Supplier<String> load = () -> String.format(java.util.Locale.ROOT, "machine cpu %.0f %%",
-                machine.getCpuLoad() * 100);
+        // Ce que l'essai a fait, retiré quoi qu'il arrive (la fin normale, un échec en route, ou l'approche de la limite de temps).
+        Runnable clean = () -> {
+            try {
+                space.dimensions().remove(key);
+            } catch (RuntimeException e) {
+                EriniumSpaceExample.LOGGER.warn("[mesure] cannot remove the world of the measure: {}", e.toString());
+            }
+            made.get(0).bodies().forEach(body -> {
+                try {
+                    space.bodies().remove(body.id(), RemovalPolicy.REATTACH_TO_PARENT);
+                } catch (RuntimeException e) {
+                    EriniumSpaceExample.LOGGER.warn("[mesure] cannot remove {}: {}", body.id(), e.toString());
+                }
+            });
+            try {
+                space.bodies().removeSystem(made.get(0).system().id());
+            } catch (RuntimeException e) {
+                EriniumSpaceExample.LOGGER.warn("[mesure] cannot remove the system: {}", e.toString());
+            }
+        };
+        helper.runAfterDelay(2900, clean);
         var sequence = helper.startSequence()
                 .thenExecute(guard(() -> {
                     check(server.getLevel(key) == null, "the world exists before it is asked for");
@@ -369,9 +396,9 @@ public final class WorldsGameTests {
                     .thenExecute(guard(() -> {
                         get((CompletableFuture<ServerLevel>) pending[0]);
                         check(server.getLevel(key) != null, "the world is not loaded");
-                        lines.add(String.format(java.util.Locale.ROOT, "[mesure] surface %s, %s: %.1f ms, %d ticks, %s",
-                                round == 1 ? "created" : "opened again", name, (System.nanoTime() - started[0]) / 1e6,
-                                server.getTickCount() - startTick[0], load.get()));
+                        lines.add(String.format(java.util.Locale.ROOT, "[mesure] surface %s, %s: %.1f ms, %d ticks, "
+                                + "machine load not measured", round == 1 ? "created" : "opened again", name,
+                                (System.nanoTime() - started[0]) / 1e6, server.getTickCount() - startTick[0]));
                         started[0] = System.nanoTime();
                         startTick[0] = server.getTickCount();
                         pending[0] = space.surfaces().unload(planet.id(), surface.id());
@@ -380,16 +407,14 @@ public final class WorldsGameTests {
                     .thenExecute(guard(() -> {
                         check(Boolean.TRUE.equals(get((CompletableFuture<Boolean>) pending[0])), "the world stays loaded");
                         check(server.getLevel(key) == null, "the world is still there");
-                        lines.add(String.format(java.util.Locale.ROOT, "[mesure] surface unloaded, %s: %.1f ms, %d ticks, %s",
-                                name, (System.nanoTime() - started[0]) / 1e6, server.getTickCount() - startTick[0],
-                                load.get()));
+                        lines.add(String.format(java.util.Locale.ROOT, "[mesure] surface unloaded, %s: %.1f ms, %d ticks, "
+                                + "machine load not measured", name, (System.nanoTime() - started[0]) / 1e6,
+                                server.getTickCount() - startTick[0]));
                     }));
         }
-        sequence.thenExecute(guard(() -> {
+        sequence.thenExecute(() -> {
             lines.forEach(line -> EriniumSpaceExample.LOGGER.info(line));
-            space.dimensions().remove(key);
-            made.get(0).bodies().forEach(body -> space.bodies().remove(body.id(), RemovalPolicy.REATTACH_TO_PARENT));
-            space.bodies().removeSystem(made.get(0).system().id());
-        })).thenIdle(5).thenSucceed();
+            clean.run();
+        }).thenIdle(5).thenSucceed();
     }
 }

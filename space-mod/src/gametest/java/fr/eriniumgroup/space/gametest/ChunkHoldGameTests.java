@@ -521,7 +521,11 @@ public final class ChunkHoldGameTests {
 
     // Échéances
 
-    /** Une prise à durée se relâche d'elle-même, à l'heure de l'univers ; pas avant. */
+    /**
+     * Une prise à durée se relâche d'elle-même, à l'heure du monde réel ; pas avant. Un saut de l'horloge de l'univers (ici une
+     * minute, qu'une accélération ×100 000 fait en moins d'une milliseconde) ne la relâche
+     * pas : une prise est une ressource de la machine, et le moteur compte sur elle (une pose, une visite) en secondes de machine.
+     */
     @GameTest(template = "empty", batch = "holdExpiry", timeoutTicks = 1500)
     public static void anExpiredHoldIsReleased(GameTestHelper helper) {
         SpaceService service = service(helper);
@@ -529,26 +533,33 @@ public final class ChunkHoldGameTests {
         ResourceKey<Level> key = key("expiry");
         UUID owner = UUID.randomUUID();
         ChunkHold[] lasting = new ChunkHold[2];
-        double[] asked = new double[1];
+        long[] asked = new long[1];
         CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 46L);
         helper.startSequence()
                 .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
                 .thenExecute(guard(() -> {
-                    asked[0] = service.time();
-                    lasting[0] = holds.request(id(key)).chunks(0, 0, 0, 0).owner(owner).lifetime(1.5).hold();
+                    asked[0] = System.currentTimeMillis();
+                    lasting[0] = holds.request(id(key)).chunks(0, 0, 0, 0).owner(owner).lifetime(2.5).hold();
                     lasting[1] = hold(helper, key, owner, 2, 2, 2, 2, false);
-                    check(helper, lasting[0].expires() && Math.abs(lasting[0].expiresAt() - (asked[0] + 1.5)) < 1.0,
-                            "the expiry " + lasting[0].expiresAt() + " for " + asked[0] + " + 1.5");
+                    check(helper, lasting[0].expires() && Math.abs(lasting[0].expiresAt() - (asked[0] / 1000.0 + 2.5)) < 1.0,
+                            "the expiry " + lasting[0].expiresAt() + " for " + asked[0] / 1000.0 + " + 2.5 (real seconds)");
                     check(helper, !lasting[1].expires(), "a hold without lifetime expires");
+                    // Le temps de l'univers saute d'une minute (de quoi échoir une prise de 2,5 s comptée à l'heure de l'univers) : ni la prise de 2,5 s ni l'autre n'y perdent rien.
+                    SpaceServer.get().simulation().clock().skip(60);
                 }))
-                .thenIdle(5)
-                .thenExecute(guard(() -> check(helper, holds.get(lasting[0].id()).isPresent() || service.time() >= asked[0] + 1.5,
-                        "the hold was released after 5 ticks, before its time")))
-                .thenWaitUntil(guard(() -> check(helper, holds.get(lasting[0].id()).isEmpty(),
-                        "the hold is still there at universe time " + service.time() + ", due " + lasting[0].expiresAt())))
+                .thenIdle(3)
                 .thenExecute(guard(() -> {
-                    check(helper, service.time() >= lasting[0].expiresAt(), "released at " + service.time() + " before "
-                            + lasting[0].expiresAt());
+                    long elapsed = System.currentTimeMillis() - asked[0];
+                    check(helper, elapsed < 2400, "three ticks took " + elapsed + " ms: the test cannot tell a jump from the expiry");
+                    check(helper, holds.get(lasting[0].id()).isPresent(),
+                            "a jump of the universe clock released a hold that has 2.5 real seconds to live, after " + elapsed + " ms");
+                    check(helper, holds.get(lasting[1].id()).isPresent(), "a jump of the clock released a hold without lifetime");
+                }))
+                .thenWaitUntil(guard(() -> check(helper, holds.get(lasting[0].id()).isEmpty(),
+                        "the hold is still there " + (System.currentTimeMillis() - asked[0]) + " ms after being asked for 2500 ms")))
+                .thenExecute(guard(() -> {
+                    check(helper, System.currentTimeMillis() - asked[0] >= 2500, "released after "
+                            + (System.currentTimeMillis() - asked[0]) + " ms, before its 2500 ms");
                     check(helper, ledger().get(lasting[0].id()).isEmpty(), "the ledger keeps an expired hold");
                     check(helper, holds.get(lasting[1].id()).isPresent(), "a hold without lifetime went away");
                     check(helper, ForgeChunkManager.hasForcedChunks(get(created)), "the other hold lost its ticket");

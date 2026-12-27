@@ -178,8 +178,14 @@ final class ChunkHolds implements ChunkHoldService {
         }
     }
 
-    private double now() {
-        return space.simulation().clock().time();
+    /**
+     * L'heure où l'on compte la durée d'une prise : l'heure du <b>monde réel</b> (secondes depuis 1970), pas celle de
+     * l'univers. Une prise est une ressource de la machine (des chunks chargés), pas un phénomène du monde : un univers
+     * accéléré (×300 pour voir passer un jour de Luna), sauté (un opérateur avance l'heure) ou rattrapé après un arrêt ne doit
+     * pas relâcher les chunks sous un travail qui, lui, se compte en secondes de la machine.
+     */
+    private static double now() {
+        return System.currentTimeMillis() / 1000.0;
     }
 
     private static ChunkHold view(HoldRecord hold) {

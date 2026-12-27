@@ -2,8 +2,10 @@ package fr.eriniumgroup.space.example.server;
 
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.chunks.ChunkHold;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEvent;
+import fr.eriniumgroup.space.api.structures.BlueprintInfo;
 import fr.eriniumgroup.space.api.structures.StructureJob;
 import fr.eriniumgroup.space.api.structures.StructureResult;
 import fr.eriniumgroup.space.core.Id;
@@ -37,6 +39,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
@@ -186,8 +189,12 @@ public final class Sites {
         if (known != null) {
             Building building = BUILDING.get(known.id());
             if (building == null && known.data().getBoolean(PENDING)) {
-                // Un arrêt est venu en pleine pose : le moteur a défait ce qui était écrit, on bâtit de nouveau.
+                // Un arrêt est venu en pleine pose : le moteur a défait ce qui était écrit, on bâtit de nouveau. Si cela ne se
+                // peut pas (plan refusé, région retirée), il n'y a plus de lieu : jamais un pas de tir posé dans le vide.
                 building = key(known).map(key -> start(server, known, key)).orElse(null);
+                if (building == null) {
+                    return Optional.empty();
+                }
             }
             if (building != null) {
                 return Optional.of(new Opened(known, building.pad));
@@ -249,26 +256,48 @@ public final class Sites {
         final Id plan;
         final Box zone;
         final BlockPos pad;
-        final List<java.util.function.Consumer<Boolean>> waiting = new ArrayList<>();
+        final List<Consumer<Boolean>> waiting = new ArrayList<>();
+        /** Heure ({@code System.nanoTime}) après laquelle on renonce à faire démarrer la pose : une attente de chunks se compte en temps réel. */
+        final long deadline;
         UUID hold;
         StructureJob<StructureResult> job;
-        long since;
+        /** Le dernier refus passager du moteur, pour le dire si l'on renonce. */
+        String lastRefusal = "the chunks of the zone are not loaded";
 
-        Building(UUID region, Id plan, Box zone, BlockPos pad, long since) {
+        Building(UUID region, Id plan, Box zone, BlockPos pad, long deadline) {
             this.region = region;
             this.plan = plan;
             this.zone = zone;
             this.pad = pad;
-            this.since = since;
+            this.deadline = deadline;
         }
     }
 
     private static final Map<UUID, Building> BUILDING = new HashMap<>();
 
+    /** Ce que dit la prise de chunks d'un lieu en train de se bâtir (le reste d'un arrêt s'y reconnaît). */
+    private static final String HOLD_REASON = "building " + EriniumSpaceExample.ID + ":site/";
+
+    /** Le préfixe des plans de ce code : {@code site/<région>}. */
+    private static final String PLAN_PREFIX = "site/";
+
     /** Le plan d'un lieu et la place de son pas de tir par rapport au centre de la parcelle. */
     private record Shape(Blueprint plan, int padX, int padY, int padZ) {
     }
 
+    /**
+     * Un refus du moteur qui peut passer : un autre travail tient la zone ({@code OVERLAP}, un {@code RecoveryJob} aussi),
+     * les plafonds de prises ou de travaux sont atteints ({@code LIMIT_REACHED}), le moteur est occupé ({@code BUSY}), le monde
+     * ou un chunk n'est pas encore là ({@code UNREACHABLE}). On réessaie jusqu'à l'échéance. Tout autre refus ({@code TOO_LARGE},
+     * {@code NOT_ALLOWED}, {@code CANCELLED}, {@code UNREADABLE}…) ne changera pas en attendant.
+     */
+    private static boolean passing(SpaceRefusedException refusal) {
+        Id reason = refusal.reason();
+        return reason.equals(SpaceRefusedException.OVERLAP) || reason.equals(SpaceRefusedException.LIMIT_REACHED)
+                || reason.equals(SpaceRefusedException.BUSY) || reason.equals(SpaceRefusedException.UNREACHABLE);
+    }
+
+    /** Le lieu à bâtir ; {@code null} (et la région retirée) si le moteur refuse pour de bon. */
     private static Building start(MinecraftServer server, Region region, SiteKey key) {
         SpaceService space = Game.space(server);
         Shape shape = SiteKey.isWreck(key.name()) ? wreck(key.name().hashCode()) : asteroid(space, key);
@@ -277,7 +306,7 @@ public final class Sites {
         BlockPos origin = pad.offset(-anchor[0], -anchor[1], -anchor[2]);
         Box zone = new Box(origin.getX(), origin.getY(), origin.getZ(), origin.getX() + shape.plan().sizeX() - 1,
                 origin.getY() + shape.plan().sizeY() - 1, origin.getZ() + shape.plan().sizeZ() - 1);
-        Id plan = Ids.id("site/" + region.id());
+        Id plan = planOf(region.id());
         if (space.structures().blueprint(plan).isPresent()) {
             space.structures().delete(plan);
         }
@@ -288,44 +317,123 @@ public final class Sites {
             space.regions().remove(region.id());
             return null;
         }
-        Building building = new Building(region.id(), plan, zone, pad, server.getTickCount());
-        // Les chunks de la zone, chargés avec leurs entités : la pose les veut prêts.
-        building.hold = space.chunks().request(Ids.SPACE).box(zone).owner(region.id()).lifetime(120)
-                .reason("building " + key.name()).hold().id();
+        long wait = ExampleConfig.SITE_BUILD_WAIT_SECONDS.get() * 1_000_000_000L;
+        Building building = new Building(region.id(), plan, zone, pad, System.nanoTime() + wait);
         BUILDING.put(region.id(), building);
+        try {
+            hold(space, building);
+        } catch (SpaceRefusedException e) {
+            if (!passing(e)) {
+                EriniumSpaceExample.LOGGER.warn("the site {} cannot hold its chunks: {}", key.name(), e.getMessage());
+                close(server, building, false);
+                return null;
+            }
+            // Un plafond atteint passe : settle réessaie jusqu'à l'échéance.
+            building.lastRefusal = e.getMessage();
+        }
         return building;
+    }
+
+    private static Id planOf(UUID region) {
+        return Ids.id(PLAN_PREFIX + region);
+    }
+
+    /** Les chunks de la zone, tenus : la pose les veut chargés. */
+    private static void hold(SpaceService space, Building building) {
+        // Pas de durée : la prise se compte en secondes réelles, et c'est ce code qui la rend (close), ou le moteur avec la région.
+        building.hold = space.chunks().request(Ids.SPACE).box(building.zone).owner(building.region)
+                .reason(HOLD_REASON + building.region).hold().id();
     }
 
     /** Appelé à chaque tick : lance les poses dont les chunks sont prêts, referme celles qui sont finies. */
     static void settle(MinecraftServer server) {
+        if (!swept) {
+            // Au premier tick d'un serveur : un plan de lieu que personne ne bâtit est le reste d'un arrêt brutal.
+            swept = true;
+            sweepPlans(Game.space(server));
+        }
         if (BUILDING.isEmpty()) {
             return;
         }
         SpaceService space = Game.space(server);
         ServerLevel level = Game.spaceLevel(server);
         for (Building building : List.copyOf(BUILDING.values())) {
-            if (building.job == null) {
-                if (level == null || server.getTickCount() - building.since > BUILD_WAIT_TICKS) {
-                    close(server, building, false);
-                } else if (ready(level, building.zone)) {
-                    try {
-                        building.job = space.structures().place(building.plan).at(Ids.SPACE, building.pad)
-                                .anchor("pad").submit();
-                        // La pose tient elle-même les chunks de sa zone.
-                        space.chunks().release(building.hold);
-                        building.hold = null;
-                    } catch (RuntimeException e) {
-                        EriniumSpaceExample.LOGGER.warn("the site {} cannot be placed: {}", building.region, e.getMessage());
-                        close(server, building, false);
-                    }
-                }
-            } else if (building.job.state() == StructureJob.State.DONE) {
-                close(server, building, true);
-            } else if (building.job.state() == StructureJob.State.FAILED
-                    || building.job.state() == StructureJob.State.CANCELLED) {
-                EriniumSpaceExample.LOGGER.warn("the site {} was not built: {}", building.region,
-                        building.job.failure().orElse(building.job.state().toString()));
+            try {
+                step(server, space, level, building);
+            } catch (RuntimeException e) {
+                EriniumSpaceExample.LOGGER.warn("the site {} failed while building: {}", building.region, e.toString());
                 close(server, building, false);
+            }
+        }
+    }
+
+    private static void step(MinecraftServer server, SpaceService space, ServerLevel level, Building building) {
+        if (building.job != null) {
+            switch (building.job.state()) {
+                case DONE -> close(server, building, true);
+                case FAILED, CANCELLED -> {
+                    EriniumSpaceExample.LOGGER.warn("the site {} was not built: {}", building.region,
+                            building.job.failure().orElse(building.job.state().toString()));
+                    close(server, building, false);
+                }
+                default -> {
+                }
+            }
+            return;
+        }
+        if (level == null) {
+            EriniumSpaceExample.LOGGER.warn("the site {} cannot be built: the world of space is not loaded", building.region);
+            close(server, building, false);
+            return;
+        }
+        try {
+            if (building.hold == null) {
+                hold(space, building);
+            }
+            if (ready(level, building.zone)) {
+                var request = space.structures().place(building.plan).at(Ids.SPACE, building.pad).anchor("pad");
+                int pace = ExampleConfig.SITE_BLOCKS_PER_SECOND.get();
+                building.job = (pace > 0 ? request.pace(pace) : request).submit();
+                // La pose tient elle-même les chunks de sa zone : la nôtre se rend (si elle ne se rend pas, close la rendra).
+                UUID mine = building.hold;
+                building.hold = null;
+                attempt("release the chunks of the site", () -> space.chunks().release(mine));
+                return;
+            }
+            building.lastRefusal = "the chunks of the zone and their entities are not loaded";
+        } catch (SpaceRefusedException e) {
+            if (!passing(e)) {
+                EriniumSpaceExample.LOGGER.warn("the site {} cannot be placed: {}", building.region, e.getMessage());
+                close(server, building, false);
+                return;
+            }
+            building.lastRefusal = e.getMessage();
+        }
+        if (System.nanoTime() - building.deadline > 0) {
+            EriniumSpaceExample.LOGGER.warn("the site {} gives up after {} s: {}", building.region,
+                    ExampleConfig.SITE_BUILD_WAIT_SECONDS.get(), building.lastRefusal);
+            close(server, building, false);
+        }
+    }
+
+    private static boolean swept;
+
+    /**
+     * Efface les plans de lieux que personne ne bâtit : {@code register} les fait vivre jusqu'à {@code delete}, et un arrêt
+     * brutal en pleine pose (ou une région retirée avant la fin) les laisse. Le lieu se refait de sa clé à la visite suivante.
+     */
+    private static void sweepPlans(SpaceService space) {
+        for (BlueprintInfo info : space.structures().blueprints()) {
+            Id id = info.id();
+            if (id.namespace().equals(EriniumSpaceExample.ID) && id.path().startsWith(PLAN_PREFIX)
+                    && BUILDING.keySet().stream().noneMatch(region -> planOf(region).equals(id))) {
+                attempt("delete the plan " + id + " of a site nobody builds", () -> space.structures().delete(id));
+            }
+        }
+        // Une prise de chunks sans durée survit à un arrêt, et c'est le reste d'une pose interrompue qui la porte.
+        for (ChunkHold hold : space.chunks().all()) {
+            if (hold.reason().startsWith(HOLD_REASON) && !BUILDING.containsKey(hold.owner())) {
+                attempt("release the chunks of a site nobody builds", () -> space.chunks().release(hold.id()));
             }
         }
     }
@@ -341,33 +449,56 @@ public final class Sites {
         return true;
     }
 
+    /**
+     * Referme un lieu : bâti ({@code built}), ou à abandonner sans rien laisser derrière soi (prise rendue, plan effacé, région
+     * retirée : le lieu est à refaire à la prochaine visite). Chaque pas est isolé : l'échec de l'un ne laisse pas les autres
+     * en plan, ni les joueurs qui attendent.
+     */
     private static void close(MinecraftServer server, Building building, boolean built) {
         SpaceService space = Game.space(server);
         BUILDING.remove(building.region);
-        if (building.hold != null) {
-            space.chunks().release(building.hold);
-        }
+        attempt("release the chunks of the site", () -> {
+            if (building.hold != null) {
+                space.chunks().release(building.hold);
+            }
+        });
         // Le plan ne sert qu'une fois : le lieu se retrouve à partir de sa clé.
-        if (space.structures().blueprint(building.plan).isPresent()) {
-            space.structures().delete(building.plan);
-        }
+        attempt("delete the plan of the site", () -> {
+            if (space.structures().blueprint(building.plan).isPresent()) {
+                space.structures().delete(building.plan);
+            }
+        });
         if (built) {
-            space.regions().get(building.region).ifPresent(region -> {
+            attempt("mark the site as built", () -> space.regions().get(building.region).ifPresent(region -> {
                 CompoundTag data = region.data();
                 data.remove(PENDING);
                 space.regions().setData(region.id(), data);
-            });
+            }));
         } else {
             // Rien n'a été écrit (le moteur défait une pose ratée) : le lieu est à refaire à la prochaine visite.
-            space.regions().remove(building.region);
+            attempt("remove the region of the site", () -> space.regions().remove(building.region));
         }
-        building.waiting.forEach(then -> then.accept(built));
+        // Un rappel qui lève ne prive pas les suivants : chaque joueur qui attend est servi.
+        for (Consumer<Boolean> then : List.copyOf(building.waiting)) {
+            attempt("tell a visitor that the site is " + (built ? "built" : "lost"), () -> then.accept(built));
+        }
+        if (built) {
+            EriniumSpaceExample.LOGGER.info("the site {} is built", building.region);
+        }
+    }
+
+    private static void attempt(String what, Runnable step) {
+        try {
+            step.run();
+        } catch (RuntimeException e) {
+            EriniumSpaceExample.LOGGER.error("could not {}", what, e);
+        }
     }
 
     /**
      * Rend la main quand le lieu est bâti (tout de suite s'il l'est déjà), avec {@code false} s'il n'a pas pu l'être.
      */
-    static void whenReady(Opened site, java.util.function.Consumer<Boolean> then) {
+    static void whenReady(Opened site, Consumer<Boolean> then) {
         Building building = BUILDING.get(site.region().id());
         if (building == null) {
             then.accept(true);
@@ -384,9 +515,8 @@ public final class Sites {
     /** Oublie ce qui se bâtit : le serveur s'arrête, et le moteur défera ce qui était écrit. */
     static void reset() {
         BUILDING.clear();
+        swept = false;
     }
-
-    private static final int BUILD_WAIT_TICKS = 600;
 
     private static Shape asteroid(SpaceService space, SiteKey key) {
         Body body = space.universe().body(key.around()).orElseThrow();
@@ -500,5 +630,6 @@ public final class Sites {
                 space.regions().remove(region.id());
             }
         }
+        sweepPlans(space);
     }
 }

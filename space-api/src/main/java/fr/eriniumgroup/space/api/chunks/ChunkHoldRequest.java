@@ -50,7 +50,8 @@ public interface ChunkHoldRequest {
     /**
      * {@return cette demande}
      *
-     * @param seconds la durée de la prise, comptée de maintenant, en secondes d'univers ; sans limite par défaut
+     * @param seconds la durée de la prise, comptée de maintenant, en secondes <b>réelles</b> (celles de la machine : une
+     *                horloge d'univers accélérée, ou dont on saute l'heure, ne la raccourcit pas) ; sans limite par défaut
      * @throws IllegalArgumentException si la durée n'est pas positive
      */
     ChunkHoldRequest lifetime(double seconds);

@@ -19,8 +19,9 @@ import java.util.UUID;
  * @param maxZ      plus grand z de chunk compris
  * @param ticking   vrai : Forge leur donne leurs ticks de chunk complets (ticks aléatoires, apparitions) même sans joueur
  *                  près ; faux : ils sont seulement tenus chargés, comme ceux d'un {@code /forceload}
- * @param expiresAt l'heure de l'univers (secondes) à laquelle la prise se relâche, {@link Double#POSITIVE_INFINITY} pour
- *                  jamais
+ * @param expiresAt l'heure du <b>monde réel</b> (secondes depuis 1970) à laquelle la prise se relâche,
+ *                  {@link Double#POSITIVE_INFINITY} pour jamais ; ni l'accélération de l'horloge de l'univers ni un saut
+ *                  de son heure ne la changent
  * @param reason    ce que le demandeur en dit, pour qui lit {@code /space holds} (256 caractères au plus)
  */
 public record ChunkHold(UUID id, UUID owner, Id dimension, int minX, int minZ, int maxX, int maxZ, boolean ticking,
@@ -40,7 +41,7 @@ public record ChunkHold(UUID id, UUID owner, Id dimension, int minX, int minZ, i
      * @param maxX      plus grand x de chunk compris
      * @param maxZ      plus grand z de chunk compris
      * @param ticking   vrai si les chunks reçoivent leurs ticks complets sans joueur près
-     * @param expiresAt l'heure de l'univers où elle se relâche
+     * @param expiresAt l'heure du monde réel (secondes depuis 1970) où elle se relâche
      * @param reason    ce que le demandeur en dit
      * @throws IllegalArgumentException si une borne basse dépasse la borne haute, si l'échéance n'est pas un nombre ou si
      *                                  la raison dépasse {@link #MAX_REASON} caractères

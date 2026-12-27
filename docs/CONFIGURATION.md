@@ -147,10 +147,21 @@ depends on the speed of the vehicles, which was **not measured**. `surfaces.watc
 starts in 36 to 46 s; `/space check` finds no problem; with `procedural.generator` naming the example's generator, `/space
 procedural realize 0 0 0 2` realizes 125 cells (about 254 surfaces to generate, none loaded); `/space surface prepare` makes the
 world of one of them; a block set in it and a `save-all flush` later, the server was **killed** (`taskkill /F /T`) in the middle
-of a slow placement in the Overworld; after the restart the log says the job ended "interrupted by a stop of the server: PLACE
-undone from its journal", the first block of the interrupted placement (the one the test saw written before the kill) is gone, the source platform is still there, the planet world opens
-again with its block, `/space check` finds no problem, and `stop` ends the server cleanly. One run; heavy load, long runs and
-a server with players were not tried.
+of a slow `/space base place` in the Overworld; after the restart the log says the job ended "interrupted by a stop of the
+server: PLACE undone from its journal" (**this log line is the proof of the recovery**), the source platform is still there,
+the planet world opens again with its block, `/space check` finds no problem, and `stop` ends the server cleanly. One run;
+heavy load, long runs and a server with players were not tried. **What that run did not prove**, found by the independent
+review of task 11: the script checked that the block at the origin of the placement was absent after the restart, but it did not
+save the world before the kill, so the block could be absent because it had never reached the disk (a check that cannot fail);
+and `/space check` passed on an empty output. The kill interrupted a `/space base place`, not the construction of a place by
+the example (`Sites`, the `Pending` path). `tools/serveur-dedie.ps1` was rewritten for this: it saves the world right before the
+kill, requires one "undone from its journal" line per interrupted job, requires the line "Space data: no problem found", and
+kills the server while **two** placements run (a base placement and the construction of the first asteroid, slowed by the
+example setting `siteBlocksPerSecond`), then checks that the next visit builds the asteroid ("the site … is built") and that a
+further visit finds it built. **That rewritten script has not been run end to end** (it needs the person who runs it to
+accept the Minecraft EULA with `-AcceptEula`; it never copies another project's `eula.txt`); only its syntax and its refusal
+of a `-Dir` outside `C:\srv\qa-transient\ModSpatial-QA-*` were checked. The `Pending` path itself is covered by a GameTest
+(`SitesGameTests`, the resume of a place whose build a stop had cut).
 
 **Known limits, not fixed.** The seed of a created world is fixed at its creation (`surface.seed`, else derived from the
 seed of the universe and the ids of the body and surface), so changing it in the definition later changes nothing for a
@@ -173,14 +184,15 @@ only its effect. They are laid `chunks.laidPerTick` at a time in the ticks that 
 registry whenever a world loads: a ticket the registry does not know (a stop between the ticket and the registry) is removed, a
 registry entry without a ticket (a stop in the other order, a world folder restored from a backup) is laid again.
 
-- **A hold ends** when it is released (`release`, `releaseAll`, `/space holds release <id>`), when its lifetime ends (universe
-  time), when the region it was made for is removed, or when its world is removed. It is never released because a player
+- **A hold ends** when it is released (`release`, `releaseAll`, `/space holds release <id>`), when its lifetime ends (**real**
+  seconds of the machine: an accelerated or skipped universe clock does not shorten it; holds written before 27/12/2026 carried a
+  universe time, which means nothing now: they are mostly released at the first check), when the region it was made for is removed, or when its world is removed. It is never released because a player
   came or went.
 - **A world that has holds is never unloaded** (`unload` answers `false` and the log says why): its chunks would stop
   running without anyone having said so. Release the holds, or remove the world, which releases them.
 - **A world that is not loaded** (a created world that could not be opened, for instance) keeps its holds in the registry,
   suspended: they are laid again when the world opens.
-- `/space holds` lists them, with the owner, the zone, whether it ticks and until when (permission level 3).
+- `/space holds` lists them, with the owner, the zone, whether it ticks and how many seconds it has left (permission level 3).
 - A server that stops the engine (`enabled = false`) leaves the tickets as they are: it does not judge what it cannot read.
 
 ## Constructions: plans, capture, structure files

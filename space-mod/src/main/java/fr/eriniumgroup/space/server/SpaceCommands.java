@@ -513,7 +513,8 @@ public final class SpaceCommands {
         all.forEach(hold -> reply(context, hold.id() + ": " + hold.dimension() + " chunks x " + hold.minX() + ".."
                 + hold.maxX() + " z " + hold.minZ() + ".." + hold.maxZ() + (hold.ticking() ? ", ticking" : ", loaded")
                 + ", owner " + hold.owner()
-                + (hold.expires() ? String.format(Locale.ROOT, ", until %.0f s", hold.expiresAt()) : "")
+                + (hold.expires() ? String.format(Locale.ROOT, ", ends in %.0f s",
+                        Math.max(0, hold.expiresAt() - System.currentTimeMillis() / 1000.0)) : "")
                 + (hold.reason().isEmpty() ? "" : ", " + hold.reason())));
         reply(context, all.size() + " hold(s), " + space.chunkLedger().chunksTotal() + " chunk(s) held");
         return all.size();

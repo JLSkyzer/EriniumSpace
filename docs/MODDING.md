@@ -400,7 +400,7 @@ ChunkHold hold = space.chunks().request(dimension)
         .chunks(0, 0, 3, 3)          // chunk coordinates (block / 16), both ends included: 16 chunks
         .owner(machineId)            // any UUID: the limits are counted per owner
         .ticking(true)               // full chunk ticks (random ticks, spawning) with no player near; false: loaded only
-        .lifetime(3600)              // universe seconds; omit to last until released
+        .lifetime(3600)              // REAL seconds (a clock at x300 or a skipped hour does not shorten it); omit to last until released
         .reason("ore factory")       // shown by /space holds
         .hold();
 space.chunks().release(hold.id());   // or releaseAll(machineId)
@@ -501,12 +501,30 @@ space.structures().exportVanilla(id, path);        // a structure block can load
 - **Plans built by code.** A mod that makes its places instead of drawing them (an asteroid shaped by a seed, a wreck) builds a
   `Blueprint` with `Blueprint.builder(sizeX, sizeY, sizeZ).block(x, y, z, "minecraft:stone").data(x, y, z, nbt).anchor("pad", x, y, z)...build()`
   and calls `space.structures().register(id, plan)`: the plan is written as a `.bp` file all at once and noted in the register, like a
-  capture or an import (`IN_USE` if the name is taken, `TOO_LARGE` over `structures.maxVolume`, `maxEntities` or `maxFileBytes`).
-  It lives until `delete(id)`: a plan placed once is deleted once placed. The example does exactly this for its asteroids and
-  wrecks (`Sites`): it registers the plan of the place a shuttle comes to, asks a `ChunkHold` on its zone, **waits until the
-  chunks and their entities are loaded** (a placement refuses a zone that is not), places it with `anchor("pad")`, and lets the
-  player out on the pad when the job is `DONE`; a stop in the middle is undone by the engine, and the example builds the
-  place again at the next visit. `data(...)` takes the block entity as uncompressed NBT bytes (`NbtIo.write`).
+  capture or an import (`IN_USE` if the name is taken, `TOO_LARGE` over `structures.maxVolume`, `maxEntities` or `maxFileBytes`,
+  `LIMIT_REACHED` if the disk refuses the write, `IllegalArgumentException` for a name that cannot be a file, `IllegalStateException`
+  off the server thread). `data(...)` takes the block entity as uncompressed NBT bytes (`NbtIo.write`). Two things to know:
+  - **The plan lives until `delete(id)`, across restarts.** It is a file, not a value in memory. A mod that registers a fixed plan
+    at startup finds it again at the next launch, and the second `register` is refused with `IN_USE`: write
+    `if (space.structures().blueprint(id).isPresent()) space.structures().delete(id); space.structures().register(id, plan);`
+    (or keep the plan and register it only once). A plan placed once is deleted once placed, and a stop in the middle of the
+    placement leaves it: whoever registered it must find it again and delete it (the example sweeps the plans of its own
+    prefix at the first tick of a server and every minute, and deletes the plan of a place that expires).
+  - **`register` encodes, compresses and writes (with `fsync`) on the server thread**, whole: the cost of a big plan is the cost of
+    a tick. The example's asteroid plan (13 x 16 x 13 places) is registered during the tick of the visit; its measure is in
+    the plan of lot 3, task 11.
+
+  The example does exactly this for its asteroids and wrecks (`Sites`): it registers the plan of the place a shuttle comes to, asks
+  a `ChunkHold` on its zone **with no lifetime** (it releases the hold itself, and the region owns it; chunk holds count real seconds,
+  not universe seconds), **waits until the chunks and their entities are loaded** (a placement refuses a zone that is not), places it
+  with `anchor("pad")`, and lets the player out on the pad when the job is `DONE`. A refusal that can pass (another job holds
+  the zone: `OVERLAP`; a limit reached: `LIMIT_REACHED`; `BUSY`; a chunk not there yet: `UNREACHABLE`) is retried until the
+  real-time deadline `siteBuildWaitSeconds` (30 s), then the place is given up; any other refusal gives it up at once. Giving up
+  forgets the place (region, plan, hold) and tells the visitors who wait, so the next visit starts again. A stop in the middle is
+  undone by the engine from its journal, and the example builds the place again at the next visit (the region keeps a `Pending`
+  flag until the job is done). The example's own file `eriniumspace_example-server.toml` has `siteBuildWaitSeconds` (real seconds,
+  30) and `siteBlocksPerSecond` (0 = as fast as the engine allows; a small value shows the place being built, and is what
+  `tools/serveur-dedie.ps1` uses to stop a dedicated server in the middle of one).
 - **A hostile or damaged file is a refusal and nothing else**: a plan file has a version, a length and a checksum, its sizes
   are checked before anything is allocated, it is unpacked no further than its own announced size allows, and every count
   and length in it is bounded (`BlueprintCodec`). A file written by a newer engine is refused as such, not read. A structure
