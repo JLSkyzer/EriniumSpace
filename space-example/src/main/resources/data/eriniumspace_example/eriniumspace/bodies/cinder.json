@@ -8,6 +8,6 @@
   "gravity": 3.7,
   "sphere_of_influence": 120000,
   "rotation_period": 1500,
-  "surfaces": [{"dimension": "eriniumspace_example:cinder", "arrival": [0, 0], "entry_y": 100, "exit_y": 500}],
+  "surfaces": [{"dimension": "eriniumspace_example:cinder", "arrival": [0, 0], "entry_y": 100, "exit_y": 500, "seed": 20261227, "weather": {"law": "eriniumspace:seeded_cycle", "params": {"period": 600, "rain": 0.5, "thunder": 0.15}}}],
   "components": {"eriniumspace_example:colors": {"color": "#c4603a", "secondary_color": "#7a2f22"}, "eriniumspace_example:atmosphere": {"height": 400, "color": "#e09060"}, "eriniumspace_example:radiation": {"radius": 40000}}
 }

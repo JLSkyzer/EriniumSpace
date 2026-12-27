@@ -35,6 +35,7 @@ public final class Declarations {
         Areas.types().forEach(event::regionType);
         Events.types().forEach(event::eventType);
         event.objectType(() -> Ids.PROBE);
+        event.systemGenerator(new Stars());
     }
 
     /** Un astéroïde ou une épave : sa clé dit où il est. */

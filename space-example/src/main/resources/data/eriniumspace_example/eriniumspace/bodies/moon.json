@@ -8,6 +8,6 @@
   "gravity": 1.62,
   "sphere_of_influence": 40000,
   "rotation_period": 2400,
-  "surfaces": [{"dimension": "eriniumspace_example:moon", "arrival": [0, 0], "entry_y": 100, "exit_y": 500}],
+  "surfaces": [{"dimension": "eriniumspace_example:moon", "arrival": [0, 0], "entry_y": 100, "exit_y": 500, "clock": {"law": "eriniumspace:body_rotation", "params": {"ticksPerDay": 24000}}}],
   "components": {"eriniumspace_example:colors": {"color": "#9a9a9a", "secondary_color": "#6f6f75"}}
 }

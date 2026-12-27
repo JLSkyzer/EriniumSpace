@@ -49,7 +49,7 @@ Exécution en autonomie, lot par lot.
 | 9 | Univers procédural (M21) : `SystemGenerator`, `ProceduralService`, cellules de galaxie (`GalaxyGrid`, `CellSeed`, `RealizedCells`), couche « procédural » la plus basse de `BodyLayers`, `LiveUniverse.procedural/materialize`, `universe.seed`, `procedural.*`, `/space procedural` | fait le 27/12 : 36 essais JUnit du cœur de plus (402 sur 402 ; **rouge seulement de compilation**, pas vu en échec d'assertion), 9 essais de jeu (`ProceduralGameTests` 8 + mesure) ; `build listTemporary --rerun-tasks` vert (4 `@Temporary`), moteur 314 sur 314, `-PaxionOff` 314 sur 314 (mini PC), exemple 15 et `-Palone` 3 (passés sur le même code principal, mini PC) ; mesure : remplacement de la couche engendrée 33,6 ms (1 000 corps) et 127,6 ms (5 000), une valeur chacune ; réglages de départ **non mesurés** ; non vérifié : générateur retiré en cours de partie, très grand univers, balayage à la seconde sous charge |
 | 9 bis | Pin AxionEngine `20261226.092924` (ABI 79, AXION-40) | fait le 27/12 : `build listTemporary` vert, aucun défaut de compilation ; **aucun `@Temporary` remplacé** : D5, D6, M11 et M13 n'ont pas de fonction nouvelle vérifiée dans l'API de ce pin (roues rétractables, réservoir largable, vitesse jusqu'à 1000 m/s n'y changent rien pour nous) ; à relire au prochain pin |
 | 10 | Surfaces à la demande (M22, L63) : `SurfaceService`, états `GENERABLE`/`GENERATED`/`MODIFIED`, `SurfaceProvider` + `eriniumspace:template`, `Surfaces` (approche, départ, déchargement au repos), champs `template/seed/clock/weather/provider/keep_loaded`, `/space surface` | fait le 27/12 : `build listTemporary` vert (4 `@Temporary`, JUnit du cœur 413 essais, 0 échec), `All 14 required tests passed` (`SurfaceGameTests` + `SurfaceInternalsGameTests`, mini PC 06:31), `-PaxionOff` 3/3 ; rouge **par neutralisation** (10/17 JUnit, 13/14 jeu), pas avant le code ; détail dans « Tâche 10 » du plan |
-| 11 | Exemple, documentation, mesures, passe complète, film | en cours (voir le plan) |
+| 11 | Exemple, documentation, mesures, passe complète, film | **partielle** le 27/12 : données de l'exemple (horloge de Luna, météo et graine de Cinder, générateur `Stars`), `WorldsGameTests` (4 essais sur 5), section « Limits », tableau des mesures, passe complète verte (build 4 `@Temporary` ; 328 + 328 essais du moteur avec et sans AxionEngine ; 19 + 19 de l'exemple ; `-Palone` 3). **Reste** : `Sites` par `StructureService` et son essai, vérification sur serveur dédié, film `mondes`, revalidation des valeurs de la décision L |
 
 Décisions de Killian le 26/12 (questions des tâches 5 et 6, toutes trois conformes à ce qui est livré) :
 `protection.priority` reste `NORMAL` (la valeur n'est toujours pas mesurée avec un vrai mod de claims) ; un monde qui porte des
@@ -178,6 +178,18 @@ Non filmé : clavier, clic sur coque et ailes, amarrage et remorquage, serveur d
   engin (AxionEngine n'expose pas les dégâts à l'épingle) ; un équipier en transit qui retarde une descente (pas d'essai
   propre) ; `twovesselspassatonce` est tombé une fois sur quatre passes (« copies », sans le détail des nombres : le
   message les donne désormais).
+
+## Lot 3 : ce qu'aucun essai ne joue (27/12)
+
+- Saccades d'un jour accéléré (une horloge qui n'avance pas d'un tick par tick) : à juger avec un vrai client.
+- Suggestions de commandes (`/execute in …`) d'un client déjà connecté quand un monde est créé après lui.
+- Visuels de pluie et d'orage de Cinder (la loi est lue et posée, pas regardée) ; dormir dans un monde à horloge.
+- Tuyaux, convoyeurs et capacités d'autres mods : jamais arrêtés par la protection (voie coopérative `mayChange` seulement).
+- Un vrai redémarrage d'un serveur avec une surface créée à la demande (l'essai du lot relit le magasin, il ne redémarre pas).
+- Terrain des planètes engendrées : comparé en hauteurs, jamais vu à l'œil ; aucun film `mondes` n'a été tourné.
+- Un monde retenu par un engin AxionEngine : pas d'essai propre (seulement la lecture `assembliesIn` des tâches 4 et 10).
+- Valeurs de départ non mesurées : `dimensions.unloadIdleSeconds` (600), `surfaces.prepareFactor` (3), `procedural.cellsPerTick`,
+  `procedural.autoRadius`, `procedural.maxCells`, `protection.priority`.
 
 ## Reste à vérifier
 
