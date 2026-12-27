@@ -773,26 +773,46 @@ public final class SpaceServer {
 
         /**
          * Minecraft met dans l'Overworld qui a été sauvegardé dans une dimension disparue (mod ou pack retiré), mais
-         * garde ses anciennes coordonnées : en plein ciel ou dans la roche.
+         * garde ses anciennes coordonnées : en plein ciel ou dans la roche. Si cette dimension est un monde que le moteur a créé
+         * puis déchargé (il l'a fait au repos après le départ du joueur), il est d'abord <b>rouvert</b> : Minecraft lit les données
+         * du joueur ici, puis cherche son monde, qui est alors là et le joueur revient où il était.
          */
         @SubscribeEvent
         public void loading(PlayerEvent.LoadFromFile event) {
-            if (event.getEntity() instanceof ServerPlayer player && savedDimensionIsGone(player.server,
-                    new File(event.getPlayerDirectory(), event.getPlayerUUID() + ".dat"))) {
+            if (!(event.getEntity() instanceof ServerPlayer player)) {
+                return;
+            }
+            ResourceKey<Level> saved = savedDimension(new File(event.getPlayerDirectory(), event.getPlayerUUID() + ".dat"));
+            if (saved == null || player.server.getLevel(saved) != null) {
+                return;
+            }
+            SpaceServer space = current;
+            boolean reopened = space != null && player.server.isSameThread()
+                    && guarded("world of a player", () -> space.dimensions.reopenNow(saved).isPresent());
+            if (!reopened) {
                 displaced.add(player.getUUID());
             }
         }
 
-        private static boolean savedDimensionIsGone(MinecraftServer server, File file) {
+        /** La dimension où ce fichier dit que le joueur était, ou {@code null} s'il n'en dit pas. */
+        private static ResourceKey<Level> savedDimension(File file) {
             if (!file.isFile()) {
-                return false;
+                return null;
             }
             try {
                 ResourceLocation saved = ResourceLocation.tryParse(NbtIo.readCompressed(file).getString("Dimension"));
-                return saved != null && !saved.getPath().isEmpty()
-                        && server.getLevel(ResourceKey.create(Registries.DIMENSION, saved)) == null;
+                return saved == null || saved.getPath().isEmpty() ? null : ResourceKey.create(Registries.DIMENSION, saved);
             } catch (IOException e) {
                 EriniumSpace.LOGGER.warn("Cannot read {}", file, e);
+                return null;
+            }
+        }
+
+        private static boolean guarded(String what, java.util.function.BooleanSupplier work) {
+            try {
+                return work.getAsBoolean();
+            } catch (RuntimeException e) {
+                EriniumSpace.LOGGER.error("Space: {} failed", what, e);
                 return false;
             }
         }
@@ -827,6 +847,10 @@ public final class SpaceServer {
         public void died(LivingDeathEvent event) {
             if (current != null && !event.getEntity().level().isClientSide) {
                 guard("crew of the dead", () -> current.vessels.gone(event.getEntity()));
+                // Son lit ou son point d'ancrage est peut-être dans un monde que le moteur a déchargé : on le rouvre avant le clic.
+                if (event.getEntity() instanceof ServerPlayer player) {
+                    guard("world of the respawn", () -> current.dimensions.reopenForRespawn(player));
+                }
             }
         }
 

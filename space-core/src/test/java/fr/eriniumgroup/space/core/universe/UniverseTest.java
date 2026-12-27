@@ -116,6 +116,10 @@ class UniverseTest {
         assertEquals(MOON, universe.bodyAt(OVERWORLD, 1005, 10, 5).orElseThrow().id());
         assertTrue(universe.bodyAt(OVERWORLD, 500, 10, 5).isEmpty());
         assertEquals(List.of(MOON, PLANET), universe.bodiesIn(OVERWORLD).stream().map(Body::id).toList());
+        // La recherche par monde passe par un index : un monde sans surface rend vide, et la liste rendue ne se modifie pas.
+        assertTrue(universe.bodiesIn(Id.parse("t:nowhere")).isEmpty());
+        assertTrue(universe.bodyAt(Id.parse("t:nowhere"), 0, 0, 0).isEmpty());
+        assertThrows(UnsupportedOperationException.class, () -> universe.bodiesIn(OVERWORLD).add(far));
     }
 
     @Test

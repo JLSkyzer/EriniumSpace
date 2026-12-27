@@ -12,17 +12,17 @@ import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
-final class TestPlayers {
+public final class TestPlayers {
     private TestPlayers() {
     }
 
     /** Un joueur avec un vrai canal réseau, ce que le joueur simulé du jeu n'a pas. */
-    static ServerPlayer connected(GameTestHelper helper) {
+    public static ServerPlayer connected(GameTestHelper helper) {
         return connected(helper, UUID.randomUUID());
     }
 
     /** Le même avec l'identité donnée : ses données sauvegardées, s'il en a, sont lues comme à une vraie connexion. */
-    static ServerPlayer connected(GameTestHelper helper, UUID id) {
+    public static ServerPlayer connected(GameTestHelper helper, UUID id) {
         MinecraftServer server = helper.getLevel().getServer();
         // Un nom à chacun : les équipes de Minecraft se composent par nom.
         ServerPlayer player = new ServerPlayer(server, helper.getLevel(),

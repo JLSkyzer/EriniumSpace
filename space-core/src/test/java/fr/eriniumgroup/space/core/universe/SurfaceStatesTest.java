@@ -116,4 +116,103 @@ class SurfaceStatesTest {
         assertEquals(Stage.GENERATED, reopened.get(BODY, MAIN).orElseThrow());
         assertArrayEquals(future, again.get(futureKey).orElseThrow(), "the record was touched");
     }
+
+    /** Le support garde ce qu'un moteur plus récent y a écrit : ni une montée d'état ni un oubli ne le touchent. */
+    @Test
+    void aRecordFromALaterEngineIsNeverOverwrittenNorErased() throws IOException {
+        RecordStore store = RecordStore.open(dir);
+        byte[] future = Wire.bytes(out -> {
+            out.writeInt(99);
+            out.writeUTF("something this engine does not know");
+        });
+        Key futureKey = new Key("surfaces", "states", "t:far#eriniumspace:surface");
+        store.commit(new Transaction().put(futureKey, future));
+
+        RecordStore again = RecordStore.open(dir);
+        SurfaceStates states = new SurfaceStates(again);
+        assertEquals(1, states.problems().size());
+        Id far = Id.parse("t:far");
+        assertTrue(states.raise(far, MAIN, Stage.GENERATED), "the memory of this session follows");
+        assertTrue(states.raise(far, MAIN, Stage.MODIFIED));
+        assertEquals(Stage.MODIFIED, states.get(far, MAIN).orElseThrow());
+        assertArrayEquals(future, again.get(futureKey).orElseThrow(), "a raise overwrote the later engine's record");
+        assertTrue(states.forget(far, MAIN));
+        assertArrayEquals(future, RecordStore.open(dir).get(futureKey).orElseThrow(),
+                "forgetting erased the later engine's record");
+    }
+
+    @Test
+    void aSurfaceIsNeverVisitedOnlyWhenAnEntryAndNobodyCame() throws IOException {
+        SurfaceStates states = new SurfaceStates(RecordStore.open(dir));
+        assertFalse(states.neverVisited(BODY, MAIN), "no entry: nobody knows");
+        states.raise(BODY, MAIN, Stage.GENERATED);
+        assertTrue(states.neverVisited(BODY, MAIN));
+        assertTrue(new SurfaceStates(RecordStore.open(dir)).neverVisited(BODY, MAIN), "lost across a restart");
+
+        assertTrue(states.markVisited(BODY, MAIN));
+        assertFalse(states.markVisited(BODY, MAIN), "nothing changed");
+        assertFalse(states.neverVisited(BODY, MAIN));
+        assertEquals(Stage.GENERATED, states.get(BODY, MAIN).orElseThrow(), "a visit does not raise the stage");
+        SurfaceStates reopened = new SurfaceStates(RecordStore.open(dir));
+        assertFalse(reopened.neverVisited(BODY, MAIN), "a visit was lost across a restart");
+
+        assertTrue(states.markVisited(OTHER_BODY, MAIN), "a visit to a surface without an entry makes one");
+        assertEquals(Stage.GENERATED, states.get(OTHER_BODY, MAIN).orElseThrow());
+
+        states.raise(BODY, UNDER, Stage.GENERATED);
+        states.raise(BODY, UNDER, Stage.MODIFIED);
+        assertFalse(states.neverVisited(BODY, UNDER), "a changed surface is not an untouched one");
+        assertEquals(List.of(), reopened.problems());
+    }
+
+    /** Un enregistrement écrit avant le suivi des visites ne dit pas si quelqu'un est venu : on le tient pour visité. */
+    @Test
+    void anOlderRecordCountsAsVisited() throws IOException {
+        RecordStore store = RecordStore.open(dir);
+        store.commit(new Transaction().put(new Key("surfaces", "states", "t:planet#eriniumspace:surface"),
+                Wire.bytes(out -> {
+                    out.writeInt(1);
+                    Wire.id(out, BODY);
+                    Wire.id(out, MAIN);
+                    out.writeByte(0);
+                })));
+        SurfaceStates states = new SurfaceStates(RecordStore.open(dir));
+        assertEquals(List.of(), states.problems());
+        assertEquals(Stage.GENERATED, states.get(BODY, MAIN).orElseThrow());
+        assertFalse(states.neverVisited(BODY, MAIN), "an old record was taken for an unvisited surface");
+    }
+
+    @Test
+    void theLawsLaidAreKeptPerSurfaceAndForgottenWithIt() throws IOException {
+        SurfaceStates states = new SurfaceStates(RecordStore.open(dir));
+        assertTrue(states.lawsLaid(BODY, MAIN).isEmpty());
+        assertTrue(states.markLawsLaid(BODY, MAIN, "clock:a|{}"));
+        assertFalse(states.markLawsLaid(BODY, MAIN, "clock:a|{}"), "the same signature is not written twice");
+        assertTrue(states.markLawsLaid(BODY, MAIN, "clock:b|{}"));
+
+        SurfaceStates reopened = new SurfaceStates(RecordStore.open(dir));
+        assertEquals(List.of(), reopened.problems());
+        assertEquals("clock:b|{}", reopened.lawsLaid(BODY, MAIN).orElseThrow());
+        assertTrue(reopened.lawsLaid(BODY, UNDER).isEmpty());
+        assertEquals(0, reopened.size(), "the laws are not a surface state");
+
+        assertTrue(reopened.forget(BODY, MAIN));
+        assertTrue(new SurfaceStates(RecordStore.open(dir)).lawsLaid(BODY, MAIN).isEmpty());
+    }
+
+    @Test
+    void anAbandonedBatchAlsoGivesBackTheVisitAndTheLaws() throws IOException {
+        CachedStore store = new CachedStore(RecordBackend.open(dir), Runnable::run);
+        SurfaceStates states = new SurfaceStates(store);
+        states.raise(BODY, MAIN, Stage.GENERATED);
+
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            states.markVisited(BODY, MAIN);
+            states.markLawsLaid(BODY, MAIN, "clock:a|{}");
+            throw new IllegalStateException("not paid");
+        }));
+
+        assertTrue(states.neverVisited(BODY, MAIN));
+        assertTrue(states.lawsLaid(BODY, MAIN).isEmpty());
+    }
 }

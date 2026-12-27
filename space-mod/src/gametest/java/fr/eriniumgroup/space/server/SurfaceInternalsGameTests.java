@@ -54,6 +54,27 @@ public final class SurfaceInternalsGameTests {
         SpaceServer.get().surfaces().forget(body, Surface.MAIN);
     }
 
+    /**
+     * Ce qui retient le monde de la surface principale d'un astre d'essai, ou « nothing » : pour que l'échec d'un essai qui attend un
+     * déchargement dise pourquoi il n'a pas eu lieu.
+     */
+    public static String holding(Id body) {
+        SpaceServer space = SpaceServer.get();
+        Surface surface = space.universe().universe().body(body).flatMap(found -> found.surface(Surface.MAIN)).orElse(null);
+        if (surface == null) {
+            return "no such surface";
+        }
+        ServerLevel level = space.server().getLevel(ResourceKey.create(Registries.DIMENSION,
+                new ResourceLocation(surface.dimension().namespace(), surface.dimension().path())));
+        if (level == null) {
+            return "not loaded";
+        }
+        String reason = space.surfaces().blocker(surface, level);
+        return (reason == null ? "nothing" : reason) + " (idle since tick "
+                + space.surfaces().lastBusy(surface.dimension()).map(String::valueOf).orElse("?") + ", now "
+                + space.server().getTickCount() + ")";
+    }
+
     private static Runnable guard(Runnable step) {
         return () -> {
             try {
@@ -116,13 +137,14 @@ public final class SurfaceInternalsGameTests {
     public static void aVesselApproachingPreparesTheSurface(GameTestHelper helper) {
         SpaceService service = SpaceApi.require(helper.getLevel().getServer());
         long[] before = new long[1];
+        Vessel[] ships = new Vessel[2];
         helper.startSequence()
                 .thenExecute(guard(() -> {
                     // Le facteur d'essai est celui du réglage par défaut : l'essai ne le change pas.
                     check(SpaceConfig.SURFACE_PREPARE_FACTOR.getDefault() == 3d, "the default factor changed");
                     service.bodies().put(List.of(body("near"), body("far")));
-                    flyingAt(service, "near", 2500);
-                    flyingAt(service, "far", 3600);
+                    ships[0] = flyingAt(service, "near", 2500);
+                    ships[1] = flyingAt(service, "far", 3600);
                     check(helper.getLevel().getServer().getLevel(key("near")) == null, "the world exists already");
                 }))
                 .thenWaitUntil(guard(() -> check(helper.getLevel().getServer().getLevel(key("near")) != null,
@@ -142,6 +164,11 @@ public final class SurfaceInternalsGameTests {
                     check(helper.getLevel().getServer().getLevel(key("far")) == null,
                             "the far vehicle made its world after " + (helper.getLevel().getServer().getTickCount() - before[0])
                                     + " ticks");
+                    // Le moteur rattache un véhicule en vol à l'astre le plus proche ; la fin de l'essai le retire par son
+                    // identifiant : à 2,5 km d'un astre il resterait sinon, et tiendrait ouverts tous les mondes des essais suivants.
+                    for (Vessel ship : ships) {
+                        service.vessels().remove(ship.id());
+                    }
                     clean(service, "near");
                     clean(service, "far");
                 }))

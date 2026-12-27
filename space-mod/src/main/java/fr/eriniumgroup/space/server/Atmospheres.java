@@ -282,11 +282,15 @@ final class Atmospheres {
     void tick() {
         zones.clear();
         entries();
-        for (Body body : space.universe().universe().bodies()) {
-            for (Surface surface : body.surfaces()) {
-                ServerLevel level = Convert.level(space.server(), surface.dimension());
-                if (level != null) {
-                    SpaceServer.guard("atmosphere exit of " + body.id(), () -> scan(body, surface, level));
+        // Les mondes chargés d'abord, puis les astres qui y ont une surface : le coût suit le nombre de mondes, pas celui des astres
+        // de l'univers (des milliers avec un univers procédural), à chaque tick.
+        for (ServerLevel level : space.server().getAllLevels()) {
+            Id dimension = Convert.dimension(level);
+            for (Body body : space.universe().universe().bodiesIn(dimension)) {
+                for (Surface surface : body.surfaces()) {
+                    if (surface.dimension().equals(dimension)) {
+                        SpaceServer.guard("atmosphere exit of " + body.id(), () -> scan(body, surface, level));
+                    }
                 }
             }
         }

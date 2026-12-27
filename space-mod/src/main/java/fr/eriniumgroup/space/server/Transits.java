@@ -218,6 +218,11 @@ final class Transits implements TransitService {
     static void toRespawn(ServerPlayer player) {
         BlockPos at = player.getRespawnPosition();
         ServerLevel level = player.server.getLevel(player.getRespawnDimension());
+        SpaceServer space = SpaceServer.get();
+        if (level == null && at != null && space != null && player.server.isSameThread()) {
+            // Son lit est dans un monde que le moteur a déchargé : il le rouvre au lieu de l'envoyer au point d'apparition.
+            level = space.dimensions().reopenNow(player.getRespawnDimension()).orElse(null);
+        }
         Optional<Vec3> place = at == null || level == null ? Optional.empty() : Player.findRespawnPositionAndUseSpawnBlock(
                 level, at, player.getRespawnAngle(), player.isRespawnForced(), true);
         if (place.isEmpty()) {

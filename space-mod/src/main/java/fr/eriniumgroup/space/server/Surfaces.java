@@ -25,6 +25,7 @@ import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.universe.SurfaceStates;
 import fr.eriniumgroup.space.core.universe.SurfaceStates.Stage;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -51,24 +52,32 @@ import net.minecraft.world.level.Level;
  * jamais créé, déchargé ni retiré par ce service, il compte seulement ses changements. Le moteur ne retire ni ne régénère
  * jamais un monde dont l'état est {@code MODIFIED} ; il peut le décharger au repos, ses fichiers restent.
  *
- * <p><b>Où le moteur le demande.</b> {@link #watch} (toutes les secondes) prépare la surface d'un astre dont un véhicule en vol
- * s'approche à moins de {@code surfaces.prepareFactor} rayons ; le départ d'un trajet vers un point de surface le demande, et
- * l'arrivée attend le monde ({@link #awaiting}) au lieu de se poser à côté. Une demande qui échoue n'est pas répétée avant
- * {@value #RETRY_TICKS} ticks.
+ * <p><b>Où le moteur le demande.</b> {@link #watch} (tous les {@code surfaces.watchTicks} ticks) prépare la surface d'un astre
+ * dont un véhicule en vol s'approche à moins de {@code surfaces.prepareFactor} rayons, et tient ouvert le monde déjà là tant
+ * que ce véhicule reste à cette distance ; le départ d'un trajet vers un point de surface le demande, et l'arrivée attend le
+ * monde ({@link #awaiting}) au lieu de se poser à côté. Une demande qui échoue n'est pas répétée avant
+ * {@code surfaces.retrySeconds} secondes.
  *
- * <p><b>Ce qui est sauvegardé</b> : l'état de chaque surface ({@link SurfaceStates}, table {@code surfaces}) ; le monde et ses
- * lois sont ceux de {@link DimensionServiceImpl} et de {@link Levels}.
+ * <p><b>Les plafonds.</b> Quand {@link DimensionServiceImpl} va refuser un monde de plus ({@code dimensions.maxLoaded} ou
+ * {@code dimensions.maxCreated}), il demande de la place à {@link #makeRoom} (décharger le monde de surface oisif depuis le plus
+ * longtemps) puis, si {@code surfaces.reclaimUnvisited}, à {@link #reclaimOne} (retirer le monde d'une surface que personne n'a
+ * jamais visitée ni changée). Jamais un monde retenu, {@code keep_loaded}, modifié ou visité.
+ *
+ * <p><b>Ce qui est sauvegardé</b> : l'état de chaque surface, si quelqu'un l'a visitée et les lois posées
+ * ({@link SurfaceStates}, table {@code surfaces}) ; le monde et ses lois sont ceux de {@link DimensionServiceImpl} et de
+ * {@link Levels}.
  */
 final class Surfaces implements SurfaceService {
-    /** Ticks avant de redemander une préparation qui a échoué. */
-    static final long RETRY_TICKS = 600;
-    private static final int WATCH_TICKS = 20;
 
     /** Une surface et son astre. */
     private record Found(Body body, Surface surface) {
         String key() {
             return body.id() + "#" + surface.id();
         }
+    }
+
+    /** Les astres qui ont une surface, par système : un véhicule ne se compare qu'à ceux de son système. Refait quand l'univers change. */
+    private record Index(Universe universe, Map<Id, List<Body>> bySystem) {
     }
 
     private final SpaceServer space;
@@ -84,7 +93,10 @@ final class Surfaces implements SurfaceService {
     private final Set<Id> unloading = new HashSet<>();
     /** Les surfaces dont les lois déclarées ont été posées depuis le démarrage ou le dernier rechargement des définitions. */
     private final Set<String> lawsApplied = new HashSet<>();
+    /** Les surfaces dont une loi déclarée a été refusée à la pose pendant l'appel en cours : elles ne sont pas notées posées. */
+    private final Set<String> failedLaws = new HashSet<>();
     private final Throttle log = new Throttle(60_000);
+    private Index index;
 
     Surfaces(SpaceServer space) {
         this.space = space;
@@ -101,6 +113,20 @@ final class Surfaces implements SurfaceService {
 
     private Universe universe() {
         return space.universe().universe();
+    }
+
+    private Index index() {
+        Universe current = universe();
+        if (index == null || index.universe() != current) {
+            Map<Id, List<Body>> bySystem = new HashMap<>();
+            for (Body body : current.bodies()) {
+                if (!body.surfaces().isEmpty()) {
+                    bySystem.computeIfAbsent(body.system(), system -> new ArrayList<>()).add(body);
+                }
+            }
+            index = new Index(current, bySystem);
+        }
+        return index;
     }
 
     private Found find(Id body, Id surface) {
@@ -125,15 +151,24 @@ final class Surfaces implements SurfaceService {
         return Convert.level(server, surface.dimension());
     }
 
-    private DimensionRecord record(Surface surface) {
-        return space.levels().registry().get(surface.dimension()).orElse(null);
-    }
-
     /** Vrai si le monde de cette surface est de ceux que le moteur a créés, et qui existent encore. */
     private boolean createdByTheEngine(Surface surface) {
-        DimensionRecord record = record(surface);
+        return createdByTheEngine(surface.dimension());
+    }
+
+    private boolean createdByTheEngine(Id dimension) {
+        DimensionRecord record = space.levels().registry().get(dimension).orElse(null);
         return record != null && record.origin() == Origin.CREATED && record.phase() != Phase.REMOVED
                 && record.phase() != Phase.REMOVING;
+    }
+
+    /**
+     * Vrai si le moteur fait lui-même naître le monde de cette surface (un modèle ou un fournisseur) : c'est de ces mondes-là
+     * seulement qu'il décide tout seul (décharger au repos, évincer, retirer). Le monde qu'un mod a créé pour une surface sans
+     * modèle ni fournisseur est celui de ce mod : le moteur ne le décharge que sur demande explicite.
+     */
+    private static boolean onDemand(Surface surface) {
+        return surface.template().isPresent() || surface.provider().isPresent();
     }
 
     // État
@@ -172,14 +207,17 @@ final class Surfaces implements SurfaceService {
 
     /**
      * Ce qui retient le monde de cette surface, ou {@code null} s'il peut se décharger : un monde que le moteur n'a pas créé,
-     * une surface qui demande de rester chargée (celle de ce monde ou une autre qui le partage), ce que
-     * {@link DimensionServiceImpl#busyReason} dit (joueur, engin, passage, effacement, prise de chunks, travail de pose), un
-     * véhicule posé dessus ou en route vers elle.
+     * une surface qui demande de rester chargée (celle de ce monde ou une autre qui le partage), et ce que
+     * {@link #retention} dit.
      */
     @Nullable
     String blocker(Surface surface, ServerLevel level) {
-        Id dimension = Convert.dimension(level);
-        if (!createdByTheEngine(surface)) {
+        return blocker(Convert.dimension(level), level);
+    }
+
+    @Nullable
+    private String blocker(Id dimension, ServerLevel level) {
+        if (!createdByTheEngine(dimension)) {
             return "its world is not one the engine created";
         }
         List<Found> sharing = surfacesIn(dimension);
@@ -188,10 +226,26 @@ final class Surfaces implements SurfaceService {
                 return "surface " + other.surface().id() + " of " + other.body().id() + " is keep_loaded";
             }
         }
+        return retention(dimension, level, sharing);
+    }
+
+    /**
+     * Ce qui est dans ce monde ou vient vers lui, hors {@code keep_loaded} : {@link DimensionServiceImpl#busyReason} (joueur,
+     * engin, passage, effacement, travail de pose, prise de chunks), un véhicule posé dessus, un véhicule en route vers l'une
+     * de ses surfaces. {@code null} si rien. C'est aussi ce qui fait compter un monde pour « visité ».
+     */
+    @Nullable
+    private String retention(Id dimension, ServerLevel level, List<Found> sharing) {
         String busy = space.dimensions().busyReason(level);
         if (busy != null) {
             return busy;
         }
+        return outside(dimension, sharing);
+    }
+
+    /** Ce qui retient un monde même fermé : un véhicule posé dessus ou en route, une région, un travail ou une prise de chunks. */
+    @Nullable
+    private String outside(Id dimension, List<Found> sharing) {
         if (space.vessels().refersToDimension(dimension)) {
             return "a vehicle is in it";
         }
@@ -238,7 +292,7 @@ final class Surfaces implements SurfaceService {
     /**
      * Demande le monde de cette surface s'il n'est pas chargé, sans attendre : vrai si une préparation est en cours ou vient
      * d'être lancée, faux si le monde est là, si le moteur ne sait pas le faire, ou si une demande a échoué depuis moins de
-     * {@value #RETRY_TICKS} ticks.
+     * {@code surfaces.retrySeconds} secondes.
      */
     boolean awaiting(Id body, Id surface) {
         Found found = lookup(body, surface).orElse(null);
@@ -249,7 +303,7 @@ final class Surfaces implements SurfaceService {
             return true;
         }
         Long failed = failedAt.get(found.key());
-        if (failed != null && server.getTickCount() - failed < RETRY_TICKS) {
+        if (failed != null && server.getTickCount() - failed < SpaceConfig.SURFACE_RETRY_SECONDS.get() * 20L) {
             return false;
         }
         CompletableFuture<ServerLevel> started = start(found);
@@ -289,6 +343,8 @@ final class Surfaces implements SurfaceService {
         ServerLevel loaded = world(surface);
         if (loaded != null) {
             touch(surface);
+            // Un déchargement demandé dans ce tick (repos ou explicite) se défait : le monde rendu ne doit pas être fermé dessous.
+            unloading.remove(surface.dimension());
             if (createdByTheEngine(surface)) {
                 states.raise(found.body().id(), surface.id(), Stage.GENERATED);
             }
@@ -305,8 +361,7 @@ final class Surfaces implements SurfaceService {
                                 + found.body().id() + " cannot be opened again")));
             } else {
                 SurfaceProvider provider = provider(found);
-                long seed = surface.seed().orElseGet(() -> Seeds.derive(space.universeSeed(), found.body().id(),
-                        surface.id()));
+                long seed = seedOf(found);
                 plan = Objects.requireNonNull(provider.plan(server, found.body(), surface, seed), "the plan");
                 base = space.dimensions().create(key(surface), plan.stem(), seed);
             }
@@ -340,6 +395,11 @@ final class Surfaces implements SurfaceService {
         return result;
     }
 
+    private long seedOf(Found found) {
+        return found.surface().seed().orElseGet(() -> Seeds.derive(space.universeSeed(), found.body().id(),
+                found.surface().id()));
+    }
+
     private CompletableFuture<ServerLevel> failed(String key, SpaceRefusedException error) {
         failedAt.put(key, (long) server.getTickCount());
         return CompletableFuture.failedFuture(error);
@@ -366,14 +426,37 @@ final class Surfaces implements SurfaceService {
             states.forget(found.body().id(), surface.id());
         }
         states.raise(found.body().id(), surface.id(), Stage.GENERATED);
-        if (plan == null) {
-            return;
+        if (plan != null) {
+            setup(found, level, plan);
         }
-        // Un monde neuf : le point où l'on arrive est son point d'apparition, comme celui de l'Overworld.
+    }
+
+    /** Un monde neuf : le point où l'on arrive est son point d'apparition, comme celui de l'Overworld ; ses lois sont posées. */
+    private void setup(Found found, ServerLevel level, @Nullable SurfacePlan plan) {
+        Surface surface = found.surface();
         level.serverLevelData.setSpawn(new BlockPos(surface.arrivalX(), surface.entryY(), surface.arrivalZ()), 0f);
-        LawRef clock = plan.clock() != null ? plan.clock() : surface.clock().orElse(null);
-        LawRef weather = plan.weather() != null ? plan.weather() : surface.weather().orElse(null);
+        LawRef clock = plan != null && plan.clock() != null ? plan.clock() : surface.clock().orElse(null);
+        LawRef weather = plan != null && plan.weather() != null ? plan.weather() : surface.weather().orElse(null);
         applyLaws(found, level, clock, weather);
+        declaredLawsLaid(found);
+    }
+
+    /**
+     * Un monde que le moteur a créé et que l'arrêt a surpris avant la fin de sa mise en place (l'enregistrement dit « ouvert »,
+     * l'état de la surface manque) : son point d'apparition et ses lois sont posés maintenant. Le fournisseur est rappelé pour
+     * le plan : il doit rendre le même pour le même astre, la même surface et la même graine.
+     */
+    private void recoverSetup(Found found, ServerLevel level) {
+        SurfacePlan plan = null;
+        try {
+            plan = provider(found).plan(server, found.body(), found.surface(), seedOf(found));
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.warn("Space surfaces: the plan of surface {} of {} cannot be asked again to finish its setup: {}",
+                    found.surface().id(), found.body().id(), e.getMessage());
+        }
+        EriniumSpace.LOGGER.info("Space surfaces: the world {} was made but its setup was not finished (the server stopped?): "
+                + "finishing it now", found.surface().dimension());
+        setup(found, level, plan);
     }
 
     /** Pose les lois voulues si le monde n'en a pas : celles d'un autre mod ou d'un opérateur ne sont pas écrasées. */
@@ -388,6 +471,7 @@ final class Surfaces implements SurfaceService {
             } catch (IllegalArgumentException e) {
                 EriniumSpace.LOGGER.warn("Space surfaces: the day declared for surface {} of {} is not applied: {}",
                         found.surface().id(), found.body().id(), e.getMessage());
+                failedLaws.add(found.key());
             }
         }
         if (weather != null) {
@@ -396,8 +480,36 @@ final class Surfaces implements SurfaceService {
             } catch (IllegalArgumentException e) {
                 EriniumSpace.LOGGER.warn("Space surfaces: the weather declared for surface {} of {} is not applied: {}",
                         found.surface().id(), found.body().id(), e.getMessage());
+                failedLaws.add(found.key());
             }
         }
+    }
+
+    /** Ce que la surface déclare comme lois, sous une forme qu'on compare ; vide si elle n'en déclare pas. */
+    private static Optional<String> signature(Surface surface) {
+        if (surface.clock().isEmpty() && surface.weather().isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of("clock=" + surface.clock().map(law -> law.id() + law.paramsJson()).orElse("-") + ";weather="
+                + surface.weather().map(law -> law.id() + law.paramsJson()).orElse("-"));
+    }
+
+    /** Note que les lois déclarées ont été posées : elles ne le seront plus à chaque démarrage (un opérateur peut les retirer). */
+    private void declaredLawsLaid(Found found) {
+        if (!failedLaws.remove(found.key())) {
+            signature(found.surface()).ifPresent(sig -> states.markLawsLaid(found.body().id(), found.surface().id(), sig));
+        }
+    }
+
+    /** Pose les lois déclarées d'une surface dont le monde est chargé, une fois : tant que la déclaration est celle déjà posée, on n'y touche plus. */
+    private void layDeclaredLaws(Found found, ServerLevel level) {
+        Optional<String> signature = signature(found.surface());
+        if (signature.isEmpty() || lawsApplied.contains(found.key())
+                || signature.get().equals(states.lawsLaid(found.body().id(), found.surface().id()).orElse(null))) {
+            return;
+        }
+        applyLaws(found, level, found.surface().clock().orElse(null), found.surface().weather().orElse(null));
+        declaredLawsLaid(found);
     }
 
     // Décharger, modifier
@@ -407,13 +519,28 @@ final class Surfaces implements SurfaceService {
         onServerThread();
         Found found = find(body, surface);
         ServerLevel level = world(found.surface());
-        if (level != null && blocker(found.surface(), level) != null) {
+        Id dimension = found.surface().dimension();
+        if (level != null && blocker(dimension, level) != null) {
             return CompletableFuture.completedFuture(false);
         }
         if (level == null && !createdByTheEngine(found.surface())) {
             return CompletableFuture.completedFuture(false);
         }
-        return space.dimensions().unload(key(found.surface()));
+        if (level == null) {
+            return space.dimensions().unload(key(found.surface()));
+        }
+        return unloadLater(dimension, level);
+    }
+
+    /**
+     * Demande le déchargement à la fin du tick, en rejugeant ce qui retient le monde à ce moment-là : un véhicule posé entre-temps
+     * ({@code keep_loaded} et trajets compris, que le service des mondes ne connaît pas), ou un {@link #prepare} demandé dans le
+     * même tick, qui défait la demande.
+     */
+    private CompletableFuture<Boolean> unloadLater(Id dimension, ServerLevel level) {
+        unloading.add(dimension);
+        return space.dimensions().unloadIf(level.dimension(), () -> unloading.contains(dimension)
+                && blocker(dimension, level) == null).whenComplete((done, error) -> unloading.remove(dimension));
     }
 
     @Override
@@ -423,9 +550,13 @@ final class Surfaces implements SurfaceService {
         modified(found);
     }
 
+    /**
+     * Le premier changement d'une surface est écrit <b>sur le disque</b> avant le retour : une surface modifiée que le disque
+     * croirait seulement générée pourrait être retirée par le moteur, et ses blocs avec elle.
+     */
     private void modified(Found found) {
         SpaceServer.guard("materializing " + found.body().id(), () -> space.universe().materialize(found.body().id()));
-        states.raise(found.body().id(), found.surface().id(), Stage.MODIFIED);
+        space.simulation().store().batch(true, () -> states.raise(found.body().id(), found.surface().id(), Stage.MODIFIED));
     }
 
     /** Un joueur a posé ou cassé un bloc : les surfaces dont le pavé le contient sont modifiées. */
@@ -444,66 +575,87 @@ final class Surfaces implements SurfaceService {
     // Surveillance
 
     void tick(int ticks) {
-        if (ticks % WATCH_TICKS == 0) {
+        if (ticks % SpaceConfig.SURFACE_WATCH_TICKS.get() == 0) {
             SpaceServer.guard("surface watch", this::watch);
         }
     }
 
-    /** Les définitions ont été relues : les lois déclarées se reposent si besoin. */
+    /** Les définitions ont été relues : les lois déclarées sont revues (une déclaration changée est posée, une déjà posée ne l'est plus). */
     void dataReloaded() {
         lawsApplied.clear();
+        index = null;
     }
 
     void watch() {
         long now = server.getTickCount();
         Map<Id, ServerLevel> created = new LinkedHashMap<>();
-        for (Body body : universe().bodies()) {
-            for (Surface surface : body.surfaces()) {
-                ServerLevel level = world(surface);
-                if (level == null) {
-                    continue;
-                }
-                Found found = new Found(body, surface);
-                if ((surface.clock().isPresent() || surface.weather().isPresent()) && !lawsApplied.contains(found.key())) {
-                    applyLaws(found, level, surface.clock().orElse(null), surface.weather().orElse(null));
-                }
-                if (createdByTheEngine(surface)) {
-                    created.putIfAbsent(surface.dimension(), level);
-                    // Un monde que le moteur a créé pour une surface a son état, même si le sien s'est perdu.
-                    if (states.get(body.id(), surface.id()).isEmpty()) {
-                        states.raise(body.id(), surface.id(), Stage.GENERATED);
+        // Les mondes chargés d'abord, puis leurs surfaces : le coût suit le nombre de mondes, pas celui des astres.
+        for (ServerLevel level : server.getAllLevels()) {
+            Id dimension = Convert.dimension(level);
+            for (Found found : surfacesIn(dimension)) {
+                layDeclaredLaws(found, level);
+                if (createdByTheEngine(dimension)) {
+                    created.putIfAbsent(dimension, level);
+                    // Un monde que le moteur a créé pour une surface a son état ; s'il manque, la création a été interrompue
+                    // avant la fin de sa mise en place (l'arrêt a surpris le moteur entre l'ouverture et l'état).
+                    if (states.get(found.body().id(), found.surface().id()).isEmpty()) {
+                        if (onDemand(found.surface())) {
+                            recoverSetup(found, level);
+                        }
+                        states.raise(found.body().id(), found.surface().id(), Stage.GENERATED);
                     }
                 }
             }
         }
-        prepareNear();
+        markVisits(created);
+        prepareNear(index());
         unloadAtRest(created, now);
     }
 
-    /** Un engin en vol à moins de {@code surfaces.prepareFactor} rayons d'un astre dont la surface n'a pas son monde le fait venir. */
-    private void prepareNear() {
-        List<Found> wanted = new ArrayList<>();
-        for (Body body : universe().bodies()) {
-            if (!body.surfaces().isEmpty()) {
-                preferred(body).ifPresent(wanted::add);
+    /** Un monde que quelque chose retient (hors {@code keep_loaded}) n'est plus un monde que personne n'a vu. */
+    private void markVisits(Map<Id, ServerLevel> created) {
+        for (Map.Entry<Id, ServerLevel> entry : created.entrySet()) {
+            List<Found> sharing = surfacesIn(entry.getKey());
+            if (retention(entry.getKey(), entry.getValue(), sharing) != null) {
+                for (Found found : sharing) {
+                    states.markVisited(found.body().id(), found.surface().id());
+                }
             }
         }
-        if (wanted.isEmpty()) {
+    }
+
+    /**
+     * Un engin en vol à moins de {@code surfaces.prepareFactor} rayons d'un astre dont la surface n'a pas son monde le fait venir,
+     * et tient ouvert le monde de cet astre s'il l'a : sans cela le monde se déchargerait au repos sous un véhicule qui tourne
+     * autour, et reviendrait une seconde plus tard. Seuls les astres du système du véhicule sont comparés.
+     */
+    private void prepareNear(Index known) {
+        if (known.bySystem().isEmpty()) {
+            return;
+        }
+        List<FleetVessel> flying = space.vessels().flying();
+        if (flying.isEmpty()) {
             return;
         }
         double factor = SpaceConfig.SURFACE_PREPARE_FACTOR.get();
         MotionContext context = space.places().context(space.simulation().clock().time());
-        for (FleetVessel vessel : space.vessels().flying()) {
+        for (FleetVessel vessel : flying) {
             Pose pose = context.poseOf(Ref.vessel(vessel.id())).orElse(null);
             if (pose == null) {
                 continue;
             }
-            for (Found found : wanted) {
-                Pose centre = context.poseOf(Ref.body(found.body().id())).orElse(null);
-                if (centre != null && centre.position().system().equals(pose.position().system())
-                        && pose.position().relativeTo(centre.position()).length() < found.body().radius() * factor) {
-                    awaiting(found.body().id(), found.surface().id());
+            for (Body body : known.bySystem().getOrDefault(pose.position().system(), List.of())) {
+                Pose centre = context.poseOf(Ref.body(body.id())).orElse(null);
+                if (centre == null || !centre.position().system().equals(pose.position().system())
+                        || pose.position().relativeTo(centre.position()).length() >= body.radius() * factor) {
+                    continue;
                 }
+                for (Surface surface : body.surfaces()) {
+                    if (onDemand(surface) && world(surface) != null) {
+                        touch(surface);
+                    }
+                }
+                preferred(body).ifPresent(found -> awaiting(found.body().id(), found.surface().id()));
             }
         }
     }
@@ -517,19 +669,20 @@ final class Surfaces implements SurfaceService {
         for (Map.Entry<Id, ServerLevel> entry : created.entrySet()) {
             Id dimension = entry.getKey();
             ServerLevel level = entry.getValue();
-            Surface surface = surfacesIn(dimension).stream().map(Found::surface).findFirst().orElse(null);
-            if (surface == null) {
+            List<Found> sharing = surfacesIn(dimension);
+            // Seuls les mondes que le moteur fait naître de ses surfaces (modèle, fournisseur) se déchargent tout seuls : celui
+            // qu'un mod a créé pour une surface sans l'un ni l'autre est à ce mod.
+            if (sharing.isEmpty() || !sharing.stream().allMatch(found -> onDemand(found.surface()))) {
                 continue;
             }
-            if (blocker(surface, level) != null) {
+            if (blocker(dimension, level) != null) {
                 lastBusy.put(dimension, now);
                 continue;
             }
             long last = lastBusy.computeIfAbsent(dimension, unused -> now);
-            if (idle > 0 && now - last >= idle * 20L && unloading.add(dimension)) {
+            if (idle > 0 && now - last >= idle * 20L && !unloading.contains(dimension)) {
                 EriniumSpace.LOGGER.info("Space surfaces: world {} was not used for {} s, unloading it", dimension, idle);
-                space.dimensions().unload(entry.getValue().dimension()).whenComplete((done, error) -> {
-                    unloading.remove(dimension);
+                unloadLater(dimension, level).thenAccept(done -> {
                     if (Boolean.TRUE.equals(done)) {
                         lastBusy.remove(dimension);
                     }
@@ -538,8 +691,137 @@ final class Surfaces implements SurfaceService {
         }
     }
 
+    // Sous la pression des plafonds
+
+    /**
+     * Décharge, tout de suite, le monde de surface que le moteur a fait naître, que rien ne retient et qui est oisif depuis le plus
+     * longtemps ; pour qu'un monde de plus tienne sous {@code dimensions.maxLoaded}. Faux s'il n'y en a pas, ou si
+     * {@code surfaces.evictWhenFull} est faux. À appeler dans un travail de fin de tick ou à la connexion d'un joueur, jamais pendant
+     * que Minecraft parcourt ses mondes.
+     */
+    boolean makeRoom() {
+        if (!SpaceConfig.SURFACE_EVICT_WHEN_FULL.get()) {
+            return false;
+        }
+        long now = server.getTickCount();
+        // Un monde touché dans ce tick n'est jamais pris : celui qu'on vient de créer est rendu à celui qui l'a demandé.
+        long grace = Math.max(1, SpaceConfig.SURFACE_EVICT_GRACE_SECONDS.get() * 20L);
+        ServerLevel victim = null;
+        long oldest = Long.MAX_VALUE;
+        for (ServerLevel level : server.getAllLevels()) {
+            Id dimension = Convert.dimension(level);
+            List<Found> sharing = surfacesIn(dimension);
+            if (sharing.isEmpty() || !sharing.stream().allMatch(found -> onDemand(found.surface()))
+                    || blocker(dimension, level) != null) {
+                continue;
+            }
+            long last = lastBusy.getOrDefault(dimension, now);
+            if (now - last < grace) {
+                continue;
+            }
+            if (victim == null || last < oldest || last == oldest
+                    && dimension.toString().compareTo(Convert.dimension(victim).toString()) < 0) {
+                victim = level;
+                oldest = last;
+            }
+        }
+        if (victim == null) {
+            return false;
+        }
+        Id dimension = Convert.dimension(victim);
+        ServerLevel chosen = victim;
+        try {
+            if (space.dimensions().unloadNow(chosen.dimension(), () -> blocker(dimension, chosen) == null)) {
+                EriniumSpace.LOGGER.info("Space surfaces: world {} unloaded to make room (dimensions.maxLoaded {})", dimension,
+                        SpaceConfig.MAX_LOADED.get());
+                lastBusy.remove(dimension);
+                return true;
+            }
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.warn("Space surfaces: world {} could not be unloaded to make room: {}", dimension,
+                    e.getMessage());
+        }
+        return false;
+    }
+
+    /**
+     * Retire, tout de suite, le monde d'une surface que personne n'a jamais visitée ni changée (le plus oisif d'abord), pour qu'un
+     * monde de plus tienne sous {@code dimensions.maxCreated} ; il se refait à l'identique d'après son modèle et sa graine, son
+     * dossier est mis de côté. Faux s'il n'y en a pas, ou si {@code surfaces.reclaimUnvisited} est faux. Mêmes précautions de fil
+     * que {@link #makeRoom}.
+     */
+    boolean reclaimOne() {
+        if (!SpaceConfig.SURFACE_RECLAIM_UNVISITED.get()) {
+            return false;
+        }
+        long now = server.getTickCount();
+        List<Id> candidates = new ArrayList<>();
+        for (DimensionRecord record : space.levels().registry().all()) {
+            if (record.origin() == Origin.CREATED && record.phase() != Phase.REMOVED && record.phase() != Phase.REMOVING
+                    && reclaimable(record.key())) {
+                candidates.add(record.key());
+            }
+        }
+        // Les mondes fermés d'abord (ils ne coûtent plus rien), puis les plus oisifs.
+        candidates.sort(Comparator.comparingLong((Id dimension) -> server.getLevel(Convert.levelKey(dimension)) == null
+                ? Long.MIN_VALUE : lastBusy.getOrDefault(dimension, now)).thenComparing(Id::toString));
+        for (Id dimension : candidates) {
+            List<Found> sharing = surfacesIn(dimension);
+            try {
+                if (space.dimensions().removeNow(Convert.levelKey(dimension), () -> reclaimable(dimension))) {
+                    sharing.forEach(found -> states.forget(found.body().id(), found.surface().id()));
+                    lastBusy.remove(dimension);
+                    EriniumSpace.LOGGER.info("Space surfaces: world {} was never visited nor changed: removed to make room "
+                            + "(dimensions.maxCreated {}), its folder is set aside", dimension, SpaceConfig.MAX_CREATED.get());
+                    return true;
+                }
+            } catch (SpaceRefusedException e) {
+                // Une région, un véhicule : ce monde-là n'est pas à reprendre, on essaie le suivant.
+            } catch (RuntimeException e) {
+                EriniumSpace.LOGGER.warn("Space surfaces: world {} could not be reclaimed: {}", dimension, e.getMessage());
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Vrai si le moteur peut retirer le monde de cette dimension sans rien perdre qu'il ne sache refaire : il l'a fait naître d'un
+     * modèle ou d'un fournisseur, toutes ses surfaces sont {@code GENERATED} et jamais visitées, rien ne le retient ni ne
+     * s'y rapporte, il est oisif depuis le délai de grâce s'il est chargé.
+     */
+    private boolean reclaimable(Id dimension) {
+        List<Found> sharing = surfacesIn(dimension);
+        if (sharing.isEmpty() || !createdByTheEngine(dimension)) {
+            return false;
+        }
+        for (Found found : sharing) {
+            Id body = found.body().id();
+            Id surface = found.surface().id();
+            if (!onDemand(found.surface()) || found.surface().keepLoaded() || states.get(body, surface).orElse(null)
+                    != Stage.GENERATED || !states.neverVisited(body, surface)) {
+                return false;
+            }
+        }
+        if (space.holds().heldIn(dimension) > 0 || space.structureLocks().anyIn(dimension)
+                || space.regions().refersToDimension(dimension) || outside(dimension, sharing) != null) {
+            return false;
+        }
+        ServerLevel level = server.getLevel(Convert.levelKey(dimension));
+        if (level == null) {
+            return true;
+        }
+        long grace = Math.max(1, SpaceConfig.SURFACE_EVICT_GRACE_SECONDS.get() * 20L);
+        return retention(dimension, level, sharing) == null
+                && server.getTickCount() - lastBusy.getOrDefault(dimension, (long) server.getTickCount()) >= grace;
+    }
+
     private void touch(Surface surface) {
-        lastBusy.put(surface.dimension(), (long) server.getTickCount());
+        touch(surface.dimension());
+    }
+
+    /** Ce monde vient d'être demandé ou rouvert : le repos recommence. */
+    void touch(Id dimension) {
+        lastBusy.put(dimension, (long) server.getTickCount());
     }
 
     // Pour les commandes et les essais

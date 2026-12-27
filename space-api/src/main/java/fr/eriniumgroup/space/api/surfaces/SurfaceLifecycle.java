@@ -1,8 +1,10 @@
 package fr.eriniumgroup.space.api.surfaces;
 
 /**
- * Où en est la surface d'un astre. L'état ne fait que monter : une surface où quelqu'un a bâti ne redevient jamais
- * {@link #GENERABLE} ni {@link #GENERATED}.
+ * Où en est la surface d'un astre. Tant que son monde existe, l'état ne fait que monter : le moteur ne fait jamais redescendre
+ * une surface où quelqu'un a bâti, ni ne retire ni ne régénère son monde. La seule voie du retour à {@link #GENERABLE} est
+ * un retrait <b>explicite</b> du monde ({@code DimensionService.remove}, qui met son dossier de côté sans l'effacer) : la
+ * surface n'a plus de monde, et le moteur sait le refaire.
  */
 public enum SurfaceLifecycle {
     /** La surface est déclarée, le moteur n'a encore rien créé pour elle : son monde se crée à la demande. */

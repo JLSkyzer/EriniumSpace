@@ -28,6 +28,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -35,6 +36,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.storage.LevelResource;
@@ -149,6 +151,17 @@ final class DimensionServiceImpl implements DimensionService {
         return deferred.post(() -> unloadNow(key));
     }
 
+    /**
+     * Comme {@link #unload}, mais {@code stillWanted} est relu au moment de décharger, à la fin du tick : s'il rend faux le monde
+     * reste ouvert et le futur rend {@code false}. Le demandeur y remet ce que ce service ne sait pas (un véhicule posé entre-temps,
+     * une demande de monde dans le même tick).
+     */
+    CompletableFuture<Boolean> unloadIf(ResourceKey<Level> key, BooleanSupplier stillWanted) {
+        onServerThread();
+        Objects.requireNonNull(key, "key");
+        return deferred.post(() -> unloadNow(key, stillWanted));
+    }
+
     @Override
     public CompletableFuture<Boolean> remove(ResourceKey<Level> key) {
         onServerThread();
@@ -181,9 +194,11 @@ final class DimensionServiceImpl implements DimensionService {
             return loaded != null ? loaded : reopen(before);
         }
         // Un monde neuf (ou dont la clé a été retirée).
-        long created = registry.all().stream().filter(r -> r.origin() == Origin.CREATED && r.phase() != Phase.REMOVED)
-                .count();
-        if (created >= SpaceConfig.MAX_CREATED.get()) {
+        // Au plafond, le moteur reprend d'abord le monde d'une surface que personne n'a jamais vue, si le réglage le permet.
+        while (createdCount() >= SpaceConfig.MAX_CREATED.get() && space.surfaces().reclaimOne()) {
+            // un monde de moins à chaque tour
+        }
+        if (createdCount() >= SpaceConfig.MAX_CREATED.get()) {
             throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED,
                     "dimensions.maxCreated (" + SpaceConfig.MAX_CREATED.get() + ") is reached");
         }
@@ -311,6 +326,36 @@ final class DimensionServiceImpl implements DimensionService {
         return level;
     }
 
+    /**
+     * Rouvre tout de suite le monde que le moteur a créé et déchargé, pour un joueur qui s'y connecte : Minecraft lit sa
+     * dimension dans ses données avant de le placer, et l'enverrait au point d'apparition de l'Overworld si le monde n'était pas
+     * là. À la connexion seulement (hors du parcours des mondes) ; un monde que le moteur n'a pas créé, retiré, ou qui ne peut pas
+     * s'ouvrir est rendu vide, et le joueur est traité comme celui d'une dimension disparue.
+     */
+    Optional<ServerLevel> reopenNow(ResourceKey<Level> key) {
+        try {
+            Optional<ServerLevel> level = loadNow(key);
+            level.ifPresent(opened -> space.surfaces().touch(Convert.dimension(opened)));
+            return level;
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.warn("World {} cannot be opened for a player who was in it: {}", key.location(),
+                    e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Un joueur qui meurt peut renaître dans le monde de son lit ou de son point d'ancrage ; si le moteur l'a déchargé, Minecraft
+     * le replacerait au point d'apparition du monde : on le rouvre pendant l'écran de mort, à la fin du tick.
+     */
+    void reopenForRespawn(ServerPlayer player) {
+        ResourceKey<Level> wanted = player.getRespawnDimension();
+        if (player.getRespawnPosition() == null || wanted.equals(Level.OVERWORLD) || server.getLevel(wanted) != null) {
+            return;
+        }
+        deferred.post(() -> reopenNow(wanted));
+    }
+
     private Optional<ServerLevel> loadNow(ResourceKey<Level> key) {
         ServerLevel loaded = server.getLevel(key);
         DimensionRecord record = registry().get(Convert.id(key.location())).orElse(null);
@@ -324,10 +369,27 @@ final class DimensionServiceImpl implements DimensionService {
         return Optional.of(reopen(record));
     }
 
-    /** @throws SpaceRefusedException si {@code dimensions.maxLoaded} mondes créés sont déjà chargés */
-    private void checkRoomToLoad() {
-        long open = registry().all().stream()
+    /** Les mondes créés qui ne sont pas retirés, chargés ou non. */
+    long createdCount() {
+        return registry().all().stream().filter(r -> r.origin() == Origin.CREATED && r.phase() != Phase.REMOVED).count();
+    }
+
+    /** Les mondes créés qui sont chargés en ce moment. */
+    long loadedCount() {
+        return registry().all().stream()
                 .filter(r -> r.origin() == Origin.CREATED && server.getLevel(Convert.levelKey(r.key())) != null).count();
+    }
+
+    /**
+     * Au plafond, le moteur décharge d'abord le monde de surface oisif depuis le plus longtemps, si le réglage le permet.
+     *
+     * @throws SpaceRefusedException si {@code dimensions.maxLoaded} mondes créés sont déjà chargés et qu'aucun ne peut partir
+     */
+    private void checkRoomToLoad() {
+        while (loadedCount() >= SpaceConfig.MAX_LOADED.get() && space.surfaces().makeRoom()) {
+            // un monde de moins à chaque tour
+        }
+        long open = loadedCount();
         if (open >= SpaceConfig.MAX_LOADED.get()) {
             throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED,
                     "dimensions.maxLoaded (" + SpaceConfig.MAX_LOADED.get() + ") is reached: unload a world first");
@@ -377,6 +439,11 @@ final class DimensionServiceImpl implements DimensionService {
     }
 
     private boolean unloadNow(ResourceKey<Level> key) {
+        return unloadNow(key, () -> true);
+    }
+
+    /** Décharge si rien ne le retient et si {@code stillWanted} le veut encore ; sinon le monde reste ouvert. */
+    boolean unloadNow(ResourceKey<Level> key, BooleanSupplier stillWanted) {
         Id id = Convert.id(key.location());
         DimensionRecord record = registry().get(id).orElse(null);
         if (record == null || record.origin() != Origin.CREATED || record.phase() == Phase.REMOVING
@@ -393,6 +460,10 @@ final class DimensionServiceImpl implements DimensionService {
         String busy = busy(level, false);
         if (busy != null) {
             EriniumSpace.LOGGER.info("World {} stays loaded: {}", key.location(), busy);
+            return false;
+        }
+        if (!stillWanted.getAsBoolean()) {
+            EriniumSpace.LOGGER.info("World {} stays loaded: it is needed again", key.location());
             return false;
         }
         closeWorld(level);
@@ -417,9 +488,17 @@ final class DimensionServiceImpl implements DimensionService {
     // Retirer
 
     private boolean removeNow(ResourceKey<Level> key) {
+        return removeNow(key, () -> true);
+    }
+
+    /** Retire si rien ne s'y oppose et si {@code stillWanted} le veut encore (jugé avant tout effet) ; faux sinon. */
+    boolean removeNow(ResourceKey<Level> key, BooleanSupplier stillWanted) {
         Id id = Convert.id(key.location());
         DimensionRecord record = registry().get(id).orElse(null);
         if (record == null || record.origin() != Origin.CREATED || record.phase() == Phase.REMOVED) {
+            return false;
+        }
+        if (record.phase() != Phase.REMOVING && !stillWanted.getAsBoolean()) {
             return false;
         }
         ServerLevel level = server.getLevel(key);

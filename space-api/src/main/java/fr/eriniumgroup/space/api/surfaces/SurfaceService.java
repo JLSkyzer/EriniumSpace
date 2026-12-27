@@ -15,8 +15,16 @@ import net.minecraft.server.level.ServerLevel;
  * ni création ni déchargement, mais ses changements se comptent ({@link SurfaceLifecycle#MODIFIED}).
  *
  * <p>Le monde se décharge de lui-même {@code dimensions.unloadIdleSeconds} secondes après la dernière fois qu'il a été
- * retenu par un joueur, une prise de chunks, un engin, un travail de pose ou un véhicule ; ses fichiers restent, ses régions
- * et ses véhicules posés restent à leur place, et {@link #prepare} le rouvre tel qu'il était. Jamais décharger ne perd un bloc.
+ * retenu par un joueur, une prise de chunks, un engin, un travail de pose, un véhicule posé sur lui ou en route vers lui, ou un
+ * véhicule en vol à moins de {@code surfaces.prepareFactor} rayons de son astre ; ses fichiers restent, ses régions et ses
+ * véhicules posés restent à leur place, et {@link #prepare} le rouvre tel qu'il était. Jamais décharger ne perd un bloc. Le
+ * déchargement automatique ne vaut que pour les mondes que le moteur a fait naître de ces surfaces (un {@code template} ou un
+ * {@code provider}) : le monde qu'un mod a créé lui-même pour une surface reste chargé tant que ce mod ne le décharge pas.
+ *
+ * <p>Sous la pression des plafonds, quand il faut un monde de plus, le moteur décharge d'abord le monde de surface oisif
+ * depuis le plus longtemps ({@code surfaces.evictWhenFull}) et, si {@code surfaces.reclaimUnvisited} est vrai, retire le monde
+ * d'une surface que personne n'a jamais visitée ni changée (son dossier est mis de côté, jamais effacé ; il se refait à
+ * l'identique). Un monde {@code MODIFIED}, visité, retenu ou {@code keep_loaded} n'est ni évincé ni retiré par le moteur.
  */
 public interface SurfaceService {
 
@@ -35,11 +43,15 @@ public interface SurfaceService {
      * (univers procédural) est matérialisé d'abord : il ne change plus avec son générateur. Le futur s'achève à la fin du tick
      * qui crée le monde (comme {@code DimensionService.create}) ; deux demandes pour la même surface rendent le même futur.
      *
+     * <p>Un {@code prepare} demandé dans le tick où un déchargement du même monde est en attente (celui du repos, ou un
+     * {@link #unload} explicite) <b>l'emporte</b> : le déchargement est annulé (son futur rend {@code false}) et le monde reste
+     * chargé, comme le futur le dit.
+     *
      * <p>Il échoue avec {@link fr.eriniumgroup.space.api.SpaceRefusedException} : {@code UNREACHABLE} si la surface n'a ni
      * {@code template} ni {@code provider} et que son monde n'existe pas, si son fournisseur n'est déclaré par aucun mod, s'il
      * lève, ou si le modèle n'existe pas ; {@code LIMIT_REACHED} au plafond de {@code dimensions.maxCreated} ou
      * {@code dimensions.maxLoaded} ; {@code IN_USE}, {@code CANCELLED} comme {@code DimensionService.create}. Une demande qui
-     * échoue n'est pas répétée par le moteur avant une demi-minute.
+     * échoue n'est pas répétée par le moteur avant {@code surfaces.retrySeconds} secondes (une demi-minute par défaut).
      *
      * @param body    l'astre
      * @param surface sa surface
@@ -52,7 +64,9 @@ public interface SurfaceService {
     /**
      * Décharge le monde de la surface s'il le peut ({@link SurfaceState#unloadable}) : sauvegardé, fermé, ses fichiers gardés.
      * Le futur rend {@code true} si le monde est déchargé après l'appel (y compris s'il l'était), {@code false} sans rien
-     * changer s'il ne le peut pas, ou s'il est de data pack.
+     * changer s'il ne le peut pas, ou s'il est de data pack. Ce qui retient le monde est jugé deux fois : à l'appel, et de
+     * nouveau à la fin du tick, au moment de décharger (un véhicule qui s'est posé entre-temps, un {@link #prepare} demandé
+     * dans le même tick le retiennent).
      *
      * @param body    l'astre
      * @param surface sa surface

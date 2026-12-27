@@ -47,6 +47,11 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue MAX_LOADED;
     public static final ForgeConfigSpec.IntValue UNLOAD_IDLE_SECONDS;
     public static final ForgeConfigSpec.DoubleValue SURFACE_PREPARE_FACTOR;
+    public static final ForgeConfigSpec.IntValue SURFACE_WATCH_TICKS;
+    public static final ForgeConfigSpec.IntValue SURFACE_RETRY_SECONDS;
+    public static final ForgeConfigSpec.BooleanValue SURFACE_EVICT_WHEN_FULL;
+    public static final ForgeConfigSpec.IntValue SURFACE_EVICT_GRACE_SECONDS;
+    public static final ForgeConfigSpec.BooleanValue SURFACE_RECLAIM_UNVISITED;
 
     /** 0 : sans limite. */
     public static final ForgeConfigSpec.IntValue HOLD_MAX_PER_OWNER;
@@ -257,6 +262,27 @@ public final class SpaceConfig {
                 "surface; created on demand). It must be at least entryFactor to be ready before the descent starts.",
                 "The world then takes a few ticks to appear: raise it for a fast vehicle. Not measured: a starting value.")
                 .defineInRange("prepareFactor", 3d, 1, 1000);
+        SURFACE_WATCH_TICKS = builder.comment("Server ticks between two looks of the engine at the worlds of surfaces: which vehicle",
+                "approaches a body, which world is idle, which declared law is still to be laid. 20 is one second.")
+                .defineInRange("watchTicks", 20, 1, 12_000);
+        SURFACE_RETRY_SECONDS = builder.comment("Seconds before the engine asks again for a surface world whose creation failed",
+                "(the limit was reached, the template or the provider mod is missing...). Not measured: a starting value.")
+                .defineInRange("retrySeconds", 30, 1, 86_400);
+        SURFACE_EVICT_WHEN_FULL = builder.comment("When a surface world must be created or opened and dimensions.maxLoaded is",
+                "reached, unload the surface world the engine made that nothing holds and that has been idle the longest",
+                "(never one held by a player, chunk hold, craft, construction job, passage or vehicle, nor a keep_loaded or",
+                "datapack world), instead of refusing with limit_reached. False: refuse, as before.")
+                .define("evictWhenFull", true);
+        SURFACE_EVICT_GRACE_SECONDS = builder.comment("Seconds a surface world must have been idle before eviction or reclaim may",
+                "take it: a world just prepared for an approaching vehicle is not taken back at once. 0: no grace.")
+                .defineInRange("evictGraceSeconds", 30, 0, 1_000_000);
+        SURFACE_RECLAIM_UNVISITED = builder.comment("When a surface world must be created and dimensions.maxCreated is reached,",
+                "REMOVE the world of a surface that nothing ever held (no player, vehicle, chunk hold or construction job,",
+                "since its creation was recorded), where nobody placed or broke a block, instead of refusing with",
+                "limit_reached. Such a world is made again identically from its template and seed. Its folder is set aside",
+                "under eriniumspace/removed/, never deleted. Never a MODIFIED or visited world, nor one a region, vehicle",
+                "or chunk hold refers to. DESTRUCTIVE: false by default.")
+                .define("reclaimUnvisited", false);
         builder.pop();
 
         builder.push("chunks");

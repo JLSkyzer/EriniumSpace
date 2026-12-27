@@ -10,7 +10,10 @@ import net.minecraft.server.MinecraftServer;
  * {@code RegisterSpaceEvent.surfaceProvider} et une surface le choisit par son champ {@code provider}. Sans lui, le moteur
  * copie le monde de data pack que le champ {@code template} nomme ({@code eriniumspace:template}).
  *
- * <p>Fil du serveur, à la fin d'un tick. Le fournisseur rend un <b>plan</b> : il ne crée rien lui-même, le moteur crée le monde
+ * <p>Fil du serveur. {@link #plan} est appelé <b>tout de suite</b>, dans la pile de l'appel qui demande le monde
+ * ({@code SurfaceService.prepare}, la surveillance d'approche d'un engin ou le départ d'un trajet), pas à la fin d'un tick ;
+ * c'est la création du monde qui est différée (elle s'achève à la fin du tick, comme {@code DimensionService.create}). Le
+ * fournisseur rend un <b>plan</b> : il ne crée rien lui-même, le moteur crée le monde
  * ({@code DimensionService.create}, avec ses limites et ses événements) et ne le crée qu'une fois. Pour un même astre,
  * une même surface et une même graine, le plan doit être le même : un monde rouvert après un redémarrage garde le stem qu'il a
  * reçu (le moteur ne rappelle pas le fournisseur pour un monde qui existe déjà). Un fournisseur qui lève fait refuser la

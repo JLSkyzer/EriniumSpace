@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -215,6 +216,8 @@ public final class Universes {
     private static final class Snapshot implements Universe {
         private final Map<Id, StarSystem> systems;
         private final Map<Id, Body> bodies;
+        /** Les astres qui ont une surface dans chaque dimension, dans l'ordre des identifiants : une recherche de monde ne parcourt pas l'univers. */
+        private final Map<Id, List<Body>> byDimension;
         private final Map<Id, Function<MotionContext, Pose>> laws;
         private final Motions motions;
 
@@ -222,6 +225,17 @@ public final class Universes {
                 Motions motions) {
             this.systems = Collections.unmodifiableMap(new TreeMap<>(systems));
             this.bodies = Collections.unmodifiableMap(new TreeMap<>(bodies));
+            Map<Id, List<Body>> index = new HashMap<>();
+            for (Body body : this.bodies.values()) {
+                Set<Id> seen = new HashSet<>();
+                for (Surface surface : body.surfaces()) {
+                    if (seen.add(surface.dimension())) {
+                        index.computeIfAbsent(surface.dimension(), dimension -> new ArrayList<>()).add(body);
+                    }
+                }
+            }
+            index.replaceAll((dimension, list) -> List.copyOf(list));
+            this.byDimension = Collections.unmodifiableMap(index);
             this.laws = Map.copyOf(laws);
             this.motions = motions;
         }
@@ -253,7 +267,7 @@ public final class Universes {
 
         @Override
         public Optional<Body> bodyAt(Id dimension, int x, int y, int z) {
-            return bodies.values().stream()
+            return bodiesIn(dimension).stream()
                     .filter(body -> body.surfaces().stream()
                             .anyMatch(s -> s.dimension().equals(dimension) && s.box().contains(x, y, z)))
                     .findFirst();
@@ -261,9 +275,7 @@ public final class Universes {
 
         @Override
         public List<Body> bodiesIn(Id dimension) {
-            return bodies.values().stream()
-                    .filter(body -> body.surfaces().stream().anyMatch(s -> s.dimension().equals(dimension)))
-                    .toList();
+            return byDimension.getOrDefault(dimension, List.of());
         }
 
         @Override
