@@ -1,0 +1,407 @@
+# Erinium Space moteur — plan du lot 4 (environnement et événements)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task, **one task at a time** (elles se suivent : chacune lit ce que la précédente a posé). Steps use checkbox (`- [ ]`) syntax for tracking. Ne pas commencer avant la fin de la relecture du lot 3 (tâches 10 et 11 relues ; défauts dans `tasks/todo.md`). Plan rédigé le 27/12 en l'absence de Killian : chaque choix marqué **[décision prise en l'absence de Killian]** est le plus prudent des choix possibles, à corriger s'il n'est pas d'accord ; les vraies questions sont à part.
+
+**Goal:** le moteur sait dire, pour n'importe quel lieu (monde, bloc, pose dans l'espace), quelle est la gravité, la pression, l'air, la température et la radiation, par une chaîne de fournisseurs que les mods remplacent ; des zones (forme, type, entrée et sortie d'un joueur ou d'un engin) portent des effets ; des volumes étanches ont leur air ; la météo spatiale et planétaire, les événements à conditions et les météorites sont des mécanismes réglables ; cet environnement est fourni à AxionEngine pour ses engins (M5b), sans que le moteur seul change quoi que ce soit.
+
+**Architecture:** la logique pure (loi de gravité, profil d'atmosphère, bilan thermique, flux et dose de radiation, chaîne de fournisseurs, flood-fill des volumes, trajectoire et cratère d'une météorite, conditions d'événements) est en Java dans `space-core`. `space-api` gagne des interfaces, des événements et un petit enregistrement de données de corps (`BodyEnvironment`). Tout appel à Minecraft, Forge ou AxionEngine est dans `space-mod`. **Aucun contenu dans le jar** : les valeurs (atmosphères, ceintures, types de zone, orages solaires, pluies de météorites) vivent dans `space-example`, par l'API publique seule. Chaque règle a un réglage ou un remplacement par l'API ; sans déclaration ni réglage, le moteur seul ne change rien (essai `-Palone`).
+
+**Tech Stack:** Java 17, Forge 1.20.1-47.4.23, JUnit 5.10.2, GameTest, AxionEngine (épingle `axion_api_version=1.0.0-20261226.092924-257`, `axion_version=1.0.0-20261226.092924-250`, ABI 79, protocole AXION-40).
+
+**Spec:** `docs/superpowers/specs/2026-12-17-erinium-space-design.md` (« Météo et météorites », « applique la gravité et l'air à ses véhicules | calcule l'environnement et le lui fournit ») et `2026-12-17-planetes-pilotage-api-design.md` §5 (systèmes), §8 (modifications de Minecraft), §13 ; cahier `cahier-des-charges-espace-v2.md` ; besoin AxionEngine **M5b**. **Limites traitées** (`docs/AUDIT-API-LIMITES.md`) : L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20. Ordre des lots : `2026-12-17-feuille-de-route.md` (lot 4 : « gravité, air, température, radiations, zones et effets, météo spatiale et planétaire, événements à conditions, météorites ; fournisseur d'environnement prêt pour AxionEngine »).
+
+Notation : `server/` = `space-mod/src/main/java/fr/eriniumgroup/space/server/`, `core/` = `space-core/src/main/java/fr/eriniumgroup/space/core/`, `api/` = `space-api/src/main/java/fr/eriniumgroup/space/api/`, `gametest/` = `space-mod/src/gametest/java/fr/eriniumgroup/space/gametest/`, `example/` = `space-example/src/main/java/fr/eriniumgroup/space/example/`, `example-tests/` = `space-example/src/gametest/java/fr/eriniumgroup/space/example/gametest/`. **[mon choix]** = à corriger si Killian n'est pas d'accord.
+
+## Ce que les lots précédents ont déjà posé (ne pas refaire)
+
+| Id | État au commit `3cd97d7` (27/12) | Ce que le lot 4 fait |
+|---|---|---|
+| L07 | **Forme seulement.** `api/environment/{Environment, EnvironmentProvider, EnvironmentService, BuiltEnvironment}` existent (gravité m/s², pression kPa, composition `Map<Id,Double>`, température K, radiation Sv/h, valeurs libres ; `EnvironmentProvider` : `id`, `priority`, `apply(ServerLevel, BlockPos, Environment)`, `apply(Pose, Environment)`). **Rien n'est fourni** : `SpaceService` n'a pas `environment()`, `RegisterSpaceEvent` n'a pas de méthode de fournisseur, aucun fournisseur, aucune application aux créatures | tâches 1, 3, 6 |
+| L23 | **Forme seulement.** `api/zones/{Zone, ZoneService, ZoneShape(+Factory), ZoneType}` (créer, déplacer, changer la forme, données, `at(SpacePos)`) ; ni implémentation, ni registre, ni suivi d'entrée et de sortie | tâche 4 |
+| L24 | **Partiel.** `EventService` (`EventServiceImpl`, `core/events/EventRegistry`), `SpaceEventType` (intervalle, durée, `place`, données, visibilité), `SpaceEventStartEvent` annulable, `SpaceEventEndEvent`, surcharge par data pack (`EventOverride`). **Manque** : conditions de départ, conséquences pendant l'événement, enchaînements et scénarios | tâche 8 |
+| L34 | **Réglages déjà là** (`events.history` 200, `events.catchUp` 20 dans `config/SpaceConfig`). À **vérifier, pas à refaire** : rattrapage par type, dates réelles gardées dans l'historique, essai du rattrapage | tâche 8 |
+| M01, M04, M05, M06 | **Absents** du moteur. L'exemple lit un composant `eriniumspace_example:radiation` et prévient le joueur (`Events.warnRadiation`) ; ses `atmosphere`/`colors` ne servent qu'au ciel (`Looks`) | tâches 2, 3, 6, 9 |
+| M02 | Absent (une région a des boîtes, pas de gravité propre) | tâche 5 |
+| M07 | Absent (zones d'effets) | tâche 4 (types de zone), exemple en tâche 11 |
+| M19 | Absent. `StructureService.place/register` (lot 3) sait poser un plan fait par du code, paced, avec retour arrière : **sert au cratère** | tâche 10 |
+| M20 | **Partiel** : lois de jour et de météo par monde (lot 3 : `LevelClock`/`LevelWeather`, lois `body_rotation`, `fixed`, `fixed_weather`, `seeded_cycle` dans `BuiltinLaws`, réglages `dimensions.clockTicks/weatherTicks`). Pas de météo spatiale, pas de météo liée à l'horloge de l'astre | tâches 8, 9 |
+| « fournisseur prêt pour AxionEngine » (M5b) | Aujourd'hui : `bridge/axion/AxionZones.apply` écrit **en dur** `new DimensionEnvironment(Vector.ZERO, Vector.ZERO, new Air(0, 63, 8500, 288.15))` + `setDistanceScale` pour les mondes de vol, appelé par `Flights.apply()`, sans réglage ni fournisseur | tâche 7 |
+
+Déjà là et réutilisé : `Universe.bodiesIn(dimension)`, `Universe.dominantBodyAt`, `Viewpoints.positionOf(ServerLevel, BlockPos) → Optional<Pose>` (lieu → pose dans l'espace), `Body` (gravité de surface, rayon, sphère d'influence, période de rotation, luminosité), `ComponentKey<T>(Id, Codec, version, upgrader)` + `RegisterSpaceEvent.component` (données d'un corps rangées par clé, versionnées), `Registrations` (un `Registry<>` par sorte, liste `registries()`), `Settings` + `SpaceConfig`, `ModCalls` (appels de code de mod protégés), `StructureService` et `Blueprint.builder` (cratères), `Levels`/`LevelClock`/`LevelWeather`, `Chunks.Await`, `FakeMachines`/`TestPlayers`/`Worlds` des essais, `AxionBridge.has(Class, String)` (garde par présence de méthode).
+
+## Ce que Minecraft, Forge et AxionEngine permettent — relevé
+
+Deux sources, à ne pas confondre. **Lu** = lu le 27/12 dans les sources d'AxionEngine **au commit de l'épingle** (`74260e14`, master du 26/12 09:49 ; l'arbre de travail d'AxionEngine est plus récent, `995bc4ac`, d'où `git show 74260e14:…`) **et** par `javap` sur le jar épinglé `axion-api-1.0.0-20261226.092924-257.jar` du dépôt Gradle du mini PC (aucun Gradle ni Minecraft lancé). **Non vérifié** = à prouver par les sondes de la tâche 1.
+
+### AxionEngine : ce qui est là à l'épingle, ce qui manque
+
+| # | Fait | Preuve | Conséquence pour le lot 4 |
+|---|---|---|---|
+| A1 | **M5b est livré, en forme « poussée »** (pas un fournisseur que le moteur interroge) : `PhysicsService.setEnvironment(ResourceKey<Level>, DimensionEnvironment)` (gravité `Vector`, vent `Vector`, `Air(density, referenceY, scaleHeight, temperature)`, `Gusts` ; un champ `null` = non dit ; priorité : fichier du serveur > API > contenu de mod), `environment(Level)`, `environmentAt(Level, Vec3) → EnvironmentSample` | sources `java/axion-api/src/main/java/dev/axion/api/physics/DimensionEnvironment.java`, `PhysicsService.java` ; `javap` du jar `-257` ; ajouté par le commit `103f2def` du 17/12 (ADR-214 D3, ADR-220 D1) | le « fournisseur prêt » = **échantillonner notre chaîne et pousser** ; tâche 7 |
+| A2 | **Zones d'environnement poussées** : `PhysicsService.environmentZones(ResourceKey<Level>) → EnvironmentZones` (`put(EnvironmentZone)`, `remove(String id)`, `zones()`) ; `EnvironmentZone(id "<ns>:<chemin>", Shape BOX/SPHERE/DIMENSION, min, max, fade, priority, wind, gravity (VectorEffect : vecteur fixe, opération REPLACE/ADD/MULTIPLY), airDensity, airTemperature, grip, gusts, rain, wet)` ; constructeurs `EnvironmentZone.box/sphere/dimension` | `EnvironmentZone.java` lu en entier (validation : gravité ≤ `MAX_GRAVITY`, température dans ]0 ; `MAX_VALUE`, pluie et humidité dans [0 ; 1]) ; `javap` | nos zones de forme BOX/SPHERE sont traduites ; une forme autre (`cells`, personnalisée) est **approchée par sa boîte englobante ou sa sphère** et la perte est dite |
+| A3 | **Plafond de zones** : `physics.environment_max_zones` = **64** par défaut ; au-delà, refus par `IllegalStateException` qui nomme le mod | `commit 103f2def` + sources (CAP-95) | le pont garde une **enveloppe** (`environment.axion.maxZones`, 48) et choisit les zones à pousser ; tâche 7 |
+| A4 | **Les zones ne sont pas sauvées** par AxionEngine | sources ADR-214 D3 (« le mod repose au démarrage ») | repose au démarrage et à chaque ouverture de monde ; essai de redémarrage simulé (tâche 7) |
+| A5 | **La gravité de zone est un vecteur fixe**, pas un champ centré sur un astre ; **les joueurs ne sont pas touchés** par la gravité de zone d'AxionEngine ; les contrôleurs d'engins lisent `view.environment()` (le skiff de l'exemple le fait : `SkiffController`) | sources (CAP-66, numérotée M13/M14 selon le document) ; `docs/BESOINS-AXIONENGINE.md` | **gravité radiale = absente** : code provisoire `@Temporary` qui applique `Assembly.applyForce` vers l'astre chaque tic (voir ci-dessous) ; gravité des joueurs = à nous (tâche 6) |
+| A6 | `Assembly.applyForce(Vec3, Vec3)`, `applyImpulse`, `massProperties()` existent ; **`Assembly.applyImpact` n'existe pas** (`dev.axion.api.damage.ImpactSpec` existe, aucune méthode ne l'applique ; S9 = M6) | `javap` du jar `-257` | l'impact d'une météorite sur un engin = **événement + impulsion** au lot 4 ; les dégâts attendent M6 (lot 5) |
+| A7 | **Absent** : un fournisseur « par point » interrogé par la physique ; la pression/composition/radiation (AxionEngine ne connaît que densité et température de l'air) | lecture de `DimensionEnvironment`/`EnvironmentZone` : aucun champ | pression, composition et radiation restent chez nous ; AxionEngine reçoit densité et température déduites (`ρ = P·M/(R·T)` n'est **pas** imposé : [mon choix] densité = pression/pression standard × 1,225 kg/m³, réglable `environment.axion.densityPerKpa`) |
+
+**`@Temporary` : le lot 4 en ajoute un seul** (le compte passe de **4 à 5** ; le dire dans `tasks/todo.md` et au rapport) : `RadialGravity` (tâche 7), `@Temporary(until = "AxionEngine CAP-66 : gravité centrée sur un astre", reason = "applyForce vers l'astre à chaque tic, faute de champ radial")`, derrière la signature publique définitive (`EnvironmentService.at(Pose).gravity()` rend déjà le vecteur radial). Les quatre existants (Shuttles de l'exemple, `AxionBody.grounded`, `AxionBody.changeWorld`/M11, `VesselServiceImpl.watchLinks`/D6) ne bougent pas. **Rien d'autre du lot n'attend AxionEngine** : zones et monde (A1, A2) sont livrés ; M6 (dégâts) reste au lot 5 ; M03 (sortie en apesanteur) au lot 9.
+
+### Minecraft et Forge (relevé de l'audit L07, **non relu au bytecode** : la tâche 1 le prouve)
+
+| # | Fait annoncé | Conséquence | Sonde |
+|---|---|---|---|
+| M1 | `ForgeMod.ENTITY_GRAVITY` est un attribut des créatures vivantes, modifiable (`AttributeModifier`) et synchronisé au client du joueur | gravité des joueurs et créatures sans mixin | P1 |
+| M2 | `LivingBreatheEvent` (Forge) laisse décider si la créature respire, consomme ou refait son air | air et vide sans mixin ; les dégâts d'étouffement restent ceux de Minecraft | P2 |
+| M3 | objets au sol, flèches, blocs qui tombent ont une gravité **en dur** (−0,04 ; 0,05) et aucun événement de tic pour les entités non vivantes | compensation par balayage des entités du monde, borné (`environment.gravity.maxEntitiesPerTick`) | P3 |
+| M4 | le joueur local calcule son mouvement lui-même : la gravité qu'on lui donne doit lui parvenir (attribut synchronisé) | **non vérifiable sans vrai client** : dit dans « Ce que le lot laisse » | P1 |
+| M5 | pas d'entité de météorite en vanilla ; `FallingBlockEntity` sans gravité propre et sans dégâts de bloc, vitesse posée à chaque tic, est visible de tous les clients | météorite = entité vanilla pilotée par le serveur, **aucun type d'entité dans le jar** | P8 |
+| M6 | le son se joue côté client (`PlaySoundEvent`) | « pas de son dans le vide » = **réglage client**, désactivé par défaut | tâche 6 |
+| M7 | pas de méthode « température » ni « pression » en vanilla | tout vient de notre chaîne ; les effets (dégâts de froid) sont à la charge d'une règle de mod | — |
+
+### Vraies impossibilités (à écrire dans `docs/MODDING.md`, section « Limits »)
+
+1. **Pas de gravité orientée côté joueur** : Minecraft n'a que « vers le bas » ; M02 est une **intensité**, pas une orientation (le texte de l'audit le dit déjà).
+2. **Pas de gravité de zone sur les joueurs par AxionEngine** (A5) : notre attribut s'en charge, sans l'effet de continuité d'une vraie physique.
+3. **Pas de gravité centrée sur un astre pour les engins** avant CAP-66 : provisoire, composante par composante vérifiée par essai.
+4. **Une zone poussée à AxionEngine est une boîte ou une sphère statique** : une zone mobile est reposée, une forme libre est approchée ; **64 zones au plus** par dimension chez AxionEngine pour tous les mods.
+5. **Pas de dégât d'impact sur un engin** avant M6 (lot 5) ; impulsion seule.
+6. **Un volume étanche se mesure par un parcours de blocs** : borné (`environment.volume.maxBlocks`), recontrôlé au rythme du réglage, pas à chaque bloc posé par un piston ou une explosion.
+7. **Une météorite ne tombe que sur des chunks chargés** ; arrivée sur un chunk déchargé : abandonnée et comptée, jamais différée.
+
+## Décisions **[mon choix]** — prises en l'absence de Killian (27/12)
+
+| # | Décision | Pourquoi (le plus prudent) |
+|---|---|---|
+| D1 | **Application aux créatures désactivée tant que rien n'est déclaré** : réglage `environment.apply.<effet>` à `AUTO` (`OFF`/`AUTO`/`ON`). `AUTO` n'agit que si l'effet a une source (un corps porte `eriniumspace:environment`, ou un fournisseur/une zone est enregistré) | le moteur seul ne change rien (`-Palone`) ; conforme à l'audit L07 (« application facultative et désactivée tant que rien n'est déclaré ») |
+| D2 | **Données d'un corps** : le composant du moteur `eriniumspace:environment` (`BodyEnvironment`, dans `api/environment`) range atmosphère (pression au sol, hauteur d'échelle, plafond, composition), albédo, effet de serre, radiation de fond, bouclier magnétique. Valeurs dans les JSON de l'exemple | un mécanisme sans contenu, versionné par `ComponentKey` ; le composant visuel `eriniumspace_example:atmosphere` de l'exemple reste à lui |
+| D3 | **Pas de dégâts par défaut** pour le froid, la chaleur, le vide, la radiation : le moteur calcule, notifie (`EnvironmentExposureEvent`) et accumule la dose ; **une règle enregistrée** (`EnvironmentRule`) décide du dégât. Seul le souffle est géré en direct (`LivingBreatheEvent`), réglable | « toute règle a un réglage ou un remplacement » ; aucune valeur de dégât à mesurer |
+| D4 | **Chaîne de fournisseurs** : astre (le moteur) → région → zone → mods, par priorité croissante ; un fournisseur se **désactive** par `environment.disabledProviders` (liste d'identifiants) ; le moteur n'ajoute que les fournisseurs « astre », « région » et « zone » (mécanismes), jamais de valeur | remplaçable de bout en bout |
+| D5 | **Zones : registre persistant du cœur** (versionné, `onRollback`), zones de data pack dans `data/<ns>/eriniumspace/zones/*.json`, requêtes **linéaires** (l'index spatial est au lot 5, L64, dit dans « Ce que le lot laisse ») | proportionné ; mesuré à 1 000 zones |
+| D6 | **Volumes étanches** : parcours de blocs borné, règle d'étanchéité **remplaçable** (`AirtightRule`, par défaut : bloc plein sans fuite), recontrôle périodique et sur casse/pose dans la boîte | pas d'écouteur de chaque `setBlock` (même limite documentée qu'au lot 3, question 3) |
+| D7 | **Météorite = entité vanilla** pilotée par le serveur (`FallingBlockEntity` sans gravité) ; cratère posé par `StructureService.place` (paced, protégé, annulable) ; ressources = blocs déclarés dans la spécification ; **dégâts aux engins : non** (impulsion et événement) | pas de contenu ni d'entité propre dans le jar ; M6 absent |
+| D8 | **Gravité radiale provisoire** `@Temporary` (compte 5) plutôt qu'un engin sans gravité près d'un astre | « on ne s'arrête jamais pour AxionEngine » |
+| D9 | **Son dans le vide** : réglage **client** `environment.client.vacuumSound` (`false` par défaut), non vérifiable sans vrai client | pas de promesse non prouvée |
+| D10 | **Météo spatiale** : une `SolarLaw` par étoile (`fixed`, `seeded_cycle` du moteur, remplaçable) donne l'activité dans [0 ; 1] ; elle module le flux de radiation, sert de condition d'événement, et est exposée dans `Environment` sous la clé libre `eriniumspace:solar_activity` | un seul nombre, une loi remplaçable |
+| D11 | **L34** : les réglages existent ; le lot ajoute `catchUp` par type (surcharge de data pack) et vérifie par essai le rattrapage et la conservation de l'historique | pas de réglage en double |
+
+## Questions pour Killian (vraies décisions, pas bloquantes : le plan suit le choix indiqué)
+
+1. **Gravité radiale des engins par un `@Temporary` (compte 4 → 5)** ou attendre CAP-66 sans gravité près d'un astre ? **Choix du plan : provisoire** (D8). Accord ?
+2. **Une météorite visible** demande un rendu : vanilla seul (un bloc qui tombe, des particules envoyées par le serveur) ou une entité propre avec un rendu côté client dans l'exemple ? **Choix du plan : vanilla** (aucune entité dans le jar). Veux-tu qu'on étudie l'entité propre dans l'exemple plus tard ?
+3. **Dégâts de froid, de vide, de radiation** : aucune valeur par défaut dans le moteur (D3), l'exemple en donne une règle. L'exemple doit-il tuer le joueur sans combinaison, ou seulement l'avertir et le ralentir ? **Choix du plan : avertir et accumuler la dose, dégât léger réglable par la règle de l'exemple.**
+4. **Impacts de météorites sur les engins** : impulsion seule jusqu'à M6 (lot 5). Accord ?
+
+## Global Constraints
+
+Celles des lots 1 à 3 restent : ni contenu ni interface dans le moteur ; tout réglable ou remplaçable par l'API ; interfaces et builders pour les types évolutifs ; javadoc sur tout type public (`:space-api:javadoc` en `-Werror`, `@param` sur les enregistrements) ; `space-core` sans Minecraft ni Forge ; services sur le fil serveur ; code de mod qui lève : journalisé (`ModCalls`) et refus, jamais d'exception dans le tic ; données d'un type absent gardées ; données versionnées (`Blob(version, bytes)`, format plus récent gardé et signalé) ; serveur faisant autorité (toute demande de client revérifiée) ; AxionEngine jamais modifié (`M:\srv\projet\AXIONENGINE`, lecture seule ; ce qui manque va dans `docs/BESOINS-AXIONENGINE.md`) ; provisoire `@Temporary(until = "jalon", reason = "…")` derrière la signature publique définitive ; Java pur, aucun natif.
+
+- **Le moteur seul ne change rien** : sans composant, fournisseur, zone, loi ni réglage, `environment.apply.*` agit à vide, aucun attribut n'est touché, `setEnvironment` reçoit **exactement la valeur codée en dur d'aujourd'hui** pour les mondes de vol (essai de non-régression, tâche 7), aucune météorite, aucun événement ajouté. Un essai `-Palone` le prouve.
+- **Zéro valeur de gameplay dans le jar** : aucune atmosphère, ceinture, type de zone, dégât ou événement ; seuls des **mécanismes** (lois `fixed`/`seeded_cycle`, forme `cells`, type de zone `eriniumspace:environment_override`, règle d'étanchéité par défaut) et leurs réglages.
+- **Un état en mémoire à côté d'une table enregistre son retour arrière** (`onRollback`) ; ce qui est hors du lot (attributs, zones poussées à AxionEngine, entités, blocs) attend `afterCommit` ; **chaque registre a son essai « lot abandonné »** (leçon du 17/12).
+- **Retirer un mod** (fournisseur, règle, type de zone, loi, forme) : données et réglages gardés, repli sur « rien » (la zone existe, ses effets sont suspendus et signalés), jamais d'exception dans le tic (essai par registre).
+- **Tout ce qui s'applique à des entités est borné** : nombre par tic (`environment.maxSubjectsPerTick`), intervalle d'échantillonnage (`environment.sampleTicks`) ; un attribut posé est **retiré** quand l'effet cesse (zone quittée, mod retiré, joueur déconnecté, réglage coupé) : essai « rien ne reste ».
+- **Rouge par assertion** : coquilles qui compilent (méthodes qui rendent la valeur neutre), l'essai échoue sur son `assertEquals`/`assertTrue` ; si aucun rouge d'assertion n'est possible, rouge par neutralisation, **dit** et message vérifié (leçon du 27/12). Le premier essai d'un lancement à froid est celui qui tombe.
+- Les délais se comptent avec `server.getTickCount()` ; une attente de chunks se mesure sur l'horloge (`Chunks.Await`) ; un réglage d'essai se pose par `Settings.hold/release` et on n'agit qu'après deux tics de `Settings.settled()` ; un essai qui crée un engin le retire par son identifiant ; les essais qui comptent une ressource partagée (zones d'AxionEngine, entités du monde) ont leur lot à part ; chaque essai nettoie sa zone.
+- Fichiers lourds (journaux, mondes d'essai, images de film) : dans un dossier ignoré par git, mesurés et nettoyés en fin de tâche.
+- Build et essais sur le mini PC par le lanceur ; **lire** `All N required tests passed`. Commit et push depuis `M:`, un commit par tâche (français).
+
+**Réglages ajoutés par le lot** (tous dans `docs/CONFIGURATION.md`, **en anglais**, au fil des tâches ; valeur = [mon choix], **non mesurée** tant que la tâche 11 ne l'a pas dit) :
+
+| Clé | Défaut | Tâche |
+|---|---|---|
+| `environment.apply.gravity` / `.breathing` / `.temperature` / `.radiation` | `AUTO` (`OFF`/`AUTO`/`ON`) | 6 |
+| `environment.sampleTicks` / `environment.maxSubjectsPerTick` | 10 / 256 | 3, 6 |
+| `environment.disabledProviders` | vide | 3 |
+| `environment.gravity.altitudeFalloff` / `.maxEntitiesPerTick` | `true` / 512 | 2, 6 |
+| `environment.breath.minOxygenKpa` | 10 (pression partielle de l'oxygène) | 6 |
+| `environment.radiation.decayPerHour` / `.maxDose` | 0 / 1 000 (Sv) | 6 |
+| `environment.volume.maxBlocks` / `.recheckSeconds` | 20 000 / 5 | 5 |
+| `environment.zones.maxPerOwner` / `.maxTotal` | 256 / 4 096 | 4 |
+| `environment.axion.maxZones` / `.moveThreshold` / `.densityPerKpa` | 48 / 1 (bloc) / 1,225 / 101,325 kPa | 7 |
+| `environment.client.vacuumSound` (client) | `false` | 6 |
+| `events.<type>.catchUp` (surcharge de data pack, par type) | hérite de `events.catchUp` | 8 |
+| `events.maxActive` | 16 | 8 |
+| `weather.solar.<étoile>.law` / `.period` | `fixed` / 7 200 s | 9 |
+| `meteors.maxActive` / `.maxPerChunkRadius` / `.craftHitRadius` | 8 / 3 / 4 | 10 |
+| `meteors.craterBlocksPerTick` | hérite de `structures.blocksPerTick` | 10 |
+
+**Preuve commune.** Essais du cœur : `.\gradlew.bat :space-core:test`. Essais en jeu ciblés : `.\gradlew.bat :space-mod:runGameTestServer -Ptests=<Classe>` (jamais la passe entière avant la tâche 11 ; une tâche **groupe sa vérification en un seul lancement** : `cmd /c "a & b & c"`, premier maillon = compilation). Toute tâche qui touche un paquet public du cœur ou l'API passe `.\gradlew.bat build` avant son commit (`:space-core:test` ne compile pas `compilePublicCore`) ; **ajouter `environment`, `zones`, `weather`, `meteors` à `publicCorePackages`** dans le `build.gradle` dès qu'un de leurs types est exposé par l'API. `:space-api:javadoc` avant les longues passes. Chaque essai qui touche un corps AxionEngine a sa branche « AxionEngine absent » (`-PaxionOff`), et ne s'y fait **ni sauter ni passer à vide** sans le dire.
+
+## Review Focus
+
+1. **Plusieurs fournisseurs ou zones qui se recouvrent** (région dans une zone dans le champ d'un astre) : ordre déterministe, aucune valeur qui saute d'un tic à l'autre à priorité égale, fournisseur de mod qui lève ou qui rend `NaN`/infini : ignoré, journalisé, valeur précédente gardée (tâches 3, 4).
+2. **Attribut ou effet qui reste** : joueur qui quitte une zone, se déconnecte, change de monde, meurt, ou mod/réglage retiré pendant l'effet ; gravité de joueur restée à 0,01 après la zone (tâches 4, 6).
+3. **Air d'un volume** : un trou fait par un joueur, un piston ou une explosion ; un volume qui contient un autre volume ; un volume énorme ou ouvert sur le vide (le parcours doit se borner et conclure « fuite ») ; une porte qui s'ouvre et se ferme à chaque tic (tâche 5).
+4. **Arrêt brutal et redémarrage** : zones, doses de radiation, événements en cours, météorites en vol : registres relus, zones reposées chez AxionEngine, aucune dose perdue ni doublée, aucune zone orpheline chez AxionEngine (tâches 4, 6, 7, 8, 10).
+5. **Plafond de 64 zones chez AxionEngine** et autres mods qui en posent : le pont n'en pose pas plus que son enveloppe, n'en retire que les siennes (préfixe `eriniumspace:`), et dit ce qu'il a laissé de côté (tâche 7).
+6. **Événement dont la condition devient fausse en cours, ou qui s'enchaîne sur lui-même** : boucle d'enchaînement bornée, annulation propre, rattrapage après arrêt sans rafale de dizaines d'événements (tâche 8).
+7. **Météorite sur un chunk déchargé, dans une région protégée, sur un engin, dans un monde qu'on décharge** : abandonnée et comptée, protégée, impulsion seule, jamais de bloc posé hors d'une pose annulable (tâche 10).
+8. **Client modifié ou joueur sans droit** qui demande de créer une zone, une pose de volume ou une météorite : opérateur seul, le serveur revérifie (tâches 4, 5, 10).
+
+---
+
+### Task 1: Sondes (Minecraft, Forge, AxionEngine à l'épingle)
+
+**But :** transformer chaque ligne « non vérifié » ci-dessus en fait mesuré, avant d'écrire la moindre règle. **Aucun code du moteur n'est écrit** : seulement des essais de sonde et les valeurs qu'ils donnent, consignées dans « Écarts à l'exécution ».
+
+**Files:**
+- Create: `gametest/EnvironmentProbeGameTests.java` (sondes P1 à P3, P8 ; Minecraft et Forge), `gametest/AxionEnvironmentProbeGameTests.java` (sondes P4 à P7 ; AxionEngine, avec garde `AxionBridge.has(PhysicsService.class, "environmentZones")` et branche « absent » qui passe en le disant).
+- Modify: `docs/superpowers/plans/2026-12-27-lot-4-environnement-et-evenements.md` (« Écarts à l'exécution »).
+
+**Interfaces:**
+- Consumes: `Settings`, `TestPlayers`, `Chunks.Await`, `Worlds`, `AxionBridge`, probes du lot 2 (`AxionProbeGameTests`, `setEnvironment` : 0 dérive en 100 tics).
+- Produces: pour chaque sonde, **la valeur lue** (tableau « Sondes de la tâche 1 ») qui fixe les noms et défauts des tâches 2 à 10.
+
+- [ ] **Step 1: sondes Minecraft/Forge** (un essai chacune ; l'assertion juge un fait, pas un souhait) :
+  - **P1** `probeEntityGravityAttributeChangesTheFall` : un zombie et un joueur simulé reçoivent un `AttributeModifier` sur `ForgeMod.ENTITY_GRAVITY` (valeur 0,01 au lieu de 0,08) ; l'essai mesure la chute sur 20 tics ; vérifie que l'attribut est **dans le paquet envoyé au client** (lecture de `ClientboundUpdateAttributesPacket` capturé ou de la liste d'attributs suivis) ; vérifie qu'il est retiré proprement (`removeModifier`).
+  - **P2** `probeLivingBreatheEventFiresEveryTick` : l'événement est publié chaque tic pour un joueur et pour un zombie ; **quels champs il laisse régler** (respirer, consommer, refaire l'air) ; ce qui se passe avec `setCanBreathe(false)` sur 400 tics (compteur d'air, dégâts de noyade).
+  - **P3** `probeNonLivingGravityIsHardcodedAndCompensable` : un objet au sol, une flèche, un bloc qui tombe ; mesurer la chute avec et sans compensation (`setDeltaMovement` ajusté par balayage) ; coût du balayage de 512 puis 2 000 entités (ns par tic, **mesuré**, pas deviné).
+  - **P8** `probeFallingBlockCanBeAMeteor` : un `FallingBlockEntity` sans gravité propre (`setNoGravity(true)`), vitesse posée à chaque tic à 3 blocs/tic puis 10 ; reste-t-il suivi par les clients (`tracking range`, `updateInterval`) ; ne pose-t-il pas de bloc en touchant (`dropItem`, `cancelDrop`, `time`) ; traverse-t-il les chunks chargés sans les forcer.
+- [ ] **Step 2: sondes AxionEngine** (épingle `-257`, un engin d'essai du lot 2) :
+  - **P4** `probeZonePutRemoveAndSample` : `environmentZones(key).put(EnvironmentZone.box(...).gravity(new Vector(0,-1.6,0), REPLACE))` puis `environmentAt(level, point)` dans et hors de la boîte ; `remove(id)` ; **format de l'identifiant accepté** (`eriniumspace:zone/<uuid>` ?) et refusé.
+  - **P5** `probeZoneGravityMovesAnAssembly` : chute d'un engin dans une zone à 1,6 m/s² : l'accélération mesurée (tolérance relevée) ; hors zone, retour à la valeur du monde.
+  - **P6** `probeZoneCapAndRefusal` : poser 64 zones puis une 65e : exception, **message qui nomme le mod** ; le plafond est-il celui de la configuration du jeu d'essai (`physics.environment_max_zones`) ; une zone retirée libère-t-elle sa place.
+  - **P7** `probeRadialGravityByApplyForce` : un engin à 1 000 blocs d'un « centre » reçoit `applyForce(masse × g(r) vers le centre)` chaque tic ; mesurer la chute sur 100 tics et la dérive (le lot 2 a mesuré 0 dérive avec `setEnvironment` seul) ; **pas de double comptage** avec la gravité du monde (poser `setEnvironment` à zéro d'abord).
+  - **P9** `probeSetEnvironmentPrecedence` : `setEnvironment` d'API contre un fichier du serveur (priorité) : lequel gagne, le dit-il ; `environment(Level)` rend-il la valeur effective ; les zones survivent-elles à la fermeture d'un monde (A4 : zones non sauvées, les retrouve-t-on après `unload`/`load`).
+- [ ] **Step 3: lancer** en un seul lancement `-Ptests=EnvironmentProbeGameTests,AxionEnvironmentProbeGameTests` ; **consigner chaque valeur** (et chaque sonde qui contredit le relevé : le plan se corrige **avant** la tâche 2). Une sonde qui montre qu'un choix de D1 à D11 est faux : arrêt et replanification, pas de forçage.
+- [ ] **Step 4:** corriger ce tableau du plan (M1 à M5, A5 à A7) avec le fait mesuré ; garder les sondes comme essais de non-régression (elles protègent les pins futurs) ; **commit** `test(environnement): sondes Minecraft, Forge et AxionEngine du lot 4`.
+
+---
+
+### Task 2: Cœur — lois d'environnement, données de corps, chaîne
+
+**Files:**
+- Create: `core/environment/{GravityLaw, AtmosphereProfile, ThermalModel, RadiationModel, DoseLedger, EnvironmentField, EnvironmentQuery, EnvironmentLayer, EnvironmentChain}.java` ; `api/environment/BodyEnvironment.java` (enregistrement : `AtmosphereProfile` + `albedo`, `greenhouse`, `backgroundRadiation` (Sv/h), `magneticShield` ∈ [0 ; 1]) avec `BodyEnvironment.KEY` (`ComponentKey`, version 1).
+- Test: `space-core/src/test/java/fr/eriniumgroup/space/core/environment/*Test.java`.
+- Modify: `build.gradle` (`publicCorePackages` + `'environment'`).
+
+**Interfaces:**
+- Consumes: `core/bodies/Body` (gravité, rayon, luminosité, rotation), `core/coordinates`, `core/time` (heure de l'astre), `Id`.
+- Produces :
+  - `GravityLaw.at(double surfaceGravity, double radius, double altitude, boolean falloff) → double` (m/s² ; `g₀·(R/(R+h))²` si `falloff`, sinon `g₀` ; altitude négative bornée à 0 ; `radius ≤ 0` ou `NaN` → `g₀`).
+  - `AtmosphereProfile(double surfacePressureKpa, double scaleHeight, double ceiling, Map<Id,Double> composition, double surfaceTemperatureK)` ; `pressureAt(double altitude)` (exponentielle, 0 au-delà du plafond) ; `partialKpa(Id gas, double altitude)` ; `breathable(Id oxygen, double minKpa, double altitude)`.
+  - `ThermalModel.equilibrium(double luminosity, double distance, double albedo, double greenhouse) → double` (K) ; `ThermalModel.local(double base, double sunFactor, double pressureKpa) → double` (jour/nuit et ombre : `sunFactor` ∈ [0 ; 1] ; sans atmosphère l'écart est maximal) — **l'unité de `Body.luminosity` est à relire dans `Body` avant d'écrire la loi** (si elle n'est pas en watts, la loi prend un facteur d'échelle réglable `environment.thermal.luminosityScale`, dit dans la doc).
+  - `RadiationModel.flux(double luminosity, double distance, double solarActivity, double shielding) → double` (Sv/h, `∝ luminosité/distance²`, blindé par `(1 − shielding)`).
+  - `DoseLedger` : `add(UUID subject, double sieverts)`, `dose(UUID)`, `decay(double perHour, long seconds)`, `Blob` versionné (v1), `onRollback`.
+  - `EnvironmentQuery(Id dimension, double x, double y, double z, Optional<Pose> pose, long universeSeconds)` (ce que sait demander le cœur, sans type Minecraft) ; `EnvironmentField` (valeurs neutres : `NaN` = non dit ; `merge(EnvironmentField over)` ; `finite()` pour jeter `NaN`/infini d'un fournisseur fautif) ; `EnvironmentLayer` : `interface { int priority(); Id id(); void apply(EnvironmentQuery q, EnvironmentField out); }` ; `EnvironmentChain.sample(EnvironmentQuery) → EnvironmentField` (ordre : priorité croissante, égalité : identifiant ; couche désactivée sautée ; couche qui lève : valeur précédente gardée, `onError` appelé).
+
+- [ ] **Step 1: tests rouges** (JUnit, coquilles qui compilent et rendent `0`/`NaN`/`null`) : `gravityFallsWithTheSquareOfTheDistance` (`g(R) = g₀`, `g(R) = g₀/4` à `h = R`), `gravityIsConstantWithoutFalloff`, `gravityNeverNaNWhateverTheInput` (rayon 0, altitude négative, `NaN`) ; `pressureFollowsTheScaleHeight` (`P(H) = P₀/e`), `pressureIsZeroAboveTheCeiling`, `oxygenIsBreathableOnlyAboveTheThreshold` ; `aBodyWithoutAtmosphereHasTheExtremeDayNightGap` et `aThickAtmosphereLevelsTheGap` ; `equilibriumFallsWithTheSquareOfTheDistance`, `fluxFallsWithTheSquareOfTheDistance`, `shieldingOfOneBlocksEverything`, `solarActivityRaisesTheFlux` ; `doseAccumulatesPerSubject`, `doseDecays`, `doseRoundTripsThroughItsBlob`, `aNewerDoseFormatIsKeptAndFlagged`, `aRolledBackBatchRestoresTheLedger` ; `chainAppliesLayersInPriorityOrderThenId`, `aLayerThatThrowsKeepsThePreviousValue`, `aLayerReturningNaNIsIgnored`, `aDisabledLayerIsSkipped`, `anEmptyChainIsNeutral` ; `bodyEnvironmentRoundTripsThroughItsCodecAndUpgradesFromV0`.
+- [ ] **Step 2: run rouge** : `.\gradlew.bat :space-core:test --tests "*environment*"` — attendu : échecs **d'assertion** (aucun « cannot find symbol »).
+- [ ] **Step 3: implémenter** les types ci-dessus (Java pur, aucune dépendance Minecraft ni Forge, `final`, entrées vérifiées).
+- [ ] **Step 4: vert** : mêmes essais, puis `.\gradlew.bat build` (`compilePublicCore`, javadoc d'API).
+- [ ] **Step 5: commit** `feat(environnement): lois d'environnement du cœur, BodyEnvironment, chaîne de couches`.
+
+---
+
+### Task 3: `EnvironmentService` et fournisseurs (L07, M01, M04, M05, M06)
+
+**Files:**
+- Create: `server/EnvironmentServiceImpl.java`, `server/environment/{BodyLayer, RegionLayer, ProviderLayer, EnvironmentCache}.java` ; `api/environment/{EnvironmentExposureEvent}` ; `gametest/EnvironmentGameTests.java`.
+- Modify: `api/SpaceService.java` (`environment()`), `api/RegisterSpaceEvent.java` (`environmentProvider(EnvironmentProvider)`), `server/Registrations.java` (registre des fournisseurs, dans `registries()`), `server/ApiImpl.java`, `server/SpaceCommands.java` (`/space environment [pos]` : niveau 0, affiche les couches et la valeur finale), `config/SpaceConfig.java`, `docs/CONFIGURATION.md`, `api/ShapeCheck`.
+
+**Interfaces:**
+- Consumes: tâche 2 ; `Viewpoints.positionOf`, `Universe.dominantBodyAt`, `RegionService` (région du lieu), `Registrations`.
+- Produces :
+  - `SpaceService.environment() → EnvironmentService` ; `EnvironmentService.at(ServerLevel, BlockPos) → Environment`, `at(Pose) → Environment` (déjà déclarés) + **`explain(ServerLevel, BlockPos) → List<Contribution>`** (nouveau : quelle couche a posé quelle valeur, pour la commande et pour déboguer).
+  - `RegisterSpaceEvent.environmentProvider(EnvironmentProvider)` ; **couches intégrées** (mécanismes, jamais de valeur propre) : `eriniumspace:body` (priorité 0 : gravité par `GravityLaw` à partir du `Body` dominant, atmosphère, température (`ThermalModel` + heure de l'astre), radiation (`RadiationModel`), depuis `BodyEnvironment.KEY`), `eriniumspace:region` (valeurs d'une région portant une surcharge), puis les fournisseurs des mods.
+  - Un lieu hors de tout astre (espace profond) : pression 0, gravité 0, température du fond (réglage `environment.deepSpaceKelvin`, 2,7), radiation de fond du `BodyEnvironment` de l'étoile la plus proche.
+  - Cache par tic et par bloc, valable `environment.sampleTicks` ; invalidé par `Settings`, enregistrement d'un fournisseur, modification d'une région.
+
+- [ ] **Step 1: essais rouges** (`EnvironmentGameTests`, coquille : `at` rend l'environnement neutre) : `aBodyWithoutDeclarationGivesNeutralValues` (le moteur seul : `-Palone`) ; `surfaceGravityOfTheBodyIsReturnedOnItsDimension` (gravité de Luna lue dans son monde) ; `gravityFallsWithAltitude` (même colonne, deux altitudes) ; `deepSpaceHasNoPressure` ; `daySideIsWarmerThanTheNightSide` (heure de l'astre avancée, deux lectures) ; `aProviderOverridesTheBodyAndLosesToAHigherPriority` ; `aProviderThatThrowsIsIgnoredAndLoggedOnce` ; `aProviderReturningNaNKeepsThePreviousValue` ; `aDisabledProviderIsSkipped` (`environment.disabledProviders`) ; `aRegionOverrideBeatsTheBody` ; `theCacheIsInvalidatedWhenAProviderIsRegistered` ; `explainNamesEveryContribution` ; `aRemovedModKeepsItsSettingAndDoesNotThrowInTheTick` (fournisseur retiré, valeur de repli) ; `aBatchAbandonedRestoresTheProviders` (retour arrière du registre) ; `theCommandPrintsTheLayers` (`/space environment`).
+- [ ] **Step 2: run rouge** : `-Ptests=EnvironmentGameTests` — assertions seulement.
+- [ ] **Step 3: implémenter** (`EnvironmentServiceImpl` : chaîne `EnvironmentChain` bâtie de `BodyLayer`, `RegionLayer`, `ProviderLayer` (chaque appel de mod passe par `ModCalls`), cache, `explain`).
+- [ ] **Step 4: vert** + `build` (API publique changée) + javadoc.
+- [ ] **Step 5: commit** `feat(environnement): EnvironmentService, fournisseurs, couche d'astre, /space environment`.
+
+---
+
+### Task 4: Zones (L23, M07)
+
+**Files:**
+- Create: `core/zones/{ZoneRegistry, ZoneRecord, ZoneShapes}.java` (registre persistant versionné, `onRollback` ; formes intégrées `eriniumspace:box` et `eriniumspace:sphere`) ; `server/{ZoneServiceImpl, ZoneTracker, ZoneDataPacks}.java` ; `api/zones/{ZoneEnterEvent, ZoneLeaveEvent}` ; `api/client/ZoneView` + `ClientSpace.zones()` ; `gametest/ZoneGameTests.java`.
+- Modify: `api/SpaceService.java` (`zones()`), `RegisterSpaceEvent` (`zoneType(ZoneType)`, `zoneShape(ZoneShape.Factory)`), `Registrations`, `SpaceCommands` (`/space zone list|info|create|remove|move` : niveau 3 sauf `list`/`info`), `SpaceConfig`, `docs/CONFIGURATION.md`.
+
+**Interfaces:**
+- Consumes: `api/zones/*` (forme **figée** : toute différence est un ajout compatible), `Anchor`/`SpacePos`, `Universe`, `Viewpoints`, `RegionService` (propriétaire, droits), `Registrations`.
+- Produces :
+  - `ZoneService.create/get/all/at(SpacePos)/move/setShape/setData/remove` **fournis** ; `ZoneService.at(ServerLevel, BlockPos) → List<Zone>` (nouveau : « quelles zones ici ») ; `ZoneService.occupants(Zone) → Set<UUID>` (joueurs et engins dedans).
+  - Entrée et sortie : `ZoneEnterEvent/ZoneLeaveEvent(Zone zone, UUID subject, SubjectKind kind)` (`PLAYER`/`VESSEL`), publiés par `ZoneTracker` (joueurs : chaque `environment.sampleTicks` ; engins : positions de `VesselService`), **une seule fois par franchissement** même si la zone se déplace ; `ZoneType` appelé à travers `ModCalls` (`onEnter`, `onLeave`, `onTick` éventuels : relire `ZoneType` ; s'il ne les a pas, les ajouter en `default` vides).
+  - Zone ancrée à un corps ou un engin : suit l'ancre (déplacement relu à chaque échantillon) ; forme `ZoneShape.contains(Vec3d offset)`, `boundingRadius()` ; zones de data pack `data/<ns>/eriniumspace/zones/*.json` (`type`, `shape`, `anchor`, `data`), rechargées sans perdre celles du jeu.
+  - Contrôles : `environment.zones.maxPerOwner/maxTotal` ; un client ne crée rien (commande opérateur, API serveur).
+
+- [ ] **Step 1: tests du cœur rouges** (`ZoneRegistryTest`) : `aZoneRoundTripsThroughItsBlob`, `anUnknownTypeIsKeptAndFlagged`, `aNewerFormatIsKeptAndFlagged`, `aRolledBackBatchRestoresTheRegistry`, `sphereAndBoxContainTheirInteriorOnly`, `aMovedZoneKeepsItsId`.
+- [ ] **Step 2: essais en jeu rouges** (coquilles) : `aZoneIsFoundAtItsPosition` ; `zonesHereListsEveryOverlap` (deux zones, une troisième à côté) ; `aPlayerEnteringAndLeavingFiresEachEventOnce` ; `aVesselEnteringAZoneFiresItsEvent` (engin d'essai, **avec** et **sans** AxionEngine : sans, l'engin est un corps du lot 2 de repli — dire lequel) ; `aMovingZoneDoesNotFireTwice` ; `aZoneFollowsItsAnchor` ; `aZoneSurvivesARestart` (`restart` simulé comme au lot 3) ; `aDataPackZoneIsLoadedAndAGameZoneSurvivesAReload` ; `aTypeRemovedByAModKeepsTheZoneAndSuspendsItsEffects` ; `aTypeThatThrowsIsLoggedAndDoesNotBreakTheTick` ; `theLimitsAreEnforced` (`maxPerOwner`) ; `aClientCannotCreateAZone` (paquet forgé, ou appel d'un joueur sans droit : refusé) ; `aZoneWithAnAbandonedBatchIsRestored` ; `queryCostWithAThousandZonesIsMeasured` (mesure, pas un seuil).
+- [ ] **Step 3: run rouge** : `:space-core:test --tests "*zones*"` puis `-Ptests=ZoneGameTests`.
+- [ ] **Step 4: implémenter**, **vert**, `build`, javadoc.
+- [ ] **Step 5: commit** `feat(zones): ZoneService, registre persistant, entrées et sorties des joueurs et des engins, zones de data pack`.
+
+---
+
+### Task 5: Volumes étanches et gravité artificielle (M02, M04)
+
+**Files:**
+- Create: `core/environment/{VolumeScan, AirtightRule}.java` (parcours de blocs sur une grille abstraite : pur) ; `server/{VolumeServiceImpl, MinecraftAirtight}.java` ; `api/environment/{Volume, VolumeService, AirtightRule, VolumeEvent}` ; zone intégrée `eriniumspace:environment_override` (type) + forme `eriniumspace:cells` (ensemble de blocs, borné par `environment.volume.maxBlocks`) ; `gametest/VolumeGameTests.java`.
+- Modify: `SpaceService` (`volumes()`), `RegisterSpaceEvent` (`airtightRule(AirtightRule)`), `Registrations`, `EnvironmentServiceImpl` (couche `eriniumspace:zone` : une zone `environment_override` fournit sa gravité, sa pression, sa température), `SpaceConfig`, `docs`.
+
+**Interfaces:**
+- Consumes: tâches 3 et 4.
+- Produces :
+  - `VolumeService.detect(ServerLevel, BlockPos inside) → Volume` : `Volume(boolean sealed, int blocks, List<BlockPos> leaks, AABB bounds)` ; borné : au-delà de `maxBlocks` ou ouvert sur un lieu sans pression : `sealed = false`, `leaks` non vide. `VolumeService.pressurize(ServerLevel, BlockPos inside, Environment inside) → Zone` crée une zone `cells` + `environment_override` liée au volume ; `release(Zone)`.
+  - `AirtightRule.isAirtight(ServerLevel, BlockPos, Direction) → boolean` (par défaut : face pleine ; remplaçable par un mod : portes, sas).
+  - **Fuite** : recontrôle toutes les `recheckSeconds` et sur casse/pose **dans la boîte** (`BlockEvent`), la pression **retombe vers l'extérieur** à une vitesse réglable `environment.volume.leakPerSecond` ; `VolumeEvent(Zone, Kind SEALED|LEAKING|RESTORED)`.
+  - Gravité artificielle (M02) : `environment_override` avec `gravity` ; **intensité seule** (limite 1 de « Limits »).
+
+- [ ] **Step 1: essais du cœur rouges** : `aClosedBoxIsSealed`, `aSingleHoleIsALeakAndIsReported`, `aVolumeAboveTheLimitIsNotSealed` (**et le parcours s'arrête**, mesuré en nœuds visités), `anOpenVolumeToVacuumIsNotSealed`, `nestedVolumesAreIndependent`, `theScanIsDeterministic` (même grille : mêmes fuites, même ordre).
+- [ ] **Step 2: essais en jeu rouges** : `aSealedRoomHoldsItsPressure` ; `breakingAWallStartsALeakAndPressureFalls` ; `repairingTheWallRestoresThePressure` ; `aPistonOrExplosionHoleIsFoundAtTheNextRecheck` (limite documentée : c'est **le** rouge qui prouve qu'on la connaît) ; `aDoorOpeningEveryTickDoesNotFlood` (recontrôles bornés, mesure) ; `anAirtightRuleFromAModIsUsed` et `aRuleThatThrowsFallsBackToTheDefault` ; `aVolumeWithItsOwnGravityOverridesTheBody` ; `anOpenGiantVolumeStopsTheScan` ; `volumesSurviveARestart` ; `aBatchAbandonedReleasesTheVolume` ; `aClientCannotPressurize`.
+- [ ] **Step 3: run rouge** (`:space-core:test --tests "*Volume*"`, `-Ptests=VolumeGameTests`), **Step 4: implémenter, vert, `build`**, **Step 5: commit** `feat(environnement): volumes étanches, fuites, gravité propre d'un volume`.
+
+---
+
+### Task 6: Application aux êtres et aux objets (L07, M01, M04, M06)
+
+**Files:**
+- Create: `server/environment/{GravityApplier, BreathApplier, ThermalApplier, RadiationApplier, ExposureSampler, Protections}.java` ; `api/environment/{EnvironmentRule, EnvironmentProtection, Hazard, Subject}` ; `client/VacuumSound.java` (côté client, `PlaySoundEvent`) ; `gametest/EnvironmentApplyGameTests.java`.
+- Modify: `RegisterSpaceEvent` (`environmentRule(EnvironmentRule)`, `environmentProtection(EnvironmentProtection)`), `Registrations`, `SpaceServer.tick()` (échantillonnage tous les `sampleTicks`, garde par service), `config/SpaceConfig`, `docs`.
+
+**Interfaces:**
+- Consumes: tâches 3, 4, 5 ; sondes P1 à P3 (valeurs réelles de l'attribut, de l'événement, du coût de balayage).
+- Produces :
+  - `GravityApplier` : modificateur sur `ForgeMod.ENTITY_GRAVITY` des créatures **vivantes**, valeur = `gravité du lieu / 9,81 × valeur de base` ; compensation des entités **non vivantes** (objets, flèches, blocs qui tombent) par balayage borné (`environment.gravity.maxEntitiesPerTick`) ; **tout modificateur est retiré** quand l'effet cesse.
+  - `BreathApplier` : `LivingBreatheEvent` ; la créature ne respire pas si la pression partielle d'oxygène du lieu est sous `environment.breath.minOxygenKpa` ; air propre d'un volume étanche honoré.
+  - `ThermalApplier`, `RadiationApplier` : calculent l'exposition ; **la dose** (`DoseLedger`) s'accumule par sujet (joueur ou engin : `UUID`) et se sauve ; ni l'un ni l'autre n'inflige de dégât (D3) : ils publient `EnvironmentExposureEvent(subject, Hazard, double value, double dose)` (annulable) et appellent les `EnvironmentRule` enregistrées.
+  - `EnvironmentProtection.factor(Entity, Hazard) → double` ∈ [0 ; 1] (combinaison, blindage d'un engin ; plusieurs protections se multiplient ; la valeur est bornée) ; `Hazard` = `RADIATION`, `COLD`, `HEAT`, `VACUUM`.
+  - `EnvironmentRule` : `interface { Id id(); void apply(Subject s, Environment env, double exposure); }` ; une règle est appelée par `ModCalls`.
+  - Son dans le vide : écouteur client lisant `environment.client.vacuumSound` ; pas d'envoi réseau nouveau si le réglage est faux (la pression locale vient du `ClientSpace`, déjà synchronisé : l'ajout d'un champ de pression locale est un ajout compatible, chiffré en octets par joueur).
+
+- [ ] **Step 1: essais rouges** (coquilles : aucun appliquer ne fait rien) : `lowGravityLetsAPlayerFallSlower` (distance de chute sur 20 tics **mesurée contre la valeur normale**) ; `theModifierIsRemovedWhenTheZoneIsLeft` ; `theModifierIsRemovedOnDisconnectDeathAndWorldChange` ; `noModifierRemainsWhenTheSettingIsTurnedOff` ; `aNonLivingEntityFallsWithTheLocalGravity` (objet, flèche, bloc) ; `theSweepNeverExceedsItsBudget` (`maxEntitiesPerTick`, 2 000 entités) ; `aPlayerWithoutOxygenStopsBreathing` et `aSealedRoomLetsThePlayerBreathe` ; `radiationAccumulatesTheDose` (dose = flux × temps, à la tolérance du tic) ; `aProtectionLowersTheDose` et `protectionFactorIsClamped` ; `theDoseSurvivesARestart` (registre relu) ; `aRuleThatThrowsIsLoggedAndDoesNotBreakTheTick` ; `exposureEventCanBeCancelled` ; `nothingAppliesWithoutDeclaration` (`-Palone` : aucun modificateur, aucune dose, aucun événement) ; `AUTO` bascule à `ON` quand un corps déclare `eriniumspace:environment` (et inversement quand il disparaît) ; `aRemovedRuleKeepsTheDose` ; `aVesselHasItsOwnDose` (par identifiant d'engin).
+- [ ] **Step 2: run rouge**, **Step 3: implémenter**, **Step 4: vert + `build`**, mesurer le coût d'un échantillonnage à 100 joueurs simulés et du balayage (noté, pas un seuil), **Step 5: commit** `feat(environnement): gravité, souffle, température, radiation et doses appliqués aux êtres et aux objets`.
+- [ ] **Step 6: relecture indépendante** (un agent frais, sur le diff de cette tâche seule ; consignes : attributs qui restent, boucles, bornes, `-Palone`) ; corriger ce qu'elle trouve avec un essai rouge chacun, **avant** la tâche 7.
+
+---
+
+### Task 7: Fournisseur d'environnement pour AxionEngine (M5b)
+
+**Files:**
+- Create: `bridge/axion/{EnvironmentBridge, EnvironmentPush, RadialGravity}.java` ; `gametest/AxionEnvironmentGameTests.java`.
+- Modify: `bridge/axion/AxionZones.java` (le calcul en dur disparaît : la valeur par défaut des mondes de vol devient **la sortie de la chaîne** qui, sans rien de déclaré, redonne exactement `new DimensionEnvironment(Vector.ZERO, Vector.ZERO, new Air(0, 63, 8500, 288.15))`), `server/Flights.java` (`apply()` appelle le pont), `bridge/axion/AxionBridge.java` (**garde dédiée** `has(PhysicsService.class, "environmentZones")` en plus de `compatible()`), `config/SpaceConfig`, `docs/BESOINS-AXIONENGINE.md`, `docs/CONFIGURATION.md`.
+
+**Interfaces:**
+- Consumes: tâches 3 à 5 ; A1 à A7 ; sondes P4 à P9 ; `Flights`, `Atmospheres`, `AxionZones`, `Universe.dominantBodyAt`, `PilotableBody` (lot 2).
+- Produces :
+  - `EnvironmentBridge.sync(ServerLevel)` : (1) `setEnvironment(key, DimensionEnvironment)` depuis l'environnement **du centre du monde de vol** (gravité vecteur, densité `P × densityPerKpa`, température) ; (2) **zones poussées** : les zones de forme boîte ou sphère de ce monde (et celles de `environment_override`) traduites en `EnvironmentZone` d'identifiant `eriniumspace:zone/<uuid sans tirets>` (**format confirmé par la sonde P4**), priorité = priorité du fournisseur, gravité en `REPLACE`, densité et température de l'air ; (3) **enveloppe** : au plus `environment.axion.maxZones` zones, les plus proches des engins d'abord, le reste **dit** dans le journal et par `/space environment` ; (4) une zone qui bouge de plus de `environment.axion.moveThreshold` est reposée (retrait puis pose, au plus `N` par tic) ; (5) **reprise** : à l'ouverture de chaque monde et au démarrage, tout est reposé (A4) ; (6) un refus d'AxionEngine (`IllegalStateException`, plafond atteint) est attrapé, les zones refusées sont comptées, jamais d'exception dans le tic.
+  - `RadialGravity` : **`@Temporary(until = "AxionEngine CAP-66 : gravité centrée sur un astre", reason = "applyForce vers l'astre à chaque tic, faute de champ radial")`** ; pour chaque engin d'un monde de vol à portée d'un astre, `applyForce(masse × g(r), direction vers le centre)` ; **ne double pas** la gravité poussée du monde (la valeur poussée à zéro tant qu'un astre domine, relu par la sonde P7).
+  - **Nettoyage des siens** : seules les zones au préfixe `eriniumspace:zone/` sont retirées ; celles d'un autre mod ne sont jamais touchées.
+  - `docs/BESOINS-AXIONENGINE.md` : S5/S6 notées **livrées en forme poussée** (commit `103f2def`), restent demandées : gravité centrée (CAP-66), gravité de zone sur les joueurs, fournisseur par point (si l'enveloppe de 64 gêne), plafond.
+
+- [ ] **Step 1: essais rouges** (coquilles : `sync` ne fait rien) : `withNothingDeclaredTheFlightEnvironmentIsExactlyTodaysHardcodedOne` (**non-régression** : égalité de `DimensionEnvironment` avec la valeur d'avant) ; `aProviderGravityIsPushedToTheDimension` ; `aSphereZoneIsPushedAndAssemblyFallsAtItsGravity` (chute d'un engin, tolérance de la sonde P5) ; `aZoneRemovedHereIsRemovedThere` ; `onlyOurZonesAreRemoved` (une zone d'un autre préfixe reste) ; `theEnvelopeIsNeverExceeded` (100 zones déclarées : au plus 48 poussées, le reste dit) ; `aRefusedZoneIsCountedNotThrown` (plafond atteint par une zone « étrangère », sonde P6) ; `aMovingZoneIsRepushed` ; `zonesAreRepostedAfterAWorldReopens` et `…AfterARestart` ; `aFreeShapeIsApproximatedAndSaid` ; `radialGravityPullsAVesselToTheBody` (déplacement mesuré contre `½·g·t²` à la tolérance de la sonde P7, **aucun double comptage**) ; `radialGravityStopsOutsideTheInfluence` ; **`theTemporaryIsListed`** (`listTemporary` : 5, dont `RadialGravity`) ; `withoutAxionEngineNothingIsPushedAndNothingThrows` (`-PaxionOff`) ; `anOldPinWithoutEnvironmentZonesIsNotAnError` (garde par présence de méthode : méthode absente simulée par neutralisation, **dit**).
+- [ ] **Step 2: run rouge** : `-Ptests=AxionEnvironmentGameTests`, **Step 3: implémenter**, **Step 4: vert**, `build listTemporary` (compte attendu **5**), `-PaxionOff` sur cette classe.
+- [ ] **Step 5: commit** `feat(axionengine): environnement fourni aux engins (M5b), zones poussées, gravité radiale provisoire`.
+- [ ] **Step 6: relecture indépendante** (diff de la tâche : plafond, nettoyage des zones d'autrui, redémarrage, double gravité) ; corrections avec un essai rouge chacune.
+
+---
+
+### Task 8: Événements à conditions et conséquences (L24, L34, M20)
+
+**Files:**
+- Create: `core/events/{EventCondition, EventConditions, EventChain, Scenario}.java` ; `api/spaceevents/{EventCondition, EventConditions, EventChain, Scenario}` (si le cœur ne les expose pas déjà : un seul jeu de types, public) ; `server/ScenarioLoader.java` (data pack `data/<ns>/eriniumspace/scenarios/*.json`) ; `gametest/EventConditionGameTests.java`.
+- Modify: `api/spaceevents/SpaceEventType` (ajouts **`default`**, donc compatibles : `canStart(EventContext)`, `conditions() → List<EventCondition>`, `onTick(EventContext, SpaceEvent)`, `onEnd(EventContext, SpaceEvent, EndReason) → List<EventChain>`), `core/events/EventRegistry`, `server/EventServiceImpl` (garde de démarrage, tic, enchaînements, limites), `RegisterSpaceEvent` (`scenario(Scenario)`), `core/events/EventOverride` (`catchUp`), `SpaceConfig` (`events.maxActive`), `docs`.
+
+**Interfaces:**
+- Consumes: `EventService`, `EventRegistry`, `EventContext` (serveur, univers, heure, aléa, `catchUp()`), tâches 3 et 4 (conditions sur l'environnement et les zones).
+- Produces :
+  - `EventCondition.test(EventContext) → boolean` (pur) ; `EventConditions.allOf/anyOf/not`, `playersOnline(int)`, `bodyExists(Id)`, `afterEvent(Id type, long seconds)`, `notWhileActive(Id type)`, `inDimension(Id)`, `environmentAt(Predicate<Environment>)` (le seul qui demande Minecraft : dans `space-api`, évalué dans `space-mod`).
+  - **Départ** : `canStart` et les conditions sont jugés **avant** `SpaceEventStartEvent` ; une condition fausse = l'instance est **reportée** (pas perdue : un nouvel essai à l'intervalle suivant, compté `skippedByCondition`) ; une condition qui lève = fausse, journalisée.
+  - **Pendant** : `onTick` chaque `events.tickSeconds` (existant) ; si une condition `while` devient fausse, l'événement est terminé (`EndReason.CONDITION`), jamais laissé à moitié.
+  - **Enchaînement et scénarios** : `EventChain(Id type, long delaySeconds, EventCondition condition)` ; profondeur bornée (`events.maxChainDepth` 8), nombre d'actifs borné par `events.maxActive` ; un scénario est une suite d'étapes (type, délai, condition) déclarée en data pack ou par l'API, sauvegardé avec sa progression.
+  - **L34** : `catchUp` par type (`EventOverride.catchUp`), **vérifié** : `events.history` borne l'historique, les dates réelles (`Instant`) y sont gardées et relues après un redémarrage.
+
+- [ ] **Step 1: relire** `EventRegistry`, `EventServiceImpl`, `SpaceEventImpl` : comment le temps d'univers avance quand le serveur est arrêté, ce que fait le rattrapage aujourd'hui ; **corriger la description de L34 dans « Écarts à l'exécution » avant d'aller plus loin** (c'est le seul point du lot dont la portée exacte n'a pas été relue au moment du plan).
+- [ ] **Step 2: essais rouges** (coquilles : `canStart` vrai, conditions ignorées) : cœur `EventConditionTest` : `allOfIsFalseWhenOneIsFalse`, `anyOfNotAndNesting`, `aThrowingConditionIsFalse` ; en jeu : `anEventWaitsForItsCondition` ; `aSkippedInstanceIsCountedAndRetried` ; `anEventEndsWhenItsWhileConditionTurnsFalse` ; `aChainStartsTheNextEventAfterItsDelay` ; `aChainCannotLoopForever` (profondeur) ; `maxActiveIsEnforced` ; `aScenarioProgressesAndSurvivesARestart` ; `aScenarioFromADataPackIsLoaded` ; `catchUpIsPerType` et `aLongStopDoesNotFireADozenEvents` (rattrapage borné, mesuré) ; `realDatesSurviveInTheHistory` ; `aTypeRemovedByAModKeepsItsPendingChain` ; `existingEventTypesStillWork` (les trois types de l'exemple sans changement : non-régression) ; `anEventTypeThatThrowsInAHookIsLoggedAndEnded` ; `aClientCannotStartAnEvent` ; `aBatchAbandonedRestoresTheScenarios`.
+- [ ] **Step 3: rouge, Step 4: implémenter, Step 5: vert + `build`, Step 6: commit** `feat(evenements): conditions de départ, conséquences, enchaînements et scénarios, rattrapage par type`.
+
+---
+
+### Task 9: Météo spatiale et planétaire (M20, M05, M06)
+
+**Files:**
+- Create: `core/weather/{SolarLaw, BuiltinSolarLaws, SeasonLaw}.java` ; `api/weather/{SolarLaw, SpaceWeatherService, WeatherState}` ; `server/{SpaceWeatherServiceImpl, SolarLayer}.java` ; `gametest/SpaceWeatherGameTests.java`.
+- Modify: `SpaceService` (`weather()`), `RegisterSpaceEvent` (`solarLaw(Id, SolarLaw)`), `BuiltinLaws` (loi de météo `clock_linked` : probabilités liées à la phase du jour et de l'année de l'astre), `EnvironmentServiceImpl` (couche `SolarLayer` : le flux de radiation et la température reçoivent l'activité), `bridge/axion/EnvironmentBridge` (tâche 7 : pousse vent, pluie et humidité si des valeurs libres `eriniumspace:wind_x/y/z`, `eriniumspace:rain`, `eriniumspace:wet` sont posées), `EventConditions` (`solarActivityAtLeast(Id star, double)`), `SpaceConfig`, `docs`.
+
+**Interfaces:**
+- Consumes: tâches 2, 3, 7, 8 ; `LevelClock`/`LevelWeather` (lot 3), heure d'univers.
+- Produces :
+  - `SolarLaw.activity(Id star, long universeSeconds, long seed) → double` ∈ [0 ; 1] (D10) ; lois intégrées `fixed` et `seeded_cycle` (période `weather.solar.<étoile>.period`), remplaçables ; `SpaceWeatherService.solarActivity(Id star)`, `weatherAt(ServerLevel) → WeatherState(boolean raining, boolean thundering, double intensity, Map<Id,Double> custom)`.
+  - Loi de météo `clock_linked` : une pluie plus probable à tel moment du jour ou de l'année de l'astre, **graine du monde**, déterministe ; l'exemple ne la choisit que par JSON.
+  - La **température d'un lieu** suit le jour et l'ombre (M05) : `ThermalModel.local` reçoit l'heure du jour de l'astre (fourni en tâche 3, branché ici sur l'activité) ; les remplacements d'effets passent par `EnvironmentRule`.
+  - Un orage solaire (événement de l'exemple) **monte l'activité** pendant sa durée par `SpaceWeatherService.boost(Id star, double, long seconds)` (borné [0 ; 1], se retire seul).
+
+- [ ] **Step 1: essais du cœur rouges** : `fixedLawIsConstant`, `seededCycleIsDeterministicForASeed`, `activityIsAlwaysInUnitRange` (balayage de graines et de dates), `differentSeedsGiveDifferentCycles`, `seasonLawRepeatsEachYear` ; **en jeu** : `solarActivityRaisesTheRadiationFlux` (deux activités, deux lectures, rapport vérifié) ; `aBoostEndsByItself` ; `rainOnABodyFollowsItsClockLaw` ; `theWeatherIsTheSameAfterARestartForTheSameSeed` ; `windRainAndWetArePushedToAxionEngine` (AxionEngine présent ; `-PaxionOff` : rien, sans erreur) ; `aSolarLawFromAModIsUsedAndOneThatThrowsFallsBackToFixed` ; `aRemovedLawKeepsTheSetting` ; `nothingChangesWithoutDeclaration` (`-Palone`).
+- [ ] **Step 2: rouge, Step 3: implémenter, Step 4: vert + `build`, Step 5: commit** `feat(meteo): météo spatiale et planétaire, activité solaire, loi liée à l'horloge`.
+
+---
+
+### Task 10: Météorites (M19)
+
+**Files:**
+- Create: `core/meteors/{Trajectory, Ablation, CraterShape}.java` (pur) ; `api/meteors/{MeteorService, MeteorSpec, Meteor, MeteorImpactEvent, MeteorVehicleHitEvent}` ; `server/{MeteorServiceImpl, MeteorFlight, CraterPlan}.java` ; `gametest/MeteorGameTests.java`.
+- Modify: `SpaceService` (`meteors()`), `api/vessels/PilotableBody` (méthode `default applyImpulse(Vec3d impulse, Vec3d at)` qui ne fait rien ; `AxionBody` la surcharge par `Assembly.applyImpulse`, **gardée par présence de méthode**, A6), `Registrations`, `SpaceCommands` (`/space meteor spawn|list|clear` : niveau 3), `SpaceConfig`, `docs`.
+
+**Interfaces:**
+- Consumes: `StructureService.place` et `Blueprint.builder` (lot 3), `RegionService` (protection : cause EXPLOSION), `VesselService`, tâches 3 (densité de l'air du lieu) et 8 (événement qui fait tomber).
+- Produces :
+  - `MeteorSpec(Id id, Vec3d entry, Vec3d velocity, double mass, double radius, ResourceSpec resources, BlockState-id visual, long seed)` ; `MeteorService.spawn(ServerLevel, MeteorSpec) → Meteor` ; `Meteor` : `position()`, `state()` (`ENTERING`, `FALLING`, `IMPACTED`, `ABANDONED`), `cancel()`.
+  - **Pur** : `Trajectory.step(pos, vel, gravity, airDensity, dt)` (traînée par densité) ; `Ablation.massAfter(mass, speed, density, dt)` ; `CraterShape.of(energy, soilHardness, seed) → rayon, profondeur, éjectas` (déterministe).
+  - **Serveur** : un `FallingBlockEntity` sans gravité propre, vitesse posée chaque tic (**sonde P8**), particules envoyées par le serveur ; **entrée atmosphérique** : la masse et la vitesse suivent `Ablation` à travers la densité de `environment.at(pos)` (**donc pas d'entrée dans le vide**) ; **impact** : `MeteorImpactEvent` annulable, puis cratère = `CraterPlan` (plan fait par du code) posé par `StructureService.place` (paced, protégé, annulable, **journal d'annulation du lot 3**), ressources = blocs déclarés dans `ResourceSpec`, au centre ; une région qui interdit l'`EXPLOSION` : cratère **refusé pour ses cases**, dit dans l'événement.
+  - **Engins** : à chaque tic, distance du segment parcouru aux engins du monde (balayage linéaire ; l'index spatial est au lot 5) ; sous `meteors.craftHitRadius` : `MeteorVehicleHitEvent`, puis `PilotableBody.applyImpulse(m·v·efficacité)` ; **aucun dégât** (D7, A6).
+  - **Bornes** : `meteors.maxActive`, `meteors.maxPerChunkRadius`, atterrissage choisi dans des chunks **chargés** (limite 7 de « Limits ») ; arrivée sur un chunk déchargé : `ABANDONED`, compté ; l'état en vol est **volatil** (une météorite en vol ne survit pas à un arrêt : documenté, le cratère déjà commencé, lui, est défait ou fini par le journal du lot 3).
+
+- [ ] **Step 1: essais du cœur rouges** : `aBodyFallsAlongAParabolaWithoutAir`, `dragSlowsTheBodyInAThickAir`, `ablationNeverGoesNegative`, `aBiggerEnergyMakesABiggerCrater`, `theCraterIsDeterministicForASeed`, `trajectoryNeverNaN`.
+- [ ] **Step 2: essais en jeu rouges** : `aMeteorFallsAndImpactsAtTheComputedPoint` ; `theMeteorBurnsUpInAThickAtmosphere` (masse à l'impact < masse d'entrée, mesurée) ; `noAblationInVacuum` ; `anImpactDigsAPacedCrater` (volume creusé, sans geler le tic : millisecondes par tic **mesurées**) ; `theCraterLeavesTheDeclaredResources` ; `aProtectedRegionKeepsItsBlocks` ; `aCancelledImpactLeavesTheWorldUntouched` ; `anImpactCanBeUndone` (journal) ; `aMeteorOnAnUnloadedChunkIsAbandonedAndCounted` ; `theLimitsAreEnforced` ; `aVesselHitReceivesAnImpulseNotDamage` (AxionEngine présent ; `-PaxionOff` : événement publié, rien d'appliqué, sans erreur) ; `unloadingTheWorldCancelsItsMeteors` ; `aMeteorEventFromTheScenarioFires` (tâche 8) ; `aClientCannotSpawnAMeteor` ; `nothingFallsWithoutDeclaration` (`-Palone`).
+- [ ] **Step 3: rouge, Step 4: implémenter, Step 5: vert + `build`** (`:space-api:javadoc` : nouveau paquet public), **Step 6: commit** `feat(meteorites): trajectoire, entrée atmosphérique, impact, cratère posé par le service, impulsion sur les engins`.
+- [ ] **Step 7: relecture indépendante** (cratère et protection, chunks déchargés, mondes déchargés en vol, engins) ; corrections avec un essai rouge chacune.
+
+---
+
+### Task 11: L'exemple, la documentation, les mesures, la passe complète, le film
+
+**Files:**
+- Modify (exemple : **tout le contenu vit ici**, par l'API publique seule : `checkPublicApiOnly`) : `space-example/src/main/resources/data/eriniumspace_example/eriniumspace/bodies/{moon,cinder,home}.json` (composant `eriniumspace:environment` : atmosphère de Home, rien sur Luna, Cinder chaude et irradiée, bouclier magnétique de Home), `…/zones/*.json` (une nébuleuse ralentissante, une ceinture de radiation, une zone à gravité réduite), `example/common/Declarations.java` (un fournisseur d'exemple, une règle `EnvironmentRule` de froid léger et d'avertissement, une `EnvironmentProtection` « combinaison » lue d'un objet, une loi solaire), `example/server/Events.java` (**l'orage solaire passe par `SpaceWeatherService.boost` et a des conditions** ; une pluie de météorites enchaînée à une alerte ; la comète existante inchangée), `example/server/{Sites,Commands}.java` (commande `habitat` : pose un volume étanche et le pressurise).
+- Create: `example-tests/EnvironmentExampleGameTests.java`, `tools/film-environnement.cmd` (sur le modèle de `tools/film-mondes.cmd`).
+- Modify (docs) : `docs/MODDING.md` (**en anglais** : sections « Environment and providers », « Zones », « Sealed volumes », « Applying environment to entities », « Space and planet weather », « Events with conditions, chains and scenarios », « Meteors », « Providing the environment to AxionEngine » ; section « Limits » avec les sept impossibilités ci-dessus), `docs/CONFIGURATION.md` (**en anglais**, tout le tableau des réglages), `docs/BESOINS-AXIONENGINE.md`, `docs/superpowers/plans/2026-12-17-feuille-de-route.md` (lot 4 : fait), `tasks/todo.md` (tableau du lot 4, « à voir à la main »), `tasks/lessons.md`, `docs/AUDIT-API-LIMITES.md` (rien : les identifiants restent rangés par la feuille de route).
+
+**Interfaces:** consomme toutes les tâches 1 à 10 ; ne produit que de l'exemple, de la documentation, des mesures et le film.
+
+- [ ] **Step 1: essais de l'exemple** (API publique seule) : `lunaHasLowGravityForThePlayer` (chute plus lente que sur Home, mesurée) ; `homeHasABreathableAirAndLunaHasNone` ; `theRadiationBeltAccumulatesDoseAndTheSuitProtects` ; `theHabitatHoldsAirAndLeaksWhenBroken` ; `theNebulaSlowsTheSkiff` (le skiff de l'exemple lit `view.environment()` : **vérifie le contrat de la tâche 7**) ; `theSolarStormRaisesTheRadiationOnlyWhenItsConditionHolds` ; `aMeteorShowerDigsACraterOnCinder` ; `theExampleStillWorksWithoutAxionEngine` (`-PaxionOff`).
+- [ ] **Step 2: passe complète** (lanceur, `-Machine minipc`, aucune autre session ne lance ; **une seule fois, en fin de lot**) : `.\gradlew.bat build listTemporary --rerun-tasks` (**5 `@Temporary`** attendus, dont `RadialGravity`) ; GameTests du moteur avec AxionEngine ; avec `-PaxionOff` ; avec `-Palone` ; GameTests de l'exemple avec et sans AxionEngine. Lire chaque ligne `All N required tests passed`. Tout essai tombé hors périmètre se rejoue seul sur la base avant d'être imputé au lot. Un essai instable : `-Prepeat=20`, dit avec la cause (leçon : pas de relance jusqu'au vert).
+- [ ] **Step 3: mesures** (`-Sensible`, une valeur chacune, **pas un objectif**) consignées dans « Écarts à l'exécution » : une requête de la chaîne (ns) à 1, 5 et 20 fournisseurs ; 1 000 zones en requête linéaire ; échantillonnage de 100 joueurs ; balayage de 512 et 2 000 entités non vivantes ; parcours de volume de 1 000 et 20 000 blocs ; pose de 64 zones chez AxionEngine ; pose d'un cratère (ms par tic) ; coût de la chaîne d'événements ; **valider ou corriger chaque valeur par défaut du tableau des réglages et le dire**.
+- [ ] **Step 4: serveur dédié, jars construits** (comme aux lots 1 et 3) : démarrer, créer une zone et un volume, arrêt brutal (`taskkill`), redémarrage : zones, dose et volumes relus, zones reposées chez AxionEngine ; `/space check`.
+- [ ] **Step 5: film** `environnement` (vrai client, scénario conduit par le film, `-Sensible`, **vidéo pour Killian** dans `C:\Users\killi\Videos\Erinium Space\Lot 4 - Environnement.mp4`, **10 vidéos au plus** : 7 aujourd'hui, la plus ancienne partirait à la 11e) : (1) saut sur Luna (gravité réduite) puis sur Home ; (2) entrée dans la ceinture de radiation, la dose monte, la combinaison protège ; (3) l'habitat étanche, un mur cassé, la pression qui tombe, réparé ; (4) l'orage solaire annoncé puis ses effets ; (5) une météorite : entrée, impact, cratère posé progressivement, ressources ; (6) le skiff dans la nébuleuse puis près d'un astre (gravité radiale provisoire). Puis **supprimer les images extraites** une fois la vidéo copiée et vérifiée, et **prévenir Killian** du chemin.
+- [ ] **Step 6:** noter dans `tasks/todo.md` ce qu'aucun essai ne joue : gravité du joueur local sur un vrai client, son dans le vide, rendu de la météorite, ressenti d'une dose, saccades d'un bloc qui tombe à haute vitesse.
+- [ ] **Step 7: ménage** (réflexe de fin de lot) : mesurer et nettoyer mondes d'essai, journaux, images ; dire ce qui est libéré. **Commit** `feat(exemple): environnement, zones, habitat étanche, orage solaire, pluie de météorites ; doc du lot 4`.
+
+---
+
+## Ordre et lancements
+
+`1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11`, **une tâche à la fois**. Le dépôt reste vert à chaque étape : la tâche 1 n'ajoute que des sondes ; la tâche 2 est du cœur sans effet ; la tâche 3 fournit `environment()` mais n'applique rien (D1 : `AUTO` sans déclaration) ; 4 précède 5 (le volume est une zone) et 7 (le pont pousse les zones) ; 6 précède 7 (la relecture de 6 évite de bâtir le pont sur un défaut d'application) ; **7 est placé après 3, 4, 5** parce qu'il traduit leur sortie, et **avant 9 et 10** qui ajoutent vent, pluie et météorites à ce qu'il pousse ; 8 précède 9 (conditions de l'activité solaire) et 10 (un scénario déclenche la pluie) ; 11 clôt.
+
+**Verrouillage** : par le lanceur commun (skill `lancer-minecraft`), mini PC, un lancement par tâche de vérification **groupée** (`cmd /c "compilation & essais du cœur & essais en jeu ciblés"`). Les passes complètes (`build listTemporary --rerun-tasks`, moteur, `-PaxionOff`, exemple, exemple `-PaxionOff`, `-Palone`) **seulement à la tâche 11** ; les tâches 1 à 10 ne lancent que leurs essais ciblés. Le film et les mesures passent seuls (`-Sensible`). **Relectures indépendantes** après les tâches 6, 7 et 10 (agent frais, diff de la tâche seule), chaque défaut corrigé avec un essai rouge mesuré par neutralisation et consigné.
+
+## Ce que le lot 4 laisse
+
+| Manque | Attend |
+|---|---|
+| Gravité **centrée sur un astre** pour les engins (provisoire `@Temporary`, compte 5) | AxionEngine CAP-66 (M13/M14 selon son numérotage) |
+| Gravité de zone sur les **joueurs** par la physique d'AxionEngine ; notre attribut en tient lieu | AxionEngine (même demande) |
+| **Dégâts** d'impact (météorites) sur un engin ; impulsion seule | AxionEngine M6 (`applyImpact`) ; lot 5 (M09) |
+| Index spatial pour des milliers de zones et de corps (balayages linéaires, L64) | lot 5 |
+| Sortie en apesanteur, gravité et air **sur les étages** et le passage atmosphère↔espace | lot 9 (M03 d'AxionEngine) |
+| Gravité du joueur local, son dans le vide et rendu des météorites vérifiés sur un **vrai client** | à regarder à la main (todo) |
+| Météorite **en vol** qui survit à un arrêt ; météorite sur chunk déchargé | volontairement non (limite 7) |
+| Fournisseur « par point » interrogé par la physique, pression et composition vues d'AxionEngine | à demander à AxionEngine si l'enveloppe de 64 zones gêne |
+| Orientation de la gravité d'une zone (côté Minecraft) | impossible (limite 1) |
+
+## Écarts à l'exécution
+
+*(à remplir au fil des tâches : ce que chaque sonde a montré (tableau « Sondes de la tâche 1 »), les mesures, ce qui a été changé par rapport au plan, les défauts trouvés à la relecture, le compte de `@Temporary`.)*

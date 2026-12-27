@@ -56,6 +56,26 @@ Décisions de Killian le 26/12 (questions des tâches 5 et 6, toutes trois confo
 chunks tenus ne se décharge pas (`DimensionService.unload` refusé, `remove` les libère) ; les faux joueurs d'un mod de machines
 sont rendus par ce mod, le moteur n'en fabrique pas et le documente.
 
+## Lot 4 : environnement et événements (`docs/superpowers/plans/2026-12-27-lot-4-environnement-et-evenements.md`)
+
+Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fournisseur d'environnement prêt pour AxionEngine = M5b). Aucune tâche commencée. Le lot ajoute **un** `@Temporary` (gravité radiale, CAP-66) : compte 4 → 5.
+
+| Tâche | Contenu | État |
+|---|---|---|
+| 1 | Sondes Minecraft/Forge (gravité des créatures, `LivingBreatheEvent`, objets, météorite vanilla) et AxionEngine à l'épingle (zones, plafond de 64, gravité par force) | à faire |
+| 2 | Cœur : lois de gravité, atmosphère, température, radiation et doses, chaîne de couches, `BodyEnvironment` | à faire |
+| 3 | `EnvironmentService` et fournisseurs (L07, M01, M04, M05, M06), `/space environment` | à faire |
+| 4 | Zones (L23, M07) : registre, entrées et sorties joueur et engin, data pack | à faire |
+| 5 | Volumes étanches, fuites, gravité propre d'un volume (M02, M04) | à faire |
+| 6 | Application aux êtres et aux objets (gravité, souffle, température, doses) ; relecture indépendante | à faire |
+| 7 | Fournisseur d'environnement pour AxionEngine (M5b) : pont poussé, zones, gravité radiale `@Temporary` ; relecture indépendante | à faire |
+| 8 | Événements à conditions, conséquences, enchaînements, scénarios, rattrapage par type (L24, L34, M20) | à faire |
+| 9 | Météo spatiale et planétaire (M20, M05, M06) | à faire |
+| 10 | Météorites (M19) ; relecture indépendante | à faire |
+| 11 | Exemple, documentation (anglais), mesures, passe complète, film `Lot 4 - Environnement.mp4` | à faire |
+
+Décisions prises en l'absence de Killian pour ce plan : D1 à D11 du plan (application aux créatures `AUTO`, pas de dégât par défaut, météorite = entité vanilla, gravité radiale provisoire, son dans le vide en réglage client). Quatre questions non bloquantes sont posées dans le plan.
+
 ## Décisions prises en l'absence de Killian, 27/12
 
 Prises par la session qui a mené les tâches 10 et 11 pendant que Killian dormait (choix recommandé retenu à chaque fois ; à relire
