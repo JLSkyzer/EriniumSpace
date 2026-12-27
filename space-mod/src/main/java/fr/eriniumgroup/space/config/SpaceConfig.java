@@ -45,6 +45,8 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.BooleanValue SLEEP_SKIPS_CLOCKED_NIGHTS;
     public static final ForgeConfigSpec.IntValue MAX_CREATED;
     public static final ForgeConfigSpec.IntValue MAX_LOADED;
+    public static final ForgeConfigSpec.IntValue UNLOAD_IDLE_SECONDS;
+    public static final ForgeConfigSpec.DoubleValue SURFACE_PREPARE_FACTOR;
 
     /** 0 : sans limite. */
     public static final ForgeConfigSpec.IntValue HOLD_MAX_PER_OWNER;
@@ -241,6 +243,20 @@ public final class SpaceConfig {
                 "loads them). Refused beyond: limit_reached. Each loaded world costs memory, and its chunks cost ticks.",
                 "Not measured on a real server: a starting value.")
                 .defineInRange("maxLoaded", 16, 0, 1000);
+        UNLOAD_IDLE_SECONDS = builder.comment("Seconds a surface world the engine created may stay loaded with nothing holding it",
+                "(no player, chunk hold, AxionEngine craft, construction job, passage, or vehicle landed on it or travelling to",
+                "it) before the engine unloads it: saved and closed, its files kept, opened again on demand.",
+                "0: never unloaded by the engine (an operator or a mod still can). Worlds of keep_loaded surfaces and",
+                "datapack worlds are never unloaded. Not measured on a real server: a starting value.")
+                .defineInRange("unloadIdleSeconds", 600, 0, 1_000_000);
+        builder.pop();
+
+        builder.push("surfaces");
+        SURFACE_PREPARE_FACTOR = builder.comment("A flying vehicle closer to the centre of a body than this many times its radius",
+                "makes the engine prepare the world of the body's surface if it is not loaded yet (a template or provider",
+                "surface; created on demand). It must be at least entryFactor to be ready before the descent starts.",
+                "The world then takes a few ticks to appear: raise it for a fast vehicle. Not measured: a starting value.")
+                .defineInRange("prepareFactor", 3d, 1, 1000);
         builder.pop();
 
         builder.push("chunks");

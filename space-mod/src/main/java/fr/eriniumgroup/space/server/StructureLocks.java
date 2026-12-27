@@ -78,6 +78,20 @@ public final class StructureLocks {
         locks.removeIf(lock -> lock.job.equals(job) && lock.dimension.equals(dimension));
     }
 
+    /**
+     * {@return vrai si un travail verrouille une zone de ce monde}
+     *
+     * @param dimension le monde
+     */
+    public boolean anyIn(Id dimension) {
+        for (Lock lock : locks) {
+            if (lock.dimension.equals(dimension)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** {@return vrai si rien n'est verrouillé} */
     public boolean isEmpty() {
         return locks.isEmpty();

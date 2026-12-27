@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.LawRef;
 import fr.eriniumgroup.space.core.dimensions.DimensionRecord;
 import fr.eriniumgroup.space.core.dimensions.DimensionRegistry;
 import fr.eriniumgroup.space.core.dimensions.Law;
@@ -130,6 +131,43 @@ final class Levels {
         DimensionRecord record = recordOf(level).withWeather(law);
         registry.put(record);
         drive(level, record, server.getTickCount(), true);
+    }
+
+    /**
+     * Pose la loi du jour qu'une surface déclare à son monde, si le monde n'en a pas : celle qu'un opérateur ou un mod lui a
+     * donnée d'une autre main n'est pas écrasée.
+     *
+     * @throws IllegalArgumentException si le monde n'est pas chargé, est l'Overworld, ou si la loi n'est pas déclarée
+     */
+    void applyClock(ResourceKey<Level> key, LawRef law) {
+        ServerLevel level = settable(key);
+        DimensionRecord record = registry.get(id(level)).orElse(null);
+        if (record == null || record.clock() == null) {
+            setClock(key, law.id(), params(law));
+        }
+    }
+
+    /** Comme {@link #applyClock} pour la météo. */
+    void applyWeather(ResourceKey<Level> key, LawRef law) {
+        ServerLevel level = settable(key);
+        DimensionRecord record = registry.get(id(level)).orElse(null);
+        if (record == null || record.weather() == null) {
+            setWeather(key, law.id(), params(law));
+        }
+    }
+
+    /** Les paramètres d'une loi écrits en JSON dans une définition, en données de Minecraft. */
+    private static CompoundTag params(LawRef law) {
+        try {
+            net.minecraft.nbt.Tag tag = com.mojang.serialization.JsonOps.INSTANCE.convertTo(net.minecraft.nbt.NbtOps.INSTANCE,
+                    com.google.gson.JsonParser.parseString(law.paramsJson()));
+            if (tag instanceof CompoundTag compound) {
+                return compound;
+            }
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("the parameters of law " + law.id() + " are not readable: " + e.getMessage(), e);
+        }
+        throw new IllegalArgumentException("the parameters of law " + law.id() + " are not an object");
     }
 
     /**

@@ -104,6 +104,7 @@ final class ShapeCheck {
         event.storageBackend(id("memory"), Memory.FACTORY);
         event.tableMigration(new Ledger());
         event.systemGenerator(new Stars());
+        event.surfaceProvider(new Terrain());
     }
 
     static void use(SpaceService space, ServerPlayer player, ServerLevel level) {
@@ -189,6 +190,19 @@ final class ShapeCheck {
         procedural.realized().forEach(cell -> cell.key());
         procedural.generated(id("rock"));
         procedural.materialize(id("rock"));
+        // Les surfaces à la demande : état, préparation, déchargement, déclaration d'un changement.
+        fr.eriniumgroup.space.api.surfaces.SurfaceService surfaces = space.surfaces();
+        fr.eriniumgroup.space.api.surfaces.SurfaceState state = surfaces.state(id("rock"), Surface.MAIN);
+        boolean ready = state.loaded() && state.unloadable()
+                && state.lifecycle() == fr.eriniumgroup.space.api.surfaces.SurfaceLifecycle.GENERATED;
+        surfaces.prepare(id("rock"), Surface.MAIN).thenAccept(opened -> opened.dimension());
+        surfaces.unload(id("rock"), Surface.MAIN).thenApply(done -> done && ready);
+        surfaces.markModified(id("rock"), Surface.MAIN);
+        Surface described = Surface.builder(Surface.MAIN, id("rock")).heights(100, 400).template(id("flat"))
+                .seed(12L).clock(new fr.eriniumgroup.space.core.bodies.LawRef(id("day"), "{}"))
+                .weather(fr.eriniumgroup.space.core.bodies.LawRef.of(id("rain"))).provider(id("terrain"))
+                .keepLoaded(true).build();
+        described.template().ifPresent(Id::path);
     }
 
     private static final class Wobble implements MotionType {
@@ -488,6 +502,23 @@ final class ShapeCheck {
         public synchronized List<String> shards(String table) {
             return shards.keySet().stream().filter(k -> k.startsWith(table + '/'))
                     .map(k -> k.substring(table.length() + 1)).toList();
+        }
+    }
+
+    private static final class Terrain implements fr.eriniumgroup.space.api.surfaces.SurfaceProvider {
+        @Override
+        public Id id() {
+            return ShapeCheck.id("terrain");
+        }
+
+        @Override
+        public fr.eriniumgroup.space.api.surfaces.SurfacePlan plan(net.minecraft.server.MinecraftServer server,
+                Body body, Surface surface, long seed) {
+            net.minecraft.world.level.dimension.LevelStem stem = server.registryAccess()
+                    .registryOrThrow(net.minecraft.core.registries.Registries.LEVEL_STEM)
+                    .get(new net.minecraft.resources.ResourceLocation("minecraft", "overworld"));
+            return new fr.eriniumgroup.space.api.surfaces.SurfacePlan(stem,
+                    new fr.eriniumgroup.space.core.bodies.LawRef(ShapeCheck.id("day"), "{}"), null);
         }
     }
 

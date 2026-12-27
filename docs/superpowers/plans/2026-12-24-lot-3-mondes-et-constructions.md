@@ -463,9 +463,9 @@ record SurfacePlan(LevelStem stem, @Nullable LawRef clock, @Nullable LawRef weat
 - **À la demande** : `Atmospheres` (balayage des astres, déjà fait pour les entrées en atmosphère) demande `prepare` quand un véhicule est à moins de `surfaces.prepareFactor` rayons d'une surface `GENERABLE` ou déchargée ; `VesselServiceImpl.travel` le demande au départ vers un point de surface ; l'arrivée attend le monde (le code actuel refuse déjà proprement quand `Convert.level` rend `null`) et se rejoue. Un corps engendré (tâche 9) est matérialisé à la création de sa surface.
 - Un monde déchargé au repos est rechargé à la demande ; ses régions et véhicules posés sont intacts (monde absent toléré partout).
 
-- [ ] **Step 1: essais.** Cœur (`DefinitionLoaderTest`) : les nouveaux champs ; `template` sans `dimension` refusé ; `seed` texte ou nombre ; `clock` sans `law` refusé (message qui nomme le champ) ; les anciens fichiers se lisent comme avant. En jeu (`SurfaceGameTests`) : `aTemplateSurfaceIsCreatedOnPrepare` (monde créé, graine dérivée, point d'apparition posé) ; `twoBodiesOneTemplateTwoTerrains` ; `aVesselApproachingPreparesTheSurface` ; `aTravelToASurfacePointPreparesItAtDeparture` ; `aModifiedSurfaceIsNeverUnloadedByTheEngine` ; `unloadAtRestAndReloadOnDemand` (blocs conservés) ; `aBusyWorldIsNotUnloadable` (joueur, prise, engin, véhicule posé, travail) ; `aMissingProviderModKeepsTheSurface` ; `keepLoadedIsRespected` ; `anExistingDatapackSurfaceBehavesAsBefore` ; `theStateSurvivesARestart`. Sans AxionEngine : mêmes essais sauf l'engin.
-- [ ] **Step 2–4:** échec, code, vert ; `.\gradlew.bat build`.
-- [ ] **Step 5: Commit** `feat(surfaces): états, mondes de surface créés à la demande et déchargés au repos`
+- [x] **Step 1: essais.** Cœur (`DefinitionLoaderTest`) : les nouveaux champs ; `template` sans `dimension` refusé ; `seed` texte ou nombre ; `clock` sans `law` refusé (message qui nomme le champ) ; les anciens fichiers se lisent comme avant. En jeu (`SurfaceGameTests`) : `aTemplateSurfaceIsCreatedOnPrepare` (monde créé, graine dérivée, point d'apparition posé) ; `twoBodiesOneTemplateTwoTerrains` ; `aVesselApproachingPreparesTheSurface` ; `aTravelToASurfacePointPreparesItAtDeparture` ; `aModifiedSurfaceIsNeverUnloadedByTheEngine` ; `unloadAtRestAndReloadOnDemand` (blocs conservés) ; `aBusyWorldIsNotUnloadable` (joueur, prise, engin, véhicule posé, travail) ; `aMissingProviderModKeepsTheSurface` ; `keepLoadedIsRespected` ; `anExistingDatapackSurfaceBehavesAsBefore` ; `theStateSurvivesARestart`. Sans AxionEngine : mêmes essais sauf l'engin.
+- [x] **Step 2–4:** échec, code, vert ; `.\gradlew.bat build`.
+- [x] **Step 5: Commit** `feat(surfaces): états, mondes de surface créés à la demande et déchargés au repos`
 
 ### Task 11: L'exemple, la documentation, les mesures, la passe complète, le film
 
@@ -796,13 +796,40 @@ Mesuré le 27/12 sur le mini PC (pin AxionEngine `20261226.092924`, ABI 79).
 
 **Limites dites et non traitées** : le balayage de matérialisation et celui de `autoRadius` sont à la seconde, non mesurés sur un grand univers ; `generated(Id)` répond d'après le dernier balayage ; la liste des cellules réalisées est lue en entier au démarrage ; aucune commande pour oublier une cellule.
 
+### Tâche 10 : surfaces à la demande (M22)
+
+Mesuré le 27/12 sur le mini PC (pin AxionEngine `20261226.092924`, ABI 79).
+
+**Rouge : par neutralisation, pas avant le code.** Le cœur (`LawRef`, `SurfaceStates`, les champs de `DefinitionLoader`) et `Surfaces` ont été écrits avant que le moindre essai tourne (la file du mini PC a retenu le premier lancement 25 minutes, le suivant plus d'une heure), et les essais du cœur ont passé du premier coup. Le rouge a donc été obtenu **après coup, en neutralisant** le code (`SurfaceStates.raise` qui ne monte rien, `DefinitionLoader` qui ne lit plus les nouveaux champs, `Surfaces` qui refuse de créer, ne marque jamais `MODIFIED` et dit toujours `GENERABLE`) : **10 essais JUnit sur 17 en échec** (`SurfaceStatesTest` ×5, `DefinitionLoaderTest` ×5 ; neuf par `AssertionFailedError`, un par `NoSuchElementException` : la lecture d'un état jamais écrit ; `theShippedExampleUniverseIsValid` tombe parce que l'exemple livré porte déjà les nouveaux champs ; les 7 autres existaient déjà ou ne touchent pas ce qui était neutralisé) et **13 essais de jeu sur 14 en échec par assertion de l'essai** (messages `neutralized`, « an idle world is not unloadable », « the world of the near body is not made yet », « a keep_loaded world was unloaded at rest »…). Le quatorzième, `theLifecycleNamesAreTheStoredStages` (les noms des trois états, sans le code neutralisé), est resté vert : il ne vérifie que des noms. Le rouge de la neutralisation et celui du code absent ne sont pas le même : celui-ci prouve que les essais voient la panne, pas qu'ils auraient été écrits pareil sans le code sous les yeux. Les trois fichiers ont été remis tels qu'ils étaient (copies gardées avant la neutralisation) et vérifiés sans `if (true)`.
+
+**Vert.** `.\gradlew.bat build listTemporary --rerun-tasks` : BUILD SUCCESSFUL, **4 `@Temporary`** (inchangés : `Shuttles`, `AxionBody` ×2, `VesselServiceImpl`), JUnit du cœur **413 essais, 0 échec** (dont `SurfaceStatesTest` 6 et `DefinitionLoaderTest` 11, d'après les rapports `build/test-results`) ; `:space-api:javadoc` vert (`-Werror`). GameTests du moteur avec AxionEngine, un seul lancement ciblé sur le lot et ses voisins (`Surface*`, `Vehicle*`, `Dimension*`, `Universe*`, `ChunkHold*`, `LevelLaw*`, `Procedural*`, `Passage*`) : **121 essais, 120 verts** et le seul rouge est un défaut de mon essai (voir plus bas) ; même essai en `-PaxionOff` : 47 essais, le même seul rouge. Après correction de l'essai : `SurfaceInternalsGameTests,SurfaceGameTests` **`All 14 required tests passed`** (mini PC, 27/12 06:31) et `-PaxionOff` `SurfaceInternalsGameTests` **`All 3 required tests passed`** (06:32). La passe complète du lot (les quatre variantes, tous les essais) est celle de la tâche 11.
+
+**Écarts et interprétations**
+- **`unloadable` ne contient pas le délai d'inactivité** (le plan disait « inactif depuis `dimensions.unloadIdleSeconds` ») : `SurfaceState.unloadable` dit que **rien ne retient** le monde (monde créé par le moteur, sans `keep_loaded`, sans joueur, sans prise de chunks, sans engin AxionEngine, sans travail de pose qui verrouille une zone, sans véhicule posé ni en route vers lui) ; le délai ne vaut que pour le déchargement **automatique** (`dimensions.unloadIdleSeconds`, 600 s par défaut, 0 = jamais) ; `SurfaceService.unload` agit tout de suite si rien ne retient.
+- **L'approche d'un engin est jugée par `Surfaces.watch`** (chaque seconde), pas dans le balayage d'`Atmospheres` (qui n'a que les engins en train d'entrer) ; `Atmospheres.enterFromFlight` ne fait que demander le monde de la surface principale (`BUSY` tant qu'il se prépare). `surfaces.prepareFactor` (3 rayons par défaut, 1 à 1 000) est une **valeur de départ non mesurée**, comme `dimensions.unloadIdleSeconds`.
+- **Un état stocké n'est cru que tant que le monde existe ou que le moteur ne sait pas le recréer** ; sinon `GENERATED` si le monde existe, `GENERABLE` sinon (un monde créé par le moteur puis retiré redevient générable). Un état n'est **jamais oublié automatiquement** quand un astre disparaît (un mod absent ne doit pas faire perdre un `MODIFIED`) ; `Surfaces.forget` sert aux essais. Un monde neuf oublie l'état d'un monde précédent de même clé avant de monter à `GENERATED`.
+- **Lois déclarées** (`clock`, `weather`) : posées sur le monde seulement si son enregistrement n'en a pas déjà (une loi d'opérateur ou de mod n'est pas écrasée) ; retirer le champ ensuite ne retire pas la loi. La graine d'un monde de data pack ne vient de la définition que si le monde n'est pas déjà enregistré.
+- **Les mondes d'un même `dimension` partagé** : `keep_loaded` d'une surface quelconque qui le partage retient le monde.
+- **Départ vers un point de surface** : le monde absent est accepté si `Surfaces.reachable` (le moteur peut le créer) ; le départ le prépare, l'arrivée attend (`Surfaces.awaiting`) ; une préparation qui échoue n'est retentée qu'après `RETRY_TICKS` (600).
+- **Un travail de pose qui verrouille une zone retient le monde** (`StructureLocks.anyIn`), ce que `DimensionServiceImpl.busy` ignorait : un `unload`/`remove` d'un monde en cours de pose est refusé.
+- Essai du plan `aModifiedSurfaceIsNeverUnloadedByTheEngine` devenu **`aModifiedSurfaceIsNeverRemovedNorRegenerated`** : une surface `MODIFIED` peut être déchargée au repos et revient avec ses blocs ; ce qu'elle ne subit jamais, c'est d'être retirée ou regénérée.
+- **`theStateSurvivesARestart` joué comme `theStateIsKeptInTheStore`** : un lecteur `SurfaceStates` neuf sur le même magasin retrouve l'état ; **ce n'est pas un vrai redémarrage** (celui-là est à l'étape « serveur dédié » de la tâche 11).
+- Nouvelles commandes `/space surface` (liste), `prepare <astre> <surface>`, `unload <astre> <surface>` (permission `surface`, niveau 3). Fournisseur de surface remplaçable par `RegisterSpaceEvent.surfaceProvider` ; `eriniumspace:template` par défaut.
+
+**Défaut de mon essai trouvé par le premier lancement vert** : `aVesselApproachingPreparesTheSurface` créait « near » et « far » **au même endroit** (deux astres sans mouvement, enfants de la même mère) : l'engin « near » à 2 500 m de l'un l'était aussi de l'autre et le faisait venir. Corrigé : « far » est à 100 km. Le code n'était pas en cause ; un faux rouge d'essai, rejoué vert.
+
+**Limites dites et non traitées / non vérifiées**
+- Un monde bloqué par un **engin AxionEngine** (`bridge.assembliesIn`) n'a pas d'essai à lui : `aBusyWorldIsNotUnloadable` couvre une prise de chunks, un joueur et un véhicule posé ; la pose verrouillée a le sien (`aConstructionLockKeepsTheWorld`).
+- Les valeurs `unloadIdleSeconds = 600` et `prepareFactor = 3` ne sont pas mesurées ; rien ne mesure le coût de création d'une surface (14,3 ms pour un monde créé par `create` à la tâche 4, valeur d'un monde vide sans terrain).
+- Le terrain d'un monde créé n'est vu qu'en hauteur et en blocs dans les essais, jamais à l'œil.
+
 ### Mesures de la tâche 11
 
 | Mesure | Valeur |
 |---|---|
-| création d'un monde | |
-| mémoire d'un monde chargé vide | |
-| dix horloges, par tick | |
+| création d'un monde | 14,3 ms par monde (douze demandés ensemble : 172,2 ms), de la demande à l'achèvement du futur (mini PC, tâche 4, valeur unique) |
+| mémoire d'un monde chargé vide | ≈ 9,2 Mio par monde (tas après `gc`, douze mondes ; valeur **bruitée**, un premier essai donnait −7,3 Mio : ordre de grandeur seulement, tâche 4) |
+| dix horloges, par tick | quelque 15 à 20 µs de plus par tick pour dix mondes avec horloge et météo (sans loi 3,4 à 19,9 µs, avec 18,0 à 38,3 µs, quatre lancements, tâche 3) |
 | 100 chunks tenus, par tick | 3,40 ms sans prise, 4,57 ms avec 100 chunks chargés, 3,53 ms en `ticking` (mini PC, tâche 5, valeur unique bruitée) |
 | pose de 100 000 blocs (ms/tick, durée, journal) | 1,0 à 1,8 ms par tick en moyenne, plus long pas 10 à 22 ms (fin de travail), 253 à 343 ticks pour la première pose et 122 à 219 pour les suivantes, journal 14 à 29 Ko (mesure complète dans « Tâche 8 ») |
-| reconstruction de l'univers à 1 000 / 5 000 corps | |
+| reconstruction de l'univers à 1 000 / 5 000 corps | 33,6 ms / 127,6 ms (une mesure à froid chacune, hors publication aux clients, tâche 9) |

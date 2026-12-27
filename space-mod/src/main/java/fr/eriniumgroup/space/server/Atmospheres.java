@@ -249,7 +249,8 @@ final class Atmospheres {
                         .filter(other -> Convert.level(space.server(), other.dimension()) != null).findFirst()
                         .orElse(null));
         if (surface == null) {
-            return Descent.REFUSED;
+            // Un monde que le moteur sait faire se prépare : la descente est redemandée tant qu'il vient.
+            return space.surfaces().awaitingMain(body) ? Descent.BUSY : Descent.REFUSED;
         }
         return descend(vessels().view(record), body, surface, surface.arrivalX(), surface.arrivalZ(),
                 current -> current.state() instanceof VesselState.Flying, () -> {

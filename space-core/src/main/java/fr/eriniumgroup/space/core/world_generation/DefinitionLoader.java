@@ -7,10 +7,12 @@ import com.google.gson.JsonParser;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.LawRef;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.coordinates.GalacticPos;
+import fr.eriniumgroup.space.core.dimensions.Seeds;
 import fr.eriniumgroup.space.core.events.EventOverride;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.MotionType;
@@ -101,6 +103,14 @@ public final class DefinitionLoader {
             object.add("arrival", numbers(surface.arrivalX(), surface.arrivalZ()));
             object.addProperty("entry_y", surface.entryY());
             object.addProperty("exit_y", surface.exitY());
+            surface.template().ifPresent(template -> object.addProperty("template", template.toString()));
+            surface.seed().ifPresent(seed -> object.addProperty("seed", seed));
+            surface.clock().ifPresent(clock -> object.add("clock", law(clock)));
+            surface.weather().ifPresent(weather -> object.add("weather", law(weather)));
+            surface.provider().ifPresent(provider -> object.addProperty("provider", provider.toString()));
+            if (surface.keepLoaded()) {
+                object.addProperty("keep_loaded", true);
+            }
             surfaces.add(object);
         }
         root.add("surfaces", surfaces);
@@ -235,8 +245,11 @@ public final class DefinitionLoader {
         return builder.build();
     }
 
+    private static final Set<String> SURFACE_FIELDS = Set.of("id", "dimension", "box", "arrival", "entry_y", "exit_y",
+            "template", "seed", "clock", "weather", "provider", "keep_loaded");
+
     private static Surface surface(Fields fields) {
-        fields.only(Set.of("id", "dimension", "box", "arrival", "entry_y", "exit_y"));
+        fields.only(SURFACE_FIELDS);
         Surface.Builder builder = Surface
                 .builder(fields.has("id") ? fields.id("id") : Surface.MAIN, fields.id("dimension"))
                 .heights(fields.whole("entry_y"), fields.whole("exit_y"));
@@ -248,7 +261,33 @@ public final class DefinitionLoader {
             int[] arrival = fields.wholes("arrival", 2);
             builder.arrival(arrival[0], arrival[1]);
         }
+        if (fields.has("template")) {
+            builder.template(fields.id("template"));
+        }
+        if (fields.has("seed")) {
+            builder.seed(fields.seed("seed"));
+        }
+        if (fields.has("clock")) {
+            builder.clock(fields.law("clock"));
+        }
+        if (fields.has("weather")) {
+            builder.weather(fields.law("weather"));
+        }
+        if (fields.has("provider")) {
+            builder.provider(fields.id("provider"));
+        }
+        if (fields.has("keep_loaded")) {
+            builder.keepLoaded(fields.bool("keep_loaded"));
+        }
         return builder.build();
+    }
+
+    /** Une loi : {@code {"law": "ns:nom", "params": {…}}}. */
+    private static JsonObject law(LawRef law) {
+        JsonObject object = new JsonObject();
+        object.addProperty("law", law.id().toString());
+        object.add("params", JsonParser.parseString(law.paramsJson()));
+        return object;
     }
 
     /** La forme courante, celle que rend aussi le code ; dans un data pack, une version absente vaut zéro. */
@@ -422,6 +461,30 @@ public final class DefinitionLoader {
                 throw error(name, "must be an object");
             }
             return new Fields(element.getAsJsonObject(), prefix + name + ".");
+        }
+
+        /** Une graine : un entier (dans un {@code long}) ou un texte que {@link Seeds#parse} réduit à une graine. */
+        long seed(String name) {
+            JsonElement element = get(name);
+            if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()) {
+                return Seeds.parse(element.getAsString());
+            }
+            if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isNumber()) {
+                try {
+                    return element.getAsBigDecimal().toBigIntegerExact().longValueExact();
+                } catch (ArithmeticException e) {
+                    throw error(name, "must be a whole number that fits in 64 bits, or a text");
+                }
+            }
+            throw error(name, "must be a whole number or a text");
+        }
+
+        /** Une loi déclarée par un mod : {@code law} obligatoire, {@code params} un objet, vide s'il manque. */
+        LawRef law(String name) {
+            Fields object = object(name);
+            object.only(Set.of("law", "params"));
+            String params = object.has("params") ? object.object("params").json().toString() : "{}";
+            return new LawRef(object.id("law"), params);
         }
 
         boolean bool(String name) {

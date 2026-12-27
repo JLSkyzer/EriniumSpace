@@ -48,12 +48,29 @@ Exécution en autonomie, lot par lot.
 | 8 | Pose, déplacement et retour arrière des constructions (L29) : `StructureService.place/move`, `PlacementRequest`, `MoveRequest`, `StructureResult`, événements `StructureStartEvent` / `StructureProgressEvent` / `StructureEndEvent`, journal d'annulation forcé avant chaque lot (`UndoJournal` du cœur, `PlacementJob`, `Undo`, `RecoveryJob`), `structures.blocksPerTick` / `jobsPerOwner` / `maxQueued`, cause `eriniumspace:structure_job` | fait le 26/12 : 40 essais JUnit du cœur (rouges avec des coquilles : 38 sur 48 en échec, puis verts), 24 essais `PlacementGameTests` ; **le rouge côté jeu n'a pas été vu avant le code** (écrit avant les essais), obtenu après coup par neutralisation (journal avant écriture, reprise, restauration, verrou, limites : vus rouges ; rotation des entités et retrait du bloc d'entité : **pas** vus rouges seuls) ; `build listTemporary --rerun-tasks` vert (4 `@Temporary`), cœur 364, moteur 287 sur 287, `-PaxionOff` 287 sur 287, exemple 15, `-Palone` 3 ; mesure d'une pose de 100 000 places dans « Tâche 8 » du plan (1,0 à 1,8 ms par tick, un pas de 10 à 22 ms à la fin de chaque travail, probablement l'écriture du registre des prises) ; réglages de départ **non mesurés** ; non vérifié : journal peu compressible, mémoire d'une grande pose, serveur réel sous charge ; pas de commande `/space structure place` ; **relecture indépendante du 26/12 traitée** (défauts B1, B2, I1 à I6 vus rouges sur l'ancien code, 21 essais en échec sur 40, puis corrigés : journal gardé jusqu'à la sauvegarde des mondes, retour arrière complet, joueurs et entités d'un déplacement ; détail et limites restantes dans « Tâche 8 : après relecture » du plan) ; passes finales : cœur 366, moteur 305 sur 305, `-PaxionOff` 305 sur 305, exemple 15, `-Palone` 3 ; fenêtre résiduelle de durabilité (latence de l'`IOWorker`) **non mesurée** |
 | 9 | Univers procédural (M21) : `SystemGenerator`, `ProceduralService`, cellules de galaxie (`GalaxyGrid`, `CellSeed`, `RealizedCells`), couche « procédural » la plus basse de `BodyLayers`, `LiveUniverse.procedural/materialize`, `universe.seed`, `procedural.*`, `/space procedural` | fait le 27/12 : 36 essais JUnit du cœur de plus (402 sur 402 ; **rouge seulement de compilation**, pas vu en échec d'assertion), 9 essais de jeu (`ProceduralGameTests` 8 + mesure) ; `build listTemporary --rerun-tasks` vert (4 `@Temporary`), moteur 314 sur 314, `-PaxionOff` 314 sur 314 (mini PC), exemple 15 et `-Palone` 3 (passés sur le même code principal, mini PC) ; mesure : remplacement de la couche engendrée 33,6 ms (1 000 corps) et 127,6 ms (5 000), une valeur chacune ; réglages de départ **non mesurés** ; non vérifié : générateur retiré en cours de partie, très grand univers, balayage à la seconde sous charge |
 | 9 bis | Pin AxionEngine `20261226.092924` (ABI 79, AXION-40) | fait le 27/12 : `build listTemporary` vert, aucun défaut de compilation ; **aucun `@Temporary` remplacé** : D5, D6, M11 et M13 n'ont pas de fonction nouvelle vérifiée dans l'API de ce pin (roues rétractables, réservoir largable, vitesse jusqu'à 1000 m/s n'y changent rien pour nous) ; à relire au prochain pin |
-| 10 à 11 | Surfaces, exemple et film | à faire (la tâche 10 n'a pas été commencée : les lancements ont attendu le mini PC 4 h 30, 1 h 40 et 1 h 20) |
+| 10 | Surfaces à la demande (M22, L63) : `SurfaceService`, états `GENERABLE`/`GENERATED`/`MODIFIED`, `SurfaceProvider` + `eriniumspace:template`, `Surfaces` (approche, départ, déchargement au repos), champs `template/seed/clock/weather/provider/keep_loaded`, `/space surface` | fait le 27/12 : `build listTemporary` vert (4 `@Temporary`, JUnit du cœur 413 essais, 0 échec), `All 14 required tests passed` (`SurfaceGameTests` + `SurfaceInternalsGameTests`, mini PC 06:31), `-PaxionOff` 3/3 ; rouge **par neutralisation** (10/17 JUnit, 13/14 jeu), pas avant le code ; détail dans « Tâche 10 » du plan |
+| 11 | Exemple, documentation, mesures, passe complète, film | en cours (voir le plan) |
 
 Décisions de Killian le 26/12 (questions des tâches 5 et 6, toutes trois conformes à ce qui est livré) :
 `protection.priority` reste `NORMAL` (la valeur n'est toujours pas mesurée avec un vrai mod de claims) ; un monde qui porte des
 chunks tenus ne se décharge pas (`DimensionService.unload` refusé, `remove` les libère) ; les faux joueurs d'un mod de machines
 sont rendus par ce mod, le moteur n'en fabrique pas et le documente.
+
+## Décisions prises en l'absence de Killian, 27/12
+
+Prises par la session qui a mené les tâches 10 et 11 pendant que Killian dormait (choix recommandé retenu à chaque fois ; à relire
+à son réveil, aucune n'est irréversible) :
+
+- **Matérialisation procédurale** : balayage chaque seconde de ce dont on se sert (tâche 9), au lieu d'un déclenchement par
+  événement.
+- **Tâche 10, `unloadable`** : `SurfaceState.unloadable` dit « rien ne retient ce monde » ; le délai d'inactivité
+  (`dimensions.unloadIdleSeconds`, 600 s par défaut, 0 = jamais) ne vaut que pour le déchargement **automatique** ; un
+  `SurfaceService.unload` explicite agit tout de suite si rien ne retient le monde.
+- **Tâche 10, approche d'un engin** : détectée par `Surfaces.watch` (chaque seconde, `surfaces.prepareFactor` fois le rayon de la
+  surface, 3 par défaut, « valeur de départ » non mesurée), pas dans le balayage de `Atmospheres`.
+- **Tâche 10, lois déclarées** : appliquées à un monde de data pack seulement si son enregistrement n'a pas déjà de loi (une loi
+  posée par un opérateur ou un mod n'est pas écrasée) ; retirer le champ ensuite ne retire pas la loi.
+- **Tâche 10, états** : jamais oubliés quand un astre disparaît (un mod absent ne doit pas faire perdre un `MODIFIED`).
 
 À rejouer (tâche 7) : passe complète `-PaxionOff`, où `MachineProtectionGameTests.priorityIsConfigurable` a échoué une fois
 sur 263 (« the priority was not taken: HIGHEST », vert seul ×20).

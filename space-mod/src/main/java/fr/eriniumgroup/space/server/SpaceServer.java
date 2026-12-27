@@ -100,6 +100,7 @@ public final class SpaceServer {
     private final fr.eriniumgroup.space.server.structures.StructureServiceImpl structures;
     private final long universeSeed;
     private Procedural procedural;
+    private final Surfaces surfaces;
     private long levelsNanos;
     private long levelsCalls;
     private int ticks;
@@ -156,6 +157,17 @@ public final class SpaceServer {
         guard("created worlds", dimensions::resume);
         // Une fois que tout ce dont on se sert existe : les cellules déjà réalisées sont refaites par leur générateur.
         this.procedural = new Procedural(this, universeSeed);
+        this.surfaces = new Surfaces(this);
+    }
+
+    /** Les mondes des surfaces d'astres : leur état, leur création à la demande, leur déchargement au repos. */
+    Surfaces surfaces() {
+        return surfaces;
+    }
+
+    /** La graine de l'univers, dont celles des surfaces se déduisent. */
+    long universeSeed() {
+        return universeSeed;
     }
 
     Procedural procedural() {
@@ -384,6 +396,7 @@ public final class SpaceServer {
     }
 
     void dataReloaded(Definitions.Data data) {
+        surfaces.dataReloaded();
         universe.data(data.systems(), data.bodies(), data.componentVersions());
         // Les fichiers écartés ou les composants gardés ont pu changer même si l'univers est le même.
         publish(universe.universe());
@@ -472,6 +485,7 @@ public final class SpaceServer {
         guard("chunk holds", holds::tick);
         guard("structure jobs", structures::tick);
         guard("procedural universe", () -> procedural.tick(ticks));
+        guard("surfaces", () -> surfaces.tick(ticks));
         guard("storage", () -> simulation.tick(0.05));
         guard("world time and weather", () -> {
             long began = System.nanoTime();
@@ -570,6 +584,8 @@ public final class SpaceServer {
                 AxionBridge.follow();
                 // Avant les mondes aussi : Minecraft lit la graine d'un monde pendant qu'il le construit.
                 guard("world seeds", () -> Levels.installSeeds(Records.direct(backend)));
+                // Un monde de data pack dont la surface donne une graine, s'il n'a pas déjà sa graine enregistrée.
+                guard("surface seeds", () -> Surfaces.installSeeds(Definitions.data().bodies()));
                 // Et avant eux, ce que le validateur de Forge doit savoir des chunks tenus : il passe avant le moteur.
                 guard("chunk holds", () -> ChunkHolds.readEarly(Records.direct(backend)));
             }
@@ -646,6 +662,24 @@ public final class SpaceServer {
             }
             return new SpaceSimulation.Settings(SpaceConfig.BACKUPS_KEPT.get(), SpaceConfig.MAX_CLOCK_RATE.get(),
                     policy == null ? SpaceSimulation.CatchUp.ELAPSED : policy::catchUp);
+        }
+
+        /** Un joueur casse un bloc : la surface où il le casse n'est plus à l'état où le moteur l'a faite. */
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+        public void broke(net.minecraftforge.event.level.BlockEvent.BreakEvent event) {
+            if (current != null && event.getPlayer() instanceof net.minecraft.server.level.ServerPlayer
+                    && event.getLevel() instanceof ServerLevel level) {
+                guard("surface change", () -> current.surfaces.blockChanged(level, event.getPos()));
+            }
+        }
+
+        /** Un joueur pose un bloc : de même. */
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+        public void placed(net.minecraftforge.event.level.BlockEvent.EntityPlaceEvent event) {
+            if (current != null && event.getEntity() instanceof net.minecraft.server.level.ServerPlayer
+                    && event.getLevel() instanceof ServerLevel level) {
+                guard("surface change", () -> current.surfaces.blockChanged(level, event.getPos()));
+            }
         }
 
         @SubscribeEvent

@@ -118,6 +118,14 @@ public final class SpaceCommands {
                                 .executes(context -> run(context, SpaceCommands::unloadWorld))))
                         .then(Commands.literal("remove").then(world("key")
                                 .executes(context -> run(context, SpaceCommands::removeWorld)))))
+                .then(Commands.literal("surface").requires(Permissions.command("surface", 3))
+                        .executes(context -> run(context, SpaceCommands::surfaces))
+                        .then(Commands.literal("prepare").then(Commands.argument("body", ResourceLocationArgument.id())
+                                .then(Commands.argument("surface", ResourceLocationArgument.id())
+                                        .executes(context -> run(context, SpaceCommands::prepareSurface)))))
+                        .then(Commands.literal("unload").then(Commands.argument("body", ResourceLocationArgument.id())
+                                .then(Commands.argument("surface", ResourceLocationArgument.id())
+                                        .executes(context -> run(context, SpaceCommands::unloadSurface))))))
                 .then(Commands.literal("holds").requires(Permissions.command("holds", 3))
                         .executes(context -> run(context, SpaceCommands::holds))
                         .then(Commands.literal("release").then(Commands.argument("id", UuidArgument.uuid())
@@ -464,6 +472,39 @@ public final class SpaceCommands {
         answer(context, space.dimensions().remove(key), done -> done
                 ? "World " + key.location() + " is removed; its folder is set aside under eriniumspace/removed"
                 : "No created world " + key.location() + " to remove");
+        return 1;
+    }
+
+    private static int surfaces(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        space.surfaces().describe().forEach(line -> reply(context, line));
+        return 1;
+    }
+
+    private static int prepareSurface(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        Id body = Convert.id(ResourceLocationArgument.getId(context, "body"));
+        Id surface = Convert.id(ResourceLocationArgument.getId(context, "surface"));
+        try {
+            answer(context, space.surfaces().prepare(body, surface),
+                    level -> "The world of " + body + " " + surface + " is " + level.dimension().location());
+        } catch (IllegalArgumentException e) {
+            context.getSource().sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+        return 1;
+    }
+
+    private static int unloadSurface(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        Id body = Convert.id(ResourceLocationArgument.getId(context, "body"));
+        Id surface = Convert.id(ResourceLocationArgument.getId(context, "surface"));
+        try {
+            answer(context, space.surfaces().unload(body, surface), done -> done
+                    ? "The world of " + body + " " + surface + " is unloaded"
+                    : "The world of " + body + " " + surface + " stays: something holds it, it is keep_loaded, or the "
+                            + "engine did not create it");
+        } catch (IllegalArgumentException e) {
+            context.getSource().sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
         return 1;
     }
 

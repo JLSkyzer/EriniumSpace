@@ -360,11 +360,20 @@ final class DimensionServiceImpl implements DimensionService {
         if (space.regions().erasesIn(Convert.dimension(level))) {
             return "a freed parcel of it is being emptied";
         }
+        if (space.structureLocks().anyIn(Convert.dimension(level))) {
+            return "a construction job holds a zone of it";
+        }
         int held = forRemoval ? 0 : space.holds().heldIn(Convert.dimension(level));
         if (held > 0) {
             return held + " chunk hold(s) keep it loaded (release them, or remove the world)";
         }
         return null;
+    }
+
+    /** Ce qui retient ce monde ouvert, ou {@code null} : la raison que donne {@code unload}, lue sans rien décharger. */
+    @Nullable
+    String busyReason(ServerLevel level) {
+        return busy(level, false);
     }
 
     private boolean unloadNow(ResourceKey<Level> key) {

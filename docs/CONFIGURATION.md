@@ -52,6 +52,8 @@ only matter once it is awake.
 | `dimensions.sleepSkipsClockedNights` | `false` | `true`: sleeping skips the night in a world whose time follows a clock. `false`: it does not, because the engine would set the time back at once |
 | `dimensions.maxCreated` | `64` | Most worlds the engine may have created during play (`DimensionService.create`), the unloaded ones counted and the removed ones not, from 0 to 100000. Beyond it a creation fails with `limit_reached`. A starting value, not measured on a real server |
 | `dimensions.maxLoaded` | `16` | Most **created** worlds loaded at once, from 0 to 1000 (the datapack worlds Minecraft loads are not counted). Beyond it a creation or a `load` fails with `limit_reached`; unload one first. Each loaded world costs memory and its chunks cost ticks. A starting value: one measure of an empty world is in the plan of lot 3 |
+| `dimensions.unloadIdleSeconds` | `600` | Seconds a **surface world the engine created** (a `template` or `provider` surface) stays loaded with nothing holding it before the engine unloads it, from 0 to 1000000, `0` for never. Nothing holding it means: no player, no chunk hold, no AxionEngine craft, no construction job, no passage, no vehicle landed on it, flying in it or travelling to its surface. Unloading saves the world and keeps its folder; asking for the surface again opens it as it was. A `keep_loaded` surface and a datapack world are never unloaded by the engine. A starting value, not measured on a real server |
+| `surfaces.prepareFactor` | `3.0` | A flying vehicle closer than this many radii to the centre of a body whose surface has no world yet makes the engine create that world, from 1 to 1000. Keep it at least `flight.entryFactor` (1.2) so the world is there when the descent starts; the world appears a few ticks after the request, so raise it for a very fast vehicle. A starting value, not measured |
 | `chunks.maxPerOwner` | `256` | Most chunks one owner may hold loaded without a player (`ChunkHoldService`), counted in **chunks** (a 4 x 4 hold is 16), from 0 to 10000000, `0` for no limit. Beyond it a hold fails with `limit_reached`. A starting value, not measured |
 | `chunks.maxTotal` | `1024` | Most chunks held loaded without a player, all owners together, from 0 to 100000000, `0` for no limit. Beyond it a hold fails with `limit_reached`. A chunk that ticks costs its ticks, one that only loads costs memory. A starting value: one measure of 100 empty chunks is in the plan of lot 3 |
 | `chunks.allowTicking` | `true` | `false`: a hold that gives its chunks their full chunk ticks (random ticks, spawning) with no player near is refused with `not_allowed`; holds that only keep chunks loaded stay possible |
@@ -98,6 +100,27 @@ say which craft are inside (a version that does not list them) is never unloaded
 `dimensions.maxCreated` counts the worlds that are not removed, so a mod that creates and removes worlds in a loop grows
 the disk without a bound. An operator purges `eriniumspace/removed/` by hand (the server stopped, or at least the folders
 no one will take back).
+
+## Surface worlds created on demand
+
+A surface that names a `template` (a world of a data pack) or a `provider` (a mod) has no world when the server starts. The
+engine creates it (`DimensionService.create`, so `dimensions.maxCreated` and `dimensions.maxLoaded` count it and refuse with
+`limit_reached` at the limit) when a vehicle flies within `surfaces.prepareFactor` radii of its body, when a trip to one of
+its points leaves (the arrival waits for the world; if the creation is refused, the vehicle arrives parked, as for a surface
+whose world does not exist), when a player or a mod runs `/space surface prepare <body> <surface>` or
+`SurfaceService.prepare`. A request that fails is not repeated by the engine for 600 ticks (30 s).
+
+An idle world is unloaded after `dimensions.unloadIdleSeconds` (see above); `SurfaceService.unload` and
+`/space surface unload <body> <surface>` unload at once if nothing holds it. A world holding chunk holds, a player, a craft
+or a vehicle is never unloaded (the log of the world service says why). A surface where a player placed or broke a block, or
+that a mod declared with `SurfaceService.markModified`, is `MODIFIED`: the engine never removes nor regenerates its world;
+it may unload it, and its blocks come back with it. `/space surface` lists every surface with its state.
+
+**Known limits, not fixed.** The seed of a created world is fixed at its creation (`surface.seed`, else derived from the
+seed of the universe and the ids of the body and surface), so changing it in the definition later changes nothing for a
+world that exists. The seed of a **datapack** world comes from the definition only the first time the world is recorded.
+The day and the weather laws a surface declares are applied to a world that has none; a law set by an operator or a mod is
+not overwritten, and removing the field from the definition does not remove the law from a world that has it.
 
 ## Chunks held without a player
 

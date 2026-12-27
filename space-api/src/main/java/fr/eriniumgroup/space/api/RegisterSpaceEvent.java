@@ -8,6 +8,7 @@ import fr.eriniumgroup.space.api.generation.SystemGenerator;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.MachineOwners;
+import fr.eriniumgroup.space.api.surfaces.SurfaceProvider;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
@@ -187,6 +188,14 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param generator le générateur
      */
     public abstract void systemGenerator(SystemGenerator generator);
+
+    /**
+     * Déclare un fournisseur de surface : ce qui fabrique le monde d'une surface d'astre à la place du modèle de data pack.
+     * Une surface le choisit par son champ {@code provider}.
+     *
+     * @param provider le fournisseur
+     */
+    public abstract void surfaceProvider(SurfaceProvider provider);
 
     /**
      * Déclare la conversion d'une table de mod vers sa version actuelle.

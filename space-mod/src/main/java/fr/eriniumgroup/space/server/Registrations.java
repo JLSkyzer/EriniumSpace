@@ -11,6 +11,7 @@ import fr.eriniumgroup.space.api.generation.SystemGenerator;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.MachineOwners;
+import fr.eriniumgroup.space.api.surfaces.SurfaceProvider;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
@@ -65,6 +66,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<StorageBackendFactory> storageBackends = new Registry<>("storage backend");
     final Registry<TableMigration> migrations = new Registry<>("table migration");
     final Registry<SystemGenerator> systemGenerators = new Registry<>("system generator");
+    final Registry<SurfaceProvider> surfaceProviders = new Registry<>("surface provider");
 
     private final Motions motions = new Motions();
 
@@ -79,6 +81,7 @@ public final class Registrations extends RegisterSpaceEvent {
         engineTypes();
         BuiltinLaws.clocks().forEach(clock -> levelClocks.add(clock.id(), clock, EriniumSpace.ID));
         BuiltinLaws.weathers().forEach(weather -> levelWeathers.add(weather.id(), weather, EriniumSpace.ID));
+        surfaceProviders.add(TemplateProvider.ID, new TemplateProvider(), EriniumSpace.ID);
     }
 
     /** Ce que le moteur fournit sous les mêmes formes que les mods. */
@@ -136,7 +139,7 @@ public final class Registrations extends RegisterSpaceEvent {
         return new ArrayList<>(List.of(systems, bodies, motionTypes, components, vesselTypes, destinationTypes,
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, ownershipProviders, clockPolicies, storageBackends, migrations,
-                systemGenerators));
+                systemGenerators, surfaceProviders));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -254,6 +257,11 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void systemGenerator(SystemGenerator generator) {
         systemGenerators.add(generator.id(), generator, mod());
+    }
+
+    @Override
+    public void surfaceProvider(SurfaceProvider provider) {
+        surfaceProviders.add(provider.id(), provider, mod());
     }
 
     @Override

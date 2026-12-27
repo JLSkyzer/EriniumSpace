@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.api.generation.ProceduralService;
 import fr.eriniumgroup.space.api.objects.ObjectService;
 import fr.eriniumgroup.space.api.ownership.OwnershipService;
 import fr.eriniumgroup.space.api.regions.RegionService;
+import fr.eriniumgroup.space.api.surfaces.SurfaceService;
 import fr.eriniumgroup.space.api.spaceevents.EventService;
 import fr.eriniumgroup.space.api.storage.SpaceStorage;
 import fr.eriniumgroup.space.api.structures.StructureService;
@@ -103,6 +104,9 @@ public interface SpaceService {
 
     /** {@return l'univers procédural : cellules de la galaxie engendrées à la demande, astres matérialisés à l'usage} */
     ProceduralService procedural();
+
+    /** {@return les mondes des surfaces d'astres : leur état, leur création à la demande, leur déchargement au repos} */
+    SurfaceService surfaces();
 
     /**
      * {@return la graine de l'univers, écrite une fois à la création du monde de jeu ; les graines des mondes en sont

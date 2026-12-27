@@ -285,6 +285,13 @@ final class VesselServiceImpl implements VesselService {
         fleet.all().forEach(vessel -> Flight.bodiesOf(vessel).forEach(sink));
     }
 
+    /** Vrai si un véhicule est en route vers cette surface. */
+    boolean travellingTo(Id body, Id surface) {
+        return fleet.all().stream().anyMatch(vessel -> vessel.state() instanceof VesselState.Travelling leg
+                && leg.to().asSurface().map(point -> point.body().equals(body) && point.surface().equals(surface))
+                        .orElse(false));
+    }
+
     /** Vrai si un véhicule est posé ou en vol dans ce monde, ou y a son corps. */
     boolean refersToDimension(Id dimension) {
         return fleet.all().stream().anyMatch(vessel -> {
@@ -493,7 +500,8 @@ final class VesselServiceImpl implements VesselService {
         to.asSurface().ifPresent(point -> {
             boolean world = space.universe().universe().body(point.body()).flatMap(b -> b.surface(point.surface()))
                     .map(s -> Convert.level(space.server(), s.dimension()) != null).orElse(false);
-            if (!world) {
+            // Un monde que le moteur sait faire (modèle ou fournisseur) se prépare au départ : le trajet l'attend.
+            if (!world && !space.surfaces().reachable(point.body(), point.surface())) {
                 throw unreachable("the world of this surface does not exist");
             }
         });
@@ -553,6 +561,9 @@ final class VesselServiceImpl implements VesselService {
         double now = now();
         SpaceContext context = context(now);
         Pose from = departure(vessel, to, context);
+        // Le monde de la surface d'arrivée se prépare dès le départ, le temps du voyage ; une demande qui échoue sera
+        // redite à l'arrivée, qui attend le monde ou se pose à l'arrêt.
+        to.asSurface().ifPresent(point -> space.surfaces().awaiting(point.body(), point.surface()));
         // Un engin pilotable part avec lui dans la zone de vol ; sans zone, un corps qui dure le retient.
         Optional<FlightZone> zone = pilotable(vessel.id()).flatMap(body -> zoneFor(from));
         // Le corps d'un mod qui ne dure pas n'est pas emmené dans la zone pour un trajet : un véhicule en route n'a pas de
@@ -905,6 +916,10 @@ final class VesselServiceImpl implements VesselService {
         boolean carried = inZone(id);
         if (lost(vessel, leg)) {
             fleet.update(vessel.withState(adrift(vessel, leg)));
+        } else if (leg.to().asSurface().filter(point -> space.surfaces().awaiting(point.body(), point.surface()))
+                .isPresent()) {
+            // Le monde de la surface se prépare : le trajet attend, le véhicule n'est pas laissé à côté.
+            return;
         } else if (leg.to().asSurface().isPresent() && carried) {
             space.atmospheres().land(view(vessel), leg);
         } else if (leg.to().asSurface().isPresent()) {

@@ -1,11 +1,13 @@
 package fr.eriniumgroup.space.core.world_generation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.LawRef;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.Box;
@@ -110,6 +112,95 @@ class DefinitionLoaderTest {
         assertRejected(PLANET.replace("\"t:under\"", "\"eriniumspace:surface\""), "twice");
         assertRejected("{ not json", "JSON");
         assertRejected("[]", "JSON");
+    }
+
+    // Les champs des surfaces à la demande (tâche 10)
+
+    private static String withSurface(String fields) {
+        return "{\"format\":1,\"radius\":1,\"surfaces\":[{\"dimension\":\"t:d\",\"entry_y\":100,\"exit_y\":200"
+                + (fields.isEmpty() ? "" : "," + fields) + "}]}";
+    }
+
+    private Surface onlySurface(String fields) {
+        DefinitionLoader.Loaded<Body> loaded = loader.loadBodies(Map.of(ID, withSurface(fields)));
+        assertEquals(List.of(), loaded.problems());
+        return loaded.items().get(0).surfaces().get(0);
+    }
+
+    private String problemOf(String fields) {
+        DefinitionLoader.Loaded<Body> loaded = loader.loadBodies(Map.of(ID, withSurface(fields)));
+        assertEquals(List.of(), loaded.items(), "the file should have been refused");
+        assertEquals(1, loaded.problems().size(), loaded.problems()::toString);
+        return loaded.problems().get(0);
+    }
+
+    @Test
+    void aSurfaceReadsItsTemplateSeedLawsProviderAndKeepLoaded() {
+        Surface surface = onlySurface("\"template\":\"t:flat\",\"seed\":-12345678901234,"
+                + "\"clock\":{\"law\":\"t:day\",\"params\":{\"period\":2400}},\"weather\":{\"law\":\"t:rain\"},"
+                + "\"provider\":\"t:maker\",\"keep_loaded\":true");
+        assertEquals(Optional.of(Id.parse("t:flat")), surface.template());
+        assertEquals(-12345678901234L, surface.seed().orElseThrow());
+        assertEquals(Optional.of(new LawRef(Id.parse("t:day"), "{\"period\":2400}")), surface.clock());
+        assertEquals(Optional.of(LawRef.of(Id.parse("t:rain"))), surface.weather());
+        assertEquals(Optional.of(Id.parse("t:maker")), surface.provider());
+        assertTrue(surface.keepLoaded());
+    }
+
+    @Test
+    void aSeedIsANumberOrAText() {
+        assertEquals(42L, onlySurface("\"seed\":42").seed().orElseThrow());
+        assertEquals(42L, onlySurface("\"seed\":\"42\"").seed().orElseThrow());
+        assertEquals(fr.eriniumgroup.space.core.dimensions.Seeds.parse("Mars"),
+                onlySurface("\"seed\":\"Mars\"").seed().orElseThrow());
+        assertEquals(Long.MAX_VALUE, onlySurface("\"seed\":9223372036854775807").seed().orElseThrow());
+        assertTrue(problemOf("\"seed\":1.5").contains("seed"));
+        assertTrue(problemOf("\"seed\":99999999999999999999").contains("seed"));
+        assertTrue(problemOf("\"seed\":true").contains("seed"));
+    }
+
+    @Test
+    void aTemplateNeedsItsWorldAndALawNeedsItsName() {
+        // Le monde que la surface prendra est toujours à dire : le modèle ne le nomme pas.
+        String noWorld = "{\"format\":1,\"radius\":1,\"surfaces\":[{\"template\":\"t:flat\",\"entry_y\":100,\"exit_y\":200}]}";
+        DefinitionLoader.Loaded<Body> loaded = loader.loadBodies(Map.of(ID, noWorld));
+        assertEquals(List.of(), loaded.items());
+        assertTrue(loaded.problems().get(0).contains("dimension"), loaded.problems()::toString);
+        assertTrue(problemOf("\"clock\":{\"params\":{}}").contains("clock.law"));
+        assertTrue(problemOf("\"weather\":{\"law\":3}").contains("weather.law"));
+        assertTrue(problemOf("\"clock\":\"t:day\"").contains("clock"));
+        assertTrue(problemOf("\"template\":\"no namespace\"").contains("template"));
+        assertTrue(problemOf("\"keep_loaded\":\"yes\"").contains("keep_loaded"));
+        assertTrue(problemOf("\"clock\":{\"law\":\"t:day\",\"period\":2}").contains("period"));
+    }
+
+    @Test
+    void anOldFileReadsAsBeforeWithNoTemplateAndNothingKept() {
+        Surface surface = onlySurface("");
+        assertTrue(surface.template().isEmpty());
+        assertTrue(surface.seed().isEmpty());
+        assertTrue(surface.clock().isEmpty());
+        assertTrue(surface.weather().isEmpty());
+        assertTrue(surface.provider().isEmpty());
+        assertFalse(surface.keepLoaded());
+    }
+
+    @Test
+    void theNewFieldsAreWrittenBackAndToBuilderKeepsThem() {
+        Surface full = Surface.builder(Surface.MAIN, Id.parse("t:d")).heights(100, 200).template(Id.parse("t:flat"))
+                .seed(7).clock(new LawRef(Id.parse("t:day"), "{\"period\":2400}")).weather(LawRef.of(Id.parse("t:rain")))
+                .provider(Id.parse("t:maker")).keepLoaded(true).build();
+        assertEquals(full, full.toBuilder().build());
+        Body body = Body.builder(ID).radius(5).surface(full).build();
+        DefinitionLoader.Loaded<Body> loaded = loader.loadBodies(Map.of(ID, loader.write(body, Map.of())));
+        assertEquals(List.of(), loaded.problems());
+        assertEquals(List.of(body), loaded.items());
+        // Une surface sans rien de tout cela s'écrit comme avant : aucun champ en plus.
+        Surface plain = Surface.builder(Surface.MAIN, Id.parse("t:d")).heights(100, 200).build();
+        String written = loader.write(Body.builder(ID).radius(5).surface(plain).build(), Map.of());
+        assertFalse(written.contains("template") || written.contains("seed") || written.contains("keep_loaded")
+                || written.contains("clock") || written.contains("weather") || written.contains("provider"), written);
+        assertFalse(plain.equals(full));
     }
 
     @Test
