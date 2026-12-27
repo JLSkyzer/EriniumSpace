@@ -498,6 +498,15 @@ space.structures().exportVanilla(id, path);        // a structure block can load
   first. `exportVanilla` writes the empty places as absent blocks, which is how structure blocks save them; **anchors and
   `meta` do not leave** (Minecraft has no field for them). Block ids of mods that are not installed pass through: it is
   placement that will say it does not know them.
+- **Plans built by code.** A mod that makes its places instead of drawing them (an asteroid shaped by a seed, a wreck) builds a
+  `Blueprint` with `Blueprint.builder(sizeX, sizeY, sizeZ).block(x, y, z, "minecraft:stone").data(x, y, z, nbt).anchor("pad", x, y, z)...build()`
+  and calls `space.structures().register(id, plan)`: the plan is written as a `.bp` file all at once and noted in the register, like a
+  capture or an import (`IN_USE` if the name is taken, `TOO_LARGE` over `structures.maxVolume`, `maxEntities` or `maxFileBytes`).
+  It lives until `delete(id)`: a plan placed once is deleted once placed. The example does exactly this for its asteroids and
+  wrecks (`Sites`): it registers the plan of the place a shuttle comes to, asks a `ChunkHold` on its zone, **waits until the
+  chunks and their entities are loaded** (a placement refuses a zone that is not), places it with `anchor("pad")`, and lets the
+  player out on the pad when the job is `DONE`; a stop in the middle is undone by the engine, and the example builds the
+  place again at the next visit. `data(...)` takes the block entity as uncompressed NBT bytes (`NbtIo.write`).
 - **A hostile or damaged file is a refusal and nothing else**: a plan file has a version, a length and a checksum, its sizes
   are checked before anything is allocated, it is unpacked no further than its own announced size allows, and every count
   and length in it is bounded (`BlueprintCodec`). A file written by a newer engine is refused as such, not read. A structure

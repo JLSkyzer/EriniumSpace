@@ -25,6 +25,7 @@ public final class Ticks {
         }
         MinecraftServer server = event.getServer();
         ticks++;
+        Sites.settle(server);
         if (ticks % 10 == 0) {
             keepInside(server);
             Deck.tick(server);
@@ -70,6 +71,12 @@ public final class Ticks {
                 }
             }
         }
+    }
+
+    /** Ce qui se bâtit s'arrête avec le serveur : le moteur défera ce qui était écrit au prochain démarrage. */
+    @SubscribeEvent
+    public void stopped(net.minecraftforge.event.server.ServerStoppedEvent event) {
+        Sites.reset();
     }
 
     @SubscribeEvent

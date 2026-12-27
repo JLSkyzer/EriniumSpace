@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.api.structures;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.blueprint.Blueprint;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
@@ -119,6 +120,24 @@ public interface StructureService {
      * @throws fr.eriniumgroup.space.api.SpaceRefusedException voir {@link #importResource}
      */
     Id importFile(Path file, Id blueprint);
+
+    /**
+     * Enregistre un plan <b>construit par le code</b> ({@link Blueprint#builder}), pour
+     * le poser ensuite comme un plan capturé ou importé : un astéroïde, une épave ou une salle que le mod engendre au lieu
+     * de la dessiner. Le plan est écrit d'un seul coup en fichier {@code .bp} et noté dans le registre, comme par une
+     * capture ou un import ; il vit jusqu'à {@link #delete} (un plan que l'on n'a posé qu'une fois se supprime ensuite).
+     * Les mêmes limites que l'import s'appliquent ({@code structures.maxVolume}, {@code structures.maxEntities},
+     * {@code structures.maxFileBytes}). L'origine du plan ({@code meta "source"}) est notée {@code code} si le plan ne la
+     * donne pas.
+     *
+     * @param blueprint l'identifiant du plan à écrire
+     * @param plan      le plan
+     * @return l'identifiant du plan
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException {@code IN_USE} si un plan porte déjà ce nom, {@code TOO_LARGE}
+     *                                                         si le plan dépasse les limites
+     * @throws IllegalArgumentException                        si l'identifiant ne peut pas être un nom de fichier
+     */
+    Id register(Id blueprint, Blueprint plan);
 
     /**
      * Écrit un plan en structure de Minecraft ({@code .nbt}, compressé), pour les outils (un bloc de structure la charge).

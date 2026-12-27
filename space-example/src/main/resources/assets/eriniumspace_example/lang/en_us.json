@@ -30,6 +30,7 @@
   "destination.eriniumspace_example.orbit": "orbit of %s",
   "destination.eriniumspace_example.lost": "a lost station",
   "destination.eriniumspace_example.wreck": "Wreck",
+  "message.eriniumspace_example.site.building": "The rock is taking shape...",
   "message.eriniumspace_example.site.gone": "There is nothing left there",
   "event.eriniumspace_example.comet": "A comet is crossing the system",
   "event.eriniumspace_example.solar_storm": "Solar storm: stay under cover",

@@ -565,6 +565,60 @@ public final class PlacementGameTests {
                 .thenSucceed();
     }
 
+    // Un plan construit par le code
+
+    /**
+     * Un plan que le code construit (un astéroïde, une épave) s'enregistre comme un plan capturé : le registre le connaît,
+     * il se pose avec ses données de bloc et son ancre, un second du même nom est refusé, et il se supprime.
+     */
+    @GameTest(template = "empty", batch = "placement", timeoutTicks = 400)
+    public static void aPlanBuiltInCodeIsRegisteredAndPlaced(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 32).offset(3, 2, 2);
+        Id id = plan("code");
+        CompoundTag chest = new CompoundTag();
+        chest.putString("id", "minecraft:chest");
+        chest.putString("CustomName", "{\"text\":\"built by code\"}");
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try {
+            NbtIo.write(chest, new java.io.DataOutputStream(bytes));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        fr.eriniumgroup.space.core.blueprint.Blueprint plan = fr.eriniumgroup.space.core.blueprint.Blueprint.builder(3, 2, 2)
+                .block(0, 0, 0, "minecraft:stone").block(1, 0, 0, "minecraft:chest").data(1, 0, 0, bytes.toByteArray())
+                .block(2, 1, 1, "minecraft:gold_block").anchor("gold", 2, 1, 1).build();
+        StructureJob<StructureResult>[] job = new StructureJob[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(structures(helper).blueprint(id).isEmpty(), "the plan exists before it is registered");
+                    helper.assertTrue(structures(helper).register(id, plan).equals(id), "register did not return the id");
+                    BlueprintInfo info = structures(helper).blueprint(id).orElse(null);
+                    helper.assertTrue(info != null, "the register does not know the plan " + id);
+                    helper.assertTrue(info.blocks() == 3, "the plan has " + info.blocks() + " blocks, not 3");
+                    helper.assertTrue(info.meta().getOrDefault("source", "").equals("code"), "the source of the plan is "
+                            + info.meta());
+                    refusedWith(helper, SpaceRefusedException.IN_USE, () -> structures(helper).register(id, plan));
+                    // L'ancre « gold » tombe sur le point demandé : l'or est en {@code at}.
+                    job[0] = structures(helper).place(id).at(OVERWORLD, at).anchor("gold").submit();
+                }))
+                .thenWaitUntil(guard(() -> succeeded(helper, job[0])))
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(level.getBlockState(at).is(Blocks.GOLD_BLOCK), "the anchor is not on " + at + ": "
+                            + level.getBlockState(at));
+                    helper.assertTrue(level.getBlockState(at.offset(-2, -1, -1)).is(Blocks.STONE), "no stone at the origin");
+                    BlockEntity placed = level.getBlockEntity(at.offset(-1, -1, -1));
+                    helper.assertTrue(placed instanceof ChestBlockEntity chestAt
+                            && chestAt.getCustomName() != null
+                            && chestAt.getCustomName().getString().equals("built by code"),
+                            "the data of the chest were not placed: " + placed);
+                    structures(helper).delete(id);
+                    helper.assertTrue(structures(helper).blueprint(id).isEmpty(), "the plan is still registered");
+                    wipe(level, box(at.offset(-2, -1, -1), 3, 2, 2));
+                }))
+                .thenSucceed();
+    }
+
     // Rotation et miroir
 
     @GameTest(template = "empty", batch = "placement", timeoutTicks = 400)

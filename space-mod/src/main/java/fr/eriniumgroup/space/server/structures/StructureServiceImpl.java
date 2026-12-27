@@ -591,6 +591,28 @@ public final class StructureServiceImpl implements StructureService {
         }
     }
 
+    @Override
+    public Id register(Id blueprint, Blueprint plan) {
+        onServerThread();
+        BlueprintStore.checkId(Objects.requireNonNull(blueprint, "blueprint"));
+        Objects.requireNonNull(plan, "plan");
+        if (files.exists(blueprint)) {
+            throw new SpaceRefusedException(SpaceRefusedException.IN_USE, "a plan named " + blueprint + " exists");
+        }
+        long volume = plan.volume();
+        if (volume > Math.min(Blueprint.MAX_VOLUME, SpaceConfig.STRUCTURES_MAX_VOLUME.get())
+                || plan.entities().size() > Math.min(Blueprint.MAX_ENTITIES, SpaceConfig.STRUCTURES_MAX_ENTITIES.get())) {
+            throw new SpaceRefusedException(SpaceRefusedException.TOO_LARGE, "the plan holds " + volume + " places and "
+                    + plan.entities().size() + " entities, over structures.maxVolume or structures.maxEntities");
+        }
+        try {
+            return stored(blueprint, withSource(plan, "code"));
+        } catch (IOException e) {
+            throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED,
+                    "the plan " + blueprint + " could not be written: " + e.getMessage());
+        }
+    }
+
     private Id imported(InputStream in, Id blueprint, String source) throws IOException {
         if (files.exists(blueprint)) {
             throw new SpaceRefusedException(SpaceRefusedException.IN_USE, "a plan named " + blueprint + " exists");
@@ -608,6 +630,11 @@ public final class StructureServiceImpl implements StructureService {
             // lecture est atteinte : un fichier hostile n'est jamais qu'un refus.
             throw new SpaceRefusedException(SpaceRefusedException.UNREADABLE, "not a readable structure: " + e.getMessage());
         }
+        return stored(blueprint, plan);
+    }
+
+    /** Écrit le plan comme fichier et le note au registre : la fin commune d'un import et d'un plan fait par du code. */
+    private Id stored(Id blueprint, Blueprint plan) throws IOException {
         byte[] file = BlueprintCodec.write(plan);
         if (file.length > SpaceConfig.STRUCTURES_MAX_FILE_BYTES.get()) {
             throw new SpaceRefusedException(SpaceRefusedException.TOO_LARGE, "the plan would be " + file.length

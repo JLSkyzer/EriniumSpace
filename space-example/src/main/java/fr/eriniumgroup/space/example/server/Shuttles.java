@@ -577,9 +577,25 @@ public final class Shuttles {
             refused(player, vessel, "site.gone");
             return;
         }
-        leave(player);
-        Areas.sent(player);
-        stepOnto(player, Game.spaceLevel(player.server), site.pad());
+        if (Sites.building(site)) {
+            Game.tell(player, "site.building");
+        }
+        // Un lieu qui vient d'être découvert se bâtit sur plusieurs ticks : on y envoie le joueur quand il est fini.
+        UUID who = player.getUUID();
+        MinecraftServer server = player.server;
+        Sites.whenReady(site, built -> {
+            ServerPlayer there = server.getPlayerList().getPlayer(who);
+            if (there == null || boarded(there).filter(v -> v.id().equals(vessel.id())).isEmpty()) {
+                return;
+            }
+            if (!built) {
+                refused(there, vessel, "site.gone");
+                return;
+            }
+            leave(there);
+            Areas.sent(there);
+            stepOnto(there, Game.spaceLevel(server), site.pad());
+        });
     }
 
     private static void land(ServerPlayer player, Vessel vessel, Body body, Surface surface, boolean entry) {

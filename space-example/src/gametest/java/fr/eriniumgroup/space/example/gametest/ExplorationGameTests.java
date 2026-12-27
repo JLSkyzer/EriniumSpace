@@ -51,6 +51,12 @@ public final class ExplorationGameTests {
                 .post(new BlockEvent.BreakEvent(level, pos, level.getBlockState(pos), player));
     }
 
+    /** Un lieu se bâtit par le service de constructions, sur plusieurs ticks : on y arrive quand il est fini. */
+    private static boolean onASite(GameTestHelper helper, ServerPlayer player) {
+        return Trips.space(helper).regions().allAt((ServerLevel) player.level(), player.blockPosition()).stream()
+                .anyMatch(region -> region.type().equals(Ids.SITE));
+    }
+
     private static Region regionAt(GameTestHelper helper, ServerLevel level, BlockPos pos, Id type) {
         return Trips.space(helper).regions().allAt(level, pos).stream().filter(r -> r.type().equals(type))
                 .findFirst().orElseThrow();
@@ -80,8 +86,10 @@ public final class ExplorationGameTests {
         helper.assertTrue(Places.chart(Trips.shuttle(helper, player)).stream()
                 .anyMatch(d -> d.type().equals(Ids.PLACE)), "the map offers no asteroid");
         Trips.leave(helper, player, asteroid);
-        helper.startSequence().thenWaitUntil(() -> Trips.arrived(helper, player)).thenExecute(() -> {
-            Shuttles.airlockUsed(player, false);
+        helper.startSequence().thenWaitUntil(() -> Trips.arrived(helper, player))
+                .thenExecute(() -> Shuttles.airlockUsed(player, false))
+                .thenWaitUntil(() -> helper.assertTrue(onASite(helper, player), "the asteroid is not built yet"))
+                .thenExecute(() -> {
             ServerLevel level = (ServerLevel) player.level();
             helper.assertTrue(level.dimension() == Ids.SPACE_LEVEL, "not in space");
             BlockPos pad = player.blockPosition().west();
@@ -109,8 +117,10 @@ public final class ExplorationGameTests {
             String key = SiteKey.wreck(wreck.id()) + "|";
             Trips.leave(helper, player, Places.chart(Trips.shuttle(helper, player)).stream()
                     .filter(d -> d.key().startsWith(key)).findFirst().orElseThrow());
-        }).thenWaitUntil(() -> Trips.arrived(helper, player)).thenExecute(() -> {
-            Shuttles.airlockUsed(player, false);
+        }).thenWaitUntil(() -> Trips.arrived(helper, player))
+                .thenExecute(() -> Shuttles.airlockUsed(player, false))
+                .thenWaitUntil(() -> helper.assertTrue(onASite(helper, player), "the wreck is not built yet"))
+                .thenExecute(() -> {
             ServerLevel level = (ServerLevel) player.level();
             helper.assertTrue(level.getBlockState(player.blockPosition().west()).is(ExampleContent.LAUNCH_PAD.get()),
                     "not next to the wreck pad");

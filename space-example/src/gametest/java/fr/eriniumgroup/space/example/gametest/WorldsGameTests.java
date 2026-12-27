@@ -5,24 +5,31 @@ import fr.eriniumgroup.space.api.dimensions.DimensionInfo;
 import fr.eriniumgroup.space.api.generation.Generated;
 import fr.eriniumgroup.space.api.structures.BlueprintInfo;
 import fr.eriniumgroup.space.api.structures.StructureJob;
+import fr.eriniumgroup.space.api.structures.StructureStartEvent;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.Box;
+import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.generation.GalaxyCell;
 import fr.eriniumgroup.space.core.generation.GalaxyGrid;
 import fr.eriniumgroup.space.core.generation.GenerationContext;
 import fr.eriniumgroup.space.example.EriniumSpaceExample;
+import fr.eriniumgroup.space.example.common.AsteroidField;
 import fr.eriniumgroup.space.example.common.Ids;
+import fr.eriniumgroup.space.example.common.SiteKey;
 import fr.eriniumgroup.space.example.common.Stars;
 import fr.eriniumgroup.space.example.content.ExampleContent;
+import fr.eriniumgroup.space.example.server.Shuttles;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
+import java.util.stream.IntStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
@@ -30,10 +37,13 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -249,5 +259,137 @@ public final class WorldsGameTests {
                     }
                 }))
                 .thenSucceed();
+    }
+
+    private static boolean onASite(SpaceService space, ServerPlayer player) {
+        return space.regions().allAt((ServerLevel) player.level(), player.blockPosition()).stream()
+                .anyMatch(region -> region.type().equals(Ids.SITE));
+    }
+
+    /**
+     * The asteroid of a first visit is built by the structure service of the engine: a plan the example builds in code, the
+     * engine registers and places over several ticks, and the player is let out onto the pad when it is done, not before.
+     */
+    @GameTest(template = "empty", batch = "worldsAsteroid", timeoutTicks = 1500)
+    public static void theAsteroidIsBuiltByTheStructureService(GameTestHelper helper) {
+        SpaceService space = Trips.space(helper);
+        Body sun = space.universe().body(Ids.id("sun")).orElseThrow();
+        AsteroidField belt = AsteroidField.of(sun).orElseThrow();
+        ServerPlayer player = TestPlayers.connected(helper);
+        BlockPos home = helper.absolutePos(new BlockPos(1, 1, 1));
+        helper.getLevel().setBlockAndUpdate(home, ExampleContent.LAUNCH_PAD.get().defaultBlockState());
+        Shuttles.padUsed(player, helper.getLevel(), home, false);
+        // The world of the tests survives from one pass to the next: an asteroid nobody has visited yet.
+        String name = IntStream.range(0, belt.count()).mapToObj(i -> SiteKey.asteroid(sun.id(), i))
+                .filter(rock -> space.regions().all().stream().noneMatch(r -> r.type().equals(Ids.SITE)
+                        && r.data().getString("Place").startsWith(rock + "|")))
+                .findFirst().orElseThrow();
+        int index = SiteKey.index(name, sun.id()).orElseThrow();
+        Destination asteroid = new Destination(Ids.PLACE,
+                new SiteKey(name, sun.id(), belt.asteroid(sun.id(), index).orbit()).write());
+        List<StructureStartEvent> starts = new ArrayList<>();
+        Consumer<StructureStartEvent> listener = starts::add;
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, StructureStartEvent.class, listener);
+        int[] tick = new int[2];
+        Trips.leave(helper, player, asteroid);
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> Trips.arrived(helper, player)))
+                .thenExecute(guard(() -> {
+                    Shuttles.airlockUsed(player, false);
+                    check(!onASite(space, player), "the player is already on the asteroid: it was not built by a job");
+                    tick[0] = helper.getLevel().getServer().getTickCount();
+                }))
+                .thenWaitUntil(guard(() -> check(onASite(space, player), "the player is not on the asteroid yet")))
+                .thenExecute(guard(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(listener);
+                    tick[1] = helper.getLevel().getServer().getTickCount();
+                    ServerLevel level = (ServerLevel) player.level();
+                    check(level.dimension() == Ids.SPACE_LEVEL, "not in space");
+                    check(starts.size() == 1, "the structure service started " + starts.size() + " jobs for the asteroid");
+                    StructureStartEvent start = starts.get(0);
+                    check(start.kind() == fr.eriniumgroup.space.api.structures.StructureEvent.Kind.PLACE
+                            && start.dimension().equals(Ids.SPACE), "the job is " + start.kind() + " in " + start.dimension());
+                    check(start.job().state() == StructureJob.State.DONE, "the player arrived with the job "
+                            + start.job().state());
+                    BlockPos pad = player.blockPosition().west();
+                    check(level.getBlockState(pad).is(ExampleContent.LAUNCH_PAD.get()), "not next to the pad");
+                    check(!level.getBlockState(pad.below(5)).isAir(), "no rock under the pad");
+                    check(start.box().minX() <= pad.getX() && pad.getX() <= start.box().maxX()
+                            && start.box().minY() <= pad.getY() && pad.getY() <= start.box().maxY()
+                            && start.box().minZ() <= pad.getZ() && pad.getZ() <= start.box().maxZ(),
+                            "the pad is outside the zone the job wrote: " + start.box());
+                    check(space.structures().blueprints().stream().noneMatch(plan -> plan.id().path().startsWith("site/")),
+                            "the plan of the asteroid is still registered");
+                    EriniumSpaceExample.LOGGER.info("[worlds] the asteroid took {} ticks to build, {} blocks", tick[1] - tick[0],
+                            start.box());
+                    helper.getLevel().getServer().getPlayerList().remove(player);
+                }))
+                .thenSucceed();
+    }
+
+    /**
+     * What a surface made on demand costs, with the template of the example: the world made, unloaded, opened again, three
+     * times over (the first is cold, the next ones warm). One value each, printed as {@code [mesure]} lines: the run of the
+     * machine decides, so each line says the load it ran under.
+     */
+    @GameTest(template = "empty", batch = "worldsMeasure", timeoutTicks = 3000)
+    public static void measureASurfaceOnDemand(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        SpaceService space = Trips.space(helper);
+        GenerationContext context = GenerationContext.of(EriniumSpaceExample.ID, 20_261_227L, new GalaxyGrid(10),
+                new GalaxyCell(777_002, 5, 3));
+        List<Generated> made = new Stars().generate(context);
+        Body planet = made.get(0).bodies().stream().filter(body -> !body.surfaces().isEmpty()).findFirst().orElseThrow();
+        Surface surface = planet.surfaces().get(0);
+        ResourceKey<Level> key = Ids.level(surface.dimension());
+        com.sun.management.OperatingSystemMXBean machine = (com.sun.management.OperatingSystemMXBean)
+                java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+        long[] started = new long[1];
+        int[] startTick = new int[1];
+        CompletableFuture<?>[] pending = new CompletableFuture[1];
+        List<String> lines = new ArrayList<>();
+        java.util.function.Supplier<String> load = () -> String.format(java.util.Locale.ROOT, "machine cpu %.0f %%",
+                machine.getCpuLoad() * 100);
+        var sequence = helper.startSequence()
+                .thenExecute(guard(() -> {
+                    check(server.getLevel(key) == null, "the world exists before it is asked for");
+                    space.bodies().putSystems(made.stream().map(Generated::system).toList());
+                    space.bodies().put(made.get(0).bodies());
+                }));
+        for (int cycle = 1; cycle <= 3; cycle++) {
+            final int round = cycle;
+            String name = round == 1 ? "1 cold" : round + " warm";
+            sequence = sequence
+                    .thenExecute(guard(() -> {
+                        started[0] = System.nanoTime();
+                        startTick[0] = server.getTickCount();
+                        pending[0] = space.surfaces().prepare(planet.id(), surface.id());
+                    }))
+                    .thenWaitUntil(guard(() -> check(pending[0].isDone(), "the world is not made yet")))
+                    .thenExecute(guard(() -> {
+                        get((CompletableFuture<ServerLevel>) pending[0]);
+                        check(server.getLevel(key) != null, "the world is not loaded");
+                        lines.add(String.format(java.util.Locale.ROOT, "[mesure] surface %s, %s: %.1f ms, %d ticks, %s",
+                                round == 1 ? "created" : "opened again", name, (System.nanoTime() - started[0]) / 1e6,
+                                server.getTickCount() - startTick[0], load.get()));
+                        started[0] = System.nanoTime();
+                        startTick[0] = server.getTickCount();
+                        pending[0] = space.surfaces().unload(planet.id(), surface.id());
+                    }))
+                    .thenWaitUntil(guard(() -> check(pending[0].isDone(), "the world is not unloaded yet")))
+                    .thenExecute(guard(() -> {
+                        check(Boolean.TRUE.equals(get((CompletableFuture<Boolean>) pending[0])), "the world stays loaded");
+                        check(server.getLevel(key) == null, "the world is still there");
+                        lines.add(String.format(java.util.Locale.ROOT, "[mesure] surface unloaded, %s: %.1f ms, %d ticks, %s",
+                                name, (System.nanoTime() - started[0]) / 1e6, server.getTickCount() - startTick[0],
+                                load.get()));
+                    }));
+        }
+        sequence.thenExecute(guard(() -> {
+            lines.forEach(line -> EriniumSpaceExample.LOGGER.info(line));
+            space.dimensions().remove(key);
+            made.get(0).bodies().forEach(body -> space.bodies().remove(body.id(), RemovalPolicy.REATTACH_TO_PARENT));
+            space.bodies().removeSystem(made.get(0).system().id());
+        })).thenIdle(5).thenSucceed();
     }
 }
