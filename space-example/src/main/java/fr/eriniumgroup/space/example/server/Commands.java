@@ -12,9 +12,11 @@ import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RestoreReport;
+import fr.eriniumgroup.space.api.structures.StructureJob;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.Ref;
@@ -22,13 +24,17 @@ import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.example.common.Ids;
 import fr.eriniumgroup.space.example.common.Looks;
 import fr.eriniumgroup.space.example.skiff.Skiffs;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.GameProfileArgument;
+import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -49,6 +55,7 @@ public final class Commands {
     public void register(RegisterCommandsEvent event) {
         event.getDispatcher().register(literal("space")
                 .then(stations())
+                .then(bases())
                 .then(Skiffs.commands())
                 .then(literal("goto").requires(source -> source.hasPermission(2))
                         .then(net.minecraft.commands.Commands.argument("id", ResourceLocationArgument.id())
@@ -107,6 +114,83 @@ public final class Commands {
             throw new IllegalArgumentException("No moonlet of that name");
         }
         reply(context, "Removed");
+        return 1;
+    }
+
+    // Les bases : un plan capturé dans un monde, posé dans un autre par le service de constructions du moteur
+
+    /** Les travaux lancés par ces commandes, pour pouvoir les annuler. */
+    private static final List<StructureJob<?>> BASE_JOBS = new ArrayList<>();
+
+    private static LiteralArgumentBuilder<CommandSourceStack> bases() {
+        return literal("base").requires(source -> source.hasPermission(2))
+                .then(literal("capture").then(net.minecraft.commands.Commands.argument("name", StringArgumentType.word())
+                        .then(net.minecraft.commands.Commands.argument("from", BlockPosArgument.blockPos())
+                                .then(net.minecraft.commands.Commands.argument("to", BlockPosArgument.blockPos())
+                                        .executes(context -> run(context, Commands::captureBase))))))
+                .then(literal("place").then(net.minecraft.commands.Commands.argument("name", StringArgumentType.word())
+                        .then(net.minecraft.commands.Commands.argument("at", BlockPosArgument.blockPos())
+                                .then(net.minecraft.commands.Commands.argument("pace",
+                                        IntegerArgumentType.integer(1, 100_000))
+                                        .executes(context -> run(context, Commands::placeBase))))))
+                .then(literal("cancel").executes(context -> run(context, Commands::cancelBases)))
+                .then(literal("forget").then(net.minecraft.commands.Commands.argument("name", StringArgumentType.word())
+                        .executes(context -> run(context, Commands::forgetBase))));
+    }
+
+    private static Id base(CommandContext<CommandSourceStack> context) {
+        return Ids.id("base/" + StringArgumentType.getString(context, "name").toLowerCase(Locale.ROOT));
+    }
+
+    private static Id dimension(CommandSourceStack source) {
+        return Ids.of(source.getLevel().dimension());
+    }
+
+    private static int captureBase(CommandContext<CommandSourceStack> context, SpaceService space)
+            throws CommandSyntaxException {
+        BlockPos from = BlockPosArgument.getLoadedBlockPos(context, "from");
+        BlockPos to = BlockPosArgument.getLoadedBlockPos(context, "to");
+        Id plan = base(context);
+        StructureJob<?> job = space.structures().capture(plan, dimension(context.getSource()))
+                .box(Box.between(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ())).submit();
+        BASE_JOBS.add(job);
+        reply(context, "Capturing " + plan.path() + "...");
+        job.result().whenComplete((info, failure) -> context.getSource().getServer().execute(() -> context.getSource()
+                .sendSystemMessage(Component.literal(failure == null ? "Captured " + plan.path() : "Capture failed: "
+                        + failure.getMessage()))));
+        return 1;
+    }
+
+    private static int placeBase(CommandContext<CommandSourceStack> context, SpaceService space)
+            throws CommandSyntaxException {
+        BlockPos at = BlockPosArgument.getLoadedBlockPos(context, "at");
+        int pace = IntegerArgumentType.getInteger(context, "pace");
+        Id plan = base(context);
+        StructureJob<?> job = space.structures().place(plan).at(dimension(context.getSource()), at).pace(pace).submit();
+        BASE_JOBS.add(job);
+        reply(context, "Placing " + plan.path() + " at " + pace + " blocks per second...");
+        job.result().whenComplete((result, failure) -> context.getSource().getServer().execute(() -> context.getSource()
+                .sendSystemMessage(Component.literal(failure == null ? "Placed " + plan.path() + ": " + result
+                        : "Placement ended: " + (failure.getCause() == null ? failure : failure.getCause())))));
+        return 1;
+    }
+
+    private static int cancelBases(CommandContext<CommandSourceStack> context, SpaceService space) {
+        int cancelled = 0;
+        for (StructureJob<?> job : BASE_JOBS) {
+            if (job.state() == StructureJob.State.QUEUED || job.state() == StructureJob.State.RUNNING) {
+                job.cancel();
+                cancelled++;
+            }
+        }
+        BASE_JOBS.clear();
+        reply(context, cancelled + " job(s) cancelled");
+        return cancelled;
+    }
+
+    private static int forgetBase(CommandContext<CommandSourceStack> context, SpaceService space) {
+        space.structures().delete(base(context));
+        reply(context, "Forgotten");
         return 1;
     }
 

@@ -181,6 +181,15 @@ if (filmScenario) {
             dir.mkdirs()
             new File(dir, 'options.txt').text =
                     'onboardAccessibility:false\npauseOnLostFocus:false\nsoundCategory_master:0.0\nlang:fr_fr\n'
+            // Le film des mondes veut le générateur d'exemple : le moteur ne génère rien tant qu'un réglage ne le nomme pas.
+            if (filmScenario.toString().startsWith('mondes')) {
+                def configs = new File(dir, 'defaultconfigs')
+                configs.mkdirs()
+                new File(configs, 'eriniumspace-server.toml').text =
+                        '[procedural]\n\tgenerator = "eriniumspace_example:stars"\n'
+            } else {
+                delete new File(dir, 'defaultconfigs/eriniumspace-server.toml')
+            }
         }
     }
 }

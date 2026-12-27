@@ -5,6 +5,7 @@ import fr.eriniumgroup.space.api.client.SpaceClientApi;
 import fr.eriniumgroup.space.api.client.VesselView;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
@@ -35,6 +36,7 @@ final class Scenarios {
             case "transit", "transit-mesure" -> transit();
             case "serveur" -> server();
             case "skiff" -> skiff();
+            case "mondes", "mondes-mesure" -> mondes();
             default -> throw new IllegalArgumentException("unknown film scenario " + name);
         };
     }
@@ -263,6 +265,129 @@ final class Scenarios {
                 new Shot(null, 0, 6, toward("home"), "Terra vue depuis Luna"),
                 new Shot("space goto eriniumspace_example:cinder", 2, 6, toward("cinder"), "Cinder et son atmosphère"),
                 new Shot("space time rate 1", 0.5, 2, toward("cinder"), "Cinder et son atmosphère"));
+    }
+
+    // Les mondes (lot 3) : jour et météo propres, planète engendrée, plate-forme posée sur un autre monde, monde à la demande.
+
+    /** Où le joueur se tenait sur la planète engendrée, pour y revenir après le déchargement du monde. */
+    private static Vec3 onPlanet;
+
+    private static Runnable say(String command) {
+        return () -> Minecraft.getInstance().player.connection.sendCommand(command);
+    }
+
+    /** Un astre engendré (sa surface nomme un modèle) tel que le client le connaît ; vide tant que le serveur ne l'a pas fait. */
+    private static Optional<Body> generated() {
+        return space().universe().bodies().stream()
+                .filter(body -> body.surfaces().stream().anyMatch(surface -> surface.template().isPresent()))
+                .min(java.util.Comparator.comparing(body -> body.id().toString()));
+    }
+
+    private static Surface planetSurface() {
+        return generated().orElseThrow(() -> new IllegalStateException("no generated planet")).surfaces().get(0);
+    }
+
+    private static String planetWorld() {
+        return planetSurface().dimension().toString();
+    }
+
+    /**
+     * Le joueur passe dans ce monde : {@code spreadplayers} reste dans le monde où l'on est (Minecraft 1.20.1), c'est
+     * {@code tp} dans un {@code execute in} qui change de monde ; on monte haut, puis on se pose sur le sol.
+     */
+    private static List<Shot> go(String dimension) {
+        return List.of(
+                new Shot("execute in " + dimension + " run tp @s 0 200 0", 1.5, 0, null, ""),
+                new Shot("execute in " + dimension + " run spreadplayers 0 0 1 8 false @s", 1.5, 0, null, ""));
+    }
+
+    /** Des plans et des listes de plans, mis bout à bout. */
+    private static List<Shot> flat(Object... items) {
+        List<Shot> all = new java.util.ArrayList<>();
+        for (Object item : items) {
+            if (item instanceof Shot shot) {
+                all.add(shot);
+            } else {
+                all.addAll((List<Shot>) item);
+            }
+        }
+        return all;
+    }
+
+    private static boolean raining() {
+        return Minecraft.getInstance().level.getRainLevel(1.0f) > 0.2f;
+    }
+
+    /** Tout ce qui se voit du lot 3, d'une traite : le texte de chaque plan dit ce que le serveur fait. */
+    private static List<Shot> mondes() {
+        Supplier<Vec3> platform = look(0.5, 0.05, 1);
+        Supplier<Vec3> ahead = look(0, 0.35, 1);
+        Supplier<Vec3> behind = look(0, 0.35, -1);
+        Supplier<Vec3> horizon = look(0, 0.02, 1);
+        Supplier<Vec3> sky = look(0.3, 0.25, 1);
+        Supplier<Vec3> unfocused = look(-1, 0.05, -0.4);
+        return flat(
+                setup("gamerule sendCommandFeedback false"),
+                setup("gamerule doDaylightCycle false"),
+                setup("gamerule doWeatherCycle false"),
+                setup("time set day"),
+                // Une plate-forme de l'Overworld, capturée en plan.
+                setup("execute in minecraft:overworld run tp @s 0 -60 0"),
+                setup("fill 0 -61 3 6 -61 9 minecraft:quartz_block"),
+                setup("setblock 3 -61 6 minecraft:gold_block"),
+                setup("setblock 3 -60 6 eriniumspace_example:launch_pad"),
+                setup("setblock 0 -60 3 minecraft:sea_lantern"),
+                setup("setblock 6 -60 3 minecraft:sea_lantern"),
+                setup("setblock 0 -60 9 minecraft:sea_lantern"),
+                setup("setblock 6 -60 9 minecraft:sea_lantern"),
+                setup("setblock 3 -60 9 minecraft:red_concrete"),
+                new Shot(null, 1, 4, platform, "Une plate-forme bâtie dans l'Overworld"),
+                new Shot("space base capture pad 0 -61 3 6 -59 9", 0.5, 3, platform,
+                        "Le moteur la capture en plan (.bp) : la zone est verrouillée le temps de la lecture"),
+                // Luna : son jour.
+                go("eriniumspace_example:moon"),
+                new Shot(null, 3, 4, horizon, "Luna : un monde qui a son propre jour (l'horloge de sa rotation)"),
+                new Shot("space time rate 300", 0.2, 11, horizon, "Temps accéléré x300 : un jour de Luna dure 8 secondes")
+                        .speed(1),
+                setup("space time rate 1"),
+                // Cinder : sa pluie.
+                go("eriniumspace_example:cinder"),
+                new Shot(null, 3, 3, sky, "Cinder : sa météo à elle, tirée d'un cycle (la loi du moteur)"),
+                new Shot("space time rate 120", 0.2, 60, sky, "Temps accéléré x120 : on attend une averse")
+                        .until(Scenarios::raining),
+                new Shot(null, 0, 6, sky, "Une averse sur Cinder, qui n'est pas celle de l'Overworld"),
+                setup("space time rate 1"),
+                // Une planète engendrée, et son monde créé à la demande.
+                new Shot(null, 0, 30, null, "Le générateur de l'exemple engendre des systèmes autour de Terra")
+                        .until(() -> generated().isPresent()),
+                act(() -> Minecraft.getInstance().player.connection.sendCommand("space surface prepare "
+                        + generated().orElseThrow().id() + " " + planetSurface().id()), 2, 1, null,
+                        "/space surface prepare : le monde de la planète n'existait pas, le moteur le crée"),
+                act(() -> Minecraft.getInstance().player.connection.sendCommand("execute in " + planetWorld()
+                        + " run tp @s 0 200 0"), 4, 0, null, ""),
+                act(() -> Minecraft.getInstance().player.connection.sendCommand("execute in " + planetWorld()
+                        + " run spreadplayers 0 0 1 8 false @s"), 4, 4, horizon,
+                        "Une planète engendrée : son terrain n'est pas celui de Luna"),
+                new Shot(null, 0, 4, unfocused, "Sa graine vient de celle de l'univers"),
+                // La plate-forme, posée ici à son rythme, puis une autre annulée en route.
+                act(() -> onPlanet = Minecraft.getInstance().player.position(), 0, 0.1, null, ""),
+                new Shot("space base place pad ~-3 ~5 ~4 6", 0.5, 11, ahead,
+                        "La plate-forme de l'Overworld, posée sur cette planète à 6 blocs par seconde"),
+                new Shot("space base place pad ~-3 ~5 ~-12 2", 0.5, 5, behind,
+                        "Une seconde pose, plus lente..."),
+                new Shot("space base cancel", 0.2, 5, behind,
+                        "Annulée en route : tout est défait, rien ne reste en l'air"),
+                // Le monde se décharge, puis revient avec ce qu'on y a posé.
+                go("eriniumspace_example:moon"),
+                act(() -> Minecraft.getInstance().player.connection.sendCommand("space surface unload "
+                        + generated().orElseThrow().id() + " " + planetSurface().id()), 3, 2, horizon,
+                        "Plus personne sur la planète : son monde se décharge et se sauve"),
+                act(() -> Minecraft.getInstance().player.connection.sendCommand("space surface prepare "
+                        + generated().orElseThrow().id() + " " + planetSurface().id()), 3, 1, horizon,
+                        "Le moteur le rouvre à la demande..."),
+                act(() -> Minecraft.getInstance().player.connection.sendCommand("execute in " + planetWorld()
+                        + " run tp @s " + onPlanet.x + " " + onPlanet.y + " " + onPlanet.z), 4, 7, ahead,
+                        "...et la plate-forme posée est toujours là"));
     }
 
     // Le skiff : décollage d'un pas de tir, zone de vol, croisière, approche et pose sur la Lune, par le pilote automatique.

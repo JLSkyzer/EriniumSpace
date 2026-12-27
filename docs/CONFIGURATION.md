@@ -130,6 +130,28 @@ in again (the engine reopens it while his saved data is read, one world opened p
 respawn anchor is in such a world finds it reopened when he dies. If the world cannot be reopened (removed, or the limit
 `dimensions.maxLoaded` cannot be met) he is sent to the spawn point of the Overworld, as before.
 
+**Measured (27/12/2026, test mini PC, the surface template of the example, one run, one value each; the machine was shared with
+other sessions and its load was **not** measured: the CPU reading the test took returned 0 % and must not be trusted).**
+`SurfaceService.prepare` of a surface world that never existed: **737.9 ms**, from the call to the end of the future, all inside
+one server tick (cold: the first world made by that JVM). Unloading it: 20.0 ms, then 5.2 ms and 5.6 ms on the next two rounds.
+Opening an unloaded world again: **31.2 ms** and **19.7 ms** (warm). These cover the world itself (level data, registration,
+the loaded-world bookkeeping), **not its chunks**, which are generated or read when something loads them, nor the transfer of
+a player. What this says about the defaults: an unload that comes too early costs about 20 to 30 ms of server time at the next
+visit, so `dimensions.unloadIdleSeconds` (600) is a memory-versus-comfort choice (an empty loaded world measured about 9 MiB,
+task 4, noisy), **not a value derived from these numbers**; a first creation blocks one tick for about three quarters of a
+second, so it must start well before a vehicle arrives, and whether `surfaces.prepareFactor` (3 radii) leaves enough time
+depends on the speed of the vehicles, which was **not measured**. `surfaces.watchTicks` (20), `surfaces.retrySeconds` (30) and
+`surfaces.evictGraceSeconds` (30) are policy values and were **not** measured. None of the defaults was changed by this run.
+
+**Real dedicated server (27/12/2026, test mini PC, built jars and AxionEngine `1.0.0-20261226.092924-250`).** The server
+starts in 36 to 46 s; `/space check` finds no problem; with `procedural.generator` naming the example's generator, `/space
+procedural realize 0 0 0 2` realizes 125 cells (about 254 surfaces to generate, none loaded); `/space surface prepare` makes the
+world of one of them; a block set in it and a `save-all flush` later, the server was **killed** (`taskkill /F /T`) in the middle
+of a slow placement in the Overworld; after the restart the log says the job ended "interrupted by a stop of the server: PLACE
+undone from its journal", the first block of the interrupted placement (the one the test saw written before the kill) is gone, the source platform is still there, the planet world opens
+again with its block, `/space check` finds no problem, and `stop` ends the server cleanly. One run; heavy load, long runs and
+a server with players were not tried.
+
 **Known limits, not fixed.** The seed of a created world is fixed at its creation (`surface.seed`, else derived from the
 seed of the universe and the ids of the body and surface), so changing it in the definition later changes nothing for a
 world that exists. The seed of a **datapack** world comes from the definition only the first time the world is recorded.
