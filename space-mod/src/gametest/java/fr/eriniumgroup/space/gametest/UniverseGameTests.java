@@ -24,7 +24,9 @@ public final class UniverseGameTests {
     @GameTest(template = "empty")
     public static void shippedUniverseIsLoaded(GameTestHelper helper) {
         helper.assertTrue(Definitions.problems().isEmpty(), "definition problems: " + Definitions.problems());
-        int bodies = SpaceApi.require(helper.getLevel().getServer()).universe().bodies().size();
+        var space = SpaceApi.require(helper.getLevel().getServer());
+        // Les astres que l'univers procédural a engendrés ne sont pas ceux qui sont livrés.
+        long bodies = space.universe().bodies().stream().filter(body -> !space.procedural().generated(body.id())).count();
         helper.assertTrue(bodies == 4, "expected 4 bodies, got " + bodies);
         helper.succeed();
     }

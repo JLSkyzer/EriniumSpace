@@ -98,6 +98,8 @@ public final class SpaceServer {
     private final ChunkHolds holds;
     private final StructureLocks structureLocks = new StructureLocks();
     private final fr.eriniumgroup.space.server.structures.StructureServiceImpl structures;
+    private final long universeSeed;
+    private Procedural procedural;
     private long levelsNanos;
     private long levelsCalls;
     private int ticks;
@@ -113,6 +115,13 @@ public final class SpaceServer {
         this.server = server;
         this.simulation = simulation;
         this.background = background;
+        // Avant tout ce qui lit la graine (événements, astres engendrés) : un monde neuf prend celle du réglage.
+        this.universeSeed = simulation.worldSeed(Procedural.wantedSeed());
+        Procedural.wantedSeed().ifPresent(wanted -> {
+            if (wanted != universeSeed) {
+                EriniumSpace.LOGGER.warn("Space: universe.seed is ignored, this world was created with another seed");
+            }
+        });
         Definitions.Data data = Definitions.data();
         BodyLayers layers = EriniumSpace.registrations().layers();
         layers.data(data.systems(), data.bodies());
@@ -145,6 +154,23 @@ public final class SpaceServer {
         this.dimensions = new DimensionServiceImpl(this, levels);
         // Avant le premier tick : les mondes que le moteur a créés se rouvrent, une création ou un retrait interrompus s'achèvent.
         guard("created worlds", dimensions::resume);
+        // Une fois que tout ce dont on se sert existe : les cellules déjà réalisées sont refaites par leur générateur.
+        this.procedural = new Procedural(this, universeSeed);
+    }
+
+    Procedural procedural() {
+        return procedural;
+    }
+
+    /** Comme un redémarrage pour l'univers procédural : la file est oubliée, les cellules retenues sont refaites. */
+    public void restartProcedural() {
+        procedural.close();
+        procedural = new Procedural(this, universeSeed);
+    }
+
+    /** Les cellules dont le générateur a levé depuis le démarrage, pour les essais. */
+    public java.util.Set<fr.eriniumgroup.space.core.generation.GalaxyCell> proceduralFailures() {
+        return procedural.failedCells();
     }
 
     DimensionServiceImpl dimensions() {
@@ -445,6 +471,7 @@ public final class SpaceServer {
         guard("world lifecycle", dimensions::runDeferred);
         guard("chunk holds", holds::tick);
         guard("structure jobs", structures::tick);
+        guard("procedural universe", () -> procedural.tick(ticks));
         guard("storage", () -> simulation.tick(0.05));
         guard("world time and weather", () -> {
             long began = System.nanoTime();
@@ -662,6 +689,7 @@ public final class SpaceServer {
         @SubscribeEvent
         public void stopping(ServerStoppingEvent event) {
             if (current != null) {
+                current.procedural.close();
                 current.dimensions.shutdown();
                 guard("vessel bodies", current.vessels::tickBodies);
                 guard("viewpoints", () -> current.server.getPlayerList().getPlayers()

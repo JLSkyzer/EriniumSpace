@@ -17,6 +17,7 @@ import fr.eriniumgroup.space.core.universe.Motions;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.DoubleFunction;
 import java.util.function.ToDoubleBiFunction;
 
@@ -59,27 +60,43 @@ public final class Flight {
 
     /** Vrai si ce véhicule tient à cet astre : arrêt, route, monde ou dérive. */
     public static boolean refersTo(FleetVessel vessel, Id body) {
-        VesselState state = vessel.state();
-        if (state instanceof VesselState.Parked parked) {
-            return refersTo(parked.at(), body);
-        }
-        if (state instanceof VesselState.Travelling leg) {
-            return refersTo(leg.to(), body);
-        }
-        if (state instanceof VesselState.Landed landed) {
-            return landed.body().equals(body);
-        }
-        if (state instanceof VesselState.Flying flying) {
-            return flying.around().equals(Ref.body(body));
-        }
-        return state instanceof VesselState.Free free && free.anchor().around().equals(Ref.body(body));
+        return bodiesOf(vessel).contains(body);
     }
 
-    private static boolean refersTo(Destination destination, Id body) {
-        if (destination.type().equals(Destination.ORBIT)) {
-            return destination.key().equals(body.toString());
+    /** L'astre auquel ce véhicule tient : arrêt, route, monde ou dérive ; aucun s'il erre dans l'espace d'un système. */
+    public static Set<Id> bodiesOf(FleetVessel vessel) {
+        VesselState state = vessel.state();
+        if (state instanceof VesselState.Parked parked) {
+            return bodiesOf(parked.at());
         }
-        return destination.asSurface().map(point -> point.body().equals(body)).orElse(false);
+        if (state instanceof VesselState.Travelling leg) {
+            return bodiesOf(leg.to());
+        }
+        if (state instanceof VesselState.Landed landed) {
+            return Set.of(landed.body());
+        }
+        if (state instanceof VesselState.Flying flying) {
+            return bodyOf(flying.around());
+        }
+        return state instanceof VesselState.Free free ? bodyOf(free.anchor().around()) : Set.of();
+    }
+
+    private static Set<Id> bodyOf(Ref ref) {
+        if (!ref.kind().equals(Ref.BODY)) {
+            return Set.of();
+        }
+        return Set.of(Id.parse(ref.key()));
+    }
+
+    private static Set<Id> bodiesOf(Destination destination) {
+        if (destination.type().equals(Destination.ORBIT)) {
+            try {
+                return Set.of(Id.parse(destination.key()));
+            } catch (IllegalArgumentException e) {
+                return Set.of();
+            }
+        }
+        return destination.asSurface().map(point -> Set.of(point.body())).orElse(Set.of());
     }
 
     /** L'orbite basse d'un astre, celle des destinations « orbite ». */

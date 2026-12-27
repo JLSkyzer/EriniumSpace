@@ -730,6 +730,49 @@ the target is.
 as the one who keeps the chunks loaded, and ties a second skiff by its rope. With `-PaxionOff` it checks that a skiff is
 a vessel without a craft and that nothing throws.
 
+## A procedural universe
+
+The galaxy is cut into **cells** (cubes of `procedural.cellLightYears`). A `SystemGenerator` that your mod declares
+(`RegisterSpaceEvent.systemGenerator`) makes the systems and bodies of a cell, and the setting `procedural.generator` names
+the one that serves. Nothing else is needed: with no generator chosen, nothing happens.
+
+```java
+public final class Stars implements SystemGenerator {
+    public Id id() { return new Id("mymod", "stars"); }
+    public int dataVersion() { return 1; }
+
+    public List<Generated> generate(GenerationContext context) {
+        SplittableRandom random = context.random();              // starts from the seed of the cell
+        Id system = context.id("system"), star = context.id("star");   // mymod:gen/<cell>/system, ...
+        GalacticPos at = new GalacticPos(context.origin().x() + random.nextDouble() * context.cellLightYears(), ...);
+        return List.of(new Generated(StarSystem.builder(system).position(at).build(),
+                List.of(Body.builder(star).system(system).radius(7e8).luminosity(1).build())));
+    }
+}
+```
+
+**A generator is a pure function.** The same cell gives the same systems on every machine, in any order. It reads neither
+the clock nor the world, and draws random numbers only from `context.random()`. That is what lets the engine **not save**
+the bodies: the seed of the universe and the list of realized cells are enough to make them again at every start. A
+generator that throws loses that one cell (logged, the game goes on).
+
+**Realizing cells.** The engine realizes `procedural.autoRadius` cells around each player's system and each destination of
+a vehicle, and your mod can ask for more: `space.procedural().realize(position, radius)` returns a future of the number of
+cells newly made. Work is spread: at most `procedural.cellsPerTick` cells per tick, and **one** `UniverseChangedEvent` (one
+universe rebuild) per tick that made any. A listener of `ProceduralRealizeEvent` may cancel a cell (it is not retried until
+the next start).
+
+**Generated bodies are the lowest layer**: procedural, then code, then data pack, then what is changed during play. A data
+pack or `BodyService.put` that uses the same id wins over the generator.
+
+**Materialization.** A body somebody uses stops following the generator: when a vehicle is bound for it, parked or flying
+around it, a region or an object is anchored to it, or you call `ProceduralService.materialize(id)`, the body (with its
+generated parents and system) is copied into the saved world. A new `dataVersion()` of your generator then changes only
+the bodies nobody has used yet. Check `ProceduralService.generated(id)` to know which is which.
+
+**Removing the mod.** The realized cells, and the bodies already materialized, stay in the world. The bodies nobody used
+are gone until the generator is back. Data written under another generator or version is never rewritten.
+
 ## What the engine leaves to a mod
 
 Vehicles bodies and blocks, what a station is, maps and screens, the sky, what a player hears or reads when something

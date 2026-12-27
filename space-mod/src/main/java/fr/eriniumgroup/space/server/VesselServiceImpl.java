@@ -280,6 +280,11 @@ final class VesselServiceImpl implements VesselService {
         return fleet.all().stream().anyMatch(vessel -> Flight.refersTo(vessel, body));
     }
 
+    /** Les astres auxquels des véhicules tiennent : arrêt, route, monde ou dérive. */
+    void referencedBodies(java.util.function.Consumer<Id> sink) {
+        fleet.all().forEach(vessel -> Flight.bodiesOf(vessel).forEach(sink));
+    }
+
     /** Vrai si un véhicule est posé ou en vol dans ce monde, ou y a son corps. */
     boolean refersToDimension(Id dimension) {
         return fleet.all().stream().anyMatch(vessel -> {

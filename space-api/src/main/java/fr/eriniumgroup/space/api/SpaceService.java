@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.api;
 import fr.eriniumgroup.space.api.bodies.BodyService;
 import fr.eriniumgroup.space.api.chunks.ChunkHoldService;
 import fr.eriniumgroup.space.api.dimensions.DimensionService;
+import fr.eriniumgroup.space.api.generation.ProceduralService;
 import fr.eriniumgroup.space.api.objects.ObjectService;
 import fr.eriniumgroup.space.api.ownership.OwnershipService;
 import fr.eriniumgroup.space.api.regions.RegionService;
@@ -99,6 +100,9 @@ public interface SpaceService {
 
     /** {@return les constructions : plans, capture, import et export des structures de Minecraft} */
     StructureService structures();
+
+    /** {@return l'univers procédural : cellules de la galaxie engendrées à la demande, astres matérialisés à l'usage} */
+    ProceduralService procedural();
 
     /**
      * {@return la graine de l'univers, écrite une fois à la création du monde de jeu ; les graines des mondes en sont

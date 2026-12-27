@@ -171,6 +171,61 @@ public final class LiveUniverse {
         publish(new State(layers, built.universe(), report(built, now.problems), componentVersions, now.live));
     }
 
+    /**
+     * Ce que les générateurs engendrent a changé : remplace la couche la plus basse. Rien n'est sauvegardé (la graine
+     * refait les mêmes astres) et ce qu'un data pack, le code ou le jeu déclare l'emporte ; un astre engendré qui
+     * contredit l'univers est écarté et signalé, il ne fait pas échouer l'appel.
+     */
+    public void procedural(Collection<StarSystem> generatedSystems, Collection<Body> generatedBodies) {
+        State now = state;
+        BodyLayers layers = now.layers.copy();
+        layers.procedural(generatedSystems, generatedBodies);
+        Universes.Built built = layers.build(motions);
+        publish(new State(layers, built.universe(), report(built, now.problems), now.data, now.live));
+    }
+
+    /** Vrai si l'astre n'existe que parce qu'un générateur l'a engendré : personne ne l'a déclaré, posé ni retiré. */
+    public boolean generated(Id body) {
+        return state.layers.bodies().generated(body);
+    }
+
+    /** Vrai si le système n'existe que parce qu'un générateur l'a engendré. */
+    public boolean generatedSystem(Id system) {
+        return state.layers.systems().generated(system);
+    }
+
+    /**
+     * Fait de cet astre engendré un astre posé en jeu : il est sauvegardé tel qu'il est, et ne changera plus avec le
+     * générateur. Son système et ses ancêtres engendrés suivent (sans eux il n'aurait plus de place si le générateur
+     * changeait). Rien ne change à ce que l'univers montre.
+     *
+     * @return faux si l'astre n'est pas engendré (inconnu, déclaré, déjà posé ou retiré)
+     */
+    public boolean materialize(Id id) {
+        State now = state;
+        if (!now.layers.bodies().generated(id)) {
+            return false;
+        }
+        List<Body> chain = new ArrayList<>();
+        Set<Id> systemIds = new LinkedHashSet<>();
+        Optional<Body> next = now.universe.body(id);
+        while (next.isPresent() && now.layers.bodies().generated(next.get().id()) && !chain.contains(next.get())) {
+            Body body = next.get();
+            chain.add(body);
+            systemIds.add(body.system());
+            next = body.parent().flatMap(now.universe::body);
+        }
+        List<StarSystem> toKeep = systemIds.stream().filter(system -> now.layers.systems().generated(system))
+                .map(system -> now.universe.system(system)).flatMap(Optional::stream).toList();
+        store.batch(false, () -> {
+            if (!toKeep.isEmpty()) {
+                putSystems(toKeep);
+            }
+            put(chain);
+        });
+        return true;
+    }
+
     public void put(Collection<Body> added) {
         State now = state;
         BodyLayers layers = now.layers.copy();

@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.api.bodies.ComponentKey;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
+import fr.eriniumgroup.space.api.generation.SystemGenerator;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.MachineOwners;
@@ -63,6 +64,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<ClockPolicy> clockPolicies = new Registry<>("clock policy");
     final Registry<StorageBackendFactory> storageBackends = new Registry<>("storage backend");
     final Registry<TableMigration> migrations = new Registry<>("table migration");
+    final Registry<SystemGenerator> systemGenerators = new Registry<>("system generator");
 
     private final Motions motions = new Motions();
 
@@ -133,7 +135,8 @@ public final class Registrations extends RegisterSpaceEvent {
     private List<Registry<?>> registries() {
         return new ArrayList<>(List.of(systems, bodies, motionTypes, components, vesselTypes, destinationTypes,
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
-                regionTypes, machineOwners, eventTypes, ownershipProviders, clockPolicies, storageBackends, migrations));
+                regionTypes, machineOwners, eventTypes, ownershipProviders, clockPolicies, storageBackends, migrations,
+                systemGenerators));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -246,6 +249,11 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void storageBackend(Id id, StorageBackendFactory factory) {
         storageBackends.add(id, factory, mod());
+    }
+
+    @Override
+    public void systemGenerator(SystemGenerator generator) {
+        systemGenerators.add(generator.id(), generator, mod());
     }
 
     @Override

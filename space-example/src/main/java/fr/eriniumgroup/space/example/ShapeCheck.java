@@ -103,6 +103,7 @@ final class ShapeCheck {
         event.clockPolicy(new Frozen());
         event.storageBackend(id("memory"), Memory.FACTORY);
         event.tableMigration(new Ledger());
+        event.systemGenerator(new Stars());
     }
 
     static void use(SpaceService space, ServerPlayer player, ServerLevel level) {
@@ -180,6 +181,14 @@ final class ShapeCheck {
         space.structures().job(capture.id()).ifPresent(job -> job.state());
         space.structures().jobs().forEach(job -> job.id());
         space.seed();
+        // L'univers procédural : réaliser des cellules, savoir ce qui est engendré, matérialiser.
+        fr.eriniumgroup.space.api.generation.ProceduralService procedural = space.procedural();
+        procedural.seed();
+        procedural.cellLightYears();
+        procedural.realize(new GalacticPos(0, 0, 0), 2).thenApply(count -> count + 1);
+        procedural.realized().forEach(cell -> cell.key());
+        procedural.generated(id("rock"));
+        procedural.materialize(id("rock"));
     }
 
     private static final class Wobble implements MotionType {
@@ -479,6 +488,30 @@ final class ShapeCheck {
         public synchronized List<String> shards(String table) {
             return shards.keySet().stream().filter(k -> k.startsWith(table + '/'))
                     .map(k -> k.substring(table.length() + 1)).toList();
+        }
+    }
+
+    private static final class Stars implements fr.eriniumgroup.space.api.generation.SystemGenerator {
+        @Override
+        public Id id() {
+            return ShapeCheck.id("stars");
+        }
+
+        @Override
+        public int dataVersion() {
+            return 1;
+        }
+
+        @Override
+        public List<fr.eriniumgroup.space.api.generation.Generated> generate(
+                fr.eriniumgroup.space.core.generation.GenerationContext context) {
+            double side = context.cellLightYears();
+            Id system = context.id("system");
+            Id star = context.id("star");
+            return List.of(new fr.eriniumgroup.space.api.generation.Generated(
+                    StarSystem.builder(system).position(new GalacticPos(context.origin().x() + context.random().nextDouble() * side,
+                            context.origin().y(), context.origin().z())).build(),
+                    List.of(Body.builder(star).system(system).radius(7e8).luminosity(1).build())));
         }
     }
 

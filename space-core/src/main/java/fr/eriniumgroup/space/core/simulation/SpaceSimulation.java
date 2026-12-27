@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.Executor;
 import java.util.function.ObjLongConsumer;
 
@@ -147,12 +148,22 @@ public final class SpaceSimulation {
 
     /** Propre à ce monde : deux mondes n'ont pas les mêmes événements. */
     public long worldSeed() {
+        return worldSeed(OptionalLong.empty());
+    }
+
+    /**
+     * Comme {@link #worldSeed()}, avec la graine voulue pour un monde qui n'en a pas encore : elle n'est prise qu'à la
+     * création, une graine déjà écrite ne change plus (les astres engendrés en dépendent).
+     *
+     * @param wanted la graine à écrire si le monde n'en a pas, sinon une graine au hasard
+     */
+    public long worldSeed(OptionalLong wanted) {
         Key key = new Key("meta", "world", "seed");
         Optional<byte[]> saved = store.get(key);
         if (saved.isPresent() && saved.get().length == Long.BYTES) {
             return ByteBuffer.wrap(saved.get()).getLong();
         }
-        long seed = ThreadLocalRandom.current().nextLong();
+        long seed = wanted.orElseGet(() -> ThreadLocalRandom.current().nextLong());
         store.commit(new Transaction().put(key, ByteBuffer.allocate(Long.BYTES).putLong(seed).array()));
         return seed;
     }

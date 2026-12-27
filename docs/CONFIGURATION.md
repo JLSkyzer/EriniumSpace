@@ -65,6 +65,12 @@ only matter once it is awake.
 | `structures.blocksPerTick` | `4096` | Most places one placement or move writes in a server tick, from 1 to 1000000. Beyond the time budget, this is the other brake: a job's batch never goes above it. A starting value, **not measured** |
 | `structures.jobsPerOwner` | `4` | Most placements and moves one player may have running at once, from 0 to 10 000, `0` for no limit. Beyond it: `limit_reached`. Code without a player is not counted. A starting value, **not measured** |
 | `structures.maxQueued` | `16` | Most placements and moves running on the server at once, all owners together, from 0 to 100000, `0` for no limit. Beyond it: `limit_reached`. A starting value, **not measured** |
+| `universe.seed` | *(empty)* | Seed of the universe, **read once, when the world is created**: an integer, or any text (reduced to a seed). Empty: drawn at random. A world keeps the seed it was born with, because the bodies a generator makes depend on it; if the setting names another one later, the engine says so in the log and ignores it |
+| `procedural.generator` | *(empty)* | Identifier of the system generator that makes new cells of the galaxy (a mod declares generators, see MODDING.md). Empty: no generator, nothing is generated. Naming one no mod declares keeps the cells already made and makes nothing new until the mod is back; `ProceduralService.realize` then fails with `unreachable` |
+| `procedural.cellLightYears` | `20.0` | Side of a cell of the galaxy grid, in light years, from 0.001 to 1e9. **The value of the first cell stays**: changing it later would move every cell, so a world that has cells ignores the setting and says so in the log |
+| `procedural.autoRadius` | `1` | Cells the engine makes by itself around the system of each player and of each destination of a vehicle, checked every second, from 0 to 10. `0`: only when a mod calls `realize`. A starting value, **not measured** |
+| `procedural.maxCells` | `4096` | Most cells the universe may keep, from 0 to 1 000 000, `0` for no limit. Cells beyond it are not generated (a throttled warning in the log). A starting value, **not measured** |
+| `procedural.cellsPerTick` | `1` | Cells generated per server tick, from 1 to 1000. The universe is rebuilt **once** per tick that generated any, whatever this is. A starting value, **not measured** |
 
 ## Worlds created during play
 

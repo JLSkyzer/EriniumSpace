@@ -23,6 +23,25 @@ class SpaceSimulationTest {
     }
 
     @Test
+    void theWantedSeedIsTakenOnlyAtCreationAndNeverChangesAfter() throws IOException {
+        SpaceSimulation first = open(0);
+        assertEquals(424242L, first.worldSeed(java.util.OptionalLong.of(424242L)));
+        assertEquals(424242L, first.worldSeed(), "written once");
+        first.save(0);
+        SpaceSimulation again = open(0);
+        assertEquals(424242L, again.worldSeed(java.util.OptionalLong.of(7L)), "a world keeps the seed it was born with");
+        assertEquals(424242L, again.worldSeed());
+    }
+
+    @Test
+    void withoutAWantedSeedTheWorldDrawsOneAndKeepsIt() throws IOException {
+        SpaceSimulation first = open(0);
+        long drawn = first.worldSeed(java.util.OptionalLong.empty());
+        first.save(0);
+        assertEquals(drawn, open(0).worldSeed());
+    }
+
+    @Test
     void timeSurvivesARestartAndCatchesUp() throws IOException {
         SpaceSimulation first = open(1_000_000);
         first.tick(10);

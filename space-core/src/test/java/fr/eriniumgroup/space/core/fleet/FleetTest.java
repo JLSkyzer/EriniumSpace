@@ -356,6 +356,27 @@ class FleetTest {
     }
 
     @Test
+    void bodiesOfNamesTheOnlyBodyAVesselHoldsTo() {
+        Id moon = Id.parse("t:moon");
+        Pose pose = new Pose(new SpacePos(Id.parse("t:sol"), 1, 2, 3, 0, 0, 0), Quat.IDENTITY, Vec3d.ZERO, Vec3d.ZERO);
+        assertEquals(java.util.Set.of(HOME), Flight.bodiesOf(ship(ALICE, parked())));
+        assertEquals(java.util.Set.of(HOME), Flight.bodiesOf(ship(ALICE, flying())));
+        assertEquals(java.util.Set.of(moon), Flight.bodiesOf(ship(ALICE, new VesselState.Landed(moon, SURFACE,
+                new WorldPos(Id.parse("minecraft:overworld"), new Vec3d(0, 70, 0), Quat.IDENTITY)))));
+        assertEquals(java.util.Set.of(moon), Flight.bodiesOf(ship(ALICE, new VesselState.Travelling(
+                Optional.of(Destination.orbit(HOME)), Destination.surface(moon, SURFACE, 4, -5), 10, 70, pose,
+                Id.parse("t:hop"), "{}", 3))), "a trip holds to where it goes");
+        assertEquals(java.util.Set.of(moon), Flight.bodiesOf(ship(ALICE,
+                new VesselState.Free(new Anchor(Ref.body(moon), Motion.fixed(1, 2, 3))))));
+        assertEquals(java.util.Set.of(), Flight.bodiesOf(ship(ALICE,
+                new VesselState.Free(new Anchor(Ref.system(Id.parse("t:sol")), Motion.fixed(1, 2, 3))))),
+                "adrift in a system, no body");
+        assertEquals(java.util.Set.of(), Flight.bodiesOf(ship(ALICE, new VesselState.Driven(pose))));
+        assertTrue(Flight.refersTo(ship(ALICE, parked()), HOME));
+        assertFalse(Flight.refersTo(ship(ALICE, parked()), moon));
+    }
+
+    @Test
     void anAbandonedBatchLeavesTheFleetAsItWas() throws IOException {
         CachedStore store = store();
         Fleet fleet = new Fleet(store, rules(0));

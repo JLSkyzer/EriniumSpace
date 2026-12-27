@@ -4,6 +4,7 @@ import fr.eriniumgroup.space.api.bodies.ComponentKey;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
+import fr.eriniumgroup.space.api.generation.SystemGenerator;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.MachineOwners;
@@ -178,6 +179,14 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param factory la fabrique
      */
     public abstract void storageBackend(Id id, StorageBackendFactory factory);
+
+    /**
+     * Déclare un générateur de systèmes pour l'univers procédural. Il ne sert que si le réglage
+     * {@code procedural.generator} porte son identifiant.
+     *
+     * @param generator le générateur
+     */
+    public abstract void systemGenerator(SystemGenerator generator);
 
     /**
      * Déclare la conversion d'une table de mod vers sa version actuelle.

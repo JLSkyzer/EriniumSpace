@@ -194,6 +194,11 @@ final class ObjectServiceImpl implements ObjectService {
         return registry.all().stream().anyMatch(object -> object.anchor().around().equals(ref));
     }
 
+    /** Les astres autour desquels des objets sont placés. */
+    void referencedBodies(java.util.function.Consumer<Id> sink) {
+        registry.all().forEach(object -> Procedural.bodyOf(object.anchor().around()).ifPresent(sink));
+    }
+
     /** Retire ce dont la durée est écoulée, son type prévenu d'abord. */
     void tick() {
         List<FreeObject> due = registry.due(now());

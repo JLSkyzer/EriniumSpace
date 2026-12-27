@@ -61,6 +61,17 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue STRUCTURES_JOBS_PER_OWNER;
     public static final ForgeConfigSpec.IntValue STRUCTURES_MAX_QUEUED;
 
+    /** Vide : au hasard à la création du monde. */
+    public static final ForgeConfigSpec.ConfigValue<String> UNIVERSE_SEED;
+    /** Vide : aucun générateur, l'univers procédural dort. */
+    public static final ForgeConfigSpec.ConfigValue<String> PROCEDURAL_GENERATOR;
+    public static final ForgeConfigSpec.DoubleValue PROCEDURAL_CELL_LIGHT_YEARS;
+    /** 0 : le moteur ne réalise rien tout seul. */
+    public static final ForgeConfigSpec.IntValue PROCEDURAL_AUTO_RADIUS;
+    /** 0 : sans limite. */
+    public static final ForgeConfigSpec.IntValue PROCEDURAL_MAX_CELLS;
+    public static final ForgeConfigSpec.IntValue PROCEDURAL_CELLS_PER_TICK;
+
     public static final ForgeConfigSpec.IntValue OBJECT_SECTOR_SIZE;
     public static final ForgeConfigSpec.IntValue SYNC_INTERVAL_TICKS;
     public static final ForgeConfigSpec.IntValue REQUESTS_PER_SECOND;
@@ -268,6 +279,28 @@ public final class SpaceConfig {
         STRUCTURES_MAX_QUEUED = builder.comment("Most placements and moves going at once, all owners together, 0 for no limit.",
                 "Refused beyond: limit_reached. Not measured: a starting value.")
                 .defineInRange("maxQueued", 16, 0, 100_000);
+        builder.pop();
+
+        builder.push("universe");
+        UNIVERSE_SEED = builder.comment("Seed of the universe, written when the world is created: an integer, or any text (reduced",
+                "to a seed). Empty: drawn at random. It is only read for a world that has none yet; a world keeps the seed",
+                "it was born with, because the bodies a generator makes depend on it.").define("seed", "");
+        builder.pop();
+
+        builder.push("procedural");
+        PROCEDURAL_GENERATOR = builder.comment("Identifier of the system generator that makes new cells of the galaxy (declared by",
+                "a mod). Empty: no generator, nothing is generated. Naming a generator no mod declares keeps the cells already",
+                "made and generates nothing new until the mod is back.").define("generator", "");
+        PROCEDURAL_CELL_LIGHT_YEARS = builder.comment("Side of a cell of the galaxy grid, in light years. The value of the first day is",
+                "kept for a world that has cells: changing it later would move every cell.")
+                .defineInRange("cellLightYears", 20.0, 0.001, 1e9);
+        PROCEDURAL_AUTO_RADIUS = builder.comment("Cells around the system of each player and of each destination of a vehicle that the",
+                "engine makes by itself, one second after they are seen. 0: only when a mod asks. Not measured: a starting value.")
+                .defineInRange("autoRadius", 1, 0, 10);
+        PROCEDURAL_MAX_CELLS = builder.comment("Most cells the universe may keep, 0 for no limit. Cells beyond are not generated.",
+                "Not measured: a starting value.").defineInRange("maxCells", 4096, 0, 1_000_000);
+        PROCEDURAL_CELLS_PER_TICK = builder.comment("Cells generated per server tick. The universe is rebuilt once per tick that",
+                "generated any, whatever this is. Not measured: a starting value.").defineInRange("cellsPerTick", 1, 1, 1000);
         builder.pop();
 
         SPEC = builder.build();

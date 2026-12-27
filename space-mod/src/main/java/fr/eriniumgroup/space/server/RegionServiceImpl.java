@@ -583,6 +583,15 @@ final class RegionServiceImpl implements RegionService {
                 && region.anchor().around().equals(ref));
     }
 
+    /** Les astres autour desquels des régions sont placées. */
+    void referencedBodies(java.util.function.Consumer<Id> sink) {
+        registry.all().forEach(region -> {
+            if (region.anchor() != null) {
+                Procedural.bodyOf(region.anchor().around()).ifPresent(sink);
+            }
+        });
+    }
+
     /** Vrai si une région est dans ce monde. */
     boolean refersToDimension(Id dimension) {
         return registry.all().stream().anyMatch(region -> region.dimension().equals(dimension));

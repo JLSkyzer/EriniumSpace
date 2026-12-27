@@ -134,6 +134,7 @@ public final class TestDeclarations {
         event.levelClock(LevelLawGameTests.brokenClock());
         event.levelWeather(LevelLawGameTests.weather());
         event.levelWeather(LevelLawGameTests.brokenWeather());
+        event.systemGenerator(ProceduralGameTests.generator());
     }
 
     /** Le contenu d'AxionEngine propre aux essais : une definition à deux sièges. */

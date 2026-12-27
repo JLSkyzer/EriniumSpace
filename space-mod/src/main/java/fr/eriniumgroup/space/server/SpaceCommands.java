@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.server;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
@@ -20,6 +21,8 @@ import fr.eriniumgroup.space.api.vessels.EnergyReading;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.coordinates.GalacticPos;
+import fr.eriniumgroup.space.core.generation.GalaxyGrid;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Pose;
@@ -119,6 +122,16 @@ public final class SpaceCommands {
                         .executes(context -> run(context, SpaceCommands::holds))
                         .then(Commands.literal("release").then(Commands.argument("id", UuidArgument.uuid())
                                 .executes(context -> run(context, SpaceCommands::releaseHold)))))
+                .then(Commands.literal("procedural").requires(Permissions.command("procedural", 3))
+                        .executes(context -> run(context, SpaceCommands::procedural))
+                        .then(Commands.literal("realize").then(Commands.argument("x", DoubleArgumentType.doubleArg())
+                                .then(Commands.argument("y", DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("z", DoubleArgumentType.doubleArg())
+                                                .then(Commands.argument("radius",
+                                                        IntegerArgumentType.integer(0, GalaxyGrid.MAX_RADIUS))
+                                                        .executes(context -> run(context, SpaceCommands::realizeCells)))))))
+                        .then(Commands.literal("materialize").then(Commands.argument("body", ResourceLocationArgument.id())
+                                .executes(context -> run(context, SpaceCommands::materializeBody)))))
                 .then(Commands.literal("structure").requires(Permissions.command("structure", 3))
                         .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::plans)))
                         .then(Commands.literal("jobs").executes(context -> run(context, SpaceCommands::structureJobs)))
@@ -473,6 +486,36 @@ public final class SpaceCommands {
         }
         space.holds().release(id);
         reply(context, "Released the chunk hold " + id);
+        return 1;
+    }
+
+    // Univers procédural
+
+    private static int procedural(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        reply(context, space.procedural().describe());
+        return 1;
+    }
+
+    private static int realizeCells(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        try {
+            GalacticPos centre = new GalacticPos(DoubleArgumentType.getDouble(context, "x"),
+                    DoubleArgumentType.getDouble(context, "y"), DoubleArgumentType.getDouble(context, "z"));
+            answer(context, space.procedural().realize(centre, IntegerArgumentType.getInteger(context, "radius")),
+                    count -> count + " cell(s) realized");
+        } catch (IllegalArgumentException e) {
+            context.getSource().sendFailure(Component.literal("Refused: " + e.getMessage()));
+            return 0;
+        }
+        return 1;
+    }
+
+    private static int materializeBody(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        Id body = Convert.id(ResourceLocationArgument.getId(context, "body"));
+        if (!space.procedural().materialize(body)) {
+            context.getSource().sendFailure(Component.literal(body + " is not a generated body that nobody has kept yet"));
+            return 0;
+        }
+        reply(context, body + " is kept: the generator no longer changes it");
         return 1;
     }
 
