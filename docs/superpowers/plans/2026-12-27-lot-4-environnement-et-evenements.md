@@ -192,6 +192,18 @@ Celles des lots 1 à 3 restent : ni contenu ni interface dans le moteur ; tout r
 - [ ] **Step 4: vert** : mêmes essais, puis `.\gradlew.bat build` (`compilePublicCore`, javadoc d'API).
 - [ ] **Step 5: commit** `feat(environnement): lois d'environnement du cœur, BodyEnvironment, chaîne de couches`.
 
+**Ajout du 27/12 (demandé par Killian, voir « Espace lointain » plus bas) : la loi hauteur → altitude se livre avec cette tâche.**
+
+- Créer `core/environment/{AltitudeLaw, BuiltinAltitudeLaws}.java`. `AltitudeLaw` : `altitude(double h) → double` (m), `height(double altitude) → double` (réciproque), `metresPerBlock(double h) → double` ; `h = y − zeroY`, en blocs.
+- Loi intégrée `eriniumspace:exponential_fade`, paramètres `near`, `far` (blocs), `scale` = S ≥ 1 (m par bloc loin du sol), avec `t = (h − near) / (far − near)` :
+  - `h ≤ near` : `A = h` (y compris `h < 0`) ;
+  - `near < h < far` : `A = near + (far − near)/ln S · (S^t − 1)` ;
+  - `h ≥ far` : `A = near + (far − near)·(S − 1)/ln S + S·(h − far)` ;
+  - `S = 1` : `A = h`. `metresPerBlock` = 1, `S^t`, puis S : continu aux deux bornes.
+- Données : dans `BodyEnvironment`, loi nommée par `Id` avec ses paramètres et `zeroY` (absent : niveau de la mer de la dimension). **Sans déclaration : identité**, le moteur seul ne change rien. Un mod peut enregistrer sa loi.
+- Tests : `withoutDeclarationAltitudeEqualsHeight`, `altitudeAndScaleAreContinuousAtBothBounds`, `altitudeGrowsStrictly`, `heightIsTheInverseOfAltitude`, `scaleOfOneIsTheIdentity`, `badParametersFallBackToTheIdentity` (`far ≤ near`, S < 1, `NaN`, infini), `aNumericExample` (`near` 50, `far` 150, S 20 : `A(500) ≈ 7684 m`).
+- **Une seule loi partout** : gravité, pression et tout ce qui dit « altitude » (tâches 2, 3, 6, 7) prennent `A(y − zeroY)`, jamais `y`. Le ciel et la montée la lisent aussi (tâche 6b).
+
 ---
 
 ### Task 3: `EnvironmentService` et fournisseurs (L07, M01, M04, M05, M06)
@@ -382,9 +394,32 @@ Celles des lots 1 à 3 restent : ni contenu ni interface dans le moteur ; tout r
 
 ---
 
+## Espace lointain (demandé par Killian le 27/12)
+
+Étude : `docs/superpowers/specs/2026-12-27-analyse-espace-lointain.md` (on garde la méthode, on corrige ce qui empêche de
+la voir ; pas d'empilement de dimensions). Killian : « Oui, ajoute-les ». Les six corrections et leur place :
+
+| n° de l'étude | Correction | Tâche |
+|---|---|---|
+| 1 | Fond noir en vol : `ExampleEffects` vise aussi la dimension `flight` | **2b** |
+| 2 | Planète sous le vaisseau à la sortie (`AtmosphereExitEvent.anchor`, environ 1,3 rayon), dans l'exemple ; en faire un réglage du moteur seulement si l'essai est bon | **2b** |
+| 3 | Recentrage symétrique (environ 1500 blocs ; ne plus toucher x/z quand seul Y dépasse) ; `min_y` bas pour la dimension de vol ; lever au besoin le refus d'une case au-dessus du toit (`Flights.java:211-212`) | **2c**, après les sondes 2 à 4 |
+| 4 | Montée qui s'étire : loi ci-dessus (**tâche 2**), puis échelle verticale posée par vaisseau (`Assembly.setDistanceScale`, axes `ALL`, valeur `metresPerBlock`) et ciel qui s'assombrit puis montre la courbure | **2** puis **6b** |
+| 5 | Poussière qui défile selon la position dans l'univers, vaisseaux lointains dessinés | **11** |
+| 6 | Un astre ou une ceinture très inclinés, une station au-dessus du plan (données de l'exemple) | **11** |
+
+- **2b** (exemple seul, petit) : n° 1 et 2, et corriger `docs/BESOINS-AXIONENGINE.md` ligne D2 (l'échelle par vaisseau existe depuis le 18/12).
+- **2c** (moteur et données) : sondes serveur d'abord : montée, plongée et trajet horizontal de même durée et vitesse (échelles 20 et 1) ; plongée à 650 m/s avec les chunks d'arrivée non prêts (perte sous `min_y − 64`, calculée, non observée) ; comportement d'AxionEngine à ±1500 blocs. Puis n° 3.
+- **6b** (moteur et exemple) : n° 4. Sondes : atterrissage et portance avec l'échelle près du sol ; l'exemple déclare `near` 50, `far` 150, S 20 (**valeurs de départ, non mesurées** : environ 7,7 km à Y = 500, soit environ 12 s de montée à 650 m/s par le calcul). Relu avec la tâche 7.
+- **Tâche 7** : l'air d'AxionEngine est une exponentielle en Y à une seule hauteur d'échelle ; il ne suivra pas la loi au-delà de `near`. Choisir la meilleure approximation et écrire l'écart mesuré dans la doc.
+- **Tâche 11** : n° 5 et 6 ; la sonde 1 (le recentrage se voit-il ?) sur le vrai client du film ; coût d'une dimension de vol plus haute (mémoire, octets envoyés).
+- Aucun `@Temporary` de plus.
+
+---
+
 ## Ordre et lancements
 
-`1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11`, **une tâche à la fois**. Le dépôt reste vert à chaque étape : la tâche 1 n'ajoute que des sondes ; la tâche 2 est du cœur sans effet ; la tâche 3 fournit `environment()` mais n'applique rien (D1 : `AUTO` sans déclaration) ; 4 précède 5 (le volume est une zone) et 7 (le pont pousse les zones) ; 6 précède 7 (la relecture de 6 évite de bâtir le pont sur un défaut d'application) ; **7 est placé après 3, 4, 5** parce qu'il traduit leur sortie, et **avant 9 et 10** qui ajoutent vent, pluie et météorites à ce qu'il pousse ; 8 précède 9 (conditions de l'activité solaire) et 10 (un scénario déclenche la pluie) ; 11 clôt.
+`1 → 2 → 2b → 2c → 3 → 4 → 5 → 6 → 6b → 7 → 8 → 9 → 10 → 11`, **une tâche à la fois**. Le dépôt reste vert à chaque étape : la tâche 1 n'ajoute que des sondes ; la tâche 2 est du cœur sans effet ; la tâche 3 fournit `environment()` mais n'applique rien (D1 : `AUTO` sans déclaration) ; 4 précède 5 (le volume est une zone) et 7 (le pont pousse les zones) ; 6 précède 7 (la relecture de 6 évite de bâtir le pont sur un défaut d'application) ; **7 est placé après 3, 4, 5** parce qu'il traduit leur sortie, et **avant 9 et 10** qui ajoutent vent, pluie et météorites à ce qu'il pousse ; 8 précède 9 (conditions de l'activité solaire) et 10 (un scénario déclenche la pluie) ; 11 clôt.
 
 **Verrouillage** : par le lanceur commun (skill `lancer-minecraft`), mini PC, un lancement par tâche de vérification **groupée** (`cmd /c "compilation & essais du cœur & essais en jeu ciblés"`). Les passes complètes (`build listTemporary --rerun-tasks`, moteur, `-PaxionOff`, exemple, exemple `-PaxionOff`, `-Palone`) **seulement à la tâche 11** ; les tâches 1 à 10 ne lancent que leurs essais ciblés. Le film et les mesures passent seuls (`-Sensible`). **Relectures indépendantes** après les tâches 6, 7 et 10 (agent frais, diff de la tâche seule), chaque défaut corrigé avec un essai rouge mesuré par neutralisation et consigné.
 

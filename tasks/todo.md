@@ -64,10 +64,13 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 |---|---|---|
 | 1 | Sondes Minecraft/Forge (gravité des créatures, `LivingBreatheEvent`, objets, météorite vanilla) et AxionEngine à l'épingle (zones, plafond de 64, gravité par force) | à faire |
 | 2 | Cœur : lois de gravité, atmosphère, température, radiation et doses, chaîne de couches, `BodyEnvironment` | à faire |
+| 2b | Espace lointain : fond noir en vol, planète sous le vaisseau à la sortie (exemple) | à faire |
+| 2c | Espace lointain : recentrage symétrique, après sondes | à faire |
 | 3 | `EnvironmentService` et fournisseurs (L07, M01, M04, M05, M06), `/space environment` | à faire |
 | 4 | Zones (L23, M07) : registre, entrées et sorties joueur et engin, data pack | à faire |
 | 5 | Volumes étanches, fuites, gravité propre d'un volume (M02, M04) | à faire |
 | 6 | Application aux êtres et aux objets (gravité, souffle, température, doses) ; relecture indépendante | à faire |
+| 6b | Espace lointain : montée qui s'étire et ciel qui suit l'altitude (loi livrée en tâche 2) | à faire |
 | 7 | Fournisseur d'environnement pour AxionEngine (M5b) : pont poussé, zones, gravité radiale `@Temporary` ; relecture indépendante | à faire |
 | 8 | Événements à conditions, conséquences, enchaînements, scénarios, rattrapage par type (L24, L34, M20) | à faire |
 | 9 | Météo spatiale et planétaire (M20, M05, M06) | à faire |
@@ -75,6 +78,10 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 11 | Exemple, documentation (anglais), mesures, passe complète, film `Lot 4 - Environnement.mp4` | à faire |
 
 Décisions prises en l'absence de Killian pour ce plan : D1 à D11 du plan (application aux créatures `AUTO`, pas de dégât par défaut, météorite = entité vanilla, gravité radiale provisoire, son dans le vide en réglage client). Quatre questions non bloquantes sont posées dans le plan.
+
+**27/12, Killian** : pas d'empilement de dimensions en Y ; les six corrections de
+`docs/superpowers/specs/2026-12-27-analyse-espace-lointain.md` sont ajoutées au lot 4 (section « Espace lointain » du plan),
+avec la loi hauteur → altitude fixée avant la tâche 2.
 
 ## Décisions prises en l'absence de Killian, 27/12
 
