@@ -82,9 +82,12 @@ minecraft {
             // été, et l'engin est resté cloué au sol. Ses propres essais lèvent ce budget de la même façon, ici seulement.
             property 'axion.vehicle.controller_budget_ns', '50000000'
             // -Ptests=<regex>[,<regex>...] : seuls les essais dont le nom Classe.méthode correspond (voir TestFilter), pour rejouer
-            // un essai sans refaire la passe.
+            // un essai sans refaire la passe ; -Prepeat=<n> : chacun n fois, chaque fois dans son propre lot (comme space-mod).
             if (project.hasProperty('tests')) {
                 property 'eriniumspace.tests', project.property('tests')
+                if (project.hasProperty('repeat')) {
+                    property 'eriniumspace.repeat', project.property('repeat')
+                }
             }
             mods {
                 "${exampleId}" { source sourceSets.gametest }
