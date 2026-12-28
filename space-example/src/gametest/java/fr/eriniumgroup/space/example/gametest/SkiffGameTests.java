@@ -6,6 +6,7 @@ import dev.axion.api.assembly.Assembly;
 import dev.axion.api.content.DefinitionDescription;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.client.LocalAltitude;
 import fr.eriniumgroup.space.api.event.AtmosphereEntryEvent;
 import fr.eriniumgroup.space.api.vessels.DockResult;
 import fr.eriniumgroup.space.api.vessels.EnergyReading;
@@ -16,19 +17,23 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.Quat;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.environment.BuiltinAltitudeLaws;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.example.EriniumSpaceExample;
 import fr.eriniumgroup.space.example.common.Ids;
+import fr.eriniumgroup.space.example.common.SkiffReadout;
 import fr.eriniumgroup.space.example.skiff.Skiffs;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
@@ -64,6 +69,24 @@ public final class SkiffGameTests {
     private static boolean axionRuns() {
         return ModList.get().isLoaded("axion")
                 && AxionApi.getIfReady().map(api -> api.state() != RuntimeState.DISABLED).orElse(false);
+    }
+
+    /** On a surface the display reads the altitude, not the distance from the body to itself. */
+    @GameTest(template = "empty", batch = "skiffDefinition")
+    public static void theDisplayReadsTheAltitudeOnASurface(GameTestHelper helper) {
+        SpaceService space = SpaceApi.require(helper.getLevel().getServer());
+        Function<Id, Optional<SpacePos>> places = body -> space.poseOf(Ref.body(body)).map(Pose::position);
+        Optional<SpacePos> centre = places.apply(HOME);
+        LocalAltitude ground = new LocalAltitude(HOME, 63, BuiltinAltitudeLaws.identity());
+        String onIt = SkiffReadout.line(space.universe(), places, centre, Optional.of(ground), Optional.empty(), 263)
+                .orElse("");
+        helper.assertTrue(onIt.endsWith(": 200 m"), "200 blocks above the zero of the surface: " + onIt);
+        double radius = space.universe().body(HOME).orElseThrow().radius();
+        Optional<SpacePos> above = centre.map(at -> at.plus(new Vec3d(0, radius + 500, 0)));
+        String away = SkiffReadout.line(space.universe(), places, above, Optional.empty(), Optional.of(HOME), 0)
+                .orElse("");
+        helper.assertTrue(away.endsWith(": 500 m"), "500 m above the surface, from space: " + away);
+        helper.succeed();
     }
 
     @GameTest(template = "empty", batch = "skiffDefinition")
