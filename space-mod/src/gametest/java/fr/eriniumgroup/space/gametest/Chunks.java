@@ -24,6 +24,11 @@ final class Chunks {
     private Chunks() {
     }
 
+    /** Laisse un tick réel au chargement des chunks, comme un serveur à vingt ticks par seconde. */
+    static void pace(ServerLevel level) {
+        Await.pause(level, () -> false);
+    }
+
     /** Vrai si le chunk de cette place est chargé, tourne, et a ses entités. */
     static boolean ready(ServerLevel level, BlockPos at) {
         return level.isPositionEntityTicking(at) && level.areEntitiesLoaded(ChunkPos.asLong(at));

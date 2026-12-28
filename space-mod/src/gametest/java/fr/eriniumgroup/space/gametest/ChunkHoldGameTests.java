@@ -24,6 +24,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
@@ -555,8 +556,15 @@ public final class ChunkHoldGameTests {
                             "a jump of the universe clock released a hold that has 2.5 real seconds to live, after " + elapsed + " ms");
                     check(helper, holds.get(lasting[1].id()).isPresent(), "a jump of the clock released a hold without lifetime");
                 }))
-                .thenWaitUntil(guard(() -> check(helper, holds.get(lasting[0].id()).isEmpty(),
-                        "the hold is still there " + (System.currentTimeMillis() - asked[0]) + " ms after being asked for 2500 ms")))
+                // La limite de l'essai se compte en ticks, l'échéance en temps réel, et le serveur d'essais enchaîne ses
+                // ticks sans pause : chaque tick d'attente dure un temps réel, sans quoi 1500 ticks passent en 2 s.
+                .thenWaitUntil(guard(() -> {
+                    if (holds.get(lasting[0].id()).isPresent()) {
+                        LockSupport.parkNanos(Chunks.PACE_MILLIS * 1_000_000);
+                    }
+                    check(helper, holds.get(lasting[0].id()).isEmpty(), "the hold is still there "
+                            + (System.currentTimeMillis() - asked[0]) + " ms after being asked for 2500 ms");
+                }))
                 .thenExecute(guard(() -> {
                     check(helper, System.currentTimeMillis() - asked[0] >= 2500, "released after "
                             + (System.currentTimeMillis() - asked[0]) + " ms, before its 2500 ms");

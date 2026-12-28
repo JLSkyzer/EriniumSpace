@@ -267,6 +267,7 @@ public final class FlightGameTests {
         ServerPlayer[] pilot = new ServerPlayer[1];
         Vec3d[] mark = new Vec3d[1];
         java.util.Set<Long> forcedBefore = new java.util.HashSet<>();
+        Held flight = new Held();
         helper.startSequence()
                 .thenExecute(() -> sky.vessels.fly(id, Ref.body(HOME), sky.offset(0)))
                 .thenWaitUntil(() -> {
@@ -287,23 +288,32 @@ public final class FlightGameTests {
                 .thenExecute(() -> {
                     mark[0] = sky.space(id);
                     sky.body(id).setMotion(new Vec3d(600, 0, 0), Vec3d.ZERO);
+                    flight.since = System.nanoTime();
+                    flight.firstTick = sky.level.getServer().getTickCount();
                 })
-                .thenIdle(120)
+                // AxionEngine arrête un engin devant un chunk qui n'est pas prêt et lui rend sa vitesse quand il
+                // l'est. Un chunk met du temps réel à arriver et le serveur d'essais enchaîne ses ticks sans pause, ce
+                // qui provoque justement la tenue : en vol les ticks s'enchaînent, à l'arrêt chacun dure un tick réel.
+                // Figé pour de bon, l'engin ne fait que quelques dizaines de mètres et l'essai tombe à sa limite
+                // (900 ticks, plus de 40 s réelles à l'arrêt).
+                .thenWaitUntil(() -> {
+                    double made = sky.space(id).x() - mark[0].x();
+                    double speed = sky.body(id).velocity().length();
+                    flight.saw(made, speed);
+                    if (speed < 1) {
+                        Chunks.pace(sky.level);
+                    }
+                    helper.assertTrue(made > 500 && speed > 150,
+                            "made " + made + " m at " + speed + " m/s, " + flight + ": " + sky.seen(id));
+                })
                 .thenExecute(() -> {
                     double made = sky.space(id).x() - mark[0].x();
-                    EriniumSpace.LOGGER.info("flight unforced: {} m in 120 ticks at 600 m/s, speed {}, ticking {}",
+                    EriniumSpace.LOGGER.info("flight unforced: {} m, speed {}, {} ticks and {} ms after 600 m/s, {}",
                             made, sky.body(id).velocity().length(),
-                            sky.level.isPositionEntityTicking(Sky.block(sky.at(id))));
-                    // Six secondes lancé à 600 m/s, freiné par l'air : bien plus que ce que ferait un engin arrêté net
-                    // (figé à la limite des chunks, il ferait quelques dizaines de mètres). Mesuré le 26/12 : 1544,7 m
-                    // à chaud, identique à la décimale sur 9 répétitions ; 1245 m au premier lancement à froid ; 836 à
-                    // 1124 m en passe complète, l'engin volant toujours (258 m/s) : la distance en un nombre fixe de
-                    // ticks baisse quand la machine est chargée, ce n'est pas un défaut de chunks. Le seuil juge donc
-                    // « l'engin n'est pas figé », pas une distance.
-                    helper.assertTrue(made > 500,"120 ticks at 600 m/s made only " + made + " m: " + sky.seen(id));
+                            sky.level.getServer().getTickCount() - flight.firstTick,
+                            (System.nanoTime() - flight.since) / 1_000_000, flight);
                     helper.assertTrue(sky.level.isPositionEntityTicking(Sky.block(sky.at(id))),
                             "it flew out of the ticking chunks: " + sky.seen(id));
-                    helper.assertTrue(sky.body(id).velocity().length() > 150, "it is no longer flying: " + sky.seen(id));
                     helper.assertTrue(forcedBefore.equals(sky.level.getForcedChunks()), "chunks were forced");
                     helper.assertTrue(!sky.level.getForcedChunks().contains(ChunkPos.asLong(Sky.block(sky.at(id)))),
                             "the chunk it is in is forced");
@@ -311,6 +321,37 @@ public final class FlightGameTests {
                     sky.close();
                 })
                 .thenSucceed();
+    }
+
+    /** Les arrêts d'un vol parti, devant des chunks pas prêts : combien, combien de temps réel, à quelle reprise. */
+    private static final class Held {
+        private long since;
+        private int firstTick;
+        private long stopped;
+        private int holds;
+        private long longest;
+        private double resumed = Double.NaN;
+        private double fastest;
+
+        void saw(double made, double speed) {
+            if (speed < 1 && made > 1 && stopped == 0) {
+                stopped = System.nanoTime();
+                holds++;
+            } else if (speed >= 1 && stopped != 0) {
+                longest = Math.max(longest, System.nanoTime() - stopped);
+                stopped = 0;
+                resumed = speed;
+            }
+            fastest = Math.max(fastest, speed);
+        }
+
+        @Override
+        public String toString() {
+            return "held " + holds + " time(s), longest " + longest / 1_000_000 + " ms"
+                    + (Double.isNaN(resumed) ? "" : ", last resumed at " + Math.round(resumed) + " m/s")
+                    + (stopped == 0 ? "" : ", still held after " + (System.nanoTime() - stopped) / 1_000_000 + " ms")
+                    + ", top speed " + Math.round(fastest) + " m/s";
+        }
     }
 
     /** Un engin qui plonge longtemps est remonté bien avant le vide de la dimension. */
