@@ -101,6 +101,9 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<EnvironmentProtection> environmentProtections = new Registry<>("environment protection");
     final Registry<Id> breathableGases = new Registry<>("breathable gas");
     final Registry<SolarLaw> solarLaws = new Registry<>("solar law");
+    final Registry<fr.eriniumgroup.space.api.meteors.MeteorTrajectory> meteorTrajectories =
+            new Registry<>("meteor trajectory");
+    final Registry<fr.eriniumgroup.space.api.meteors.MeteorCraterLaw> meteorCraters = new Registry<>("meteor crater law");
 
     private final Motions motions = new Motions();
 
@@ -219,7 +222,8 @@ public final class Registrations extends RegisterSpaceEvent {
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, scenarios, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
-                airtightRules, environmentRules, environmentProtections, breathableGases, solarLaws));
+                airtightRules, environmentRules, environmentProtections, breathableGases, solarLaws, meteorTrajectories,
+                meteorCraters));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -276,6 +280,16 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void solarLaw(Id id, SolarLaw law) {
         solarLaws.add(id, law, mod());
+    }
+
+    @Override
+    public void meteorTrajectory(Id id, fr.eriniumgroup.space.api.meteors.MeteorTrajectory law) {
+        meteorTrajectories.add(id, law, mod());
+    }
+
+    @Override
+    public void meteorCrater(Id id, fr.eriniumgroup.space.api.meteors.MeteorCraterLaw law) {
+        meteorCraters.add(id, law, mod());
     }
 
     @Override

@@ -5,6 +5,7 @@ import fr.eriniumgroup.space.api.chunks.ChunkHoldService;
 import fr.eriniumgroup.space.api.dimensions.DimensionService;
 import fr.eriniumgroup.space.api.environment.EnvironmentService;
 import fr.eriniumgroup.space.api.generation.ProceduralService;
+import fr.eriniumgroup.space.api.meteors.MeteorService;
 import fr.eriniumgroup.space.api.objects.ObjectService;
 import fr.eriniumgroup.space.api.ownership.OwnershipService;
 import fr.eriniumgroup.space.api.regions.RegionService;
@@ -115,6 +116,9 @@ public interface SpaceService {
 
     /** {@return la météo de l'espace et des mondes : activité des étoiles, orages, temps d'un monde} */
     SpaceWeatherService weather();
+
+    /** {@return les météorites : le moteur n'en fait tomber aucune de lui-même} */
+    MeteorService meteors();
 
     /** {@return les volumes étanches : des pièces avec leurs propres conditions} */
     fr.eriniumgroup.space.api.environment.VolumeService volumes();

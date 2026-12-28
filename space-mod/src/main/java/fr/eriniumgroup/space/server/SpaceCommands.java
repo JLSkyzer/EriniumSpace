@@ -10,6 +10,8 @@ import fr.eriniumgroup.space.api.chunks.ChunkHold;
 import fr.eriniumgroup.space.api.dimensions.DimensionInfo;
 import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.environment.Environment;
+import fr.eriniumgroup.space.api.meteors.Meteor;
+import fr.eriniumgroup.space.api.meteors.MeteorSpec;
 import fr.eriniumgroup.space.api.zones.Zone;
 import fr.eriniumgroup.space.api.zones.ZoneShape;
 import fr.eriniumgroup.space.api.zones.ZoneShapes;
@@ -31,6 +33,7 @@ import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.GalacticPos;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.generation.GalaxyGrid;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
@@ -51,6 +54,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.CompoundTagArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
+import net.minecraft.commands.arguments.coordinates.Vec3Argument;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.commands.arguments.UuidArgument;
 import net.minecraft.core.BlockPos;
@@ -209,6 +213,20 @@ public final class SpaceCommands {
                                                         .executes(context -> run(context, SpaceCommands::realizeCells)))))))
                         .then(Commands.literal("materialize").then(Commands.argument("body", ResourceLocationArgument.id())
                                 .executes(context -> run(context, SpaceCommands::materializeBody)))))
+                .then(Commands.literal("meteor").requires(Permissions.command("meteor", 3))
+                        .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::meteors)))
+                        .then(Commands.literal("clear").executes(context -> run(context, SpaceCommands::clearMeteors)))
+                        .then(Commands.literal("spawn").then(Commands.argument("entry", Vec3Argument.vec3(false))
+                                .then(Commands.argument("vx", DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("vy", DoubleArgumentType.doubleArg())
+                                                .then(Commands.argument("vz", DoubleArgumentType.doubleArg())
+                                                        .then(Commands.argument("mass", DoubleArgumentType.doubleArg(0))
+                                                                .then(Commands.argument("radius",
+                                                                        DoubleArgumentType.doubleArg(0))
+                                                                        .then(Commands.argument("block",
+                                                                                ResourceLocationArgument.id())
+                                                                                .executes(context -> run(context,
+                                                                                        SpaceCommands::spawnMeteor)))))))))))
                 .then(Commands.literal("structure").requires(Permissions.command("structure", 3))
                         .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::plans)))
                         .then(Commands.literal("jobs").executes(context -> run(context, SpaceCommands::structureJobs)))
@@ -393,6 +411,43 @@ public final class SpaceCommands {
             }
             return builder.buildFuture();
         });
+    }
+
+    private static int meteors(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        Collection<Meteor> flying = space.meteors().active();
+        flying.forEach(meteor -> reply(context, String.format(Locale.ROOT,
+                "%s %s in %s at %.1f %.1f %.1f, %.0f m/s, %.1f kg, %s", meteor.id(), meteor.spec().kind(),
+                meteor.dimension(), meteor.position().x(), meteor.position().y(), meteor.position().z(),
+                meteor.velocity().length(), meteor.mass(), meteor.state().name().toLowerCase(Locale.ROOT))));
+        reply(context, flying.size() + " meteor(s) in flight; since start: " + Stream.of(Meteor.State.IMPACTED,
+                Meteor.State.BURNED, Meteor.State.ABANDONED, Meteor.State.CANCELLED)
+                .map(state -> space.meteors().count(state) + " " + state.name().toLowerCase(Locale.ROOT))
+                .collect(Collectors.joining(", ")));
+        return flying.size();
+    }
+
+    private static int clearMeteors(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        int cleared = space.meteors().clear();
+        reply(context, cleared + " meteor(s) cancelled");
+        return cleared;
+    }
+
+    private static int spawnMeteor(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        Vec3 entry = Vec3Argument.getVec3(context, "entry");
+        try {
+            MeteorSpec spec = MeteorSpec.builder(new Id(EriniumSpace.ID, "command"),
+                    new Vec3d(entry.x, entry.y, entry.z),
+                    new Vec3d(DoubleArgumentType.getDouble(context, "vx"), DoubleArgumentType.getDouble(context, "vy"),
+                            DoubleArgumentType.getDouble(context, "vz")),
+                    DoubleArgumentType.getDouble(context, "mass"), DoubleArgumentType.getDouble(context, "radius"))
+                    .block(ResourceLocationArgument.getId(context, "block").toString()).build();
+            Meteor meteor = space.meteors().spawn(context.getSource().getLevel(), spec);
+            reply(context, "meteor " + meteor.id() + " spawned");
+            return 1;
+        } catch (IllegalArgumentException | SpaceRefusedException e) {
+            context.getSource().sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
     }
 
     private static int run(CommandContext<CommandSourceStack> context,

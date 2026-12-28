@@ -76,7 +76,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 7 | Fournisseur d'environnement pour AxionEngine (M5b) : pont poussé, zones, gravité radiale `@Temporary` ; relecture indépendante | **codée le 28/12** : mondes, surfaces et zones poussés, gravité radiale provisoire, `environment.axion.*` ; `AxionEnvironmentGameTests` 18 sur 18 (17 vus rouges), `-PaxionOff` 18 sur 18, `build listTemporary` vert, `@Temporary` **5** ; air approché à 10,7 % près de la densité au sol ; **relecture indépendante à faire** ; rien vu sur un vrai client ; **relecture indépendante faite et corrigée le 28/12** (11 points et la reprise des scénarios de la tâche 8) |
 | 8 | Événements à conditions, conséquences, enchaînements, scénarios, rattrapage par type (L24, L34, M20) | **faite le 28/12** : GameTests ciblés 27 sur 27 (rouge obtenu par neutralisation), exemple 35 sur 35, `build listTemporary` vert, `@Temporary` 5 ; **relecture indépendante à faire** ; passe complète à la tâche 11 |
 | 9 | Météo spatiale et planétaire (M20, M05, M06) | **faite le 28/12** : activité des étoiles, orages, couche `eriniumspace:solar`, loi `clock_linked`, vent/pluie/mouillé donnés à AxionEngine ; GameTests ciblés 110 sur 110 (7 sur 8 nouveaux vus rouges par neutralisation), `-PaxionOff` 37 sur 37, `-Palone` 5 sur 5, `build listTemporary` vert, `@Temporary` 5 ; rien vu sur un vrai client ; relecture indépendante non faite ; passe complète à la tâche 11 |
-| 10 | Météorites (M19) ; relecture indépendante | à faire |
+| 10 | Météorites (M19) ; relecture indépendante | **faite le 28/12** : service, lois remplaçables, cratère posé comme une construction, impulsion sur les engins, annonce aux clients ; `MeteorGameTests` 17/17 (et `-PaxionOff` 17/17), `-Palone` 6/6, `build listTemporary` vert, `@Temporary` 5 ; rouge par neutralisation (6/7 cœur, 14/17 jeu) ; tic du choc 22 à 26 ms à chaud (16 à 121 au premier) ; rien vu sur un vrai client ; **relecture indépendante à faire** ; passe complète à la tâche 11 |
 | 11 | Exemple, documentation (anglais), mesures, passe complète, film `Lot 4 - Environnement.mp4` | à faire |
 
 Décisions prises en l'absence de Killian pour ce plan : D1 à D11 du plan (application aux créatures `AUTO`, pas de dégât par défaut, météorite = entité vanilla, gravité radiale provisoire, son dans le vide en réglage client). Quatre questions non bloquantes sont posées dans le plan.
@@ -256,6 +256,24 @@ Lot 4, tâche 9 (météo ; détail dans « Écarts à l'exécution » du plan) :
 - `SolarLaw` dans `core/environment` ; `core/weather` reste interne.
 - Pluie et mouillé d'un monde donnés à AxionEngine par une zone de toute la dimension (`weather.axionEngine`, `true`).
 - Pas d'ombre portée (M05 : jour et nuit seulement) ni de condition d'activité solaire dans les scénarios JSON.
+
+Lot 4, tâche 10 (météorites ; détail et raisons dans « Écarts à l'exécution » du plan) :
+
+- Le moteur ne fournit ni bloc ni particule par défaut : une météorite sans apparence déclarée vole sans rien montrer
+  (rien de contenu dans le jar) ; `/space meteor spawn` exige un bloc.
+- États de fin `BURNED` (consumée) et `CANCELLED` en plus des quatre du plan.
+- Un mod déclare sa propre trajectoire et sa propre loi de cratère (`meteorTrajectory`, `meteorCrater`) ; la protection
+  des régions est appliquée par le moteur au plan de n'importe quelle loi.
+- Les blocs à données (coffres, machines) restent dans le cratère (`meteors.destroyBlockEntities` faux) : leur contenu
+  serait perdu.
+- `meteors.maxPerChunkRadius` 3 = au plus 3 en vol à `meteors.areaChunks` (8 chunks) les unes des autres.
+- Une météorite ne charge jamais un chunk : abandonnée quand son trajet demande les blocs d'un chunk absent ; au-dessus
+  du haut du monde, elle vole sans chunk.
+- Là où l'environnement ne dit ni pesanteur ni pression, celles de la Terre (`unsaidGravity`, `unsaidPressureKpa`).
+- Un engin touché arrête la météorite par défaut (`setConsumed(false)` pour qu'elle continue) ; portée 4 blocs autour de
+  la place de l'engin, pas de sa forme.
+- L'annonce aux joueurs : toute la dimension, sans limite de distance, une position toutes les 20 tics
+  (`meteors.announce`, `announceTicks`) ; protocole réseau 6 → 7 (le client doit être à la même version que le serveur).
 
 ## Décisions prises en l'absence de Killian, 27/12
 

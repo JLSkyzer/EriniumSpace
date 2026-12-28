@@ -50,7 +50,11 @@ final class Placements {
     // Les demandes
 
     PlacementRequest place(Id blueprint) {
-        return new PlaceRequest(blueprint);
+        return new PlaceRequest(blueprint, null);
+    }
+
+    PlacementRequest place(Blueprint plan) {
+        return new PlaceRequest(null, plan);
     }
 
     MoveRequest move() {
@@ -65,7 +69,11 @@ final class Placements {
     }
 
     private final class PlaceRequest implements PlacementRequest {
+        @Nullable
         private final Id blueprint;
+        /** Le plan lui-même quand il n'est pas enregistré. */
+        @Nullable
+        private final Blueprint direct;
         private Id dimension;
         private BlockPos at;
         private String anchor;
@@ -76,8 +84,9 @@ final class Placements {
         private ServerPlayer actor;
         private boolean used;
 
-        PlaceRequest(Id blueprint) {
+        PlaceRequest(@Nullable Id blueprint, @Nullable Blueprint direct) {
             this.blueprint = blueprint;
+            this.direct = direct;
         }
 
         @Override
@@ -212,7 +221,7 @@ final class Placements {
             throw new SpaceRefusedException(SpaceRefusedException.UNREACHABLE, "the world " + request.dimension
                     + " is not loaded");
         }
-        Blueprint plan = service.readPlan(request.blueprint);
+        Blueprint plan = request.direct != null ? request.direct : service.readPlan(request.blueprint);
         Transform transform = new Transform(request.quarterTurns, request.mirror);
         int[] origin = Placement.origin(plan, transform, request.anchor, request.at.getX(), request.at.getY(),
                 request.at.getZ());

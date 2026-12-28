@@ -1099,3 +1099,57 @@ vol n'est pas mesuré (on vérifie ce qu'AxionEngine a reçu) ; coût par tick n
 
 Incident : la première passe rouge a figé le serveur d'essai environ 80 minutes (boucle sans borne dans un essai), arrêté
 par la session coordinatrice ; leçon dans `tasks/lessons.md`.
+
+### Tâche 10 : météorites (28/12, mini PC)
+
+Livré : `SpaceService.meteors()` (`MeteorService`, `MeteorSpec` à constructeur, `ResourceSpec`, `Meteor`) ; lois
+remplaçables `RegisterSpaceEvent.meteorTrajectory` et `meteorCrater` (moteur : `eriniumspace:ballistic`,
+`eriniumspace:crater`, `eriniumspace:no_crater`) ; événements `MeteorSpawnEvent`, `MeteorImpactEvent`,
+`MeteorVehicleHitEvent`, `MeteorEndEvent` ; `PilotableBody.applyImpulse` (rien par défaut ; `AxionBody` par
+`Assembly.applyImpulse`, gardé par présence de méthode) ; cratère posé comme une construction (rythmé, protégé,
+annulable) ; annonce aux joueurs de la dimension et `ClientSpace.meteors()` / `MeteorView` (protocole 7) ;
+`/space meteor spawn|list|clear` (niveau 3, clé Rank `eriniumspace.command.meteor`) ; section `meteors` des réglages
+(20 clés).
+
+Écarts au plan :
+
+- **`MeteorSpec`** : un record à constructeur (`builder(kind, entry, velocity, mass, radius)`), `kind` à la place de
+  `id`, avec particule, trajectoire, loi de cratère, données et annonce en plus. Aucun bloc ni particule par défaut.
+- **États** : `BURNED` et `CANCELLED` en plus de `ENTERING`, `FALLING`, `IMPACTED`, `ABANDONED`. `ENTERING` = sans air
+  au-dessus du monde.
+- **Cratère** : `StructureServiceImpl.place(Blueprint)` interne (pas de plan enregistré sur disque) ; le moteur trie le
+  plan de toute loi (protection `EXPLOSION`, incassables, blocs à données) avant de le poser. Une place pas libre
+  (chunk, engin, autre construction) est réessayée `meteors.craterRetrySeconds`.
+- **`maxPerChunkRadius`** compte les météorites à `meteors.areaChunks` (réglage ajouté) les unes des autres.
+- **Bloc affiché** : un `FallingBlockEntity` marqué, qui n'existe que dans un chunk chargé ; relu du disque, il est
+  refusé. Au serveur il a un pas d'avance entre son propre tick et celui du moteur (le client reçoit la bonne place).
+- **Chunks** : jamais chargés par une météorite ; abandonnée quand son trajet demande les blocs d'un chunk absent (au-
+  dessus du haut du monde, aucun n'est demandé). Une météorite ne part pas sous ce haut d'un chunk absent
+  (`UNREACHABLE`).
+- **Impulsion sur un engin AxionEngine** : sans effet sur un engin qu'AxionEngine ne simule pas (suspendu loin de tout
+  joueur, son R-612) ; l'essai met un joueur à côté. Aucune demande nouvelle à AxionEngine, aucun `@Temporary`.
+- Réglages ajoutés au-delà du plan (densité de l'air par kPa, pesanteur et pression là où rien n'est dit, ablation,
+  cratère, annonce) : `docs/CONFIGURATION.md`, « Meteors ».
+
+Mesures (mini PC, serveur de GameTests, peu de valeurs chacune) :
+
+- **Cratère** de 246 blocs à `craterBlocksPerTick` 16 : 19 à 23 tics ; plus long pas de pose 0,3 à 0,5 ms (22 ms dans
+  un passage sur cinq), plus long tic du serveur pendant le creusement 4 à 16 ms (63 ms dans ce même passage).
+- **Tic du choc** : 16 à 121 ms au premier choc d'une JVM, 22 à 26 ms au second. Sur ce second (un passage
+  instrumenté, retiré ensuite) : soumission de la construction par le lot 3 environ 19 ms, loi de cratère 2 ms, tri
+  1,7 ms fait deux fois. C'est la soumission synchrone de toute construction qui domine ; rien n'est changé au lot 3.
+- **Annonce** : 123 octets à l'apparition, 61 octets par position toutes les 20 tics, par joueur (données du paquet
+  seules, données de météorite d'une entrée).
+- **Engin AxionEngine** frappé (500 kg à 30 m/s) : 41,7 m/s.
+- **Entrée** : 1 000 kg à 80 m/s dans 5 000 kPa arrivent avec 944 kg à 42 m/s ; 50 kg à 500 m/s sont consumés au
+  premier tic.
+
+Preuves : cœur rouge **par neutralisation** (6 sur 7 ; `trajectoryNeverNaN` passe par construction) ; jeu rouge **par
+neutralisation** du tic de vol (14 sur 17 ; les limites, le scénario et la commande passent par construction).
+Verts : `MeteorGameTests` 17 sur 17, et 17 sur 17 avec `-PaxionOff` ; `-Palone` 6 sur 6 ; passe `MeteorGameTests`,
+`PlacementGameTests`, `ServiceGameTests` (67 essais) : quatre échecs, dont trois défauts des essais météorite
+corrigés (engin sans joueur à côté, pas d'avance du bloc affiché, état attendu au-dessus du monde) et
+`anAssemblyInTheWayRefuses` (`UNREACHABLE`, entités d'un chunk pas encore chargées), qui passe rejoué seul ;
+`build :space-api:javadoc listTemporary` vert, cœur 529, API 10, exemple 32, `@Temporary` 5. Non vu rouge :
+`nothingFallsWithoutDeclaration`. Rien sur un vrai client (ni la traînée, dessinée à la tâche 11) ; aucune charge à
+plusieurs météorites mesurée ; relecture indépendante (step 7) à faire.

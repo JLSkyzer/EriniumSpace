@@ -109,6 +109,7 @@ public final class SpaceServer {
     private ZoneServiceImpl zones;
     private VolumeServiceImpl volumes;
     private EnvironmentEffects effects;
+    private final MeteorServiceImpl meteors;
     private long effectsNanos;
     private long levelsNanos;
     private long levelsCalls;
@@ -160,6 +161,7 @@ public final class SpaceServer {
         this.axionEnvironments = new AxionEnvironments(this);
         this.flights = new Flights(this);
         this.stretches = new Stretches(this);
+        this.meteors = new MeteorServiceImpl(this);
         // Avant les mondes : une prise relue y est reposée dès que son monde s'ouvre.
         this.holds = new ChunkHolds(this, server, simulation.store());
         this.structures = new fr.eriniumgroup.space.server.structures.StructureServiceImpl(server, api,
@@ -361,6 +363,20 @@ public final class SpaceServer {
 
     fr.eriniumgroup.space.server.structures.StructureServiceImpl structures() {
         return structures;
+    }
+
+    MeteorServiceImpl meteors() {
+        return meteors;
+    }
+
+    /** {@return ce que le dernier tick des météorites a coûté, et le plus long depuis la dernière remise à zéro, en ns} */
+    public long[] meteorNanos() {
+        return new long[] {meteors.tickNanos(), meteors.maxTickNanos()};
+    }
+
+    /** Remet à zéro le plus long tick des météorites. */
+    public void resetMeteorMeasures() {
+        meteors.resetMeasures();
     }
 
     /** Le registre des chunks tenus : de quoi écrire une prise à la main, comme un arrêt brutal la laisserait. */
@@ -679,6 +695,8 @@ public final class SpaceServer {
             guard("space events", events::tick);
             requests.tick();
         }
+        // Après les événements, qui peuvent en lancer, et après les vols : les engins sont à leur place.
+        guard("meteors", meteors::tick);
         guard("client views", () -> visibility.tick(ticks));
         tickNanos += System.nanoTime() - start;
         ticks++;
@@ -874,6 +892,12 @@ public final class SpaceServer {
 
         @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
         public void joinedLevel(EntityJoinLevelEvent event) {
+            // Le bloc affiché d'une météorite relu du disque (arrêt brutal, chunk déchargé) : elle n'existe plus.
+            if (!event.getLevel().isClientSide() && event.loadedFromDisk()
+                    && event.getEntity().getTags().contains(MeteorFlight.SHOWN)) {
+                event.setCanceled(true);
+                return;
+            }
             if (current != null && !event.getLevel().isClientSide()) {
                 guard("falling entities", () -> current.effects.joined(event.getEntity()));
             }
@@ -935,6 +959,8 @@ public final class SpaceServer {
         public void stopping(ServerStoppingEvent event) {
             if (current != null) {
                 current.procedural.close();
+                // Avant la fermeture des mondes : les blocs affichés ne sont pas sauvegardés.
+                guard("meteors", current.meteors::stop);
                 current.dimensions.shutdown();
                 guard("environment effects", current.effects::stop);
                 guard("altitude stretch", current.stretches::clear);
@@ -1087,6 +1113,7 @@ public final class SpaceServer {
             if (current != null && event.getLevel() instanceof ServerLevel level) {
                 guard("environment effects", () -> current.effects.unloaded(level));
                 guard("AxionEngine environment", () -> current.axionEnvironments.unloaded(level));
+                guard("meteors", () -> current.meteors.unloaded(level));
             }
         }
 

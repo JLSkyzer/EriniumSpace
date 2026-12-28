@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.api.client.DestinationsReply;
 import fr.eriniumgroup.space.api.client.EventView;
 import fr.eriniumgroup.space.api.client.LocalAltitude;
 import fr.eriniumgroup.space.api.client.LocalSky;
+import fr.eriniumgroup.space.api.client.MeteorView;
 import fr.eriniumgroup.space.api.client.MapEntry;
 import fr.eriniumgroup.space.api.client.ObjectView;
 import fr.eriniumgroup.space.api.client.RegionView;
@@ -44,6 +45,7 @@ import fr.eriniumgroup.space.core.view.ViewCodec;
 import fr.eriniumgroup.space.core.view.ViewData;
 import fr.eriniumgroup.space.core.view.ViewSync;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
+import fr.eriniumgroup.space.network.MeteorCodec;
 import fr.eriniumgroup.space.network.Nbt;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.server.environment.Altitudes;
@@ -95,6 +97,8 @@ public final class ClientView implements ClientSpace {
     private final Map<UUID, ViewData.RegionData> regions = new LinkedHashMap<>();
     private final Map<UUID, ViewData.EventData> events = new LinkedHashMap<>();
     private final Map<UUID, ViewData.ZoneData> zones = new LinkedHashMap<>();
+    /** Hors des différences de vue : une météorite vit quelques secondes et a son paquet à elle. */
+    private final Map<UUID, MeteorView> meteors = new LinkedHashMap<>();
     private ViewData.ViewpointData viewpoint;
     private ViewData.GroundData ground;
     private final Set<Id> brokenLaws = new HashSet<>();
@@ -339,6 +343,34 @@ public final class ClientView implements ClientSpace {
         });
     }
 
+    /** Une apparition, une position ou une disparition de météorite. */
+    public void meteor(byte[] bytes) {
+        MeteorCodec.Message message;
+        try {
+            message = MeteorCodec.read(bytes);
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("Unreadable meteor from the server", e);
+            return;
+        }
+        if (message.stage() == MeteorCodec.MOVE) {
+            meteors.computeIfPresent(message.id(), (id, seen) -> new MeteorView(id, seen.kind(), seen.dimension(),
+                    message.position(), message.velocity(), message.tick(), message.radius(), seen.data()));
+            return;
+        }
+        if (message.stage() == MeteorCodec.APPEAR) {
+            meteors.put(message.id(), new MeteorView(message.id(), message.kind(), message.dimension(),
+                    message.position(), message.velocity(), message.tick(), message.radius(), message.data()));
+        } else if (meteors.remove(message.id()) == null) {
+            return;
+        }
+        listeners.forEach(listener -> guard("view listener", listener));
+    }
+
+    @Override
+    public Collection<MeteorView> meteors() {
+        return List.copyOf(meteors.values());
+    }
+
     private void clearContents() {
         systemText.clear();
         bodyText.clear();
@@ -358,6 +390,7 @@ public final class ClientView implements ClientSpace {
         received = false;
         pressure = Float.NaN;
         vacuum = false;
+        meteors.clear();
         clearContents();
         universe = empty();
         List<BiConsumer<ViewData.ReplyData, Throwable>> left = List.copyOf(waiting.values());

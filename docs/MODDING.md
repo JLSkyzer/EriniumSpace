@@ -289,6 +289,60 @@ return current.toBuilder().value(SpaceWeatherService.WIND_X, 12).value(SpaceWeat
 A provider that wants them for a whole world also writes `EnvironmentProvider.applyToWorld`: what it says of one block is never
 given to a whole world. AxionEngine gets them for its craft; anything else (particles, sound, damage) is the mod's.
 
+## Meteors (Java)
+
+The engine makes no meteor fall by itself and ships no look for one. `SpaceService.meteors()`:
+
+```java
+MeteorSpec spec = MeteorSpec.builder(Id.parse("yourmod:iron"), new Vec3d(x, 400, z), new Vec3d(30, -60, 0),
+                800 /* kg */, 1.2 /* blocks */)
+        .block("yourmod:meteor_rock")          // what is seen flying; none: nothing is drawn
+        .particle("minecraft:large_smoke", 6)  // its trail for the players nearby
+        .resource("minecraft:iron_ore", 12)    // what the built-in crater leaves at its bottom
+        .data(myTag)                           // yours, up to 32 KiB, sent to the clients with the announcement
+        .build();
+Meteor meteor = SpaceApi.require(server).meteors().spawn(level, spec);
+```
+
+`spawn` throws `IllegalArgumentException` for what cannot be read (block, particle, law, speed past
+`meteors.maxSpeed`, data too heavy) and `SpaceRefusedException` for `LIMIT_REACHED`, `UNREACHABLE` (below the build
+limit in a chunk that is not loaded, or a closed world) and `CANCELLED` (a `MeteorSpawnEvent` listener). A meteor is not
+saved: it does not survive a restart, and unloading its world cancels it. Everything runs on the server thread.
+
+**Your own behaviour.** Declare on `RegisterSpaceEvent`, then name it in the spec:
+
+- `meteorTrajectory(id, moment -> new MeteorStep(position, velocity, mass))`: where the meteor is after each tick.
+  `MeteorMoment` gives the environment, the gravity and air density there, and your `data`. The engine still stops it on
+  blocks, vessels and unloaded chunks. The built-in one is `MeteorSpec.BALLISTIC` (parabola, drag, ablation).
+- `meteorCrater(id, impact -> Optional.of(new MeteorCrater(blueprint, origin)))`: what the impact changes, as a
+  `Blueprint` (air included where you dig). `MeteorSpec.BOWL` is the built-in crater, `MeteorSpec.NO_CRATER` none. The
+  engine filters any law's plan: protected blocks, unbreakable blocks and (unless `meteors.destroyBlockEntities`) blocks
+  holding data are left alone, and counted in `refusedCells()`.
+
+**Events** (Forge bus, server):
+
+| Event | When | What you can do |
+|---|---|---|
+| `MeteorSpawnEvent` | before it exists | cancel |
+| `MeteorImpactEvent` | it hits a block, before anything changes | cancel, or replace the crater with `setCrater` |
+| `MeteorVehicleHitEvent` | it passes within `meteors.craftHitRadius` of a vessel | cancel (it flies on), `setImpulse`, `setConsumed(false)`, do your own damage |
+| `MeteorEndEvent` | its flight is over (`IMPACTED`, `BURNED`, `ABANDONED`, `CANCELLED`) | read `craterJob()` |
+
+The crater is a construction job: `meteor.craterJob()` gives its progress, and `cancel()` puts back what it had written.
+If it could not be placed, `meteor.craterFailure()` says why.
+
+**Vessels.** A hit vessel gets `PilotableBody.applyImpulse(impulse, at)` (N·s, at a place of the world). The default does
+nothing: implement it for your own bodies. AxionEngine craft get it when the loaded AxionEngine can; AxionEngine
+ignores it on a craft it does not simulate (suspended far from every player).
+
+**Drawing them from far.** Each player of the meteor's world is told where it is (unless `.announced(false)` or
+`meteors.announce = false`): on the client, `ClientSpace.meteors()` returns `MeteorView`s (kind, dimension, position,
+velocity, game tick, radius, your data); `positionAt(level.getGameTime())` extrapolates between two updates.
+`ClientSpace.listen` tells you when one appears or goes.
+
+**From a space event.** A `SpaceEventType` of yours spawns meteors in `onTick`, `onEnd` or a `SpaceEventStartEvent` listener; a `Scenario` chains
+such events.
+
 ## Altitude: the stretched climb and the sky
 
 A body turns the height in its world into an altitude with a law, declared in its `eriniumspace:environment` component:

@@ -201,6 +201,12 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
+    public fr.eriniumgroup.space.api.meteors.MeteorService meteors() {
+        onServerThread();
+        return space.meteors();
+    }
+
+    @Override
     public fr.eriniumgroup.space.api.environment.VolumeService volumes() {
         onServerThread();
         return space.volumes();

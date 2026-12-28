@@ -9,6 +9,8 @@ import fr.eriniumgroup.space.api.environment.EnvironmentProtection;
 import fr.eriniumgroup.space.api.environment.EnvironmentProvider;
 import fr.eriniumgroup.space.api.environment.EnvironmentRule;
 import fr.eriniumgroup.space.api.generation.SystemGenerator;
+import fr.eriniumgroup.space.api.meteors.MeteorCraterLaw;
+import fr.eriniumgroup.space.api.meteors.MeteorTrajectory;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.MachineOwners;
@@ -141,6 +143,24 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param law la loi
      */
     public abstract void solarLaw(Id id, SolarLaw law);
+
+    /**
+     * Déclare une loi de vol de météorite, choisie par {@code MeteorSpec.trajectory} ; {@code eriniumspace:ballistic} est
+     * celle du moteur.
+     *
+     * @param id  son identifiant
+     * @param law la loi
+     */
+    public abstract void meteorTrajectory(Id id, MeteorTrajectory law);
+
+    /**
+     * Déclare une loi de cratère de météorite, choisie par {@code MeteorSpec.crater} ; {@code eriniumspace:crater} et
+     * {@code eriniumspace:no_crater} sont celles du moteur.
+     *
+     * @param id  son identifiant
+     * @param law la loi
+     */
+    public abstract void meteorCrater(Id id, MeteorCraterLaw law);
 
     /**
      * Propose de donner un corps physique aux véhicules. Les fournisseurs sont essayés dans l'ordre de leur

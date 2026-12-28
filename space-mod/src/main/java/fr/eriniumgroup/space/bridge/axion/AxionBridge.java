@@ -34,6 +34,7 @@ import net.minecraftforge.fml.InterModComms;
 public final class AxionBridge {
     private static Boolean compatible;
     private static Boolean stretches;
+    private static Boolean impulses;
     private static boolean listingRefused;
     private static Boolean environmentCompatible;
     private static volatile boolean withoutEnvironment;
@@ -338,6 +339,18 @@ public final class AxionBridge {
             }
         }
         return stretches;
+    }
+
+    /** Vrai si une assembly du moteur chargé reçoit une impulsion (ajoutée après sa publication : une par défaut lève). */
+    static synchronized boolean impulses() {
+        if (impulses == null) {
+            try {
+                impulses = compatible() && has(Assembly.class, "applyImpulse");
+            } catch (LinkageError e) {
+                impulses = false;
+            }
+        }
+        return impulses;
     }
 
     private static boolean has(Class<?> type, String method) {

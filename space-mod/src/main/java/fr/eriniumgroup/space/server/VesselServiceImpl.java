@@ -276,6 +276,17 @@ final class VesselServiceImpl implements VesselService {
         return Optional.ofNullable(body != null && valid(body) ? body : null);
     }
 
+    /** {@return les corps chargés et valides, par véhicule} */
+    java.util.Map<UUID, VesselBody> loadedBodies() {
+        Map<UUID, VesselBody> loaded = new HashMap<>();
+        bodies.forEach((id, body) -> {
+            if (valid(body)) {
+                loaded.put(id, body);
+            }
+        });
+        return loaded;
+    }
+
     boolean refersTo(Id body) {
         return fleet.all().stream().anyMatch(vessel -> Flight.refersTo(vessel, body));
     }

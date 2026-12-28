@@ -26,7 +26,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
  * serveur.
  */
 public final class SpaceNetwork {
-    private static final String PROTOCOL = "6";
+    private static final String PROTOCOL = "7";
     private static final ResourceLocation NAME = ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "main");
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(NAME, () -> PROTOCOL,
             PROTOCOL::equals, PROTOCOL::equals);
@@ -36,6 +36,7 @@ public final class SpaceNetwork {
     private static int replyIndex;
     private static int transitIndex;
     private static int pressureIndex;
+    private static int meteorIndex;
 
     public record Clock(long sequence, double time, double rate) {
     }
@@ -74,6 +75,10 @@ public final class SpaceNetwork {
      * @param vacuum sous le seuil du vide du serveur
      */
     public record Pressure(float kpa, boolean vacuum) {
+    }
+
+    /** Une météorite en vol, pour sa traînée vue de loin ({@link MeteorCodec}). */
+    public record MeteorMessage(byte[] meteor) {
     }
 
     private SpaceNetwork() {
@@ -140,7 +145,7 @@ public final class SpaceNetwork {
                 }))
                 .add();
         pressureIndex = id;
-        CHANNEL.messageBuilder(Pressure.class, id, NetworkDirection.PLAY_TO_CLIENT)
+        CHANNEL.messageBuilder(Pressure.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder((message, buffer) -> {
                     buffer.writeFloat(message.kpa);
                     buffer.writeBoolean(message.vacuum);
@@ -148,6 +153,13 @@ public final class SpaceNetwork {
                 .decoder(buffer -> new Pressure(buffer.readFloat(), buffer.readBoolean()))
                 .consumerMainThread((message, context) -> handled(context,
                         () -> ClientView.INSTANCE.pressure(message.kpa, message.vacuum)))
+                .add();
+        meteorIndex = id;
+        CHANNEL.messageBuilder(MeteorMessage.class, id, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((message, buffer) -> buffer.writeByteArray(message.meteor))
+                .decoder(buffer -> new MeteorMessage(buffer.readByteArray()))
+                .consumerMainThread((message, context) -> handled(context,
+                        () -> ClientView.INSTANCE.meteor(message.meteor)))
                 .add();
     }
 
@@ -208,6 +220,15 @@ public final class SpaceNetwork {
         FriendlyByteBuf copy = new FriendlyByteBuf(data.duplicate());
         return channel.equals(NAME) && copy.readableBytes() > 1 && copy.readUnsignedByte() == pressureIndex
                 ? Optional.of(new Pressure(copy.readFloat(), copy.readBoolean())) : Optional.empty();
+    }
+
+    public static void sendMeteor(ServerPlayer player, byte[] meteor) {
+        send(player, new MeteorMessage(meteor));
+    }
+
+    /** L'annonce de météorite que porte ce paquet, s'il en est une ; pour les essais. */
+    public static Optional<byte[]> meteor(ResourceLocation channel, FriendlyByteBuf data) {
+        return body(channel, data, meteorIndex);
     }
 
     private static void handled(Supplier<NetworkEvent.Context> context, Runnable action) {

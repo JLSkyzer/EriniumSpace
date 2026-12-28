@@ -1,0 +1,409 @@
+package fr.eriniumgroup.space.server;
+
+import com.mojang.brigadier.StringReader;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.meteors.Meteor;
+import fr.eriniumgroup.space.api.meteors.MeteorCrater;
+import fr.eriniumgroup.space.api.meteors.MeteorCraterLaw;
+import fr.eriniumgroup.space.api.meteors.MeteorMoment;
+import fr.eriniumgroup.space.api.meteors.MeteorService;
+import fr.eriniumgroup.space.api.meteors.MeteorSpawnEvent;
+import fr.eriniumgroup.space.api.meteors.MeteorSpec;
+import fr.eriniumgroup.space.api.meteors.MeteorStep;
+import fr.eriniumgroup.space.api.meteors.MeteorTrajectory;
+import fr.eriniumgroup.space.api.meteors.ResourceSpec;
+import fr.eriniumgroup.space.api.structures.StructureJob;
+import fr.eriniumgroup.space.api.structures.StructureResult;
+import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.meteors.Ablation;
+import fr.eriniumgroup.space.core.meteors.Trajectory;
+import io.netty.buffer.Unpooled;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import javax.annotation.Nullable;
+import net.minecraft.commands.arguments.ParticleArgument;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.eventbus.api.Event;
+
+/**
+ * Les météorites : celles qui volent, les cratères qui attendent d'être posés, et le compte de leurs fins. Rien n'est
+ * sauvegardé : une météorite en vol ne survit pas à un arrêt. Fil du serveur.
+ */
+final class MeteorServiceImpl implements MeteorService {
+    /** Combien de météorites finies restent consultables. */
+    private static final int KEPT = 64;
+    private static final int RETRY_TICKS = 20;
+
+    private final SpaceServer space;
+    private final Map<UUID, MeteorFlight> flights = new LinkedHashMap<>();
+    private final Map<UUID, MeteorFlight> ended = new LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<UUID, MeteorFlight> eldest) {
+            return size() > KEPT;
+        }
+    };
+    /** Les météorites arrivées dont le cratère attend que la place soit libre. */
+    private final List<MeteorFlight> waiting = new ArrayList<>();
+    private final Map<Meteor.State, Long> counts = new EnumMap<>(Meteor.State.class);
+    private final Set<Id> broken = new HashSet<>();
+    private long tickNanos;
+    private long maxTickNanos;
+
+    MeteorServiceImpl(SpaceServer space) {
+        this.space = space;
+    }
+
+    SpaceServer space() {
+        return space;
+    }
+
+    // Lancer
+
+    @Override
+    public Meteor spawn(ServerLevel level, MeteorSpec spec) {
+        onServerThread();
+        Objects.requireNonNull(level, "level");
+        Objects.requireNonNull(spec, "spec");
+        if (space.server().getLevel(level.dimension()) != level) {
+            throw new SpaceRefusedException(SpaceRefusedException.UNREACHABLE, "this world is not open");
+        }
+        double maxSpeed = SpaceConfig.METEOR_MAX_SPEED.get();
+        if (spec.velocity().length() > maxSpeed) {
+            throw new IllegalArgumentException("a meteor at " + spec.velocity().length()
+                    + " m/s is faster than meteors.maxSpeed (" + maxSpeed + ")");
+        }
+        BlockState block = block(level, spec);
+        ParticleOptions particle = particle(level, spec);
+        check(level, spec.resources());
+        if (!spec.trajectory().equals(MeteorSpec.BALLISTIC) && trajectory(spec.trajectory()) == null) {
+            throw new IllegalArgumentException("no trajectory law named " + spec.trajectory());
+        }
+        if (!spec.crater().equals(MeteorSpec.BOWL) && !spec.crater().equals(MeteorSpec.NO_CRATER)
+                && crater(spec.crater()) == null) {
+            throw new IllegalArgumentException("no crater law named " + spec.crater());
+        }
+        int bytes = size(spec);
+        if (bytes > MeteorSpec.MAX_DATA_BYTES) {
+            throw new IllegalArgumentException("the data of a meteor take " + bytes + " bytes, at most "
+                    + MeteorSpec.MAX_DATA_BYTES);
+        }
+        Id dimension = Convert.dimension(level);
+        limits(dimension, spec.entry());
+        Vec3d entry = spec.entry();
+        if (entry.y() < level.getMaxBuildHeight() && level.getChunkSource()
+                .getChunkNow(BlockPos.containing(entry.x(), entry.y(), entry.z()).getX() >> 4,
+                        BlockPos.containing(entry.x(), entry.y(), entry.z()).getZ() >> 4) == null) {
+            throw new SpaceRefusedException(SpaceRefusedException.UNREACHABLE, "a meteor cannot start in a chunk that is not loaded");
+        }
+        if (!accepted(new MeteorSpawnEvent(level, spec))) {
+            throw new SpaceRefusedException(SpaceRefusedException.CANCELLED, "a listener refused the meteor");
+        }
+        MeteorFlight flight = new MeteorFlight(this, level, dimension, spec, block, particle);
+        flights.put(flight.id(), flight);
+        flight.announce();
+        return flight;
+    }
+
+    private void limits(Id dimension, Vec3d entry) {
+        int max = SpaceConfig.METEOR_MAX_ACTIVE.get();
+        if (flights.size() >= max) {
+            throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED, "meteors.maxActive is " + max);
+        }
+        double near = SpaceConfig.METEOR_AREA_CHUNKS.get() * 16.0;
+        int here = SpaceConfig.METEOR_MAX_PER_AREA.get();
+        long crowd = flights.values().stream().filter(flight -> flight.dimension().equals(dimension)
+                && Math.hypot(flight.position().x() - entry.x(), flight.position().z() - entry.z()) <= near).count();
+        if (crowd >= here) {
+            throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED, "meteors.maxPerChunkRadius is " + here
+                    + " within meteors.areaChunks");
+        }
+    }
+
+    @Nullable
+    private static BlockState block(ServerLevel level, MeteorSpec spec) {
+        if (spec.block().isEmpty()) {
+            return null;
+        }
+        BlockState state = state(level, spec.block().get());
+        if (state.isAir()) {
+            throw new IllegalArgumentException("air cannot be shown: leave the block out");
+        }
+        return state;
+    }
+
+    private static BlockState state(ServerLevel level, String text) {
+        try {
+            return BlockStateParser.parseForBlock(level.holderLookup(Registries.BLOCK), text, false).blockState();
+        } catch (CommandSyntaxException e) {
+            throw new IllegalArgumentException("unknown block state '" + text + "': " + e.getMessage());
+        }
+    }
+
+    private static void check(ServerLevel level, ResourceSpec resources) {
+        resources.blocks().forEach(entry -> state(level, entry.state()));
+    }
+
+    @Nullable
+    private static ParticleOptions particle(ServerLevel level, MeteorSpec spec) {
+        if (spec.particle().isEmpty() || spec.particles() == 0) {
+            return null;
+        }
+        try {
+            return ParticleArgument.readParticle(new StringReader(spec.particle().get()),
+                    level.holderLookup(Registries.PARTICLE_TYPE));
+        } catch (CommandSyntaxException e) {
+            throw new IllegalArgumentException("unknown particle '" + spec.particle().get() + "': " + e.getMessage());
+        }
+    }
+
+    private static int size(MeteorSpec spec) {
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            buffer.writeNbt(spec.data());
+            return buffer.readableBytes();
+        } finally {
+            buffer.release();
+        }
+    }
+
+    // Lois
+
+    @Nullable
+    private static MeteorTrajectory trajectory(Id id) {
+        return EriniumSpace.registrations().meteorTrajectories.get(id).orElse(null);
+    }
+
+    @Nullable
+    private static MeteorCraterLaw crater(Id id) {
+        return EriniumSpace.registrations().meteorCraters.get(id).orElse(null);
+    }
+
+    /** Le pas suivant selon la loi de cette météorite ; {@code null} si la loi est en panne. */
+    @Nullable
+    MeteorStep step(MeteorMoment moment) {
+        Id id = moment.spec().trajectory();
+        try {
+            if (id.equals(MeteorSpec.BALLISTIC)) {
+                return ballistic(moment);
+            }
+            return Objects.requireNonNull(Objects.requireNonNull(trajectory(id), "no such law").step(moment), "no step");
+        } catch (RuntimeException e) {
+            report(id, e);
+            return null;
+        }
+    }
+
+    private static MeteorStep ballistic(MeteorMoment moment) {
+        // Le rayon rétrécit avec la masse : la densité du corps reste la même.
+        double radius = moment.spec().radius() * Math.cbrt(moment.mass() / moment.spec().mass());
+        double area = SpaceConfig.METEOR_DRAG.get() * Math.PI * radius * radius;
+        Trajectory.State next = Trajectory.step(moment.position(), moment.velocity(), moment.gravity(),
+                moment.airDensity(), area, moment.mass(), moment.seconds());
+        double mass = Ablation.massAfter(moment.mass(), moment.velocity().length(), moment.airDensity(), area,
+                SpaceConfig.METEOR_ABLATION.get(), moment.seconds());
+        return new MeteorStep(next.position(), next.velocity(), mass);
+    }
+
+    /** Le cratère de la loi de cette météorite, vide pour aucun ou si la loi est en panne. */
+    Optional<MeteorCrater> crater(fr.eriniumgroup.space.api.meteors.MeteorImpact impact) {
+        Id id = impact.meteor().spec().crater();
+        try {
+            if (id.equals(MeteorSpec.NO_CRATER)) {
+                return Optional.empty();
+            }
+            return id.equals(MeteorSpec.BOWL) ? CraterPlan.bowl(impact)
+                    : Objects.requireNonNull(Objects.requireNonNull(crater(id), "no such law").crater(impact), "no answer");
+        } catch (RuntimeException e) {
+            report(id, e);
+            return Optional.empty();
+        }
+    }
+
+    private void report(Id law, RuntimeException error) {
+        if (broken.add(law)) {
+            EriniumSpace.LOGGER.error("The meteor law {} failed; said once", law, error);
+        }
+    }
+
+    /** Vrai si aucun écouteur n'a annulé l'événement ; un écouteur qui lève refuse. */
+    static boolean accepted(Event event) {
+        try {
+            return !MinecraftForge.EVENT_BUS.post(event);
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("A listener of {} failed, refused", event.getClass().getSimpleName(), e);
+            return false;
+        }
+    }
+
+    // Le tick
+
+    void tick() {
+        if (flights.isEmpty() && waiting.isEmpty()) {
+            tickNanos = 0;
+            return;
+        }
+        long start = System.nanoTime();
+        for (MeteorFlight flight : List.copyOf(flights.values())) {
+            try {
+                flight.tick();
+            } catch (RuntimeException e) {
+                EriniumSpace.LOGGER.error("Space: meteor {} failed, abandoned", flight.id(), e);
+                flight.end(Meteor.State.ABANDONED);
+            }
+        }
+        for (MeteorFlight flight : List.copyOf(waiting)) {
+            if (flight.retryDue(RETRY_TICKS)) {
+                SpaceServer.guard("meteor crater", () -> place(flight));
+            }
+        }
+        tickNanos = System.nanoTime() - start;
+        maxTickNanos = Math.max(maxTickNanos, tickNanos);
+    }
+
+    /**
+     * Trie le cratère voulu d'une météorite et soumet sa pose. Une place pas encore libre (chunk non chargé, engin, autre
+     * construction) la garde en attente.
+     */
+    void place(MeteorFlight flight) {
+        MeteorCrater crater = flight.wanted();
+        if (crater == null) {
+            waiting.remove(flight);
+            return;
+        }
+        ServerLevel level = flight.level();
+        CraterPlan.Filtered filtered = CraterPlan.filter(space, level, crater);
+        flight.refused(filtered.refused());
+        String later = filtered.busy() ? "another construction holds the place" : null;
+        if (later == null && filtered.crater().isPresent()) {
+            MeteorCrater sorted = filtered.crater().get();
+            int perTick = SpaceConfig.METEOR_CRATER_BLOCKS_PER_TICK.get();
+            try {
+                StructureJob<StructureResult> job = space.structures().place(sorted.plan())
+                        .at(flight.dimension(), sorted.origin()).replaceNonAir(true).pace(perTick * 20).submit();
+                flight.placed(job);
+                waiting.remove(flight);
+                return;
+            } catch (SpaceRefusedException e) {
+                Id reason = e.reason();
+                if (reason.equals(SpaceRefusedException.UNREACHABLE) || reason.equals(SpaceRefusedException.IN_USE)
+                        || reason.equals(SpaceRefusedException.OVERLAP)
+                        || reason.equals(SpaceRefusedException.LIMIT_REACHED)) {
+                    later = e.getMessage();
+                } else {
+                    flight.failed(e.getMessage());
+                    waiting.remove(flight);
+                    return;
+                }
+            } catch (RuntimeException e) {
+                EriniumSpace.LOGGER.error("Space: the crater of meteor {} cannot be placed", flight.id(), e);
+                flight.failed(String.valueOf(e.getMessage()));
+                waiting.remove(flight);
+                return;
+            }
+        }
+        if (later == null) {
+            // Il ne reste rien à écrire.
+            flight.placed(null);
+            waiting.remove(flight);
+        } else if (flight.expired(SpaceConfig.METEOR_CRATER_RETRY_SECONDS.get() * 20L)) {
+            flight.failed(later);
+            waiting.remove(flight);
+        } else if (!waiting.contains(flight)) {
+            waiting.add(flight);
+        }
+    }
+
+    void drop(MeteorFlight flight) {
+        waiting.remove(flight);
+    }
+
+    void ended(MeteorFlight flight, Meteor.State state) {
+        flights.remove(flight.id());
+        ended.put(flight.id(), flight);
+        counts.merge(state, 1L, Long::sum);
+    }
+
+    // Vie du serveur
+
+    void unloaded(ServerLevel level) {
+        List.copyOf(flights.values()).stream().filter(flight -> flight.level() == level)
+                .forEach(flight -> flight.end(Meteor.State.CANCELLED));
+        List.copyOf(waiting).stream().filter(flight -> flight.level() == level).forEach(flight -> {
+            flight.failed("its world was closed");
+            waiting.remove(flight);
+        });
+    }
+
+    void stop() {
+        List.copyOf(flights.values()).forEach(flight -> flight.end(Meteor.State.CANCELLED));
+        waiting.clear();
+    }
+
+    // Le service
+
+    @Override
+    public Collection<Meteor> active() {
+        onServerThread();
+        return List.copyOf(flights.values());
+    }
+
+    @Override
+    public Optional<Meteor> get(UUID id) {
+        onServerThread();
+        MeteorFlight flight = flights.get(id);
+        return Optional.ofNullable(flight != null ? flight : ended.get(id));
+    }
+
+    @Override
+    public long count(Meteor.State state) {
+        onServerThread();
+        return counts.getOrDefault(state, 0L);
+    }
+
+    @Override
+    public int clear() {
+        onServerThread();
+        List<MeteorFlight> all = List.copyOf(flights.values());
+        all.forEach(MeteorFlight::cancel);
+        List.copyOf(waiting).forEach(MeteorFlight::cancel);
+        return all.size();
+    }
+
+    long tickNanos() {
+        return tickNanos;
+    }
+
+    long maxTickNanos() {
+        return maxTickNanos;
+    }
+
+    void resetMeasures() {
+        maxTickNanos = 0;
+    }
+
+    void onServerThread() {
+        if (!space.server().isSameThread()) {
+            throw new IllegalStateException("Erinium Space services are for the server thread only");
+        }
+    }
+}

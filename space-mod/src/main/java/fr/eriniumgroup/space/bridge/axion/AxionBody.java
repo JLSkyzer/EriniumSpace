@@ -258,6 +258,18 @@ final class AxionBody implements PilotableBody {
     }
 
     @Override
+    public void applyImpulse(Vec3d impulse, Vec3d at) {
+        if (!AxionBridge.impulses() || !impulse.isFinite() || !at.isFinite()) {
+            return;
+        }
+        try {
+            assembly.applyImpulse(vec(impulse), vec(at));
+        } catch (UnsupportedOperationException e) {
+            // Une assembly qui ne se pousse pas : rien à faire.
+        }
+    }
+
+    @Override
     public List<Entity> carried() {
         return assembly.carried();
     }

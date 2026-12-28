@@ -515,6 +515,40 @@ The example mod has one client setting of its own, in `eriniumspace_example-clie
 |---|---|---|
 | `sky.replaceSunAndMoon` | `true` | On the ground of a body, the sun and the moon of the game are replaced by the star and the moons of the universe. `false`: the sky of the game is kept, the neighbouring bodies are drawn over it |
 
+## Meteors
+
+The engine makes no meteor fall by itself: a mod or a data-driven event of a mod asks for one (`docs/MODDING.md`,
+"Meteors"), or an operator does with `/space meteor spawn <x y z> <vx> <vy> <vz> <mass> <radius> <block>`
+(`/space meteor list` and `/space meteor clear` too, level 3).
+
+A meteor flies under the gravity and the air pressure of the environment where it is, slows down and burns off in air,
+and on impact digs a crater as an ordinary construction: paced, never through a protected region, cancellable and undone
+by cancelling its job. It never loads a chunk: a meteor whose path needs the blocks of a chunk that is not loaded is
+given up. A vessel it hits receives an impulse and an event, never damage.
+
+| Key | Default | Description |
+|---|---|---|
+| `meteors.maxActive` | `8` | Meteors in flight at once, the whole server; `0`: none can be spawned. Past it, `LIMIT_REACHED` |
+| `meteors.maxPerChunkRadius` | `3` | Meteors in flight at once within `meteors.areaChunks` of one place (horizontally) |
+| `meteors.areaChunks` | `8` | The radius, in chunks, of "one place" for `maxPerChunkRadius` |
+| `meteors.craftHitRadius` | `4.0` | A meteor passing this close to the place of a vessel hits it, in blocks; `0`: vessels are never hit |
+| `meteors.impulseEfficiency` | `1.0` | Share of the momentum (mass x speed) a hit vessel receives |
+| `meteors.maxFlightSeconds` | `120` | A meteor still flying after this is given up |
+| `meteors.maxSpeed` | `2000.0` | Fastest speed a meteor may be asked or become, in m/s; a law that moves it further than twice that in a tick gives it up |
+| `meteors.densityPerKpa` | `1.225 / 101.325` | Air density, in kg/m³, per kilopascal of the pressure of the environment (1.225 at sea level) |
+| `meteors.unsaidGravity` | `9.80665` | Gravity, in m/s², where the environment says none |
+| `meteors.unsaidPressureKpa` | `101.325` | Pressure, in kPa, where the environment says none; `0`: no air there |
+| `meteors.dragCoefficient` | `1.0` | Drag coefficient of the built-in trajectory |
+| `meteors.ablationKgPerJoule` | `2.0E-5` | Kilograms burnt off per joule of drag work; `0`: no ablation |
+| `meteors.burnedBelowKg` | `1.0` | A meteor lighter than this is burnt up |
+| `meteors.craterScale` | `0.04` | Blocks of crater radius per cube root of joule, divided by the cube root of the hardness of the block hit |
+| `meteors.maxCraterRadius` | `16` | Widest crater of the built-in law, in blocks of radius, up to 64; `0`: no crater |
+| `meteors.craterBlocksPerTick` | `0` | Blocks of a crater written per tick at most; `0`: only `structures.blocksPerTick` and the time budget of constructions |
+| `meteors.craterRetrySeconds` | `30` | A crater that cannot be placed yet (chunk not loaded, a vessel or another construction there) is retried this long |
+| `meteors.destroyBlockEntities` | `false` | Whether a crater may remove blocks that hold data (chests, machines); their content is then lost |
+| `meteors.announce` | `true` | Tell the players of a world where each meteor is, so a mod can draw it from far (`ClientSpace.meteors()`) |
+| `meteors.announceTicks` | `20` | Ticks between two positions sent for an announced meteor |
+
 ## Zones
 
 A zone is a shape around a place that does something: a radiation belt, a nebula, a debris field. The engine says who is
@@ -611,4 +645,4 @@ Erinium Rank Renewed is optional. When it is there, these keys are declared:
 | `eriniumspace.admin` | boolean | Counts as operator |
 | `eriniumspace.vessel.max` | integer | Vehicles this player may own; `-1` (default) keeps `limits.vesselsPerOwner`, `0` forbids |
 | `eriniumspace.region.max` | integer | Regions this player may own; `-1` (default) keeps `limits.regionsPerOwner`, `0` forbids |
-| `eriniumspace.command.<name>` | boolean | Use one administration command: `event`, `time`, `stats`, `check`, `backup`, `dock`, `undock`, `links`, `energy`, `environment` (`/space environment <pos>`), `zone` |
+| `eriniumspace.command.<name>` | boolean | Use one administration command: `event`, `time`, `stats`, `check`, `backup`, `dock`, `undock`, `links`, `energy`, `environment` (`/space environment <pos>`), `zone`, `meteor` |

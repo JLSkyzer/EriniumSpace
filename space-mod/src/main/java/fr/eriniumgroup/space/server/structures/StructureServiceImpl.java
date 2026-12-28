@@ -702,6 +702,15 @@ public final class StructureServiceImpl implements StructureService {
         return placements.place(blueprint);
     }
 
+    /**
+     * Une pose d'un plan qui n'est pas enregistré : le cratère d'une météorite, construit au choc et jamais relu. Tout le
+     * reste (limites, verrou, journal, retour arrière) est celui d'une pose ordinaire.
+     */
+    public PlacementRequest place(Blueprint plan) {
+        onServerThread();
+        return placements.place(Objects.requireNonNull(plan, "plan"));
+    }
+
     @Override
     public MoveRequest move() {
         onServerThread();

@@ -66,6 +66,26 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.BooleanValue HOLD_ALLOW_TICKING;
     public static final ForgeConfigSpec.IntValue HOLD_LAID_PER_TICK;
 
+    public static final ForgeConfigSpec.IntValue METEOR_MAX_ACTIVE;
+    public static final ForgeConfigSpec.IntValue METEOR_MAX_PER_AREA;
+    public static final ForgeConfigSpec.IntValue METEOR_AREA_CHUNKS;
+    public static final ForgeConfigSpec.DoubleValue METEOR_CRAFT_HIT_RADIUS;
+    public static final ForgeConfigSpec.DoubleValue METEOR_IMPULSE_EFFICIENCY;
+    public static final ForgeConfigSpec.IntValue METEOR_FLIGHT_SECONDS;
+    public static final ForgeConfigSpec.DoubleValue METEOR_MAX_SPEED;
+    public static final ForgeConfigSpec.DoubleValue METEOR_DENSITY_PER_KPA;
+    public static final ForgeConfigSpec.DoubleValue METEOR_UNSAID_GRAVITY;
+    public static final ForgeConfigSpec.DoubleValue METEOR_UNSAID_PRESSURE;
+    public static final ForgeConfigSpec.DoubleValue METEOR_DRAG;
+    public static final ForgeConfigSpec.DoubleValue METEOR_ABLATION;
+    public static final ForgeConfigSpec.DoubleValue METEOR_BURNED_BELOW;
+    public static final ForgeConfigSpec.DoubleValue METEOR_CRATER_SCALE;
+    public static final ForgeConfigSpec.IntValue METEOR_CRATER_MAX_RADIUS;
+    public static final ForgeConfigSpec.IntValue METEOR_CRATER_BLOCKS_PER_TICK;
+    public static final ForgeConfigSpec.IntValue METEOR_CRATER_RETRY_SECONDS;
+    public static final ForgeConfigSpec.BooleanValue METEOR_DESTROY_BLOCK_ENTITIES;
+    public static final ForgeConfigSpec.BooleanValue METEOR_ANNOUNCE;
+    public static final ForgeConfigSpec.IntValue METEOR_ANNOUNCE_TICKS;
     public static final ForgeConfigSpec.IntValue STRUCTURES_MAX_VOLUME;
     public static final ForgeConfigSpec.IntValue STRUCTURES_MAX_ENTITIES;
     public static final ForgeConfigSpec.IntValue STRUCTURES_MAX_FILE_BYTES;
@@ -550,6 +570,52 @@ public final class SpaceConfig {
         SOLAR_TEMPERATURE = builder.comment("Kelvins added at full activity to the temperature of the places the star lights.")
                 .defineInRange("temperatureKelvins", 0.0, -1000.0, 1000.0);
         builder.pop();
+        builder.pop();
+
+        builder.push("meteors");
+        METEOR_MAX_ACTIVE = builder.comment("Meteors in flight at once, the whole server. 0: none can be spawned.")
+                .defineInRange("maxActive", 8, 0, 1024);
+        METEOR_MAX_PER_AREA = builder.comment("Meteors in flight at once around one place (see areaChunks).")
+                .defineInRange("maxPerChunkRadius", 3, 1, 1024);
+        METEOR_AREA_CHUNKS = builder.comment("The radius, in chunks, of \"one place\" for maxPerChunkRadius.")
+                .defineInRange("areaChunks", 8, 1, 4096);
+        METEOR_CRAFT_HIT_RADIUS = builder.comment("A meteor passing this close to the place of a vessel hits it, in blocks.")
+                .defineInRange("craftHitRadius", 4.0, 0.0, 256.0);
+        METEOR_IMPULSE_EFFICIENCY = builder.comment("The share of the momentum (mass x speed) a hit vessel receives. ",
+                "No damage is ever done: that is for a mod listening to MeteorVehicleHitEvent.")
+                .defineInRange("impulseEfficiency", 1.0, 0.0, 1000.0);
+        METEOR_FLIGHT_SECONDS = builder.comment("A meteor still flying after this is given up.")
+                .defineInRange("maxFlightSeconds", 120, 1, 86_400);
+        METEOR_MAX_SPEED = builder.comment("The fastest a meteor may be asked or become, in metres per second.")
+                .defineInRange("maxSpeed", 2000.0, 1.0, 20_000.0);
+        METEOR_DENSITY_PER_KPA = builder.comment("Air density, in kg/m3, for each kilopascal of pressure.")
+                .defineInRange("densityPerKpa", 1.225 / 101.325, 0.0, 100.0);
+        METEOR_UNSAID_GRAVITY = builder.comment("Gravity, in m/s2, where nothing says one (a world the engine knows nothing of).")
+                .defineInRange("unsaidGravity", 9.80665, 0.0, 1000.0);
+        METEOR_UNSAID_PRESSURE = builder.comment("Air pressure, in kPa, where nothing says one. 0: no air there.")
+                .defineInRange("unsaidPressureKpa", 101.325, 0.0, 100_000.0);
+        METEOR_DRAG = builder.comment("Drag coefficient of a meteor.").defineInRange("dragCoefficient", 1.0, 0.0, 100.0);
+        METEOR_ABLATION = builder.comment("Kilograms burnt off per joule of drag work. 0: no ablation.")
+                .defineInRange("ablationKgPerJoule", 2.0e-5, 0.0, 1.0);
+        METEOR_BURNED_BELOW = builder.comment("A meteor lighter than this, in kg, is burnt up.")
+                .defineInRange("burnedBelowKg", 1.0, 0.0, 1.0e12);
+        METEOR_CRATER_SCALE = builder.comment("Blocks of crater radius per cube root of joule, divided by the cube root",
+                "of the hardness of the ground hit.").defineInRange("craterScale", 0.04, 0.0, 100.0);
+        METEOR_CRATER_MAX_RADIUS = builder.comment("The widest crater, in blocks of radius. 0: no crater is dug.")
+                .defineInRange("maxCraterRadius", 16, 0, 64);
+        METEOR_CRATER_BLOCKS_PER_TICK = builder.comment("Blocks of a crater written per tick at most.",
+                "0: only the budget of constructions (structures.blocksPerTick).")
+                .defineInRange("craterBlocksPerTick", 0, 0, 1_000_000);
+        METEOR_CRATER_RETRY_SECONDS = builder.comment("A crater that cannot be placed yet (chunk not loaded, a vessel",
+                "or another construction there) is retried this long, then given up.")
+                .defineInRange("craterRetrySeconds", 30, 0, 3600);
+        METEOR_DESTROY_BLOCK_ENTITIES = builder.comment("Whether a crater may remove blocks that hold data (chests,",
+                "machines). Their content is lost. false: they are left in the crater.")
+                .define("destroyBlockEntities", false);
+        METEOR_ANNOUNCE = builder.comment("Tell the players of a world where each meteor is, so a mod can draw its",
+                "trail from far.").define("announce", true);
+        METEOR_ANNOUNCE_TICKS = builder.comment("Ticks between two positions sent for an announced meteor.")
+                .defineInRange("announceTicks", 20, 1, 1200);
         builder.pop();
 
         SPEC = builder.build();

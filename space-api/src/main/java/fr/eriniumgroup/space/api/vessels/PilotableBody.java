@@ -28,6 +28,17 @@ public interface PilotableBody extends VesselBody {
      */
     Vec3d velocity();
 
+    /**
+     * Donne à son corps une impulsion, qui change sa vitesse et, hors de son centre de masse, le fait tourner. C'est ce
+     * que fait le choc d'une météorite ({@code MeteorVehicleHitEvent}). Sans effet par défaut : un corps qui ne se pousse
+     * pas.
+     *
+     * @param impulse en N·s, dans le repère du monde
+     * @param at      le point du monde où elle s'applique, en blocs
+     */
+    default void applyImpulse(Vec3d impulse, Vec3d at) {
+    }
+
     /** {@return sa vitesse de rotation dans son monde : axe multiplié par les radians par seconde ; nulle par défaut} */
     default Vec3d angularVelocity() {
         return Vec3d.ZERO;

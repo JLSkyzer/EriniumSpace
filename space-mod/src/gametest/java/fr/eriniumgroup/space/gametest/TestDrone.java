@@ -60,6 +60,8 @@ final class TestDrone implements PilotableBody {
     boolean failingLinks;
     /** Combien de lectures ont levé : la preuve que le service a bien lu pendant la panne. */
     int failedReads;
+    /** Les impulsions reçues, en N·s, dans l'ordre. */
+    final List<Vec3d> impulses = new ArrayList<>();
 
     private TestDrone(WorldPos at, boolean mobile) {
         location = at;
@@ -239,6 +241,11 @@ final class TestDrone implements PilotableBody {
         if (!keepMotion) {
             velocity = Vec3d.ZERO;
         }
+    }
+
+    @Override
+    public void applyImpulse(Vec3d impulse, Vec3d at) {
+        impulses.add(impulse);
     }
 
     @Override

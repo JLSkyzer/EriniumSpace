@@ -1,0 +1,241 @@
+package fr.eriniumgroup.space.server;
+
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import fr.eriniumgroup.space.api.meteors.MeteorCrater;
+import fr.eriniumgroup.space.api.meteors.MeteorImpact;
+import fr.eriniumgroup.space.api.meteors.ResourceSpec;
+import fr.eriniumgroup.space.api.regions.RegionType;
+import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.blueprint.Blueprint;
+import fr.eriniumgroup.space.core.blueprint.EntityData;
+import fr.eriniumgroup.space.core.meteors.CraterShape;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import net.minecraft.SharedConstants;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.state.BlockState;
+
+/**
+ * Le cratère d'une météorite comme plan de construction : celui de la loi du moteur, et le tri qui en retire ce que la
+ * protection refuse. Le plan est ensuite posé comme toute construction.
+ */
+final class CraterPlan {
+    private static final String AIR = "minecraft:air";
+
+    private CraterPlan() {
+    }
+
+    /** Le cratère du moteur ({@code eriniumspace:crater}) : le bol, ses éjectas, les ressources au fond. */
+    static Optional<MeteorCrater> bowl(MeteorImpact impact) {
+        ServerLevel level = impact.level();
+        BlockPos struck = impact.block();
+        CraterShape shape = CraterShape.of(impact.energy(), impact.hardness(), SpaceConfig.METEOR_CRATER_SCALE.get(),
+                SpaceConfig.METEOR_CRATER_MAX_RADIUS.get(), impact.meteor().spec().seed());
+        Map<BlockPos, String> writes = new LinkedHashMap<>();
+        // Le plus bas creusé de chaque colonne : le fond où vont les ressources.
+        Map<Long, Integer> floor = new HashMap<>();
+        int reach = shape.reach();
+        for (int dx = -reach; dx <= reach; dx++) {
+            for (int dz = -reach; dz <= reach; dz++) {
+                for (int dy = -reach; dy <= reach; dy++) {
+                    if (shape.digs(dx, dy, dz)) {
+                        writes.put(struck.offset(dx, dy, dz), AIR);
+                        floor.merge(column(dx, dz), dy, Math::min);
+                    }
+                }
+            }
+        }
+        ejecta(level, struck, shape, writes);
+        resources(struck, impact.meteor().spec().resources(), floor, reach, writes);
+        return plan(writes);
+    }
+
+    private static long column(int dx, int dz) {
+        return ((long) dx << 32) | (dz & 0xFFFFFFFFL);
+    }
+
+    /** Les blocs jetés : ceux du sol touché, posés à l'air au-dessus du terrain autour. */
+    private static void ejecta(ServerLevel level, BlockPos struck, CraterShape shape, Map<BlockPos, String> writes) {
+        BlockState ground = level.getBlockState(struck);
+        if (ground.isAir() || ground.hasBlockEntity() || !ground.getFluidState().isEmpty()
+                || ground.getDestroySpeed(level, struck) < 0) {
+            return;
+        }
+        String thrown = BlockStateParser.serialize(ground);
+        for (int[] at : shape.rim()) {
+            int x = struck.getX() + at[0];
+            int z = struck.getZ() + at[1];
+            if (level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null) {
+                continue;
+            }
+            // La première place libre au-dessus du sol, cherchée de quelques blocs au-dessus à quelques blocs en dessous.
+            for (int y = struck.getY() + 3; y >= struck.getY() - 3; y--) {
+                BlockPos support = new BlockPos(x, y, z);
+                if (!level.getBlockState(support).canBeReplaced()) {
+                    BlockPos free = support.above();
+                    while (writes.containsKey(free)) {
+                        free = free.above();
+                    }
+                    if (level.getBlockState(free).canBeReplaced()) {
+                        writes.put(free, thrown);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    /** Les ressources au fond du bol, du centre vers le bord, puis par-dessus. */
+    private static void resources(BlockPos struck, ResourceSpec resources, Map<Long, Integer> floor, int reach,
+            Map<BlockPos, String> writes) {
+        List<String> blocks = new ArrayList<>();
+        resources.blocks().forEach(entry -> {
+            for (int i = 0; i < entry.count(); i++) {
+                blocks.add(entry.state());
+            }
+        });
+        if (blocks.isEmpty()) {
+            return;
+        }
+        List<int[]> columns = new ArrayList<>();
+        floor.forEach((key, lowest) -> columns.add(new int[] {(int) (key >> 32), (int) (long) key, lowest}));
+        if (columns.isEmpty()) {
+            columns.add(new int[] {0, 0, 0});
+        }
+        columns.sort(Comparator.<int[]>comparingInt(at -> at[0] * at[0] + at[1] * at[1])
+                .thenComparingInt(at -> at[0]).thenComparingInt(at -> at[1]));
+        int placed = 0;
+        for (int layer = 0; layer <= reach && placed < blocks.size(); layer++) {
+            for (int i = 0; i < columns.size() && placed < blocks.size(); i++) {
+                int[] at = columns.get(i);
+                writes.put(struck.offset(at[0], at[2] + layer, at[1]), blocks.get(placed++));
+            }
+        }
+    }
+
+    /** Le plan de ces écritures, à la taille de leur enveloppe ; vide pour aucune. */
+    private static Optional<MeteorCrater> plan(Map<BlockPos, String> writes) {
+        if (writes.isEmpty()) {
+            return Optional.empty();
+        }
+        int[] low = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE};
+        int[] high = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
+        for (BlockPos at : writes.keySet()) {
+            int[] place = {at.getX(), at.getY(), at.getZ()};
+            for (int axis = 0; axis < 3; axis++) {
+                low[axis] = Math.min(low[axis], place[axis]);
+                high[axis] = Math.max(high[axis], place[axis]);
+            }
+        }
+        Blueprint.Builder builder = Blueprint.builder(high[0] - low[0] + 1, high[1] - low[1] + 1, high[2] - low[2] + 1);
+        builder.dataVersion(SharedConstants.getCurrentVersion().getDataVersion().getVersion());
+        writes.forEach((at, state) -> builder.block(at.getX() - low[0], at.getY() - low[1], at.getZ() - low[2], state));
+        return Optional.of(new MeteorCrater(builder.build(), new BlockPos(low[0], low[1], low[2])));
+    }
+
+    /**
+     * Ce qui reste d'un cratère une fois retiré ce qui ne doit pas changer.
+     *
+     * @param crater  le cratère trié, vide s'il n'en reste rien
+     * @param refused les places que la protection refuse
+     * @param busy    vrai si une place est verrouillée par une construction : à retrier plus tard
+     */
+    record Filtered(Optional<MeteorCrater> crater, int refused, boolean busy) {
+    }
+
+    /**
+     * Retire du plan les places hors du monde, celles qui ont déjà l'état voulu, les blocs incassables, les blocs à
+     * données (sauf réglage) et ce qu'une région ne laisse pas exploser. Une place d'un chunk non chargé est gardée telle
+     * quelle : la pose sera refusée, et réessayée.
+     */
+    static Filtered filter(SpaceServer space, ServerLevel level, MeteorCrater crater) {
+        Blueprint plan = crater.plan();
+        BlockPos origin = crater.origin();
+        Id dimension = Convert.dimension(level);
+        boolean destroyData = SpaceConfig.METEOR_DESTROY_BLOCK_ENTITIES.get();
+        List<String> palette = plan.palette();
+        BlockState[] wanted = new BlockState[palette.size()];
+        for (int i = 1; i < wanted.length; i++) {
+            try {
+                wanted[i] = BlockStateParser.parseForBlock(level.holderLookup(Registries.BLOCK), palette.get(i), false)
+                        .blockState();
+            } catch (CommandSyntaxException | RuntimeException e) {
+                // Un bloc que ce serveur ne connaît pas : la pose le dira.
+                wanted[i] = null;
+            }
+        }
+        short[] cells = plan.blocks();
+        Map<BlockPos, Integer> kept = new LinkedHashMap<>();
+        int refused = 0;
+        BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+        for (int y = 0; y < plan.sizeY(); y++) {
+            for (int z = 0; z < plan.sizeZ(); z++) {
+                for (int x = 0; x < plan.sizeX(); x++) {
+                    int index = plan.index(x, y, z);
+                    int entry = cells[index] & 0xFFFF;
+                    if (entry == 0) {
+                        continue;
+                    }
+                    at.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
+                    if (level.isOutsideBuildHeight(at)) {
+                        continue;
+                    }
+                    if (space.structureLocks().locked(dimension, at.getX(), at.getY(), at.getZ())) {
+                        return new Filtered(Optional.of(crater), refused, true);
+                    }
+                    if (level.getChunkSource().getChunkNow(at.getX() >> 4, at.getZ() >> 4) != null) {
+                        BlockState current = level.getBlockState(at);
+                        if (current == wanted[entry]) {
+                            continue;
+                        }
+                        if (current.getDestroySpeed(level, at) < 0 || !destroyData && current.hasBlockEntity()
+                                || !RegionProtection.mayChange(level, at, RegionType.EXPLOSION, null, null)) {
+                            refused++;
+                            continue;
+                        }
+                    }
+                    kept.put(at.immutable(), index);
+                }
+            }
+        }
+        List<EntityData> entities = new ArrayList<>();
+        for (EntityData entity : plan.entities()) {
+            BlockPos place = BlockPos.containing(origin.getX() + entity.x(), origin.getY() + entity.y(),
+                    origin.getZ() + entity.z());
+            if (level.getChunkSource().getChunkNow(place.getX() >> 4, place.getZ() >> 4) == null
+                    || RegionProtection.mayChange(level, place, RegionType.EXPLOSION, null, null)) {
+                entities.add(entity);
+            } else {
+                refused++;
+            }
+        }
+        return new Filtered(trimmed(crater, kept, entities), refused, false);
+    }
+
+    /** Le même plan réduit à ces places, avec leurs données de blocs, et à ces entités. */
+    private static Optional<MeteorCrater> trimmed(MeteorCrater crater, Map<BlockPos, Integer> kept,
+            List<EntityData> entities) {
+        Blueprint plan = crater.plan();
+        if (kept.isEmpty() && entities.isEmpty()) {
+            return Optional.empty();
+        }
+        short[] cells = plan.blocks();
+        short[] left = new short[cells.length];
+        for (int index : kept.values()) {
+            left[index] = cells[index];
+        }
+        java.util.Set<Integer> indices = new java.util.HashSet<>(kept.values());
+        return Optional.of(new MeteorCrater(new Blueprint(plan.sizeX(), plan.sizeY(), plan.sizeZ(), plan.palette(), left,
+                plan.blockData().stream().filter(data -> indices.contains(data.index())).toList(), entities,
+                plan.anchors(), plan.dataVersion(), plan.meta()), crater.origin()));
+    }
+}

@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.UUID;
@@ -66,6 +67,15 @@ public interface ClientSpace {
 
     /** {@return les événements spatiaux connus, en cours ou programmés} */
     Collection<EventView> events();
+
+    /**
+     * {@return les météorites en vol dont le serveur a prévenu ce client : celles des mondes où il est passé} Vide par
+     * défaut, et quand {@code meteors.announce} est faux sur le serveur. {@link #listen} prévient quand une arrive ou
+     * part ; leur place, elle, se calcule à chaque image ({@link MeteorView#positionAt}).
+     */
+    default Collection<MeteorView> meteors() {
+        return List.of();
+    }
 
     /**
      * {@return de quoi ne plus être prévenu}
