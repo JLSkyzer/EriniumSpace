@@ -265,6 +265,30 @@ A passage between worlds is hidden only if asked for: declare a `PassageVeil` in
 client only) and name it in `TransitRequest.effect`. The engine asks for `eriniumspace:atmosphere` when entering or
 leaving an atmosphere.
 
+## Space weather: storms, wind and rain (Java)
+
+`SpaceService.weather()`:
+
+- `solarActivity(star)`: from 0 to 1. Its law is a setting (`docs/CONFIGURATION.md`, "Space and planetary weather"); yours
+  is declared by `RegisterSpaceEvent.solarLaw(id, (star, universeSeconds, seed) -> …)` and must be a pure function of its
+  arguments and of what your mod saves. It is asked at most once per universe second and star.
+- `boost(star, amount, seconds)`: a storm that ends by itself and survives a restart. Storms do not add up: the strongest
+  running one counts. A mod starts one on `SpaceEventStartEvent`, or a space event type repeats short ones in `onTick` if it may
+  be stopped.
+- `EventConditions.solarActivityAtLeast(star, value)` for the events that only happen during a storm. To act on those
+  exposed to a storm, use an `EnvironmentRule`: the radiation is already raised, and
+  `here.value(SpaceWeatherService.SOLAR_ACTIVITY)` says the activity.
+- `weatherAt(level)`: the rain and thunder of the world, and the free values the engine says at its spawn point.
+
+**Wind, rain, wet ground.** Declare them as free values from your environment provider, zone or region:
+
+```java
+return current.toBuilder().value(SpaceWeatherService.WIND_X, 12).value(SpaceWeatherService.RAIN, 0.5).build();
+```
+
+A provider that wants them for a whole world also writes `EnvironmentProvider.applyToWorld`: what it says of one block is never
+given to a whole world. AxionEngine gets them for its craft; anything else (particles, sound, damage) is the mod's.
+
 ## Altitude: the stretched climb and the sky
 
 A body turns the height in its world into an altitude with a law, declared in its `eriniumspace:environment` component:
@@ -436,8 +460,12 @@ at start (a data pack dimension, or the Nether and the End).
   weather cannot be set where the dimension type has no sky (`has_skylight: false`), because Minecraft makes none there.
 - Built-in laws, under `eriniumspace:`: `body_rotation` (`{body, ticksPerDay, phase}`: the day follows the rotation
   period of the body, by default the one this world is the surface of), `fixed` (`{time}`), `fixed_weather` (`{rain,
-  thunder}`) and `seeded_cycle` (`{period, rain, thunder}`: weather drawn from the seed of the world and the universe
-  time, nothing saved, the same everywhere the same seed is used).
+  thunder}`), `seeded_cycle` (`{period, rain, thunder}`: weather drawn from the seed of the world and the universe
+  time, nothing saved, the same everywhere the same seed is used) and `clock_linked` (`{body, period, rain, thunder,
+  season, seasonPeak, daily, dayPeak, phase, year}`: like `seeded_cycle`, but the chance of rain of a period, read at
+  its start, rises and falls with the year and the day of the body. `season` is added at `seasonPeak` (a share of the
+  year) and taken away half a year later; `daily` the same over the day (`dayPeak`: 0 sunrise, 0.25 noon; `phase` as for
+  `body_rotation`). `year` is in universe seconds, by default the orbit of the body around its star).
 - Your own laws: `RegisterSpaceEvent.levelClock(LevelClock)` and `levelWeather(LevelWeather)`. `dayTime` returns ticks of
   Minecraft's day (a negative value is read as 0: Minecraft takes a negative time for "daylight frozen"); `at` returns a
   rain and a thunder from 0 to 1, Minecraft keeping only "from 0.5". A law that throws leaves the world to Minecraft's

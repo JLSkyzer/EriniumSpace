@@ -62,6 +62,17 @@ public final class Seeds {
         return hash(text);
     }
 
+    /**
+     * Un réel de [0 ; 1[, le même pour la même graine et le même rang.
+     *
+     * @param seed  la graine
+     * @param index le rang du tirage
+     * @return le tirage
+     */
+    public static double draw(long seed, long index) {
+        return unit(mix(seed ^ mix(index)));
+    }
+
     /** FNV-1a sur 64 bits. */
     static long hash(String text) {
         long h = FNV_OFFSET;

@@ -67,6 +67,18 @@ public final class EventConditions {
     }
 
     /**
+     * {@return l'activité de cette étoile, orages ajoutés compris, est au moins celle-ci} Voir
+     * {@link fr.eriniumgroup.space.api.weather.SpaceWeatherService#solarActivity}.
+     *
+     * @param star    l'étoile
+     * @param atLeast l'activité, de 0 à 1
+     */
+    public static EventCondition solarActivityAtLeast(Id star, double atLeast) {
+        Objects.requireNonNull(star, "star");
+        return context -> SpaceApi.require(context.server()).weather().solarActivity(star) >= atLeast;
+    }
+
+    /**
      * {@return au moins un joueur est dans ce monde}
      *
      * @param dimension le monde

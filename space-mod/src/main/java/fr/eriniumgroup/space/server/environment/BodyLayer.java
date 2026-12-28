@@ -16,6 +16,7 @@ import fr.eriniumgroup.space.core.environment.GravityLaw;
 import fr.eriniumgroup.space.core.environment.RadiationModel;
 import fr.eriniumgroup.space.core.environment.ThermalModel;
 import fr.eriniumgroup.space.core.motion.Ref;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.DoubleSupplier;
@@ -39,6 +40,13 @@ public final class BodyLayer implements EnvironmentLayer {
     private final DoubleSupplier time;
     private final Function<Id, ServerLevel> levels;
     private final Altitudes altitudes;
+    /** Les astres qui brillent, et l'univers pour lequel ils valent : chercher l'étoile d'un lieu ne relit pas tout. */
+    private Universe shiningIn;
+    private List<Body> shining = List.of();
+
+    /** L'étoile qui éclaire un lieu et le rayonnement qu'elle y envoie quand elle est calme, en Sv/h. */
+    record Light(Id star, double quiet) {
+    }
 
     /**
      * @param universe  l'univers tel qu'il est
@@ -139,6 +147,39 @@ public final class BodyLayer implements EnvironmentLayer {
                 .radiation(background + flux(star, distance, shield));
     }
 
+    /**
+     * {@return l'étoile qui éclaire ce lieu, là où cette couche a dit son rayonnement : un point de l'espace, ou la
+     * surface d'un astre qui déclare un {@link BodyEnvironment}}
+     */
+    Optional<Light> light(EnvironmentQuery query) {
+        Universe now = universe.get();
+        double seconds = time.getAsDouble();
+        SpacePos at;
+        Id except = null;
+        double shield = 0;
+        if (query.pose().isPresent()) {
+            at = query.pose().get().position();
+            shield = now.dominantBodyAt(at, seconds).flatMap(altitudes::read).map(BodyEnvironment::magneticShield)
+                    .orElse(0.0);
+        } else {
+            Id dimension = query.dimension().orElse(null);
+            Body body = dimension == null || levels.apply(dimension) == null ? null
+                    : now.bodyAt(dimension, (int) query.x(), (int) query.y(), (int) query.z()).orElse(null);
+            BodyEnvironment environment = body == null ? null : altitudes.read(body).orElse(null);
+            at = environment == null ? null : position(now, body, seconds).orElse(null);
+            if (at == null) {
+                return Optional.empty();
+            }
+            except = body.id();
+            shield = environment.magneticShield();
+        }
+        Body star = star(now, at, except, seconds).orElse(null);
+        if (star == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new Light(star.id(), flux(star, distance(now, star, at, seconds), shield)));
+    }
+
     private static double gravity(Body body, double altitude) {
         return GravityLaw.at(body.gravity(), body.radius(), altitude, SpaceConfig.GRAVITY_FALLOFF.get());
     }
@@ -170,11 +211,15 @@ public final class BodyLayer implements EnvironmentLayer {
     }
 
     /** L'astre qui éclaire, le plus proche de ce point dans son système. */
-    private static Optional<Body> star(Universe now, SpacePos at, Id except, double seconds) {
+    private Optional<Body> star(Universe now, SpacePos at, Id except, double seconds) {
+        if (now != shiningIn) {
+            shiningIn = now;
+            shining = now.bodies().stream().filter(body -> body.luminosity() > 0).<Body>map(body -> body).toList();
+        }
         Body nearest = null;
         double best = Double.POSITIVE_INFINITY;
-        for (Body body : now.bodies()) {
-            if (body.luminosity() > 0 && body.system().equals(at.system()) && !body.id().equals(except)) {
+        for (Body body : shining) {
+            if (body.system().equals(at.system()) && !body.id().equals(except)) {
                 double distance = distance(now, body, at, seconds);
                 if (distance < best) {
                     nearest = body;

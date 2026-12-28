@@ -340,7 +340,7 @@ component `eriniumspace:environment`, written by a data pack or a mod.
 | Key | Default | Description |
 |---|---|---|
 | `environment.sampleTicks` | `10` | Ticks for which the answer about a block is remembered. Changes of regions, bodies and these settings are seen at once; a mod whose provider changes its answer asks the engine to forget |
-| `environment.disabledProviders` | `[]` | Layers that are skipped: identifiers of environment providers of mods, and `eriniumspace:body`, `eriniumspace:region` or `eriniumspace:zone` for those of the engine. Identifiers of mods that are no longer installed are kept and ignored |
+| `environment.disabledProviders` | `[]` | Layers that are skipped: identifiers of environment providers of mods, and `eriniumspace:body`, `eriniumspace:solar`, `eriniumspace:region` or `eriniumspace:zone` for those of the engine. Identifiers of mods that are no longer installed are kept and ignored |
 | `environment.gravity.altitudeFalloff` | `true` | Gravity falls with the square of the distance to the centre of the body; `false`: the surface gravity at every altitude |
 | `environment.deepSpaceKelvin` | `2.7` | Temperature of a place in space that is in no atmosphere |
 | `environment.thermal.luminosityScale` | `1.0` | Power of a body of luminosity 1, as a share of that of the Sun (3.828e26 W). Only for bodies that declare no `surface_temperature`. A universe with compressed distances lowers it, or declares temperatures: at real power and a few thousand kilometres from a star, derived temperatures are tens of thousands of kelvins |
@@ -481,6 +481,33 @@ AxionEngine does not ask the engine: the engine pushes what its chain says, ever
 | `environment.axion.densityPerKpa` | `0.01209` | Air density (kg/m³) of one kilopascal: 1.225 kg/m³ at 101.325 kPa |
 | `environment.axion.radialGravity` | `true` | The pull toward the dominating body in flight worlds |
 | `environment.axion.radialSampleTicks` | `5` | Ticks between two computations of that pull for a craft (1 to 200); the force is given every tick |
+
+## Space and planetary weather
+
+**The activity of a star** is a number from 0 (quiet) to 1 (the strongest storm): what its law says, plus the strongest
+storm a mod added (`SpaceWeatherService.boost`), capped at 1. At the places the star lights (a point of space, or the day
+side of a surface with `eriniumspace:environment`), the layer `eriniumspace:solar` multiplies the radiation the star
+sends by `1 + radiationGain × activity` (so nothing changes while `environment.radiation.starDoseAtOneMetre` is `0`),
+adds `temperatureKelvins × activity` to the temperature, and says the free value `eriniumspace:solar_activity`. A quiet
+star says nothing. With the defaults the engine changes nothing.
+
+**Wind, rain and wet ground** are free values of the environment (`eriniumspace:wind_x`, `wind_y`, `wind_z` in m/s,
+`rain` and `wet` from 0 to 1) that a provider, a zone or a region of a mod declares. The engine declares none. It gives
+them to AxionEngine for its craft: a wind per world and per zone, rain and wet ground over a whole world (through a zone
+of the dimension) and per zone. Zones that are never given (cells, hidden) keep their weather for themselves too.
+
+| Key | Default | Description |
+|---|---|---|
+| `weather.axionEngine` | `true` | Give the declared wind, rain and wet ground to AxionEngine. Needs `environment.axion.push` |
+| `weather.solar.law` | `eriniumspace:fixed` | `eriniumspace:fixed` (the activity below), `eriniumspace:seeded_cycle` (drawn from the universe seed, one value per period, joined smoothly), or a law a mod registers. A law that does not exist or fails: `fixed`, reported once, and the setting is kept |
+| `weather.solar.activity` | `0.0` | Activity given by `eriniumspace:fixed`, from 0 to 1 |
+| `weather.solar.period` | `7200.0` | Seconds of universe time between two draws of `eriniumspace:seeded_cycle` |
+| `weather.solar.stars` | `[]` | Stars with their own law or numbers, one line each: `"namespace:star law=namespace:law period=3600 activity=0.5"`. What a line leaves out is taken above; a line that cannot be read is reported and ignored whole |
+| `weather.solar.radiationGain` | `1.0` | At full activity, the radiation of the star is multiplied by 1 plus this |
+| `weather.solar.temperatureKelvins` | `0.0` | Kelvins added at full activity to the temperature of the places the star lights (may be negative) |
+
+The weather of a Minecraft world that follows the clock of a body is a law of the world (`eriniumspace:clock_linked`,
+`docs/MODDING.md`), not a setting.
 
 The example mod has one client setting of its own, in `eriniumspace_example-client.toml`:
 

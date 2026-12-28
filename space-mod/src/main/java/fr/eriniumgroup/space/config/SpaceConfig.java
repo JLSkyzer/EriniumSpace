@@ -116,6 +116,13 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue AXION_MAX_ZONES;
     public static final ForgeConfigSpec.DoubleValue AXION_MOVE_THRESHOLD;
     public static final ForgeConfigSpec.IntValue AXION_ZONE_CHANGES;
+    public static final ForgeConfigSpec.ConfigValue<String> SOLAR_LAW;
+    public static final ForgeConfigSpec.DoubleValue SOLAR_ACTIVITY;
+    public static final ForgeConfigSpec.DoubleValue SOLAR_PERIOD;
+    public static final ForgeConfigSpec.ConfigValue<java.util.List<? extends String>> SOLAR_STARS;
+    public static final ForgeConfigSpec.DoubleValue SOLAR_RADIATION_GAIN;
+    public static final ForgeConfigSpec.DoubleValue SOLAR_TEMPERATURE;
+    public static final ForgeConfigSpec.BooleanValue WEATHER_AXION;
     public static final ForgeConfigSpec.BooleanValue AXION_HIDDEN_ZONES;
     public static final ForgeConfigSpec.DoubleValue AXION_DENSITY_PER_KPA;
     public static final ForgeConfigSpec.BooleanValue AXION_RADIAL_GRAVITY;
@@ -412,7 +419,7 @@ public final class SpaceConfig {
         ENVIRONMENT_SAMPLE_TICKS = builder.comment("Ticks for which the environment of a block is remembered. Changes of regions,",
                 "bodies and these settings are seen at once.").defineInRange("sampleTicks", 10, 1, 1200);
         ENVIRONMENT_DISABLED = builder.comment("Layers that are skipped: identifiers of environment providers, and",
-                "eriniumspace:body, eriniumspace:region or eriniumspace:zone for those of the engine.")
+                "eriniumspace:body, eriniumspace:solar, eriniumspace:region or eriniumspace:zone for those of the engine.")
                 .defineListAllowEmpty(java.util.List.of("disabledProviders"), java.util.List::of,
                         value -> value instanceof String);
         builder.comment("Which effects of the environment are applied to living things and objects. OFF: never. AUTO: only",
@@ -521,6 +528,27 @@ public final class SpaceConfig {
                 "others wait for the next ticks.").defineInRange("blocksPerTick", 20_000, 1, 10_000_000);
         VOLUME_LEAK_PER_SECOND = builder.comment("Kilopascals a leaking volume moves towards the pressure around it, every",
                 "second. 0 keeps its pressure.").defineInRange("leakPerSecond", 10.0, 0.0, 1e12);
+        builder.pop();
+        builder.pop();
+        builder.push("weather");
+        WEATHER_AXION = builder.comment("The wind, rain and wet ground that mods declare (free values eriniumspace:wind_x/y/z,",
+                "eriniumspace:rain, eriniumspace:wet) are given to AxionEngine, for its craft. Needs",
+                "environment.axion.push.").define("axionEngine", true);
+        builder.comment("The activity of stars: 0 is quiet, 1 the strongest storm. It raises the radiation of the star at",
+                "the places it lights.").push("solar");
+        SOLAR_LAW = builder.comment("The law that gives the activity of a star: eriniumspace:fixed, eriniumspace:seeded_cycle,",
+                "or one a mod registers. A law that does not exist: eriniumspace:fixed, the setting is kept.")
+                .define("law", "eriniumspace:fixed", value -> value instanceof String);
+        SOLAR_ACTIVITY = builder.comment("Activity given by eriniumspace:fixed.").defineInRange("activity", 0.0, 0.0, 1.0);
+        SOLAR_PERIOD = builder.comment("Seconds of universe time between two draws of eriniumspace:seeded_cycle.")
+                .defineInRange("period", 7200.0, 1.0, 1e12);
+        SOLAR_STARS = builder.comment("Stars with their own law or numbers, one line each:",
+                "\"namespace:star law=namespace:law period=3600 activity=0.5\"; what a line leaves out is taken above.")
+                .defineListAllowEmpty(java.util.List.of("stars"), java.util.List::of, value -> value instanceof String);
+        SOLAR_RADIATION_GAIN = builder.comment("At full activity, the radiation a star sends is multiplied by 1 plus this.")
+                .defineInRange("radiationGain", 1.0, 0.0, 1000.0);
+        SOLAR_TEMPERATURE = builder.comment("Kelvins added at full activity to the temperature of the places the star lights.")
+                .defineInRange("temperatureKelvins", 0.0, -1000.0, 1000.0);
         builder.pop();
         builder.pop();
 

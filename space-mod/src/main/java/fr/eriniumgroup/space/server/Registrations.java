@@ -36,8 +36,11 @@ import fr.eriniumgroup.space.core.environment.BuiltinAltitudeLaws;
 import fr.eriniumgroup.space.core.environment.BuiltinSkyVisibility;
 import fr.eriniumgroup.space.core.environment.SkyVisibility;
 import fr.eriniumgroup.space.core.environment.SkyVisibilityType;
+import fr.eriniumgroup.space.core.environment.SolarLaw;
 import fr.eriniumgroup.space.server.environment.BodyLayer;
 import fr.eriniumgroup.space.server.environment.RegionLayer;
+import fr.eriniumgroup.space.server.environment.SolarLayer;
+import fr.eriniumgroup.space.core.weather.BuiltinSolarLaws;
 import fr.eriniumgroup.space.api.zones.ZoneShape;
 import fr.eriniumgroup.space.api.zones.ZoneShapes;
 import fr.eriniumgroup.space.api.zones.ZoneType;
@@ -97,6 +100,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<EnvironmentRule> environmentRules = new Registry<>("environment rule");
     final Registry<EnvironmentProtection> environmentProtections = new Registry<>("environment protection");
     final Registry<Id> breathableGases = new Registry<>("breathable gas");
+    final Registry<SolarLaw> solarLaws = new Registry<>("solar law");
 
     private final Motions motions = new Motions();
 
@@ -111,6 +115,10 @@ public final class Registrations extends RegisterSpaceEvent {
         engineTypes();
         BuiltinLaws.clocks().forEach(clock -> levelClocks.add(clock.id(), clock, EriniumSpace.ID));
         BuiltinLaws.weathers().forEach(weather -> levelWeathers.add(weather.id(), weather, EriniumSpace.ID));
+        solarLaws.add(BuiltinSolarLaws.FIXED, BuiltinSolarLaws.fixed(star -> SolarChoices.of(star).activity()),
+                EriniumSpace.ID);
+        solarLaws.add(BuiltinSolarLaws.SEEDED_CYCLE,
+                BuiltinSolarLaws.seededCycle(star -> SolarChoices.of(star).periodSeconds()), EriniumSpace.ID);
         surfaceProviders.add(TemplateProvider.ID, new TemplateProvider(), EriniumSpace.ID);
         // Déclarés par le moteur, ils ne le réveillent pas.
         zoneShapes.add(ZoneShapes.BOX, ZoneShapes.boxes(), EriniumSpace.ID);
@@ -211,7 +219,7 @@ public final class Registrations extends RegisterSpaceEvent {
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, scenarios, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
-                airtightRules, environmentRules, environmentProtections, breathableGases));
+                airtightRules, environmentRules, environmentProtections, breathableGases, solarLaws));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -258,10 +266,16 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void environmentProvider(EnvironmentProvider provider) {
         Id id = provider.id();
-        if (BodyLayer.ID.equals(id) || RegionLayer.ID.equals(id) || ZoneLayer.ID.equals(id)) {
+        if (BodyLayer.ID.equals(id) || SolarLayer.ID.equals(id) || RegionLayer.ID.equals(id)
+                || ZoneLayer.ID.equals(id)) {
             throw new IllegalStateException("environment provider " + id + " is a layer of the engine");
         }
         environmentProviders.add(id, provider, mod());
+    }
+
+    @Override
+    public void solarLaw(Id id, SolarLaw law) {
+        solarLaws.add(id, law, mod());
     }
 
     @Override

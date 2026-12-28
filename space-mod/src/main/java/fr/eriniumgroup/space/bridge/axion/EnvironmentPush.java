@@ -32,28 +32,33 @@ public final class EnvironmentPush {
      * @param gravity vers le bas, en m/s² ; {@code NaN} : rien n'est dit, AxionEngine garde la sienne
      * @param still   vrai : un vent nul est dit
      * @param air     son air, ou {@code null} : rien n'est dit
+     * @param wind    son vent en m/s, ou {@code null} : rien n'est dit (hors celui de {@code still})
      */
-    public record World(double gravity, boolean still, @Nullable Air air) {
+    public record World(double gravity, boolean still, @Nullable Air air, @Nullable Vec3d wind) {
         /** Rien : le monde reprend ses réglages. */
-        public static final World NOTHING = new World(Double.NaN, false, null);
+        public static final World NOTHING = new World(Double.NaN, false, null, null);
         /** Un monde de vol dont personne ne dit rien : ni pesanteur, ni vent, ni air. */
-        public static final World FLIGHT = new World(0, true, new Air(0, 63, 8500, 288.15));
+        public static final World FLIGHT = new World(0, true, new Air(0, 63, 8500, 288.15), null);
     }
 
     /**
-     * Une zone en blocs du monde : une sphère si {@code radius} est positif, sinon une boîte droite.
+     * Une zone en blocs du monde : une sphère si {@code radius} est positif, une boîte droite s'il est nul, tout le
+     * monde s'il est négatif.
      *
      * @param id          son identifiant, sous {@link #ZONE_PREFIX}
      * @param priority    la plus haute est appliquée en dernier
      * @param centre      son milieu
      * @param half        la moitié des côtés d'une boîte ; nul pour une sphère
-     * @param radius      le rayon d'une sphère, 0 pour une boîte
+     * @param radius      le rayon d'une sphère, 0 pour une boîte, -1 pour tout le monde
      * @param gravity     vers le bas, en m/s²
      * @param density     la densité de l'air, en kg/m³
      * @param temperature en kelvins
+     * @param wind        en m/s, ou {@code null}
+     * @param rain        la pluie, de 0 à 1
+     * @param wet         le mouillé du sol, de 0 à 1
      */
     public record Zone(String id, int priority, Vec3d centre, Vec3d half, double radius, double gravity, double density,
-            double temperature) {
+            double temperature, @Nullable Vec3d wind, double rain, double wet) {
     }
 
     /**

@@ -75,7 +75,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 6c | Ciel des planètes : visibilité selon la lumière et l'air, astéroïdes, comètes et stations vus du sol, notre étoile et nos lunes (traînée des météorites en tâche 10) | **faite le 28/12** : loi `eriniumspace:daylight`, `ClientSpace.localSky()`, ciel des sols de l'exemple ; `build listTemporary` vert, moteur ciblé 47 sur 47, exemple 35 sur 35, `@Temporary` 4 ; vu sur captures d'un vrai client (jour, nuit, Luna) ; **relecture avec la tâche 7** |
 | 7 | Fournisseur d'environnement pour AxionEngine (M5b) : pont poussé, zones, gravité radiale `@Temporary` ; relecture indépendante | **codée le 28/12** : mondes, surfaces et zones poussés, gravité radiale provisoire, `environment.axion.*` ; `AxionEnvironmentGameTests` 18 sur 18 (17 vus rouges), `-PaxionOff` 18 sur 18, `build listTemporary` vert, `@Temporary` **5** ; air approché à 10,7 % près de la densité au sol ; **relecture indépendante à faire** ; rien vu sur un vrai client ; **relecture indépendante faite et corrigée le 28/12** (11 points et la reprise des scénarios de la tâche 8) |
 | 8 | Événements à conditions, conséquences, enchaînements, scénarios, rattrapage par type (L24, L34, M20) | **faite le 28/12** : GameTests ciblés 27 sur 27 (rouge obtenu par neutralisation), exemple 35 sur 35, `build listTemporary` vert, `@Temporary` 5 ; **relecture indépendante à faire** ; passe complète à la tâche 11 |
-| 9 | Météo spatiale et planétaire (M20, M05, M06) | à faire |
+| 9 | Météo spatiale et planétaire (M20, M05, M06) | **faite le 28/12** : activité des étoiles, orages, couche `eriniumspace:solar`, loi `clock_linked`, vent/pluie/mouillé donnés à AxionEngine ; GameTests ciblés 110 sur 110 (7 sur 8 nouveaux vus rouges par neutralisation), `-PaxionOff` 37 sur 37, `-Palone` 5 sur 5, `build listTemporary` vert, `@Temporary` 5 ; rien vu sur un vrai client ; relecture indépendante non faite ; passe complète à la tâche 11 |
 | 10 | Météorites (M19) ; relecture indépendante | à faire |
 | 11 | Exemple, documentation (anglais), mesures, passe complète, film `Lot 4 - Environnement.mp4` | à faire |
 
@@ -90,6 +90,11 @@ mini PC reste le lieu normal ; sur le PC fixe, même lanceur et mêmes règles, 
 
 **28/12, Killian** (rapporté par la session coordinatrice) : après la vidéo « Atterrissage et pesanteur », la loi
 d'altitude de Terra est **validée telle quelle**, chute d'un engin longue puis brutale comprise. Rien à changer au code.
+
+**28/12, Killian** (rapporté par la session coordinatrice, pendant la tâche 9) : « jusqu'à nouvel ordre, utilisation du
+mini pc uniquement, on lâche le fixe ». **Remplace l'autorisation du PC fixe ci-dessus** : plus aucun build, essai, jeu
+ni film sur le PC fixe ; si le mini PC est pris, attendre son tour par le lanceur. Git sur `M:` (commit et push depuis le
+PC fixe) inchangé. La tâche 9 n'avait rien lancé sur le PC fixe.
 
 ## Décisions prises en l'absence de Killian, 28/12
 
@@ -240,6 +245,17 @@ Lot 4, tâche 8 (événements ; détail dans « Écarts à l'exécution » du pl
 - Départs : `events.maxActive` 16, `maxChainDepth` 8, `maxPending` 256, `tickSeconds` 1, `restartGraceSeconds` 30
   (non éprouvés en jeu).
 - Au redémarrage, les événements en cours échappent 30 s à leurs conditions de durée.
+
+Lot 4, tâche 9 (météo ; détail dans « Écarts à l'exécution » du plan) :
+
+- Activité = loi de l'étoile + le plus fort orage en cours (les orages ne s'ajoutent pas entre eux), bornée à [0 ; 1] ; les
+  orages survivent à un redémarrage.
+- Le moteur seul ne change rien : activité 0, `radiationGain` 1 (sans effet tant que `starDoseAtOneMetre` vaut 0),
+  `temperatureKelvins` 0 ; une étoile calme ne dit rien.
+- Réglages par étoile dans la liste `weather.solar.stars`.
+- `SolarLaw` dans `core/environment` ; `core/weather` reste interne.
+- Pluie et mouillé d'un monde donnés à AxionEngine par une zone de toute la dimension (`weather.axionEngine`, `true`).
+- Pas d'ombre portée (M05 : jour et nuit seulement) ni de condition d'activité solaire dans les scénarios JSON.
 
 ## Décisions prises en l'absence de Killian, 27/12
 

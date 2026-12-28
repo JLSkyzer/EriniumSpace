@@ -1,6 +1,5 @@
-package fr.eriniumgroup.space.core.events;
+package fr.eriniumgroup.space.core.internal;
 
-import fr.eriniumgroup.space.core.internal.Wire;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
@@ -16,14 +15,15 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Les enregistrements d'une table des événements, tenus en mémoire : lus à l'ouverture, écrits à chaque changement,
+ * Les enregistrements d'une petite table, tenus en mémoire : lus à l'ouverture, écrits à chaque changement,
  * défaits avec le lot abandonné. Chacun commence par son format ; celui qui est illisible, ou d'un format plus récent,
  * est signalé et jamais écrasé. Fil du serveur seulement.
  */
-final class Rows<V> {
+public final class Rows<V> {
     private static final String SHARD = "all";
 
-    interface Codec<V> {
+    /** Comment une valeur est écrite et relue. */
+    public interface Codec<V> {
         void write(DataOutputStream out, V value) throws IOException;
 
         V read(String key, DataInputStream in) throws IOException;
@@ -37,7 +37,7 @@ final class Rows<V> {
     private final Set<String> unreadable = new HashSet<>();
     private final List<String> problems = new ArrayList<>();
 
-    Rows(Records store, String table, int format, Codec<V> codec) {
+    public Rows(Records store, String table, int format, Codec<V> codec) {
         this.store = store;
         this.table = table;
         this.format = format;
@@ -58,24 +58,24 @@ final class Rows<V> {
         });
     }
 
-    List<String> problems() {
+    public List<String> problems() {
         return List.copyOf(problems);
     }
 
-    Optional<V> get(String key) {
+    public Optional<V> get(String key) {
         return Optional.ofNullable(rows.get(key));
     }
 
-    List<V> values() {
+    public List<V> values() {
         return List.copyOf(rows.values());
     }
 
-    int size() {
+    public int size() {
         return rows.size();
     }
 
     /** {@return faux si un enregistrement illisible occupe cette clé : rien n'est écrit} */
-    boolean put(String key, V value) {
+    public boolean put(String key, V value) {
         if (unreadable.contains(key)) {
             return false;
         }
@@ -89,7 +89,7 @@ final class Rows<V> {
         return true;
     }
 
-    boolean remove(String key) {
+    public boolean remove(String key) {
         if (!rows.containsKey(key)) {
             return false;
         }

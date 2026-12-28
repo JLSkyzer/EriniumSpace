@@ -28,7 +28,9 @@ public record Reading(Environment environment, Set<Id> said, Set<Id> declared) {
         Set<Id> declared = new HashSet<>();
         for (Contribution contribution : contributions) {
             said.addAll(contribution.changed());
-            if (bodiesDeclare || !contribution.source().equals(BodyLayer.ID)) {
+            // L'activité d'une étoile n'est que ce que les astres disent, plus fort.
+            boolean fromBodies = contribution.source().equals(BodyLayer.ID) || contribution.source().equals(SolarLayer.ID);
+            if (bodiesDeclare || !fromBodies) {
                 declared.addAll(contribution.changed());
             }
         }

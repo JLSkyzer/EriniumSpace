@@ -43,7 +43,9 @@ public final class Settings {
             SpaceConfig.AXION_MAX_ZONES, SpaceConfig.AXION_MOVE_THRESHOLD, SpaceConfig.AXION_ZONE_CHANGES,
             SpaceConfig.AXION_HIDDEN_ZONES, SpaceConfig.AXION_DENSITY_PER_KPA, SpaceConfig.AXION_RADIAL_GRAVITY,
             SpaceConfig.EVENT_CATCH_UP, SpaceConfig.EVENT_MAX_ACTIVE, SpaceConfig.EVENT_MAX_CHAIN_DEPTH,
-            SpaceConfig.EVENT_RESTART_GRACE, SpaceConfig.EVENT_SCENARIO_RETRY, SpaceConfig.AXION_RADIAL_SAMPLE_TICKS);
+            SpaceConfig.EVENT_RESTART_GRACE, SpaceConfig.EVENT_SCENARIO_RETRY, SpaceConfig.AXION_RADIAL_SAMPLE_TICKS,
+            SpaceConfig.SOLAR_LAW, SpaceConfig.SOLAR_ACTIVITY, SpaceConfig.SOLAR_PERIOD, SpaceConfig.SOLAR_STARS,
+            SpaceConfig.SOLAR_RADIATION_GAIN, SpaceConfig.SOLAR_TEMPERATURE, SpaceConfig.WEATHER_AXION);
     private static final Map<ForgeConfigSpec.ConfigValue<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean listening;
 

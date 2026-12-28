@@ -105,6 +105,7 @@ public final class SpaceServer {
     private Procedural procedural;
     private final Surfaces surfaces;
     private final EnvironmentServiceImpl environment;
+    private SpaceWeatherServiceImpl weather;
     private ZoneServiceImpl zones;
     private VolumeServiceImpl volumes;
     private EnvironmentEffects effects;
@@ -171,6 +172,8 @@ public final class SpaceServer {
         // Une fois que tout ce dont on se sert existe : les cellules déjà réalisées sont refaites par leur générateur.
         this.procedural = new Procedural(this, universeSeed);
         this.surfaces = new Surfaces(this);
+        // Avant les conditions, dont une couche lit l'activité des étoiles.
+        this.weather = new SpaceWeatherServiceImpl(this);
         this.environment = new EnvironmentServiceImpl(this);
         this.zones = new ZoneServiceImpl(this);
         this.volumes = new VolumeServiceImpl(this);
@@ -483,6 +486,16 @@ public final class SpaceServer {
 
     EnvironmentServiceImpl environment() {
         return environment;
+    }
+
+    SpaceWeatherServiceImpl weather() {
+        return weather;
+    }
+
+    /** Comme un redémarrage pour la météo de l'espace : les orages sont relus de la sauvegarde, rien d'autre gardé. */
+    public void restartWeather() {
+        weather = new SpaceWeatherServiceImpl(this);
+        environment.invalidate();
     }
 
     /** Combien de fois le journal a noté la panne de cette couche d'environnement, pour les essais. */

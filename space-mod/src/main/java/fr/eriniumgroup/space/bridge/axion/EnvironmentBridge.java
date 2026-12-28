@@ -50,20 +50,20 @@ final class EnvironmentBridge {
         PhysicsService physics = AxionApi.get().physics();
         DimensionEnvironment wanted = environment(world);
         if (level != null) {
-            wanted = keeping(physics.environment(level), environment(before), wanted);
+            wanted = keeping(physics.environment(level), environment(before), wanted, world.wind() != null);
         }
         physics.setEnvironment(key(dimension), wanted);
     }
 
     private static DimensionEnvironment keeping(DimensionEnvironmentSetting now, DimensionEnvironment ours,
-            DimensionEnvironment wanted) {
+            DimensionEnvironment wanted, boolean windSaid) {
         DimensionEnvironment theirs = now.environment();
         // Le moteur ne dit jamais de rafales.
         if (now.gusts() == Source.API) {
             wanted = wanted.withGusts(theirs.gusts());
         }
-        // Le vent d'un autre passe avant notre vent nul, qui ne veut dire qu'« aucun vent ».
-        if (now.wind() == Source.API && !Objects.equals(theirs.wind(), ours.wind())) {
+        // Le vent d'un autre passe avant notre vent nul, qui ne veut dire qu'« aucun vent » ; pas avant un vent déclaré.
+        if (now.wind() == Source.API && !windSaid && !Objects.equals(theirs.wind(), ours.wind())) {
             wanted = wanted.withWind(theirs.wind());
         }
         if (now.gravity() == Source.API && wanted.gravity() == null
@@ -93,7 +93,9 @@ final class EnvironmentBridge {
         }
         DimensionEnvironment.Vector gravity = Double.isNaN(world.gravity()) ? null : down(world.gravity());
         EnvironmentPush.Air air = world.air();
-        return new DimensionEnvironment(gravity, world.still() ? DimensionEnvironment.Vector.ZERO : null,
+        DimensionEnvironment.Vector wind = world.wind() != null ? vector(world.wind())
+                : world.still() ? DimensionEnvironment.Vector.ZERO : null;
+        return new DimensionEnvironment(gravity, wind,
                 air == null ? null : new DimensionEnvironment.Air(air.density(), air.referenceY(), air.scaleHeight(),
                         air.temperature()));
     }
@@ -198,8 +200,8 @@ final class EnvironmentBridge {
     private static EnvironmentZone zone(EnvironmentPush.Zone wanted) {
         Vec3d centre = wanted.centre();
         Vec3d half = wanted.half();
-        EnvironmentZone zone = wanted.radius() > 0
-                ? EnvironmentZone.sphere(wanted.id(), vector(centre), wanted.radius())
+        EnvironmentZone zone = wanted.radius() < 0 ? EnvironmentZone.dimension(wanted.id())
+                : wanted.radius() > 0 ? EnvironmentZone.sphere(wanted.id(), vector(centre), wanted.radius())
                 : EnvironmentZone.box(wanted.id(), vector(centre.minus(half)), vector(centre.plus(half)));
         zone = zone.priority(wanted.priority());
         if (!Double.isNaN(wanted.gravity())) {
@@ -210,6 +212,15 @@ final class EnvironmentBridge {
         }
         if (!Double.isNaN(wanted.temperature())) {
             zone = zone.airTemperature(wanted.temperature(), Operation.REPLACE);
+        }
+        if (wanted.wind() != null) {
+            zone = zone.wind(vector(wanted.wind()), Operation.REPLACE);
+        }
+        if (!Double.isNaN(wanted.rain())) {
+            zone = zone.rain(wanted.rain());
+        }
+        if (!Double.isNaN(wanted.wet())) {
+            zone = zone.wet(wanted.wet());
         }
         return zone;
     }

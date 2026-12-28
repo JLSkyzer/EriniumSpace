@@ -8,6 +8,7 @@ import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.dimensions.DayLaws;
 import fr.eriniumgroup.space.core.dimensions.WeatherLaws;
 import fr.eriniumgroup.space.core.dimensions.WeatherState;
+import fr.eriniumgroup.space.core.weather.SeasonLaw;
 import java.util.List;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
@@ -22,6 +23,7 @@ final class BuiltinLaws {
     static final Id FIXED = new Id(EriniumSpace.ID, "fixed");
     static final Id FIXED_WEATHER = new Id(EriniumSpace.ID, "fixed_weather");
     static final Id SEEDED_CYCLE = new Id(EriniumSpace.ID, "seeded_cycle");
+    static final Id CLOCK_LINKED = new Id(EriniumSpace.ID, "clock_linked");
 
     private BuiltinLaws() {
     }
@@ -31,11 +33,29 @@ final class BuiltinLaws {
     }
 
     static List<LevelWeather> weathers() {
-        return List.of(new FixedWeather(), new SeededCycle());
+        return List.of(new FixedWeather(), new SeededCycle(), new ClockLinked());
     }
 
     private static double number(CompoundTag params, String name, double otherwise) {
         return params.contains(name, Tag.TAG_ANY_NUMERIC) ? params.getDouble(name) : otherwise;
+    }
+
+    private static SpaceServer space() {
+        SpaceServer space = SpaceServer.get();
+        if (space == null) {
+            throw new IllegalStateException("the space is not running");
+        }
+        return space;
+    }
+
+    /** L'astre du paramètre {@code body}, sinon celui dont ce monde est la surface. */
+    private static Body body(SpaceServer space, ServerLevel level, CompoundTag params) {
+        Id world = Convert.dimension(level);
+        boolean named = params.contains("body", Tag.TAG_STRING);
+        return (named ? space.universe().universe().body(Id.parse(params.getString("body")))
+                : space.universe().universe().bodyByDimension(world))
+                .orElseThrow(() -> new IllegalStateException(named ? "no body " + params.getString("body")
+                        : "no body has " + world + " for surface"));
     }
 
     /**
@@ -51,16 +71,7 @@ final class BuiltinLaws {
 
         @Override
         public long dayTime(ServerLevel level, double universeTime, CompoundTag params) {
-            SpaceServer space = SpaceServer.get();
-            if (space == null) {
-                throw new IllegalStateException("the space is not running");
-            }
-            Id world = Convert.dimension(level);
-            Body body = (params.contains("body", Tag.TAG_STRING)
-                    ? space.universe().universe().body(Id.parse(params.getString("body")))
-                    : space.universe().universe().bodyByDimension(world))
-                    .orElseThrow(() -> new IllegalStateException(params.contains("body", Tag.TAG_STRING)
-                            ? "no body " + params.getString("body") : "no body has " + world + " for surface"));
+            Body body = body(space(), level, params);
             return DayLaws.rotation(universeTime, body.rotationPeriod(), number(params, "phase", 0),
                     (long) number(params, "ticksPerDay", 24_000));
         }
@@ -107,6 +118,38 @@ final class BuiltinLaws {
         public Conditions at(ServerLevel level, double universeTime, CompoundTag params) {
             WeatherState state = WeatherLaws.seededCycle(level.getSeed(), universeTime, number(params, "period", 1200),
                     number(params, "rain", 0.3), number(params, "thunder", 0.2));
+            return new Conditions(state.rain(), state.thunder());
+        }
+    }
+
+    /**
+     * {@code {body: "ns:nom", period: 1200.0, rain: 0.3, thunder: 0.2, season: 0.0, seasonPeak: 0.0, daily: 0.0,
+     * dayPeak: 0.25, phase: 0.0, year: …}} : comme {@code seeded_cycle}, mais la chance de pluie d'une période monte et
+     * descend avec l'année et le jour de l'astre, lus au début de la période. {@code season} est ajouté au plus fort de
+     * l'année ({@code seasonPeak}, une part de l'année) et retiré une demi-année plus tard ; {@code daily} de même sur le
+     * jour ({@code dayPeak} : 0 le lever, 0,25 midi ; {@code phase} comme pour {@code body_rotation}). {@code year} : en
+     * secondes d'univers ; par défaut l'orbite de l'astre autour de son étoile.
+     */
+    private static final class ClockLinked implements LevelWeather {
+        @Override
+        public Id id() {
+            return CLOCK_LINKED;
+        }
+
+        @Override
+        public Conditions at(ServerLevel level, double universeTime, CompoundTag params) {
+            SpaceServer space = space();
+            Body body = body(space, level, params);
+            double period = number(params, "period", 1200);
+            double start = period > 0 ? Math.floor(universeTime / period) * period : universeTime;
+            double year = number(params, "year", SeasonLaw.year(space.universe().universe(), body.id()));
+            double day = Math.floorMod(DayLaws.rotation(start, body.rotationPeriod(), number(params, "phase", 0), 24_000),
+                    24_000L) / 24_000.0;
+            double chance = SeasonLaw.chance(number(params, "rain", 0.3), SeasonLaw.yearPhase(start, year),
+                    number(params, "season", 0), number(params, "seasonPeak", 0), day, number(params, "daily", 0),
+                    number(params, "dayPeak", 0.25));
+            WeatherState state = WeatherLaws.seededCycle(level.getSeed(), universeTime, period, chance,
+                    number(params, "thunder", 0.2));
             return new Conditions(state.rain(), state.thunder());
         }
     }

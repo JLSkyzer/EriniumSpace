@@ -6,7 +6,9 @@ import com.google.gson.JsonParser;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.environment.Contribution;
+import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.api.weather.SpaceWeatherService;
 import fr.eriniumgroup.space.api.zones.Zone;
 import fr.eriniumgroup.space.api.zones.ZoneShape;
 import fr.eriniumgroup.space.api.zones.ZoneShapes;
@@ -39,6 +41,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.UUID;
 import javax.annotation.Nullable;
@@ -60,6 +63,13 @@ final class AxionEnvironments {
     private static final int HEIGHTS = 32;
     /** Sous cette pesanteur poussée en un point, l'engin n'en reçoit aucune : la radiale ne double rien. */
     private static final double WEIGHTLESS = 0.01;
+
+    /** Le vent le plus fort qu'AxionEngine accepte, en m/s. */
+    private static final double MAX_WIND = 1.0e4;
+
+    /** Ce qu'un monde entier reçoit : son environnement, et la pluie et le mouillé, qui ne passent que par une zone. */
+    private record Around(EnvironmentPush.World world, double rain, double wet) {
+    }
 
     /** Une zone qu'on voudrait pousser, et si sa forme est plus large que la sienne. */
     private record Wanted(EnvironmentPush.Zone zone, boolean approximated) {
@@ -122,7 +132,7 @@ final class AxionEnvironments {
     void flightZone(FlightZone zone) {
         ServerLevel level = Convert.level(space.server(), zone.dimension());
         if (level != null) {
-            give(zone.dimension(), level, world(level, zone.dimension(), zone), true);
+            give(zone.dimension(), level, around(level, zone.dimension(), zone).world(), true);
         }
     }
 
@@ -175,9 +185,10 @@ final class AxionEnvironments {
 
     private void refresh(ServerLevel level) {
         Id dimension = Convert.dimension(level);
-        give(dimension, level, world(level, dimension, space.flights().zone(dimension)), true);
+        Around around = around(level, dimension, space.flights().zone(dimension));
+        give(dimension, level, around.world(), true);
         if (AxionBridge.environmentSupported()) {
-            zonesOf(level, dimension);
+            zonesOf(level, dimension, around);
         }
     }
 
@@ -204,15 +215,17 @@ final class AxionEnvironments {
 
     // Les mondes
 
-    private EnvironmentPush.World world(ServerLevel level, Id dimension, @Nullable FlightZone flight) {
+    private Around around(ServerLevel level, Id dimension, @Nullable FlightZone flight) {
         // Au démarrage, les vols posent leurs zones avant que la chaîne existe : le défaut, puis le passage suivant.
         if (!SpaceConfig.AXION_PUSH.get() || space.environment() == null) {
-            return flight != null ? EnvironmentPush.World.FLIGHT : EnvironmentPush.World.NOTHING;
+            return new Around(flight != null ? EnvironmentPush.World.FLIGHT : EnvironmentPush.World.NOTHING,
+                    Double.NaN, Double.NaN);
         }
         if (flight != null) {
-            return flight(flight, space.environment().world(dimension, 0, flight.height(), 0));
+            Reading centre = space.environment().world(dimension, 0, flight.height(), 0);
+            return around(flight(flight, centre), centre);
         }
-        List<EnvironmentPush.World> surfaces = new ArrayList<>();
+        List<Around> surfaces = new ArrayList<>();
         for (Body body : space.universe().universe().bodiesIn(dimension)) {
             for (Surface surface : body.surfaces()) {
                 if (surface.dimension().equals(dimension)) {
@@ -222,12 +235,48 @@ final class AxionEnvironments {
         }
         if (!surfaces.isEmpty()) {
             // Plusieurs surfaces dans un même monde : AxionEngine n'en a qu'un par monde, rien s'ils ne s'accordent pas.
-            return surfaces.stream().distinct().count() == 1 ? surfaces.get(0) : EnvironmentPush.World.NOTHING;
+            return surfaces.stream().distinct().count() == 1 ? surfaces.get(0)
+                    : new Around(EnvironmentPush.World.NOTHING, Double.NaN, Double.NaN);
         }
         Reading here = space.environment().world(dimension, 0, level.getSeaLevel(), 0);
         EnvironmentPush.Air air = here.declared().contains(Contribution.PRESSURE)
                 ? uniform(here, level.getSeaLevel()) : null;
-        return new EnvironmentPush.World(gravity(here), false, air);
+        return around(new EnvironmentPush.World(gravity(here), false, air, wind(here.environment().value(
+                SpaceWeatherService.WIND_X), here.environment().value(SpaceWeatherService.WIND_Y),
+                here.environment().value(SpaceWeatherService.WIND_Z))), here);
+    }
+
+    private static Around around(EnvironmentPush.World world, Reading reading) {
+        Environment here = reading.environment();
+        return new Around(world, share(here.value(SpaceWeatherService.RAIN)), share(here.value(SpaceWeatherService.WET)));
+    }
+
+    /** {@return le vent à pousser, {@code null} si aucune de ses composantes n'est dite} */
+    @Nullable
+    private static Vec3d wind(OptionalDouble x, OptionalDouble y, OptionalDouble z) {
+        if (!SpaceConfig.WEATHER_AXION.get() || x.isEmpty() && y.isEmpty() && z.isEmpty()) {
+            return null;
+        }
+        Vec3d wind = new Vec3d(centimetres(x.orElse(0)), centimetres(y.orElse(0)), centimetres(z.orElse(0)));
+        double speed = wind.length();
+        if (!Double.isFinite(speed)) {
+            return null;
+        }
+        // Un peu sous la borne : l'arrondi de la mise à l'échelle ne doit pas la dépasser.
+        return speed > MAX_WIND ? wind.scale(MAX_WIND * (1 - 1e-9) / speed) : wind;
+    }
+
+    /** Au centimètre par seconde près : un vent qui tremble ne fait pas repousser sans cesse. */
+    private static double centimetres(double value) {
+        return Double.isFinite(value) ? Math.rint(value * 100) / 100 : 0;
+    }
+
+    /** {@return une pluie ou un mouillé à pousser, {@code NaN} s'il n'est pas dit} */
+    private static double share(OptionalDouble value) {
+        if (!SpaceConfig.WEATHER_AXION.get() || value.isEmpty() || Double.isNaN(value.getAsDouble())) {
+            return Double.NaN;
+        }
+        return Math.rint(Math.max(0, Math.min(1, value.getAsDouble())) * 1000) / 1000;
     }
 
     private static EnvironmentPush.World flight(FlightZone zone, Reading centre) {
@@ -235,7 +284,9 @@ final class AxionEnvironments {
         EnvironmentPush.Air air = centre.declared().contains(Contribution.PRESSURE) ? uniform(centre, zone.height())
                 : new EnvironmentPush.Air(0, EnvironmentPush.World.FLIGHT.air().referenceY(), SCALE_HEIGHT,
                         temperature(centre));
-        return new EnvironmentPush.World(Double.isNaN(gravity) ? 0 : gravity, true, air);
+        return new EnvironmentPush.World(Double.isNaN(gravity) ? 0 : gravity, true, air, wind(centre.environment().value(
+                SpaceWeatherService.WIND_X), centre.environment().value(SpaceWeatherService.WIND_Y),
+                centre.environment().value(SpaceWeatherService.WIND_Z)));
     }
 
     private static EnvironmentPush.Air uniform(Reading reading, double y) {
@@ -244,7 +295,7 @@ final class AxionEnvironments {
     }
 
     /** La pesanteur au sol de la surface, et l'exponentielle la plus proche de son air jusqu'à sa sortie. */
-    private EnvironmentPush.World surface(ServerLevel level, Id dimension, Body body, Surface surface) {
+    private Around surface(ServerLevel level, Id dimension, Body body, Surface surface) {
         double zero = space.environment().altitudes().read(body).map(BodyEnvironment::zeroY)
                 .filter(java.util.OptionalDouble::isPresent).map(java.util.OptionalDouble::getAsDouble)
                 .orElse((double) level.getSeaLevel());
@@ -268,7 +319,9 @@ final class AxionEnvironments {
             }
             air = new EnvironmentPush.Air(density(pressure), zero, scale, temperature(ground));
         }
-        return new EnvironmentPush.World(gravity(ground), false, air);
+        return around(new EnvironmentPush.World(gravity(ground), false, air, wind(ground.environment().value(
+                SpaceWeatherService.WIND_X), ground.environment().value(SpaceWeatherService.WIND_Y),
+                ground.environment().value(SpaceWeatherService.WIND_Z))), ground);
     }
 
     /** {@return la pesanteur à pousser, {@code NaN} si le réglage ne la prend pas} */
@@ -299,7 +352,7 @@ final class AxionEnvironments {
 
     // Les zones
 
-    private void zonesOf(ServerLevel level, Id dimension) {
+    private void zonesOf(ServerLevel level, Id dimension, Around around) {
         List<Wanted> wanted = new ArrayList<>();
         int hidden = 0;
         if (SpaceConfig.AXION_PUSH.get()
@@ -314,7 +367,13 @@ final class AxionEnvironments {
                 double density = leaking || Double.isNaN(said.pressure()) ? Double.NaN : density(said.pressure());
                 double temperature = leaking || SpaceConfig.APPLY_TEMPERATURE.get() == ApplyMode.OFF
                         || !(said.temperature() > 0) ? Double.NaN : kelvins(said.temperature());
-                if (Double.isNaN(gravity) && Double.isNaN(density) && Double.isNaN(temperature)) {
+                // Le vent est celui de l'air : perdu avec lui.
+                Vec3d wind = leaking ? null : wind(said.value(SpaceWeatherService.WIND_X),
+                        said.value(SpaceWeatherService.WIND_Y), said.value(SpaceWeatherService.WIND_Z));
+                double rain = share(said.value(SpaceWeatherService.RAIN));
+                double wet = share(said.value(SpaceWeatherService.WET));
+                if (Double.isNaN(gravity) && Double.isNaN(density) && Double.isNaN(temperature) && wind == null
+                        && Double.isNaN(rain) && Double.isNaN(wet)) {
                     continue;
                 }
                 // AxionEngine envoie ses zones aux clients : celles cachées aux joueurs ne lui sont pas données. Des
@@ -330,11 +389,18 @@ final class AxionEnvironments {
                 int priority = -(int) Math.round(Math.min(extent * 16, 1e9));
                 wanted.add(new Wanted(new EnvironmentPush.Zone(
                         EnvironmentPush.ZONE_PREFIX + standing.zone().id().toString().replace("-", ""), priority,
-                        geometry.centre(), geometry.half(), geometry.radius(), gravity, density, temperature),
-                        geometry.approximated()));
+                        geometry.centre(), geometry.half(), geometry.radius(), gravity, density, temperature, wind, rain,
+                        wet), geometry.approximated()));
             }
         }
         int overLimit = envelope(level, wanted);
+        // La pluie et le mouillé du monde entier, qu'AxionEngine ne sait dire que par zone : appliquée avant toutes les
+        // autres, et hors du plafond.
+        if (SpaceConfig.AXION_PUSH.get() && (!Double.isNaN(around.rain()) || !Double.isNaN(around.wet()))) {
+            wanted.add(new Wanted(new EnvironmentPush.Zone(EnvironmentPush.ZONE_PREFIX + "world", Integer.MIN_VALUE,
+                    Vec3d.ZERO, Vec3d.ZERO, -1, Double.NaN, Double.NaN, Double.NaN, null, around.rain(), around.wet()),
+                    false));
+        }
         Map<String, EnvironmentPush.Zone> before = zones.getOrDefault(dimension, Map.of());
         Map<String, EnvironmentPush.Zone> now = new LinkedHashMap<>();
         double threshold = SpaceConfig.AXION_MOVE_THRESHOLD.get();
@@ -387,7 +453,8 @@ final class AxionEnvironments {
 
     private static boolean onlyMoved(EnvironmentPush.Zone old, EnvironmentPush.Zone now, double threshold) {
         return new EnvironmentPush.Zone(old.id(), old.priority(), now.centre(), old.half(), old.radius(), old.gravity(),
-                old.density(), old.temperature()).equals(now) && old.centre().minus(now.centre()).length() < threshold;
+                old.density(), old.temperature(), old.wind(), old.rain(), old.wet()).equals(now)
+                && old.centre().minus(now.centre()).length() < threshold;
     }
 
     /**

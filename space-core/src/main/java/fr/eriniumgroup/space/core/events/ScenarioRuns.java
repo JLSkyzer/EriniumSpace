@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.events;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.internal.Rows;
 import fr.eriniumgroup.space.core.internal.Wire;
 import fr.eriniumgroup.space.core.storage.Records;
 import java.io.DataInputStream;

@@ -1067,3 +1067,35 @@ par neutralisation, 13 essais sur 16 en neutralisant le service, les 3 autres (l
 réelles) en neutralisant le cœur. `existingEventTypesStillWork` n'est pas un essai à part : `EventGameTests` et
 l'exemple, inchangés, le jouent. Non vu : les tests JUnit du cœur ajoutés n'ont pas été vus rouges ; rien sur un vrai
 serveur avec des joueurs ni après un vrai redémarrage (l'essai recrée le service).
+
+### Tâche 9 : météo spatiale et planétaire (28/12, mini PC)
+
+Livré : activité d'une étoile = sa loi (`eriniumspace:fixed`, `eriniumspace:seeded_cycle`, ou celle d'un mod par
+`RegisterSpaceEvent.solarLaw`) plus le plus fort orage en cours (`boost`, table `solar_boosts`, 16 par étoile), bornée à
+[0 ; 1] ; couche `eriniumspace:solar` (priorité -900) sur le rayonnement, la température et la valeur libre
+`eriniumspace:solar_activity` ; `EventConditions.solarActivityAtLeast` ; `SpaceService.weather()` ; loi de météo
+`eriniumspace:clock_linked` ; vent, pluie et mouillé des valeurs libres donnés à AxionEngine (mondes, zones, et une zone
+de toute la dimension pour la pluie d'un monde) ; section `weather` des réglages.
+
+Écarts au plan :
+
+- **`SolarLaw` est dans `core/environment`** (déjà public), pas dans `core/weather` ni dans `api/weather` : un seul type, et
+  `weather` reste interne. `publicCorePackages` inchangé (ajouter `weather` cassait `compilePublicCore`).
+- **Réglages par étoile** : la liste `weather.solar.stars` (ForgeConfigSpec n'a pas de clés dynamiques), pas
+  `weather.solar.<étoile>.law`.
+- **M05, « l'ombre »** : seuls le jour et la nuit de la tâche 3 jouent ; aucune ombre portée (toit, relief, éclipse).
+- **`ScenarioLoader`** (JSON) n'a pas de condition d'activité solaire : Java seulement.
+- **`Rows`** est passé de `core/events` à `core/internal` pour servir aussi aux orages.
+- Le journal d'une loi solaire qui échoue est dit une fois par le service, pas par `ModCalls`.
+- Pas de demande à AxionEngine : la zone de dimension couvre la pluie, que `DimensionEnvironment` ne porte pas.
+
+Preuves (mini PC) : essais du cœur vus rouges sur coquilles (13 sur 14, le 14e renforcé ensuite) ; essais en jeu rouges
+**par neutralisation**, 7 sur 8 (`aCalmStarChangesNothing` passe par construction) ; verts : `SpaceWeatherGameTests`,
+`EnvironmentGameTests`, `EnvironmentApplyGameTests`, `AxionEnvironmentGameTests`, `LevelLawGameTests` 110 sur 110 ;
+`-PaxionOff` météo et AxionEngine 37 sur 37 ; `-Palone` 5 sur 5 (ces deux derniers avant le déplacement de `SolarLaw`) ;
+`build listTemporary` vert, cœur 522, API 10, exemple 32, `@Temporary` 5. Non vu rouge : `nothingChangesWithoutDeclaration`.
+Rien sur un vrai client ni après un vrai redémarrage (les essais recréent le service) ; l'effet du vent sur un engin en
+vol n'est pas mesuré (on vérifie ce qu'AxionEngine a reçu) ; coût par tick non mesuré (tâche 11).
+
+Incident : la première passe rouge a figé le serveur d'essai environ 80 minutes (boucle sans borne dans un essai), arrêté
+par la session coordinatrice ; leçon dans `tasks/lessons.md`.

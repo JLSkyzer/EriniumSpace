@@ -22,6 +22,7 @@ import fr.eriniumgroup.space.server.environment.EnvironmentCache;
 import fr.eriniumgroup.space.server.environment.ProviderLayer;
 import fr.eriniumgroup.space.server.environment.Reading;
 import fr.eriniumgroup.space.server.environment.RegionLayer;
+import fr.eriniumgroup.space.server.environment.SolarLayer;
 import fr.eriniumgroup.space.server.environment.Views;
 import fr.eriniumgroup.space.server.environment.ZoneLayer;
 import java.util.ArrayList;
@@ -44,7 +45,7 @@ final class EnvironmentServiceImpl implements EnvironmentService {
 
     /** Ce dont dépendent les réponses gardées. */
     private record Stamp(Universe universe, long regions, ZoneServiceImpl zones, long zoneRevision, List<?> disabled,
-            boolean falloff, double deepSpace, double luminosity, double dose, double leak) {
+            boolean falloff, double deepSpace, double luminosity, double dose, double leak, List<?> solar) {
     }
 
     /** Un fournisseur peut regarder à côté, pas sans fin : au-delà, sa demande est refusée. */
@@ -68,8 +69,10 @@ final class EnvironmentServiceImpl implements EnvironmentService {
         Registrations declared = EriniumSpace.registrations();
         List<EnvironmentLayer> layers = new ArrayList<>();
         this.altitudes = new Altitudes(declared.altitudeLaws::get, this::report);
-        layers.add(new BodyLayer(() -> space.universe().universe(), () -> space.simulation().clock().time(),
-                this::level, altitudes));
+        BodyLayer bodies = new BodyLayer(() -> space.universe().universe(), () -> space.simulation().clock().time(),
+                this::level, altitudes);
+        layers.add(bodies);
+        layers.add(new SolarLayer(bodies, star -> space.weather().solarActivity(star)));
         layers.add(new RegionLayer(this::level, (level, pos) -> space.regions().allAt(level, pos),
                 declared.regionTypes::get, this::report));
         layers.add(new ZoneLayer(this::zones, () -> space.server().overworld().getGameTime(),
@@ -170,6 +173,7 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     public void invalidate() {
         onServerThread();
         cache.clear();
+        space.weather().forget();
     }
 
     @Override
@@ -202,7 +206,7 @@ final class EnvironmentServiceImpl implements EnvironmentService {
                 space.zones().revision(), List.copyOf(SpaceConfig.ENVIRONMENT_DISABLED.get()),
                 SpaceConfig.GRAVITY_FALLOFF.get(), SpaceConfig.DEEP_SPACE_KELVIN.get(),
                 SpaceConfig.LUMINOSITY_SCALE.get(), SpaceConfig.STAR_DOSE.get(),
-                SpaceConfig.VOLUME_LEAK_PER_SECOND.get());
+                SpaceConfig.VOLUME_LEAK_PER_SECOND.get(), SolarChoices.stamp());
         return cache.get(dimension, pos, space.server().getTickCount(), SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get(),
                 stamp, () -> sample(chain, new EnvironmentQuery(Optional.of(dimension), pos.getX(), pos.getY(), pos.getZ(),
                         inSpace(level, pos), (long) space.simulation().clock().time())));

@@ -15,6 +15,7 @@ import fr.eriniumgroup.space.api.structures.StructureService;
 import fr.eriniumgroup.space.api.transit.TransitService;
 import fr.eriniumgroup.space.api.transit.ViewpointService;
 import fr.eriniumgroup.space.api.vessels.VesselService;
+import fr.eriniumgroup.space.api.weather.SpaceWeatherService;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.motion.Anchor;
@@ -111,6 +112,9 @@ public interface SpaceService {
 
     /** {@return les conditions en tout point : gravité, air, température, rayonnement, grandeurs des mods} */
     EnvironmentService environment();
+
+    /** {@return la météo de l'espace et des mondes : activité des étoiles, orages, temps d'un monde} */
+    SpaceWeatherService weather();
 
     /** {@return les volumes étanches : des pièces avec leurs propres conditions} */
     fr.eriniumgroup.space.api.environment.VolumeService volumes();

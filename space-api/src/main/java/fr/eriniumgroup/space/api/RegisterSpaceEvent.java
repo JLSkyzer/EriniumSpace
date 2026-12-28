@@ -30,6 +30,7 @@ import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.environment.AltitudeLawType;
 import fr.eriniumgroup.space.core.environment.SkyVisibilityType;
+import fr.eriniumgroup.space.core.environment.SolarLaw;
 import fr.eriniumgroup.space.core.motion.MotionType;
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.fml.event.IModBusEvent;
@@ -130,6 +131,16 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param weather la météo
      */
     public abstract void levelWeather(LevelWeather weather);
+
+    /**
+     * Déclare une loi d'activité des étoiles. Le serveur la choisit par étoile dans ses réglages
+     * ({@code weather.solar}) ; les lois {@code eriniumspace:fixed} et {@code eriniumspace:seeded_cycle} sont celles du
+     * moteur. Une loi absente (mod retiré) laisse le réglage tel quel et l'étoile suit {@code eriniumspace:fixed}.
+     *
+     * @param id  son identifiant
+     * @param law la loi
+     */
+    public abstract void solarLaw(Id id, SolarLaw law);
 
     /**
      * Propose de donner un corps physique aux véhicules. Les fournisseurs sont essayés dans l'ordre de leur
