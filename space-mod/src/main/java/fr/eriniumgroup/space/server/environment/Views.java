@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server.environment;
 
+import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.environment.EnvironmentField;
@@ -31,9 +32,19 @@ public final class Views {
                 .pressure(said(field.pressure(), unsaid))
                 .temperature(said(field.temperature(), unsaid))
                 .radiation(said(field.radiation(), unsaid));
-        field.composition().ifPresent(composition -> composition.forEach(builder::gas));
+        forget(builder, Contribution.GRAVITY, field.gravity());
+        forget(builder, Contribution.PRESSURE, field.pressure());
+        forget(builder, Contribution.TEMPERATURE, field.temperature());
+        forget(builder, Contribution.RADIATION, field.radiation());
+        field.composition().ifPresent(builder::composition);
         field.valueKeys().forEach(key -> builder.value(key, field.value(key).getAsDouble()));
         return builder.build();
+    }
+
+    private static void forget(Environment.Builder builder, Id quantity, double value) {
+        if (Double.isNaN(value)) {
+            builder.leaveUnsaid(quantity);
+        }
     }
 
     private static double said(double value, double unsaid) {

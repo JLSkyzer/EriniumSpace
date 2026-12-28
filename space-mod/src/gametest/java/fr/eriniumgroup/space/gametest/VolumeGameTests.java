@@ -202,6 +202,16 @@ public final class VolumeGameTests {
         return Environment.builder().gravity(gravity).pressure(101.3).temperature(293).gas(OXYGEN, 0.21).build();
     }
 
+    /**
+     * Le vide déclaré autour d'une pièce : sans pression dite dehors, un volume percé cesse aussitôt de dire son air, et
+     * « vide » se confondrait avec « non dit ».
+     */
+    private static Zone emptiness(GameTestHelper helper, Room room) {
+        CompoundTag data = EnvironmentOverride.data(Environment.builder().pressure(0).composition(Map.of()).build());
+        return space(helper).zones().create(EnvironmentOverride.TYPE, at(room.middle()), ZoneShapes.box(40, 40, 40),
+                data);
+    }
+
     private static void listen() {
         if (!listening) {
             listening = true;
@@ -406,6 +416,7 @@ public final class VolumeGameTests {
         // Seul l'événement peut le faire voir avant la fin de l'essai.
         hold(3600, 2);
         Zone[] zone = new Zone[1];
+        Zone outside = emptiness(helper, room);
         double[] seen = new double[1];
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
@@ -431,11 +442,13 @@ public final class VolumeGameTests {
                 .thenIdle(40)
                 .thenExecute(() -> {
                     Environment in = room.environment(room.middle());
-                    helper.assertTrue(in.pressure() == 0 && in.composition().isEmpty() && in.temperature() != 293,
+                    helper.assertTrue(in.says(Contribution.PRESSURE) && in.pressure() == 0 && in.composition().isEmpty()
+                            && in.temperature() != 293,
                             "empty: " + in.pressure() + " " + in.composition() + " " + in.temperature());
                     // La gravité artificielle n'est pas de l'air : elle reste.
                     helper.assertTrue(in.gravity() == 1.62, "gravity " + in.gravity());
                     helper.assertTrue(heard(VolumeEvent.Kind.LEAKING, zone[0]) == 1, "heard again " + HEARD);
+                    space(helper).zones().remove(outside.id());
                     volumes(helper).release(zone[0]);
                     left(player);
                     room.unload();
@@ -451,6 +464,7 @@ public final class VolumeGameTests {
         ServerPlayer player = builder(helper);
         hold(3600, 2);
         Zone[] zone = new Zone[1];
+        Zone outside = emptiness(helper, room);
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
                 .thenIdle(2)
@@ -460,7 +474,8 @@ public final class VolumeGameTests {
                 })
                 .thenIdle(12)
                 .thenExecute(() -> {
-                    helper.assertTrue(volumes(helper).leaking(zone[0]) && room.pressure() < 101.3, "no leak");
+                    helper.assertTrue(volumes(helper).leaking(zone[0]) && room.pressure() < 101.3 && room.pressure() > 0,
+                            "no leak: " + room.pressure());
                     room.placed(player, room.wall(), Blocks.STONE);
                 })
                 .thenIdle(8)
@@ -468,6 +483,7 @@ public final class VolumeGameTests {
                     helper.assertTrue(!volumes(helper).leaking(zone[0]), "still leaking");
                     helper.assertTrue(room.pressure() == 101.3, "pressure " + room.pressure());
                     helper.assertTrue(heard(VolumeEvent.Kind.RESTORED, zone[0]) == 1, "heard " + HEARD);
+                    space(helper).zones().remove(outside.id());
                     volumes(helper).release(zone[0]);
                     left(player);
                     room.unload();
@@ -751,5 +767,100 @@ public final class VolumeGameTests {
 
     private static Anchor at(BlockPos pos) {
         return new Anchor(Ref.level(OVERWORLD), Motion.fixed(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
+    }
+
+    // Relecture du lot 4 : points 1, 4 et 5
+
+    /** Une surcharge n'écrit que les grandeurs que ses conditions disent : le reste du lieu est laissé. */
+    @GameTest(template = "empty", batch = "volumeBatch")
+    public static void anOverrideSaysOnlyWhatItsConditionsSay(GameTestHelper helper) {
+        helper.assertTrue(EnvironmentOverride.data(Environment.builder().pressure(50).build()).getAllKeys()
+                .equals(java.util.Set.of("pressure")), "one quantity said, written: "
+                + EnvironmentOverride.data(Environment.builder().pressure(50).build()));
+        // Le vide et l'apesanteur, dits, s'écrivent.
+        CompoundTag emptiness = EnvironmentOverride.data(Environment.builder().pressure(0).gravity(0).build());
+        helper.assertTrue(emptiness.getAllKeys().equals(java.util.Set.of("pressure", "gravity")),
+                "a said vacuum: " + emptiness);
+        // Ce que la javadoc de pressurize propose, là où personne n'a rien dit : ni apesanteur, ni zéro kelvin.
+        ServerLevel nether = helper.getLevel().getServer().getLevel(Level.NETHER);
+        Environment breathable = space(helper).environment().at(nether, BlockPos.ZERO).toBuilder().pressure(101.3)
+                .gas(OXYGEN, 0.21).build();
+        CompoundTag written = EnvironmentOverride.data(breathable);
+        helper.assertTrue(written.getAllKeys().equals(java.util.Set.of("pressure", "composition")),
+                "nothing was said of gravity or temperature here: " + written);
+        helper.succeed();
+    }
+
+    /** Une copie périmée des données, ou une clé « volume » d'un mod, ne change pas l'état d'un volume. */
+    @GameTest(template = "empty", batch = "volumeStale", timeoutTicks = 200)
+    public static void aStaleCopyOfAVolumesDataDoesNotResetIt(GameTestHelper helper) {
+        Room room = new Room(helper, 20, 3, Blocks.STONE);
+        ServerPlayer player = builder(helper);
+        hold(3600, 2);
+        Zone[] zone = new Zone[1];
+        CompoundTag[] stale = new CompoundTag[1];
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    zone[0] = volumes(helper).pressurize(room.level, room.middle(), air(9.81));
+                    stale[0] = zone[0].data();
+                    room.broken(player, room.wall());
+                })
+                .thenIdle(8)
+                .thenExecute(() -> {
+                    helper.assertTrue(volumes(helper).leaking(zone[0]), "not leaking");
+                    Zone after = space(helper).zones().setData(zone[0].id(), stale[0]);
+                    boolean stillLeaking = volumes(helper).leaking(after);
+                    CompoundTag odd = new CompoundTag();
+                    odd.putDouble("volume", 1);
+                    odd.putDouble("pressure", 50);
+                    CompoundTag state = space(helper).zones().setData(zone[0].id(), odd).data().getCompound("volume");
+                    // Retirée comme une zone : sans son état, ce ne serait plus un volume à libérer.
+                    space(helper).zones().remove(zone[0].id());
+                    left(player);
+                    room.unload();
+                    Settings.reset();
+                    helper.assertTrue(stillLeaking, "a stale copy stopped the leak");
+                    helper.assertTrue(state.getInt("x") == room.middle().getX() && state.getInt("y") == room.middle().getY()
+                            && state.getInt("z") == room.middle().getZ() && state.getBoolean("leaking"),
+                            "a mod's \"volume\" key replaced the state: " + state);
+                })
+                .thenSucceed();
+    }
+
+    /** Percé là où personne ne dit la pression, un volume cesse de dire son air : il ne passe pas par le vide. */
+    @GameTest(template = "empty", batch = "volumeUnsaid", timeoutTicks = 200)
+    public static void aLeakWhereNoPressureIsSaidIsNotAVacuum(GameTestHelper helper) {
+        Room room = new Room(helper, 21, 3, Blocks.STONE);
+        ServerPlayer player = builder(helper);
+        hold(3600, 2);
+        Zone[] zone = new Zone[1];
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    helper.assertTrue(space(helper).environment().explain(room.level, room.middle()).stream()
+                            .noneMatch(said -> said.changed().contains(Contribution.PRESSURE)),
+                            "a pressure is already said here: the test tells nothing");
+                    zone[0] = volumes(helper).pressurize(room.level, room.middle(), air(1.62));
+                    room.broken(player, room.wall());
+                })
+                .thenIdle(8)
+                .thenExecute(() -> {
+                    helper.assertTrue(volumes(helper).leaking(zone[0]), "not leaking");
+                    var said = space(helper).environment().explain(room.level, room.middle());
+                    boolean air = said.stream().anyMatch(layer -> layer.changed().contains(Contribution.PRESSURE)
+                            || layer.changed().contains(Contribution.COMPOSITION)
+                            || layer.changed().contains(Contribution.TEMPERATURE));
+                    double gravity = room.environment(room.middle()).gravity();
+                    volumes(helper).release(zone[0]);
+                    left(player);
+                    room.unload();
+                    Settings.reset();
+                    helper.assertTrue(!air, "the leaking volume still says its air: " + said);
+                    helper.assertTrue(gravity == 1.62, "its gravity is not air, it stays: " + gravity);
+                })
+                .thenSucceed();
     }
 }

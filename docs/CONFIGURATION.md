@@ -380,8 +380,8 @@ of it is saved with the entity. Fake players (the machines of other mods) are no
 
 - **Gravity** (`eriniumspace:gravity` modifier on `forge:entity_gravity`) for living things; dropped items, arrows,
   falling blocks, primed TNT, experience orbs and the thrown projectiles of Minecraft are pushed every tick, within
-  `environment.gravity.maxEntitiesPerTick`. Clients compute the fall of objects with the gravity of Earth and are
-  corrected a few times a second. Objects of other kinds, and entity types tagged `eriniumspace:keeps_its_gravity`, are
+  `environment.gravity.maxEntitiesPerTick`, never beyond `environment.gravity.maxSpeed` blocks a tick. Clients compute
+  the fall of objects with the gravity of Earth and are corrected a few times a second. Objects of other kinds, and entity types tagged `eriniumspace:keeps_its_gravity`, are
   left alone.
 - **Breathing**: where the breathable gas is under `environment.breath.minOxygenKpa`, creatures lose air and drown as
   Minecraft does. The breathable gases are those mods declare (`RegisterSpaceEvent.breathableGas`) and those of
@@ -400,6 +400,7 @@ of it is saved with the entity. Fake players (the machines of other mods) are no
 | `environment.maxSubjectsPerTick` | `256` | Most players, vehicles and creatures looked at in one tick; more are looked at less often than every `environment.sampleTicks` |
 | `environment.gravity.maxEntitiesPerTick` | `512` | Most falling objects looked at in one tick, `0` for none; the others are caught up at their turn |
 | `environment.gravity.fallDamage` | `true` | A fall counts in proportion to the local gravity |
+| `environment.gravity.maxSpeed` | `10.0` | The correction of weight never pushes a falling object beyond this many blocks a tick; a speed already faster is kept |
 | `environment.breath.minOxygenKpa` | `10.0` | Pressure of breathable gas under which creatures do not breathe, `0` to never stop anyone |
 | `environment.breath.gases` | `[]` | Gases that can be breathed, besides those of mods |
 | `environment.thermal.coldBelowKelvin` | `273.15` | Below, a subject is exposed to cold |
@@ -407,6 +408,7 @@ of it is saved with the entity. Fake players (the machines of other mods) are no
 | `environment.vacuum.belowKpa` | `6.3` | Below this pressure (where body fluids boil), a subject is exposed to vacuum |
 | `environment.radiation.decayPerHour` | `0.0` | Sieverts every dose loses per hour the server runs, applied every ten seconds |
 | `environment.radiation.maxDose` | `1000.0` | A dose grows no further |
+| `environment.radiation.resetOnRespawn` | `false` | A dose survives death; `true` sets it back to zero when a player comes back from death |
 
 One client setting, in `eriniumspace-client.toml`:
 
@@ -443,7 +445,7 @@ Data packs declare zones in `data/<pack>/eriniumspace/zones/<name>.json`, read o
 game (`SpaceService.zones()`, `/space zone create`) are saved; one whose type comes from a mod that is gone is kept and
 does nothing.
 
-`/space zone list` and `/space zone info <id>` take the operator level (`permissions.operator_level`) or the Rank key
+`/space zone list [page]` (ten zones a page) and `/space zone info <id>` (long values are cut) take the operator level (`permissions.operator_level`) or the Rank key
 `eriniumspace.command.zone`; `create`, `remove` and `move` take level 3. `create <type> sphere <radius>` and
 `create <type> box <x> <y> <z>` put the zone where the command is run, fixed to that world; zones of space are made by
 data packs and mods.
@@ -459,7 +461,8 @@ The engine's zone type `eriniumspace:environment_override` gives the points insi
 and the regions and before the providers of mods (layer `eriniumspace:zone`). Its data: `gravity` (m/s²), `pressure`
 (kPa), `temperature` (K), `radiation` (Sv/h), `composition` (`{"ns:gas": share}`) and `values`
 (`{"ns:quantity": number}`). What is absent is not said, and impossible values are ignored. Where several overlap, the
-smallest has the last word. Artificial gravity is a zone of this type with `gravity` only; direction is not oriented yet.
+smallest has the last word. Clients are told nothing of these zones, their shape would show where a base is: add
+`"visible": true` to the data to send one (volumes are never sent). Artificial gravity is a zone of this type with `gravity` only; direction is not oriented yet.
 
 ```json
 {"format": 1, "type": "eriniumspace:environment_override",
@@ -481,11 +484,16 @@ air found.
 It is checked again every `environment.volume.recheckSeconds`, and shortly after a block is broken or placed in or
 around it. A piston, an explosion, a liquid or a door are only seen at the next check. Holed or too big, it keeps its
 blocks and its gravity, but its pressure moves towards the pressure around it, `environment.volume.leakPerSecond` kPa a
-second; once there, its composition and temperature are gone too. Repaired, it has its values back at once; a mod that
+second; once there, its composition and temperature are gone too. Where nothing says a pressure around it (an ordinary
+Minecraft world), there is nothing to move towards: the volume stops saying its air at once. Repaired, it has its values back at once; a mod that
 wants the air to be paid for releases the volume on `VolumeEvent` `LEAKING` and pressurizes again. A room that grows or
 shrinks while staying sealed changes shape; a part cut off from the block the volume was pressurized from is left out.
 A volume whose chunks are not loaded keeps its state: nothing is ever loaded for it. A volume follows its blocks: it
-cannot be moved or reshaped as a plain zone (`/space zone move` refuses it), only released.
+cannot be moved or reshaped as a plain zone (`/space zone move` refuses it), only released. A world where a zone made
+in the game or a volume is fixed cannot be removed until they are (zones of data packs do not count).
+
+Only what the environment given to `pressurize` says is imposed (`Environment.says`): conditions read at a place and
+changed with `toBuilder()` leave unsaid what nobody had said there.
 
 | Key | Default | Description |
 |---|---|---|

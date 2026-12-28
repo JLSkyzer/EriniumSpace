@@ -511,6 +511,9 @@ final class DimensionServiceImpl implements DimensionService {
         if (why == null && space.vessels().refersToDimension(id)) {
             why = "a vehicle is in it";
         }
+        if (why == null && space.zones().refersToDimension(id)) {
+            why = "a zone or a pressurized volume is fixed in it (remove it first)";
+        }
         if (why == null && space.regions().erasesIn(id)) {
             why = "a freed parcel of it is being emptied";
         }

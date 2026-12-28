@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.server.environment;
 
 import fr.eriniumgroup.space.api.environment.EnvironmentTags;
+import fr.eriniumgroup.space.config.SpaceConfig;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -24,6 +25,8 @@ import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.ThrowableProjectile;
 import net.minecraft.world.entity.projectile.ThrownExperienceBottle;
 import net.minecraft.world.entity.projectile.ThrownPotion;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.ForgeMod;
 
 /**
@@ -46,6 +49,8 @@ public final class GravityApplier {
         private int seen = -1;
         /** Plantée à son dernier passage : elle ne pesait pas. */
         private boolean stuck;
+        /** Le tick de sa vie où sa place a été redite aux clients. */
+        private int told = -SEND_EVERY;
 
         private Falling(Entity entity) {
             this.entity = entity;
@@ -103,6 +108,17 @@ public final class GravityApplier {
         return current == null ? OptionalDouble.empty() : OptionalDouble.of(1 + current.getAmount());
     }
 
+    /** {@return vrai si cette entité est suivie ou alourdie, pour les essais} */
+    public boolean tracks(Entity entity) {
+        return falling.containsKey(entity) || entity instanceof LivingEntity creature && weighed.contains(creature);
+    }
+
+    /** {@return combien d'entités de ce monde sont suivies ou alourdies, pour les essais} */
+    public int tracked(Level level) {
+        return (int) (falling.keySet().stream().filter(entity -> entity.level() == level).count()
+                + weighed.stream().filter(entity -> entity.level() == level).count());
+    }
+
     /** Une chose qui vient d'entrer dans un monde : suivie si sa pesanteur peut être corrigée. */
     public void track(Entity entity) {
         if (falls(entity)) {
@@ -112,6 +128,12 @@ public final class GravityApplier {
 
     public void forget(Entity entity) {
         falling.remove(entity);
+    }
+
+    /** Un monde se ferme : rien de lui n'est gardé. */
+    public void unload(Level level) {
+        falling.keySet().removeIf(entity -> entity.level() == level);
+        List.copyOf(weighed).stream().filter(entity -> entity.level() == level).forEach(this::lift);
     }
 
     /**
@@ -163,10 +185,25 @@ public final class GravityApplier {
         if (ratio.isEmpty() || Math.abs(ratio.getAsDouble() - 1) < SAME) {
             return;
         }
-        entity.setDeltaMovement(entity.getDeltaMovement().add(0, pull(entity) * (1 - ratio.getAsDouble()) * elapsed, 0));
-        if (now % SEND_EVERY == 0) {
+        push(entity, pull(entity) * (1 - ratio.getAsDouble()) * elapsed);
+        // Depuis le dernier envoi, et non un tick rond : passée toutes les quelques ticks, elle n'en verrait jamais.
+        if (now - one.told >= SEND_EVERY) {
+            one.told = now;
             entity.hasImpulse = true;
         }
+    }
+
+    /**
+     * Ajoute à la vitesse verticale, sans la pousser au-delà de la borne : une pesanteur énorme lancerait sinon la chose
+     * à des millions de blocs par tick, et le serveur passerait sa vie à en calculer les collisions. Une vitesse déjà
+     * plus grande, qui vient d'ailleurs, est laissée.
+     */
+    private static void push(Entity entity, double push) {
+        double bound = SpaceConfig.GRAVITY_MAX_SPEED.get();
+        Vec3 motion = entity.getDeltaMovement();
+        double speed = push < 0 ? Math.max(motion.y + push, Math.min(motion.y, -bound))
+                : Math.min(motion.y + push, Math.max(motion.y, bound));
+        entity.setDeltaMovement(motion.x, speed, motion.z);
     }
 
     /** Celles dont la pesanteur est connue. Une chose d'un mod qui n'en est pas s'en charge elle-même. */

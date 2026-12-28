@@ -109,6 +109,8 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue MAX_SUBJECTS_PER_TICK;
     public static final ForgeConfigSpec.IntValue MAX_ENTITIES_PER_TICK;
     public static final ForgeConfigSpec.BooleanValue GRAVITY_FALL_DAMAGE;
+    public static final ForgeConfigSpec.DoubleValue GRAVITY_MAX_SPEED;
+    public static final ForgeConfigSpec.BooleanValue RADIATION_RESET_ON_RESPAWN;
     public static final ForgeConfigSpec.BooleanValue ALTITUDE_STRETCH;
     public static final ForgeConfigSpec.DoubleValue ALTITUDE_CLEARANCE_NEAR;
     public static final ForgeConfigSpec.DoubleValue ALTITUDE_CLEARANCE_FAR;
@@ -402,6 +404,9 @@ public final class SpaceConfig {
                 .defineInRange("maxEntitiesPerTick", 512, 0, 100_000);
         GRAVITY_FALL_DAMAGE = builder.comment("Fall damage follows the local gravity: a fall on a light world hurts less.")
                 .define("fallDamage", true);
+        GRAVITY_MAX_SPEED = builder.comment("Blocks per tick beyond which the correction of weight never pushes the vertical speed",
+                "of a falling item, arrow or block. A speed already faster is kept.")
+                .defineInRange("maxSpeed", 10.0, 0.0, 1000.0);
         builder.pop();
         builder.push("altitude");
         ALTITUDE_STRETCH = builder.comment("Where a body declares an altitude law, a craft on its surface travels the metres of one",
@@ -444,6 +449,8 @@ public final class SpaceConfig {
         DOSE_DECAY_PER_HOUR = builder.comment("Sieverts every accumulated dose loses per hour the server runs.")
                 .defineInRange("decayPerHour", 0.0, 0.0, 1e12);
         MAX_DOSE = builder.comment("A dose grows no further than this many sieverts.").defineInRange("maxDose", 1000.0, 0.0, 1e12);
+        RADIATION_RESET_ON_RESPAWN = builder.comment("true: the dose of a player goes back to zero when they come back from death.")
+                .define("resetOnRespawn", false);
         builder.pop();
         builder.push("zones");
         ZONES_PER_OWNER = builder.comment("Most zones one owner may have among those made in the game, 0 for no limit.")

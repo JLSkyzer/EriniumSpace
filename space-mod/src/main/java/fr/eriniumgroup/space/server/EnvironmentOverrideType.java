@@ -14,9 +14,12 @@ final class EnvironmentOverrideType implements ZoneType {
         return EnvironmentOverride.TYPE;
     }
 
-    /** Les volumes restent au serveur : leurs blocs peuvent être nombreux, et le client n'en fait rien. */
+    /**
+     * Au serveur, sauf à se dire visible : la forme d'une zone de conditions dit où est une base. Les volumes y restent
+     * toujours, leurs blocs peuvent être nombreux et le client n'en fait rien.
+     */
     @Override
     public boolean visibleTo(ServerPlayer player, Zone zone) {
-        return !zone.shape().type().equals(ZoneShapes.CELLS);
+        return !zone.shape().type().equals(ZoneShapes.CELLS) && zone.data().getBoolean("visible");
     }
 }

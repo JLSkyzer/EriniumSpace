@@ -24,7 +24,10 @@ public interface ZoneShape {
      */
     boolean contains(Vec3d offset);
 
-    /** {@return le rayon d'une sphère qui la contient entière, pour les recherches} */
+    /**
+     * {@return le rayon d'une sphère qui la contient entière, pour les recherches} Il range la zone par endroits et
+     * n'est relu que quand une zone change : il ne dépend que des paramètres. Trop petit, la zone est manquée.
+     */
     double boundingRadius();
 
     /** Relit une sorte de forme. */

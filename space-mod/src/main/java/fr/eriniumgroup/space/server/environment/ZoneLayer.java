@@ -18,7 +18,8 @@ import net.minecraft.nbt.Tag;
 /**
  * Ce que disent les zones de conditions propres qui contiennent le point, la plus petite en dernier. Celle d'un volume
  * percé voit sa pression aller vers celle que disent les couches d'avant ; quand elle l'a rejointe, son air (pression,
- * composition, température) n'est plus dit.
+ * composition, température) n'est plus dit. Là où aucune couche d'avant ne dit la pression, il n'y a rien vers quoi
+ * aller : l'air n'est plus dit dès la fuite, et celui du lieu (celui de Minecraft) reprend.
  */
 public final class ZoneLayer implements EnvironmentLayer {
     /** L'identifiant de cette couche. */
@@ -75,12 +76,14 @@ public final class ZoneLayer implements EnvironmentLayer {
 
     private EnvironmentField leaked(EnvironmentField said, EnvironmentField around, long since) {
         double target = said.pressure();
-        double outside = Double.isNaN(around.pressure()) ? 0 : around.pressure();
-        double moved = leakPerSecond.getAsDouble() * Math.max(0, gameTime.getAsLong() - since) / 20.0;
-        double pressure = target > outside ? Math.max(outside, target - moved) : Math.min(outside, target + moved);
-        // La différence gardée : rejointe, l'air du lieu est revenu.
-        if (pressure != outside && !Double.isNaN(pressure)) {
-            return said.pressure(pressure);
+        double outside = around.pressure();
+        if (!Double.isNaN(outside)) {
+            double moved = leakPerSecond.getAsDouble() * Math.max(0, gameTime.getAsLong() - since) / 20.0;
+            double pressure = target > outside ? Math.max(outside, target - moved) : Math.min(outside, target + moved);
+            // La différence gardée : rejointe, l'air du lieu est revenu.
+            if (pressure != outside && !Double.isNaN(pressure)) {
+                return said.pressure(pressure);
+            }
         }
         said.pressure(Double.NaN).temperature(Double.NaN).composition(null);
         return said;

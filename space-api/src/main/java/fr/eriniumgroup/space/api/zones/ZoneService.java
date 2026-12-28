@@ -95,7 +95,8 @@ public interface ZoneService {
     Zone setShape(UUID id, ZoneShape shape);
 
     /**
-     * {@return la zone avec ces données}
+     * {@return la zone avec ces données} Un volume pressurisé garde son propre état, sous la clé {@code volume},
+     * quelles que soient les données.
      *
      * @param id   la zone
      * @param data les données, copiées

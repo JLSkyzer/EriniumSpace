@@ -176,8 +176,9 @@ public interface DimensionService {
      *
      * <p>Le futur rend {@code true} si le monde est retiré, {@code false} si la clé est inconnue, déjà retirée ou celle
      * d'un monde de data pack, et échoue avec {@code IN_USE} tant qu'une région, un véhicule, un joueur, un engin
-     * d'AxionEngine (ou AxionEngine qui ne sait pas dire s'il y en a), un passage en cours ou une parcelle en train d'être
-     * vidée y est (rien n'est alors changé), ou avec {@code CANCELLED} si un écouteur annule. Un retrait repris après un
+     * d'AxionEngine (ou AxionEngine qui ne sait pas dire s'il y en a), un passage en cours, une parcelle en train d'être
+     * vidée, une zone créée en jeu ou un volume pressurisé y est (rien n'est alors changé ; les zones des data packs ne
+     * comptent pas), ou avec {@code CANCELLED} si un écouteur annule. Un retrait repris après un
      * échec (sauvegarde, déplacement du dossier) refait ces vérifications : le monde est resté ouvert entre-temps.
      *
      * @param key sa clé

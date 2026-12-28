@@ -803,7 +803,8 @@ final class Surfaces implements SurfaceService {
             }
         }
         if (space.holds().heldIn(dimension) > 0 || space.structureLocks().anyIn(dimension)
-                || space.regions().refersToDimension(dimension) || outside(dimension, sharing) != null) {
+                || space.regions().refersToDimension(dimension) || space.zones().refersToDimension(dimension)
+                || outside(dimension, sharing) != null) {
             return false;
         }
         ServerLevel level = server.getLevel(Convert.levelKey(dimension));

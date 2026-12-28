@@ -38,8 +38,9 @@ public interface VolumeService {
     Volume detect(ServerLevel level, BlockPos inside);
 
     /**
-     * Donne à la pièce ses propres conditions, gravité comprise : partir de {@code environment().at(level, inside)} pour
-     * garder celles du lieu.
+     * Donne à la pièce ses propres conditions, gravité comprise. Seul ce que {@code environment} dit est imposé (voir
+     * {@link Environment#says}) : partir de {@code environment().at(level, inside).toBuilder()} reprend les grandeurs
+     * dites à cet endroit et laisse les autres au lieu.
      *
      * @param level       le monde
      * @param inside      un bloc de la pièce

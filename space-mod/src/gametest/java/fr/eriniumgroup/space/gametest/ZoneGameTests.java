@@ -740,6 +740,15 @@ public final class ZoneGameTests {
     // La commande
 
     /** Ce que la commande répond à une source de ce niveau, posée à ce bloc du monde principal. */
+    /** Toutes les pages de la liste : les zones d'autres essais peuvent repousser la sienne plus loin. */
+    private static String everyPage(Ear ear) {
+        StringBuilder said = new StringBuilder(ear.ask(2, "space zone list"));
+        for (int page = 2; said.indexOf("(/space zone list " + page + ")") >= 0; page++) {
+            said.append('\n').append(ear.ask(2, "space zone list " + page));
+        }
+        return said.toString();
+    }
+
     static final class Ear implements CommandSource {
         private final List<String> said = new ArrayList<>();
         private final MinecraftServer server;
@@ -794,7 +803,7 @@ public final class ZoneGameTests {
                 && made.get(0).anchor().equals(inWorld(at))
                 && made.get(0).shape().params().equals("{\"radius\":4.0}"), "created: " + ids(made));
         String id = made.get(0).id().toString();
-        String listed = ear.ask(2, "space zone list");
+        String listed = everyPage(ear);
         helper.assertTrue(listed.contains(id), "list: " + listed);
         helper.assertTrue(!ear.ask(0, "space zone list").contains(id), "listed to anyone");
         String info = ear.ask(2, "space zone info " + id);
@@ -887,6 +896,189 @@ public final class ZoneGameTests {
         helper.assertTrue(zones(helper).occupants(made.get(1000)).contains(player.getUUID()), "the sample missed the player");
         leave(helper, player);
         space(helper).storage().batch(Durability.IMMEDIATE, batch -> made.forEach(z -> zones(helper).remove(z.id())));
+        helper.succeed();
+    }
+
+    // Relecture du lot 4 : points 2, 8 et 11
+
+    private static Anchor inNether(double x, double y, double z) {
+        return new Anchor(Ref.level(new Id("minecraft", "the_nether")), Motion.fixed(x, y, z));
+    }
+
+    private static CompoundTag pressure(double kpa) {
+        CompoundTag data = new CompoundTag();
+        data.putDouble("pressure", kpa);
+        return data;
+    }
+
+    /** Une recherche ne regarde que les zones proches : ni celles des autres mondes, ni les lointaines. */
+    @GameTest(template = "empty", batch = "zonesIndex", timeoutTicks = 400)
+    public static void aQueryLooksOnlyAtTheZonesNearIt(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos at = spot(helper, 20);
+        List<Zone> made = new ArrayList<>();
+        space(helper).storage().batch(Durability.IMMEDIATE, batch -> {
+            for (int i = 0; i < 200; i++) {
+                made.add(zones(helper).create(fr.eriniumgroup.space.api.environment.EnvironmentOverride.TYPE,
+                        inNether(i * 100, 64, 0), ZoneShapes.sphere(10), pressure(1)));
+                made.add(zones(helper).create(fr.eriniumgroup.space.api.environment.EnvironmentOverride.TYPE,
+                        inWorld(at.offset(0, 0, 1000 + i * 100)), ZoneShapes.sphere(10), pressure(1)));
+                made.add(zones(helper).create(COUNTING, inWorld(at.offset(1000 + i * 100, 0, 0)), ZoneShapes.sphere(10),
+                        new CompoundTag()));
+            }
+        });
+        Zone near = zones(helper).create(fr.eriniumgroup.space.api.environment.EnvironmentOverride.TYPE, inWorld(at),
+                ZoneShapes.sphere(3), pressure(50));
+        made.add(near);
+        ServerPlayer player = TestPlayers.connected(helper);
+        moveTo(player, at);
+        try {
+            long before = SpaceServer.get().zonesExamined();
+            List<UUID> here = ids(zones(helper).at(level, at));
+            long query = SpaceServer.get().zonesExamined() - before;
+            before = SpaceServer.get().zonesExamined();
+            double felt = space(helper).environment().at(level, at.above()).pressure();
+            long environment = SpaceServer.get().zonesExamined() - before;
+            before = SpaceServer.get().zonesExamined();
+            SpaceServer.get().sampleZones();
+            long sample = SpaceServer.get().zonesExamined() - before;
+            int subjects = server(helper).getPlayerList().getPlayerCount() + space(helper).vessels().all().size();
+            helper.assertTrue(here.equals(List.of(near.id())) && felt == 50, "found " + here + ", felt " + felt);
+            helper.assertTrue(query <= 10, "one query looked at " + query + " of 601 zones");
+            helper.assertTrue(environment <= 10, "one environment looked at " + environment + " of 601 zones");
+            helper.assertTrue(sample <= 10L * subjects, "one sample of " + subjects + " looked at " + sample);
+        } finally {
+            leave(helper, player);
+            space(helper).storage().batch(Durability.IMMEDIATE,
+                    batch -> made.forEach(z -> zones(helper).remove(z.id())));
+        }
+        helper.succeed();
+    }
+
+    /** Ce que la recherche ne doit pas manquer : bords de chunk, coordonnées négatives, grandes zones, zones mobiles. */
+    @GameTest(template = "empty", batch = "zonesIndexEdges")
+    public static void noZoneIsMissedAtChunkEdges(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        ZoneService zones = zones(helper);
+        Zone edge = zones.create(COUNTING, inWorld(new BlockPos(-700_017, 100, -33)), ZoneShapes.sphere(20),
+                new CompoundTag());
+        Zone large = zones.create(COUNTING, inWorld(new BlockPos(-750_000, 100, 0)), ZoneShapes.box(40_000, 40, 40),
+                new CompoundTag());
+        Zone turning = zones.create(COUNTING, new Anchor(Ref.level(OVERWORLD), Motion.kepler(
+                new fr.eriniumgroup.space.core.orbits.OrbitElements(0.001, 0, 0, 0, 0, 0, 1e9))),
+                ZoneShapes.sphere(5), new CompoundTag());
+        try {
+            for (int dx : new int[] {-20, -16, -1, 0, 1, 15, 16, 19}) {
+                helper.assertTrue(ids(zones.at(level, new BlockPos(-700_017 + dx, 100, -33))).contains(edge.id()),
+                        "missed at x + " + dx);
+                helper.assertTrue(ids(zones.at(level, new BlockPos(-700_017, 100, -33 + dx))).contains(edge.id()),
+                        "missed at z + " + dx);
+            }
+            helper.assertTrue(!ids(zones.at(level, new BlockPos(-700_017 + 22, 100, -33))).contains(edge.id()),
+                    "found too far");
+            helper.assertTrue(ids(zones.at(level, new BlockPos(-750_000 + 19_990, 100, 0))).contains(large.id())
+                    && ids(zones.at(level, new BlockPos(-750_000 - 19_990, 100, 0))).contains(large.id()),
+                    "the large zone is missed at its ends");
+            helper.assertTrue(ids(zones.at(level, new BlockPos(0, 0, 0))).contains(turning.id())
+                    && !ids(zones.at(level, new BlockPos(100, 0, 0))).contains(turning.id()),
+                    "the moving zone is not where it is");
+            // Déplacée, elle est trouvée à sa nouvelle place et plus à l'ancienne.
+            zones.move(edge.id(), inWorld(new BlockPos(-700_317, 100, -33)));
+            helper.assertTrue(ids(zones.at(level, new BlockPos(-700_317, 100, -33))).contains(edge.id())
+                    && !ids(zones.at(level, new BlockPos(-700_017, 100, -33))).contains(edge.id()), "not moved");
+        } finally {
+            removeAll(helper, edge, large, turning);
+        }
+        helper.succeed();
+    }
+
+    /** Le coût des conditions là où les volumes sont nombreux : écrit, pas jugé. */
+    @GameTest(template = "empty", batch = "zonesIndexCost", timeoutTicks = 400)
+    public static void theCostOfTheEnvironmentAmongAThousandZonesIsWritten(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos at = spot(helper, 22);
+        List<Zone> made = new ArrayList<>();
+        space(helper).storage().batch(Durability.IMMEDIATE, batch -> {
+            for (int i = 0; i < 1000; i++) {
+                made.add(zones(helper).create(fr.eriniumgroup.space.api.environment.EnvironmentOverride.TYPE,
+                        inWorld(at.offset(i % 40 * 25, 0, i / 40 * 25)), ZoneShapes.sphere(4), pressure(1 + i % 7)));
+            }
+        });
+        try {
+            long[] spent = new long[2];
+            int inside = 0;
+            for (int round = 0; round < 2; round++) {
+                long start = System.nanoTime();
+                for (int i = 0; i < 768; i++) {
+                    // Jamais deux fois le même bloc : la mémoire des conditions ne sert pas.
+                    var felt = space(helper).environment().at(level,
+                            at.offset(i % 40 * 25 + round, 0, i / 40 * 25 + i % 3));
+                    inside += felt.pressure() > 0 ? 1 : 0;
+                }
+                spent[round] = System.nanoTime() - start;
+            }
+            long start = System.nanoTime();
+            for (int i = 0; i < 20; i++) {
+                SpaceServer.get().sampleZones();
+            }
+            EriniumSpace.LOGGER.info("zones cost: 768 environments among 1000 zones, {} ms then {} ms; one sample {} us",
+                    spent[0] / 1_000_000, spent[1] / 1_000_000, (System.nanoTime() - start) / 20 / 1000);
+            helper.assertTrue(inside == 1536, "inside " + inside + " of 1536");
+        } finally {
+            space(helper).storage().batch(Durability.IMMEDIATE,
+                    batch -> made.forEach(z -> zones(helper).remove(z.id())));
+        }
+        helper.succeed();
+    }
+
+    /** La forme d'une zone de conditions propres ne part chez les clients que si elle se dit visible. */
+    @GameTest(template = "empty", batch = "zonesSyncOverride")
+    public static void anOverrideZoneIsHiddenUnlessItSaysVisible(GameTestHelper helper) {
+        SpaceService space = space(helper);
+        BlockPos at = spot(helper, 21);
+        ServerPlayer player = TestPlayers.connected(helper);
+        ClientView client = new ClientView(bytes -> {
+        }, space::time);
+        Zone quiet = zones(helper).create(fr.eriniumgroup.space.api.environment.EnvironmentOverride.TYPE, inWorld(at),
+                ZoneShapes.box(4, 4, 4), pressure(50));
+        CompoundTag visible = pressure(50);
+        visible.putBoolean("visible", true);
+        Zone told = zones(helper).create(fr.eriniumgroup.space.api.environment.EnvironmentOverride.TYPE, inWorld(at),
+                ZoneShapes.box(5, 5, 5), visible);
+        SpaceServer.get().syncView(player);
+        SyncGameTests.received(player).views().forEach(client::receive);
+        List<UUID> seen = client.zones().stream().map(ZoneView::id).toList();
+        removeAll(helper, quiet, told);
+        leave(helper, player);
+        helper.assertTrue(seen.contains(told.id()), "the zone that says visible is not sent: " + seen);
+        helper.assertTrue(!seen.contains(quiet.id()), "the shape of a quiet override zone is sent");
+        helper.succeed();
+    }
+
+    /** La commande résume les formes et pagine la liste : un message de taille bornée. */
+    @GameTest(template = "empty", batch = "zonesCommandLong")
+    public static void theZoneCommandStaysShort(GameTestHelper helper) {
+        BlockPos at = spot(helper, 23);
+        Ear ear = new Ear(helper, at);
+        List<Zone> made = new ArrayList<>();
+        List<BlockPos> scattered = new ArrayList<>();
+        for (int i = 0; i < 2000; i++) {
+            scattered.add(new BlockPos(2 * (i % 40), 0, i / 40));
+        }
+        made.add(zones(helper).create(fr.eriniumgroup.space.api.environment.EnvironmentOverride.TYPE, inWorld(at),
+                ZoneShapes.cells(scattered), note("x".repeat(5000))));
+        for (int i = 0; i < 40; i++) {
+            made.add(zones(helper).create(COUNTING, inWorld(at.offset(i, 0, 0)), ZoneShapes.sphere(1), new CompoundTag()));
+        }
+        String listed = ear.ask(2, "space zone list");
+        String next = ear.ask(2, "space zone list 2");
+        String info = ear.ask(2, "space zone info " + made.get(0).id());
+        removeAll(helper, made.toArray(Zone[]::new));
+        helper.assertTrue(listed.length() < 3000 && listed.lines().count() <= 14,
+                "the list is " + listed.length() + " characters, " + listed.lines().count() + " lines");
+        helper.assertTrue(!next.equals(listed) && next.lines().count() > 1, "no second page: " + next);
+        helper.assertTrue(info.length() < 2000 && info.contains("cells") && info.contains("2000"),
+                "info is " + info.length() + " characters: " + info.substring(0, Math.min(200, info.length())));
         helper.succeed();
     }
 }

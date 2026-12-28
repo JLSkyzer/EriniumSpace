@@ -194,6 +194,21 @@ public final class SpaceServer {
         return effects.sweepVisits();
     }
 
+    /** Vrai si les effets du milieu suivent encore cette entité, pour les essais. */
+    public boolean environmentTracks(Entity entity) {
+        return effects.tracks(entity);
+    }
+
+    /** Combien d'entités de ce monde les effets du milieu gardent, pour les essais. */
+    public int environmentTracked(ServerLevel level) {
+        return effects.tracked(level);
+    }
+
+    /** Les zones dont une recherche a regardé la place depuis le démarrage, pour les essais. */
+    public long zonesExamined() {
+        return zones.examined();
+    }
+
     /** Combien de fois le journal a noté la panne de cette règle ou de cette protection, pour les essais. */
     public int effectReports(fr.eriniumgroup.space.core.Id who) {
         return effects.reports(who);
@@ -994,6 +1009,10 @@ public final class SpaceServer {
                 // Minecraft a pu recopier les attributs de l'ancien corps.
                 if (event.getEntity() instanceof ServerPlayer player) {
                     guard("environment effects", () -> current.effects.release(player));
+                    // Rentrer de l'End vivant réapparaît aussi : ce n'est pas un retour de la mort.
+                    if (!event.isEndConquered()) {
+                        guard("radiation dose", () -> current.effects.returned(player));
+                    }
                 }
             }
         }
@@ -1007,6 +1026,13 @@ public final class SpaceServer {
                 if (event.getEntity() instanceof ServerPlayer player) {
                     guard("world of the respawn", () -> current.dimensions.reopenForRespawn(player));
                 }
+            }
+        }
+
+        @SubscribeEvent
+        public void unloaded(LevelEvent.Unload event) {
+            if (current != null && event.getLevel() instanceof ServerLevel level) {
+                guard("environment effects", () -> current.effects.unloaded(level));
             }
         }
 

@@ -161,9 +161,13 @@ final class VolumeServiceImpl implements VolumeService {
                 && Convert.tag(record.data().bytes()).contains(STATE, Tag.TAG_COMPOUND);
     }
 
-    /** Les nouvelles données d'une zone : un volume garde son état, sans quoi plus rien ne le recontrôlerait. */
+    /**
+     * Les nouvelles données d'une zone : un volume garde son état tel qu'il est maintenant. Sans lui plus rien ne le
+     * recontrôlerait ; celui que porte une copie des données est peut-être périmé (une fuite repartie de zéro), et une
+     * clé {@code volume} d'un mod remplacerait sa place.
+     */
     static CompoundTag keepingState(ZoneRecord record, CompoundTag data) {
-        if (!isVolume(record) || data.contains(STATE)) {
+        if (!isVolume(record)) {
             return data;
         }
         CompoundTag kept = data.copy();
@@ -380,7 +384,7 @@ final class VolumeServiceImpl implements VolumeService {
         } else if (!volume.leaking) {
             state.putBoolean("leaking", true);
             state.putLong("since", space.server().overworld().getGameTime());
-            post(level, space.zones().setData(record.id(), data), VolumeEvent.Kind.LEAKING);
+            post(level, space.zones().replace(record.id(), data), VolumeEvent.Kind.LEAKING);
         }
     }
 

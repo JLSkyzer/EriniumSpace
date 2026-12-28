@@ -66,6 +66,9 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 /** {@code /space …} : consultation pour tous, réglages et entretien pour les opérateurs. */
 public final class SpaceCommands {
+    /** Les zones, ou les occupants, que dit un seul message. */
+    private static final int ZONES_PER_PAGE = 10;
+
     private SpaceCommands() {
     }
 
@@ -95,7 +98,11 @@ public final class SpaceCommands {
                                 .executes(context -> run(context, (command, space) -> environment(command, space,
                                         BlockPosArgument.getBlockPos(command, "pos"))))))
                 .then(Commands.literal("zone").requires(Permissions.command("zone", 0))
-                        .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::zones)))
+                        .then(Commands.literal("list")
+                                .executes(context -> run(context, (command, space) -> zones(command, space, 1)))
+                                .then(Commands.argument("page", IntegerArgumentType.integer(1))
+                                        .executes(context -> run(context, (command, space) -> zones(command, space,
+                                                IntegerArgumentType.getInteger(command, "page"))))))
                         .then(Commands.literal("info").then(zone("id")
                                 .executes(context -> run(context, SpaceCommands::zoneInfo))))
                         .then(Commands.literal("create").requires(Permissions.command("zone", 3))
@@ -259,18 +266,41 @@ public final class SpaceCommands {
         });
     }
 
-    private static int zones(CommandContext<CommandSourceStack> context, SpaceServer space) {
-        Collection<Zone> zones = space.zones().all();
-        zones.forEach(zone -> reply(context, said(space, zone)));
-        reply(context, zones.size() + " zones");
+    /** Une page à la fois : des milliers de zones feraient un message que le client refuse. */
+    private static int zones(CommandContext<CommandSourceStack> context, SpaceServer space, int page) {
+        List<Zone> zones = List.copyOf(space.zones().all());
+        int pages = Math.max(1, (zones.size() + ZONES_PER_PAGE - 1) / ZONES_PER_PAGE);
+        int shown = Math.min(page, pages);
+        zones.stream().skip((long) (shown - 1) * ZONES_PER_PAGE).limit(ZONES_PER_PAGE)
+                .forEach(zone -> reply(context, said(space, zone)));
+        reply(context, zones.size() + " zones, page " + shown + " of " + pages
+                + (shown < pages ? " (/space zone list " + (shown + 1) + ")" : ""));
         return zones.size();
     }
 
     private static String said(SpaceServer space, Zone zone) {
-        return zone.id() + " " + zone.type() + " " + zone.shape().type() + " " + zone.shape().params() + " around "
+        return zone.id() + " " + zone.type() + " " + zone.shape().type() + " " + summary(zone.shape()) + " around "
                 + zone.anchor().around().kind() + " " + zone.anchor().around().key()
                 + (space.zones().fromPack(zone.id()) ? " (data pack)" : "")
                 + (EriniumSpace.registrations().zoneTypes.get(zone.type()).isEmpty() ? " (unknown type: no effect)" : "");
+    }
+
+    /** Les paramètres d'une forme s'ils sont courts ; sinon le nombre de ses cellules, ou leur longueur. */
+    private static String summary(ZoneShape shape) {
+        if (shape.type().equals(ZoneShapes.CELLS)) {
+            int[] runs = VolumeServiceImpl.runs(shape.params());
+            long cells = 0;
+            for (int i = 3; i < runs.length; i += 4) {
+                cells += runs[i];
+            }
+            return cells + " cells";
+        }
+        return cut(shape.params(), 100);
+    }
+
+    /** Ce texte, coupé à cette longueur en disant ce qui manque. */
+    private static String cut(String text, int most) {
+        return text.length() <= most ? text : text.substring(0, most) + "... (" + text.length() + " characters)";
     }
 
     private static int zoneInfo(CommandContext<CommandSourceStack> context, SpaceServer space) {
@@ -281,10 +311,11 @@ public final class SpaceCommands {
             return 0;
         }
         reply(context, said(space, zone));
-        reply(context, "motion " + zone.anchor().motion().type() + " " + zone.anchor().motion().params());
+        reply(context, "motion " + zone.anchor().motion().type() + " " + cut(zone.anchor().motion().params(), 200));
         zone.owner().ifPresent(owner -> reply(context, "owner " + owner.provider() + " " + owner.key()));
-        reply(context, "data " + zone.data() + " (version " + zone.dataVersion() + ")");
-        reply(context, "inside " + space.zones().occupants(zone));
+        reply(context, "data " + cut(zone.data().toString(), 800) + " (version " + zone.dataVersion() + ")");
+        Set<UUID> inside = space.zones().occupants(zone);
+        reply(context, "inside " + inside.size() + " " + inside.stream().limit(ZONES_PER_PAGE).toList());
         return 1;
     }
 

@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -30,5 +31,15 @@ public final class ExposureSampler<T> {
             done++;
         }
         return done;
+    }
+
+    /** Oublie ceux du tour en cours qui ne doivent plus être relevés. */
+    public void removeIf(Predicate<? super T> gone) {
+        pending.removeIf(gone);
+    }
+
+    /** {@return combien du tour en cours répondent à ceci} */
+    public long count(Predicate<? super T> wanted) {
+        return pending.stream().filter(wanted).count();
     }
 }

@@ -1976,4 +1976,84 @@ public final class DimensionGameTests {
             throw new IllegalStateException(e);
         }
     }
+
+    // Relecture du lot 4 : points 3 et 6
+
+    /** Un monde fermé ne laisse rien aux effets du milieu : ni ses créatures, ni ses objets. */
+    @GameTest(template = "empty", batch = "dimForget", timeoutTicks = 1200)
+    public static void aClosedWorldIsForgottenByTheEnvironmentEffects(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ResourceKey<Level> key = key("forget");
+        Chunks.Await ready = new Chunks.Await(helper);
+        CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 61L);
+        CompletableFuture<Boolean>[] unloaded = new CompletableFuture[1];
+        ServerLevel[] closed = new ServerLevel[1];
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenExecute(guard(() -> get(created).setChunkForced(0, 0, true)))
+                .thenWaitUntil(guard(() -> ready.until(get(created), CENTRE)))
+                .thenExecute(guard(() -> {
+                    ServerLevel level = get(created);
+                    closed[0] = level;
+                    var pig = net.minecraft.world.entity.EntityType.PIG.create(level);
+                    pig.moveTo(8.5, 100, 8.5, 0, 0);
+                    pig.setNoGravity(true);
+                    pig.setPersistenceRequired();
+                    level.addFreshEntity(pig);
+                    var item = new net.minecraft.world.entity.item.ItemEntity(level, 8.5, 100, 8.5,
+                            new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.WOODEN_SWORD), 0, 0, 0);
+                    item.setNoGravity(true);
+                    level.addFreshEntity(item);
+                }))
+                .thenIdle(3)
+                .thenExecute(guard(() -> {
+                    int tracked = SpaceServer.get().environmentTracked(closed[0]);
+                    check(helper, tracked >= 2, "the two entities are not tracked: " + tracked);
+                    closed[0].setChunkForced(0, 0, false);
+                    unloaded[0] = service.dimensions().unload(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, unloaded[0], "the unload")))
+                .thenExecute(guard(() -> {
+                    check(helper, get(unloaded[0]), "the unload was refused");
+                    int kept = SpaceServer.get().environmentTracked(closed[0]);
+                    service.dimensions().remove(key);
+                    check(helper, kept == 0, kept + " entities of the closed world are still held");
+                }))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
+    /** Un monde où une zone du jeu est fixée n'est pas retiré : la zone ne serait plus nulle part. */
+    @GameTest(template = "empty", batch = "dimZoneKept", timeoutTicks = 1200)
+    public static void aWorldWithAZoneIsNotRemoved(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ResourceKey<Level> key = key("zone_kept");
+        CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 62L);
+        CompletableFuture<Boolean>[] removed = new CompletableFuture[2];
+        fr.eriniumgroup.space.api.zones.Zone[] zone = new fr.eriniumgroup.space.api.zones.Zone[1];
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenExecute(guard(() -> {
+                    zone[0] = service.zones().create(
+                            fr.eriniumgroup.space.api.environment.EnvironmentOverride.TYPE,
+                            new fr.eriniumgroup.space.core.motion.Anchor(
+                                    fr.eriniumgroup.space.core.motion.Ref.level(id(key)),
+                                    fr.eriniumgroup.space.core.motion.Motion.fixed(0, 100, 0)),
+                            fr.eriniumgroup.space.api.zones.ZoneShapes.sphere(3), new CompoundTag());
+                    removed[0] = service.dimensions().remove(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, removed[0], "the refused removal")))
+                .thenExecute(guard(() -> {
+                    refusedWith(helper, removed[0], "in_use");
+                    check(helper, server.getLevel(key) != null && service.zones().get(zone[0].id()).isPresent(),
+                            "the refusal changed something");
+                    service.zones().remove(zone[0].id());
+                    removed[1] = service.dimensions().remove(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, removed[1], "the removal")))
+                .thenExecute(guard(() -> check(helper, get(removed[1]), "not removed once the zone is gone")))
+                .thenSucceed();
+    }
 }

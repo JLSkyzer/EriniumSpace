@@ -20,16 +20,19 @@ import fr.eriniumgroup.space.core.environment.CellSet;
 import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.MotionContext;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
+import fr.eriniumgroup.space.core.zones.ZoneGrid;
 import fr.eriniumgroup.space.core.zones.ZoneRecord;
 import fr.eriniumgroup.space.core.zones.ZoneRegistry;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +61,19 @@ final class ZoneServiceImpl implements ZoneService {
     private long reloads;
     /** La forme lue et la loi de chaque enregistrement, refaites quand il change. */
     private final Map<UUID, Entry> entries = new HashMap<>();
+    /** Les zones dont une recherche a regardé la place depuis le démarrage, pour les essais. */
+    private long examined;
+    /** Les zones rangées pour les recherches, refaites quand {@link #revision} change. */
+    private Index index;
+
+    /** Une zone lisible, prête à être placée ; {@code fixed} : sa place, quand elle ne bouge pas dans son monde. */
+    private record Indexed(ZoneRecord record, Entry entry, double radius, @Nullable Pose fixed) {
+    }
+
+    /** Les zones à une révision : celles d'un monde par colonnes, celles des véhicules, celles de l'espace. */
+    private record Index(long revision, ZoneGrid<Indexed> worlds, List<Indexed> vessels, List<Indexed> space,
+            boolean overrides) {
+    }
 
     /**
      * Ce qui ne se calcule qu'une fois par enregistrement ; {@code problem} dit pourquoi il ne contient rien.
@@ -156,9 +172,27 @@ final class ZoneServiceImpl implements ZoneService {
         return registry.revision() + reloads;
     }
 
+    /** Vrai si une zone créée en jeu est fixée à ce monde, volumes compris. */
+    boolean refersToDimension(Id dimension) {
+        return registry.all().stream().map(record -> record.anchor().around()).anyMatch(
+                around -> around.kind().equals(Ref.LEVEL) && dimension.toString().equals(around.key()));
+    }
+
+    long examined() {
+        return examined;
+    }
+
     /** Les enregistrements des zones sauvegardées, sans ceux des data packs. */
     Collection<ZoneRecord> stored() {
         return registry.all();
+    }
+
+    /** Les données d'une zone sauvegardée telles qu'elles sont données : l'état d'un volume, que lui seul écrit. */
+    Zone replace(UUID id, CompoundTag data) {
+        ZoneRecord record = game(id);
+        ZoneType kind = type(record.type());
+        Blob replaced = Convert.refusing(() -> record.data().replacedBy(Convert.bytes(data), kind.dataVersion()));
+        return snapshot(registry.update(record.withData(replaced)));
     }
 
     /** La forme et les données d'une zone sauvegardée, écrites d'un coup. */
@@ -173,32 +207,23 @@ final class ZoneServiceImpl implements ZoneService {
 
     /** Les zones de conditions propres qui contiennent ce bloc, de la plus petite à la plus grande. */
     List<Zone> overrides(ServerLevel level, BlockPos pos) {
-        if (noOverride()) {
+        // La plupart des mondes n'en ont aucune : rien à calculer.
+        if (!index().overrides()) {
             return List.of();
         }
-        MotionContext context = context();
-        Place place = new Place(Convert.dimension(level), new Vec3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5),
-                spaceAt(level, pos, context));
-        return containing(located(context, ZoneServiceImpl::override), place).stream().<Zone>map(Function.identity())
-                .toList();
+        return atBlock(level, pos, ZoneServiceImpl::override);
     }
 
     /** Les mêmes en un point de l'espace. */
     List<Zone> overrides(SpacePos position) {
-        if (noOverride()) {
+        if (!index().overrides()) {
             return List.of();
         }
-        return containing(located(context(), ZoneServiceImpl::override), new Place(null, null, position)).stream()
-                .<Zone>map(Function.identity()).toList();
+        return inSpace(position, ZoneServiceImpl::override);
     }
 
     private static boolean override(ZoneRecord record) {
         return record.type().equals(EnvironmentOverride.TYPE);
-    }
-
-    /** Vrai quand aucune zone ne dit de conditions : la plupart des mondes, et rien à calculer. */
-    private boolean noOverride() {
-        return records().stream().noneMatch(ZoneServiceImpl::override);
     }
 
     private Zone add(@Nullable Owner owner, Id type, Anchor at, ZoneShape shape, CompoundTag data) {
@@ -313,17 +338,29 @@ final class ZoneServiceImpl implements ZoneService {
     @Override
     public Collection<Zone> at(SpacePos position) {
         onServerThread();
-        return containing(located(context(), zone -> true), new Place(null, null, position)).stream()
-                .<Zone>map(Function.identity()).toList();
+        return inSpace(position, zone -> true);
     }
 
     @Override
     public List<Zone> at(ServerLevel level, BlockPos pos) {
         onServerThread();
+        return atBlock(level, pos, zone -> true);
+    }
+
+    private List<Zone> atBlock(ServerLevel level, BlockPos pos, Predicate<ZoneRecord> wanted) {
+        Index index = index();
         MotionContext context = context();
+        // La place dans l'univers ne se calcule que si quelque zone peut en dépendre.
+        SpacePos at = index.space().isEmpty() && index.vessels().isEmpty() ? null : spaceAt(level, pos, context);
         Place place = new Place(Convert.dimension(level), new Vec3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5),
-                spaceAt(level, pos, context));
-        return containing(located(context, zone -> true), place).stream().<Zone>map(Function.identity()).toList();
+                at);
+        return containing(index, context, new IdentityHashMap<>(), wanted, place).stream()
+                .<Zone>map(Function.identity()).toList();
+    }
+
+    private List<Zone> inSpace(SpacePos position, Predicate<ZoneRecord> wanted) {
+        return containing(index(), context(), new IdentityHashMap<>(), wanted, new Place(null, null, position)).stream()
+                .<Zone>map(Function.identity()).toList();
     }
 
     @Override
@@ -429,43 +466,85 @@ final class ZoneServiceImpl implements ZoneService {
         };
     }
 
-    private List<Located> located(MotionContext context, Predicate<ZoneRecord> wanted) {
-        List<Located> located = new ArrayList<>();
+    // Le rangement
+
+    private Index index() {
+        long revision = revision();
+        if (index == null || index.revision() != revision) {
+            index = build(revision);
+        }
+        return index;
+    }
+
+    private Index build(long revision) {
+        ZoneGrid<Indexed> worlds = new ZoneGrid<>();
+        List<Indexed> vessels = new ArrayList<>();
+        List<Indexed> elsewhere = new ArrayList<>();
+        boolean overrides = false;
+        MotionContext context = context();
         for (ZoneRecord record : records()) {
-            if (!wanted.test(record)) {
-                continue;
-            }
+            overrides |= override(record);
             Entry entry = entry(record);
             if (entry.law() == null || entry.problem() != null) {
                 continue;
             }
-            Ref around = record.anchor().around();
-            Id world = null;
-            MotionContext seen = context;
-            if (around.kind().equals(Ref.LEVEL)) {
-                world = parse(around.key());
-            } else if (around.kind().equals(Ref.VESSEL)) {
-                WorldPos landed = landed(around.key());
-                if (landed != null) {
-                    world = landed.dimension();
-                    seen = standing(context, around, landed);
-                }
-            }
-            Pose pose;
-            try {
-                pose = entry.law().apply(seen);
-            } catch (RuntimeException e) {
-                EriniumSpace.LOGGER.error("Anchor of zone {} failed", record.id(), e);
-                continue;
-            }
-            if (pose == null || world == null && around.kind().equals(Ref.LEVEL)) {
-                continue;
-            }
             ZoneShape shape = entry.shape();
             double radius = ModCalls.ask("size of zone " + record.id(), 0.0, shape::boundingRadius);
-            located.add(new Located(new ZoneSnapshot(record, entry.anchor(), shape), pose, world, radius));
+            Ref around = record.anchor().around();
+            if (around.kind().equals(Ref.VESSEL)) {
+                vessels.add(new Indexed(record, entry, radius, null));
+                continue;
+            }
+            if (!around.kind().equals(Ref.LEVEL)) {
+                elsewhere.add(new Indexed(record, entry, radius, null));
+                continue;
+            }
+            Id world = parse(around.key());
+            if (world == null) {
+                continue;
+            }
+            Pose fixed = entry.anchor().motion().type().equals(Motion.FIXED) ? pose(record, entry, context) : null;
+            if (fixed == null) {
+                worlds.everywhere(world, new Indexed(record, entry, radius, null));
+            } else {
+                Vec3d centre = fixed.position().relativeTo(SpacePos.origin(world));
+                worlds.add(world, centre.x(), centre.z(), radius, new Indexed(record, entry, radius, fixed));
+            }
         }
-        return located;
+        return new Index(revision, worlds, vessels, elsewhere, overrides);
+    }
+
+    @Nullable
+    private Pose pose(ZoneRecord record, Entry entry, MotionContext context) {
+        try {
+            return entry.law().apply(context);
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("Anchor of zone {} failed", record.id(), e);
+            return null;
+        }
+    }
+
+    /** La zone à sa place de cet instant, ou {@code null} si elle ne peut pas contenir cet endroit. */
+    @Nullable
+    private Located locate(Indexed zone, MotionContext context) {
+        Ref around = zone.record().anchor().around();
+        Id world = null;
+        MotionContext seen = context;
+        if (around.kind().equals(Ref.LEVEL)) {
+            world = parse(around.key());
+        } else if (around.kind().equals(Ref.VESSEL)) {
+            WorldPos landed = landed(around.key());
+            if (landed != null) {
+                world = landed.dimension();
+                seen = standing(context, around, landed);
+            }
+        }
+        Pose pose = zone.fixed() != null ? zone.fixed() : pose(zone.record(), zone.entry(), seen);
+        if (pose == null) {
+            return null;
+        }
+        return new Located(new ZoneSnapshot(zone.record(), zone.entry().anchor(), zone.entry().shape()), pose, world,
+                zone.radius());
     }
 
     @Nullable
@@ -525,18 +604,40 @@ final class ZoneServiceImpl implements ZoneService {
         return flying.or(() -> space.viewpoints().positionOf(level, pos)).map(Pose::position).orElse(null);
     }
 
-    /** Les zones qui contiennent cette place, de la plus petite à la plus grande. */
-    private static List<ZoneSnapshot> containing(List<Located> located, Place place) {
+    /**
+     * Les zones voulues qui contiennent cette place, de la plus petite à la plus grande.
+     *
+     * @param placed les zones déjà placées à cet instant : un relevé de beaucoup de sujets ne les replace pas
+     */
+    private List<ZoneSnapshot> containing(Index index, MotionContext context, Map<Indexed, Located> placed,
+            Predicate<ZoneRecord> wanted, Place place) {
         List<Located> found = new ArrayList<>();
-        for (Located zone : located) {
-            if (contains(zone, place)) {
-                found.add(zone);
-            }
+        if (place.world() != null) {
+            keep(index.worlds().near(place.world(), place.at().x(), place.at().z()), context, placed, wanted, place,
+                    found);
+        }
+        keep(index.vessels(), context, placed, wanted, place, found);
+        if (place.space() != null) {
+            keep(index.space(), context, placed, wanted, place, found);
         }
         if (found.size() > 1) {
             found.sort(Comparator.comparingDouble(Located::radius).thenComparing(zone -> zone.zone().id()));
         }
         return found.stream().map(Located::zone).toList();
+    }
+
+    private void keep(List<Indexed> zones, MotionContext context, Map<Indexed, Located> placed,
+            Predicate<ZoneRecord> wanted, Place place, List<Located> found) {
+        for (Indexed zone : zones) {
+            if (!wanted.test(zone.record())) {
+                continue;
+            }
+            examined++;
+            Located located = placed.computeIfAbsent(zone, z -> locate(z, context));
+            if (located != null && contains(located, place)) {
+                found.add(located);
+            }
+        }
     }
 
     private static boolean contains(Located zone, Place place) {
@@ -568,17 +669,21 @@ final class ZoneServiceImpl implements ZoneService {
             return;
         }
         MotionContext context = context();
-        List<Located> located = located(context, record -> types.zoneTypes.get(record.type()).isPresent());
+        Index index = index();
+        Predicate<ZoneRecord> known = record -> types.zoneTypes.get(record.type()).isPresent();
+        Map<Indexed, Located> placed = new IdentityHashMap<>();
         Map<ZoneTracker.Subject, ZoneTracker.Present> now = new LinkedHashMap<>();
         for (ServerPlayer player : space.server().getPlayerList().getPlayers()) {
             if (player.isAlive()) {
                 now.put(new ZoneTracker.Subject(player.getUUID(), SubjectKind.PLAYER),
-                        new ZoneTracker.Present(player, containing(located, place(player, context))));
+                        new ZoneTracker.Present(player,
+                                containing(index, context, placed, known, place(player, context))));
             }
         }
         for (Vessel vessel : space.vessels().all()) {
             now.put(new ZoneTracker.Subject(vessel.id(), SubjectKind.VESSEL),
-                    new ZoneTracker.Present(vessel, containing(located, place(vessel, context))));
+                    new ZoneTracker.Present(vessel,
+                            containing(index, context, placed, known, place(vessel, context))));
         }
         tracker.apply(now, id -> record(id).isPresent());
     }

@@ -334,6 +334,13 @@ final class EnvironmentEffects {
     // La vie des entités
 
     void joined(Entity entity) {
+        // Un identifiant déjà pris : le monde refusera cette entité, et il ne dira jamais qu'elle en sort.
+        if (entity.level() instanceof ServerLevel level) {
+            Entity known = level.getEntity(entity.getUUID());
+            if (known != null && known != entity && !known.isRemoved()) {
+                return;
+            }
+        }
         if (entity instanceof LivingEntity creature) {
             if (!(creature instanceof Player)) {
                 living.add(creature);
@@ -350,6 +357,23 @@ final class EnvironmentEffects {
             living.remove(creature);
         } else {
             gravity.forget(entity);
+        }
+    }
+
+    /**
+     * Un monde se ferme. Minecraft ne dit pas que ses entités en sortent : sans cela elles le gardaient en mémoire et
+     * prenaient leur part du budget.
+     */
+    void unloaded(ServerLevel level) {
+        List.copyOf(living).stream().filter(creature -> creature.level() == level).forEach(this::left);
+        creatures.removeIf(creature -> creature.level() == level);
+        gravity.unload(level);
+    }
+
+    /** Il revient de la mort : sa dose repart de zéro si le réglage le veut. */
+    void returned(ServerPlayer player) {
+        if (SpaceConfig.RADIATION_RESET_ON_RESPAWN.get()) {
+            setDose(player.getUUID(), 0);
         }
     }
 
@@ -423,5 +447,14 @@ final class EnvironmentEffects {
 
     int reports(Id who) {
         return reports.getOrDefault(who, 0);
+    }
+
+    boolean tracks(Entity entity) {
+        return living.contains(entity) || gravity.tracks(entity);
+    }
+
+    int tracked(ServerLevel level) {
+        return (int) (living.stream().filter(creature -> creature.level() == level).count()
+                + creatures.count(creature -> creature.level() == level)) + gravity.tracked(level);
     }
 }

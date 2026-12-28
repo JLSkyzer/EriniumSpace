@@ -31,11 +31,13 @@ import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.server.SpaceServer;
+import fr.eriniumgroup.space.server.environment.GravityApplier;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalDouble;
 import java.util.UUID;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
@@ -291,6 +293,15 @@ public final class EnvironmentApplyGameTests {
         RULED.clear();
         RULED_SUBJECTS.clear();
         BREAKS.clear();
+    }
+
+    /**
+     * Le {@code i}-ième de deux mille objets, chacun dans son bloc : empilés, ils liraient tous la même mémoire des
+     * conditions. Une épée ne se rassemble pas avec sa voisine : deux mille entités restent.
+     */
+    private static ItemEntity scattered(ServerLevel level, Vec3 ground, int i) {
+        return new ItemEntity(level, ground.x - 7 + i % 14, ground.y + 20 + i / 196, ground.z - 7 + i / 14 % 14,
+                new ItemStack(Items.WOODEN_SWORD), 0, 0, 0);
     }
 
     // Pesanteur
@@ -585,26 +596,23 @@ public final class EnvironmentApplyGameTests {
         Settings.hold(SpaceConfig.MAX_ENTITIES_PER_TICK, 100);
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                // Le balayage lu au tick du réglage est celui d'avant : il a gardé l'ancien budget.
+                .thenIdle(2)
                 .thenExecute(guard(() -> {
-                    zone[0] = zone(helper, ground.add(0, 10, 0), 9, 40, 9, data("gravity", LUNAR));
+                    zone[0] = zone(helper, ground.add(0, 10, 0), 17, 60, 17, data("gravity", LUNAR));
                     for (int i = 0; i < 2000; i++) {
-                        // Une épée ne se rassemble pas avec sa voisine : deux mille entités restent.
-                        ItemEntity item = new ItemEntity(level, ground.x, ground.y + 20, ground.z,
-                                new ItemStack(Items.WOODEN_SWORD), 0, 0, 0);
+                        ItemEntity item = scattered(level, ground, i);
                         level.addFreshEntity(item);
                         items.add(item);
                     }
                 }))
-                .thenExecuteFor(40, guard(() -> {
-                    int visits = SpaceServer.get().sweepVisits();
-                    most[0] = Math.max(most[0], visits);
-                    helper.assertTrue(visits <= 100, "the sweep looked at " + visits + " entities in one tick");
-                }))
+                // Rien n'est jugé avant le ménage : un essai tombé qui laisse deux mille objets fige toute la passe.
+                .thenExecuteFor(40, guard(() -> most[0] = Math.max(most[0], SpaceServer.get().sweepVisits())))
                 .thenExecute(guard(() -> {
                     items.forEach(Entity::discard);
                     remove(helper, zone[0]);
                     Settings.reset();
-                    helper.assertTrue(most[0] == 100, "the sweep looked at no more than " + most[0]);
+                    helper.assertTrue(most[0] == 100, "the most entities looked at in one tick is " + most[0]);
                 }))
                 .thenSucceed();
     }
@@ -1240,8 +1248,7 @@ public final class EnvironmentApplyGameTests {
                 .thenExecute(guard(() -> {
                     players.forEach(player -> leave(player));
                     for (int i = 0; i < 2000; i++) {
-                        ItemEntity item = new ItemEntity(level, ground.x + i % 7, ground.y + 25, ground.z + i % 5,
-                                new ItemStack(Items.WOODEN_SWORD), 0, 0, 0);
+                        ItemEntity item = scattered(level, ground, i);
                         level.addFreshEntity(item);
                         items.add(item);
                     }
@@ -1254,6 +1261,121 @@ public final class EnvironmentApplyGameTests {
                     EriniumSpace.LOGGER.info("env apply cost: 100 players, {} us a tick on average over {} ticks, worst"
                             + " {} us; 2000 falling items (512 a tick), {} us a tick",
                             nanos[0] / ticks[0] / 1000, ticks[0], nanos[1] / 1000, nanos[2] / 8 / 1000);
+                }))
+                .thenSucceed();
+    }
+
+    // Relecture du lot 4 : points 7, 9, 10 et 12
+
+    private static ItemEntity thing(ServerLevel level, Vec3 at) {
+        return new ItemEntity(level, at.x, at.y, at.z, new ItemStack(Items.WOODEN_SWORD), 0, 0, 0);
+    }
+
+    /** Aucune pesanteur ne lance un objet au-delà de la borne ; une vitesse déjà plus grande est laissée. */
+    @GameTest(template = "empty", batch = "envEdgeBound")
+    public static void aHugeGravityNeverThrowsAThingBeyondTheBound(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        ItemEntity still = thing(level, new Vec3(0, 300, 0));
+        ItemEntity fast = thing(level, new Vec3(0, 300, 0));
+        fast.setDeltaMovement(0, -20, 0);
+        GravityApplier applier = new GravityApplier();
+        for (ItemEntity each : List.of(still, fast)) {
+            each.tickCount = 1;
+            applier.track(each);
+        }
+        applier.sweep(2, entity -> OptionalDouble.of(1000));
+        double one = still.getDeltaMovement().y;
+        helper.assertTrue(one < 0 && one >= -10, "thrown at " + one + " blocks a tick");
+        helper.assertTrue(fast.getDeltaMovement().y == -20, "a faster speed is changed: " + fast.getDeltaMovement().y);
+        helper.succeed();
+    }
+
+    /** La place est redite aux clients tous les cinq ticks, quel que soit l'âge de la chose à chaque passage. */
+    @GameTest(template = "empty", batch = "envEdgeSend")
+    public static void theFallIsToldAgainEveryFiveTicksWhateverTheAge(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        ItemEntity item = thing(level, new Vec3(0, 300, 0));
+        GravityApplier applier = new GravityApplier();
+        item.tickCount = 1;
+        applier.track(item);
+        int told = 0;
+        // Passée aux ticks 1, 6, 11 et 16 de sa vie : aucun n'est un multiple de cinq.
+        for (int i = 0; i < 4; i++) {
+            item.tickCount = 1 + 5 * i;
+            item.hasImpulse = false;
+            applier.sweep(1, entity -> OptionalDouble.of(0.165));
+            told += item.hasImpulse ? 1 : 0;
+        }
+        helper.assertTrue(told >= 3, "told " + told + " times in 15 ticks");
+        helper.succeed();
+    }
+
+    /** Une entité que le monde refuse (identifiant déjà pris) n'est pas gardée. */
+    @GameTest(template = "empty", batch = "envEdgeDuplicate", timeoutTicks = 200)
+    public static void anEntityTheWorldRefusesIsNotTracked(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 ground = surface(helper);
+        ItemEntity[] items = {thing(level, ground.add(0, 5, 0)), thing(level, ground.add(0, 5, 0))};
+        Mob[] pigs = {EntityType.PIG.create(level), EntityType.PIG.create(level)};
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    items[1].setUUID(items[0].getUUID());
+                    pigs[1].setUUID(pigs[0].getUUID());
+                    for (Mob pig : pigs) {
+                        pig.moveTo(ground.x, ground.y, ground.z, 0, 0);
+                        pig.setPersistenceRequired();
+                    }
+                    helper.assertTrue(level.addFreshEntity(items[0]) && level.addFreshEntity(pigs[0]), "not added");
+                    helper.assertTrue(!level.addFreshEntity(items[1]) && !level.addFreshEntity(pigs[1]),
+                            "the world accepted a duplicate");
+                }))
+                .thenIdle(10)
+                .thenExecute(guard(() -> {
+                    boolean kept = SpaceServer.get().environmentTracks(items[1]);
+                    boolean keptPig = SpaceServer.get().environmentTracks(pigs[1]);
+                    boolean first = SpaceServer.get().environmentTracks(items[0])
+                            && SpaceServer.get().environmentTracks(pigs[0]);
+                    items[0].discard();
+                    pigs[0].discard();
+                    helper.assertTrue(first, "the accepted ones are not tracked");
+                    helper.assertTrue(!kept && !keptPig, "a refused duplicate is kept: item " + kept + ", pig " + keptPig);
+                }))
+                .thenSucceed();
+    }
+
+    /** La dose survit à la mort, sauf si le réglage la remet à zéro. */
+    @GameTest(template = "empty", batch = "envEdgeRespawnDose", timeoutTicks = 200)
+    public static void theDoseGoesBackToZeroAtRespawnWhenAsked(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 40);
+        ServerPlayer[] player = new ServerPlayer[1];
+        double[] seen = new double[2];
+        Runnable dies = () -> {
+            ServerPlayer dead = player[0];
+            space(helper).environment().setDose(dead.getUUID(), 5);
+            dead.kill();
+            player[0] = server(helper).getPlayerList().respawn(dead, false);
+            player[0].connection.player = player[0];
+        };
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    player[0] = survivor(helper, overworld(helper), at);
+                    dies.run();
+                    seen[0] = dose(helper, player[0].getUUID());
+                    Settings.hold(SpaceConfig.RADIATION_RESET_ON_RESPAWN, true);
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenIdle(2)
+                .thenExecute(guard(() -> {
+                    dies.run();
+                    seen[1] = dose(helper, player[0].getUUID());
+                    leave(player[0]);
+                    Settings.reset();
+                    helper.assertTrue(seen[0] == 5, "without the setting the dose is " + seen[0]);
+                    helper.assertTrue(seen[1] == 0, "with the setting the dose is still " + seen[1]);
                 }))
                 .thenSucceed();
     }
