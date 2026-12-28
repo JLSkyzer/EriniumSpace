@@ -345,6 +345,26 @@ the body; the height of a world limits how far up that goes, which is what the l
 and in an anchored region, the place is a point of space: a vacuum unless it is in the atmosphere of the dominant body.
 In a world that is neither (the Nether, say) the engine says nothing, and every value reads zero.
 
+### Stretched climb
+
+Where a body declares an altitude law, a craft on its surface is told its own distance scale (AxionEngine
+`Assembly.setDistanceScale`, every axis): one block of the world is worth the metres the law gives at its height, so a
+climb of a few hundred blocks is a climb of kilometres. Its speed stays the real one; only the blocks it covers change.
+The engine gives no law: without a declaration, nothing is scaled. The scale is removed as soon as the craft leaves the
+surface, the law goes away or the setting is turned off, and when the server stops. What a craft tows gets the same
+scale, or AxionEngine would hold the whole set at 1. Bodies of other mods are told through `PilotableBody.stretch`; a
+mod keeps a craft at 1 with `stretch(<its own cause>, 1, near, far)`, the smallest scale winning.
+
+The client of a player on such a surface can read the altitude (`ClientSpace.localAltitude()`), for a sky that darkens
+or a horizon that bends: the engine draws nothing.
+
+| Key | Default | Description |
+|---|---|---|
+| `environment.altitude.stretch` | `true` | Scale the distances of craft by the altitude law of the body they are on |
+| `environment.altitude.clearanceNear` | `16.0` | Within this many blocks of the ground or of another craft, a stretched craft moves at one metre per block |
+| `environment.altitude.clearanceFar` | `64.0` | From this many blocks away from everything, the full stretch of its height applies; it fades in between. At least one block more than `clearanceNear` (raised if lower) |
+| `environment.altitude.tolerance` | `0.01` | A craft is told its new scale when it changed by more than this share, `0` for every change |
+
 ### Effects on living things and objects
 
 The engine applies what was said, never the zero of a quantity nobody mentioned. Each effect has its switch:

@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.api.VisibilityFilter;
+import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.objects.SpaceObject;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.regions.Region;
@@ -38,7 +39,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
@@ -311,7 +314,24 @@ final class Visibility {
         }
         space.viewpoints().view(sight).ifPresent(viewpoint -> visible.put(
                 new ViewSync.Entry(ViewSync.Kind.VIEWPOINT, ""), ViewCodec.encode(viewpoint, laws)));
+        ground(sight).ifPresent(ground -> visible.put(
+                new ViewSync.Entry(ViewSync.Kind.GROUND, ""), ViewCodec.encode(ground)));
         return visible;
+    }
+
+    /**
+     * L'astre sur la surface duquel est le joueur, avec le Y de son altitude zéro, que le client ne peut pas connaître
+     * (le niveau de la mer d'un monde). Seulement pour un astre qui porte {@code eriniumspace:environment}.
+     */
+    private Optional<ViewData.GroundData> ground(Sight sight) {
+        ServerLevel level = sight.player.serverLevel();
+        BlockPos at = sight.player.blockPosition();
+        return space.universe().universe().bodyAt(Convert.dimension(level), at.getX(), at.getY(), at.getZ())
+                .filter(body -> body.component(BodyEnvironment.KEY.id()).isPresent()
+                        && sight.sees(Ref.body(body.id())))
+                .flatMap(body -> space.environment().altitudes().read(body)
+                        .map(environment -> new ViewData.GroundData(body.id(),
+                                environment.zeroY().orElse(level.getSeaLevel()))));
     }
 
     private static ViewSync.Entry entry(ViewSync.Kind kind, UUID id) {

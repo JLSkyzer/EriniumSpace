@@ -15,7 +15,7 @@ import java.util.Optional;
 public final class ViewSync {
     /** Ce dont on parle. L'ordre est écrit dans les paquets. */
     public enum Kind {
-        SYSTEM, BODY, VESSEL, OBJECT, REGION, EVENT, VIEWPOINT, ZONE
+        SYSTEM, BODY, VESSEL, OBJECT, REGION, EVENT, VIEWPOINT, ZONE, GROUND
     }
 
     public record Entry(Kind kind, String id) {

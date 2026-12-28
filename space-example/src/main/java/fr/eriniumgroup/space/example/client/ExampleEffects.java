@@ -5,6 +5,7 @@ import fr.eriniumgroup.space.api.client.SpaceClientApi;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.example.EriniumSpaceExample;
 import fr.eriniumgroup.space.example.common.Ids;
+import java.util.Optional;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -79,7 +80,7 @@ final class ExampleEffects extends DimensionSpecialEffects {
         }
     }
 
-    /** Les astres voisins dans le ciel des astres posables. */
+    /** Les astres voisins dans le ciel des astres posables, et ce ciel qui suit l'altitude. */
     @Mod.EventBusSubscriber(modid = EriniumSpaceExample.ID, value = Dist.CLIENT)
     static final class Neighbours {
         @SubscribeEvent
@@ -90,10 +91,31 @@ final class ExampleEffects extends DimensionSpecialEffects {
                 return;
             }
             ResourceLocation dimension = level.dimension().location();
+            Optional<AltitudeSky.View> high = AltitudeSky.at(event.getCamera().getPosition().y);
+            high.ifPresent(view -> ExampleSky.renderAltitude(event.getPoseStack(), event.getProjectionMatrix(), view,
+                    level.getTimeOfDay(event.getPartialTick()) * Math.PI * 2));
             SpaceClientApi.get().flatMap(space -> space.universe()
                     .bodyByDimension(new Id(dimension.getNamespace(), dimension.getPath())))
                     .ifPresent(body -> ExampleSky.renderNeighbours(event.getPoseStack(), event.getProjectionMatrix(),
                             body));
+            high.ifPresent(view -> ExampleSky.renderGround(event.getPoseStack(), view));
+        }
+
+        /** La brume suit : elle noircit avec le ciel, puis prend la couleur de l'astre vu d'en haut. */
+        @SubscribeEvent
+        static void fog(ViewportEvent.ComputeFogColor event) {
+            ClientLevel level = Minecraft.getInstance().level;
+            if (level == null || level.dimension() == Ids.SPACE_LEVEL || level.effects() instanceof ExampleEffects) {
+                return;
+            }
+            AltitudeSky.at(event.getCamera().getPosition().y).ifPresent(view -> {
+                float[] ground = AltitudeSky.ground(view.body());
+                float light = 1 - view.darkness();
+                float curve = view.curve();
+                event.setRed(event.getRed() * light * (1 - curve) + ground[0] * curve);
+                event.setGreen(event.getGreen() * light * (1 - curve) + ground[1] * curve);
+                event.setBlue(event.getBlue() * light * (1 - curve) + ground[2] * curve);
+            });
         }
     }
 

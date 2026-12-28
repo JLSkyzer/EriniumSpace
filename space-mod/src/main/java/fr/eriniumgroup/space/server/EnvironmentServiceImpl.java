@@ -15,6 +15,7 @@ import fr.eriniumgroup.space.core.environment.EnvironmentField;
 import fr.eriniumgroup.space.core.environment.EnvironmentLayer;
 import fr.eriniumgroup.space.core.environment.EnvironmentQuery;
 import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.server.environment.Altitudes;
 import fr.eriniumgroup.space.server.environment.BodyLayer;
 import fr.eriniumgroup.space.server.environment.EnvironmentCache;
 import fr.eriniumgroup.space.server.environment.ProviderLayer;
@@ -56,13 +57,15 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     private final EnvironmentChain chain;
     private final EnvironmentCache<Answer> cache = new EnvironmentCache<>();
     private final Map<Id, Integer> reports = new HashMap<>();
+    private final Altitudes altitudes;
 
     EnvironmentServiceImpl(SpaceServer space) {
         this.space = space;
         Registrations declared = EriniumSpace.registrations();
         List<EnvironmentLayer> layers = new ArrayList<>();
+        this.altitudes = new Altitudes(declared.altitudeLaws::get, this::report);
         layers.add(new BodyLayer(() -> space.universe().universe(), () -> space.simulation().clock().time(),
-                this::level, declared.altitudeLaws::get, this::report));
+                this::level, altitudes));
         layers.add(new RegionLayer(this::level, (level, pos) -> space.regions().allAt(level, pos),
                 declared.regionTypes::get, this::report));
         layers.add(new ZoneLayer(this::zones, () -> space.server().overworld().getGameTime(),
@@ -113,6 +116,11 @@ final class EnvironmentServiceImpl implements EnvironmentService {
                     .anyMatch(body -> body.component(BodyEnvironment.KEY.id()).isPresent());
         }
         return bodiesDeclare;
+    }
+
+    /** Les lois d'altitude, les mêmes pour les conditions, les engins et la vue des joueurs. */
+    Altitudes altitudes() {
+        return altitudes;
     }
 
     @Override

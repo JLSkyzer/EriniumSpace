@@ -366,4 +366,9 @@ public final class Registrations extends RegisterSpaceEvent {
     public void tableMigration(TableMigration migration) {
         migrations.add(migration.table(), migration, mod());
     }
+
+    /** {@return la loi d'altitude déclarée sous cet identifiant} Le client s'en sert comme le serveur. */
+    public java.util.Optional<AltitudeLawType> findAltitudeLaw(Id id) {
+        return altitudeLaws.get(id);
+    }
 }

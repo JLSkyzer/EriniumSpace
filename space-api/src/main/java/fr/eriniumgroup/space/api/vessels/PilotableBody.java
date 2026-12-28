@@ -39,6 +39,32 @@ public interface PilotableBody extends VesselBody {
     }
 
     /**
+     * Pose, au nom d'une cause, les mètres qu'il parcourt par bloc de monde sur les trois axes, à la place de l'échelle
+     * de son monde ; reposer une cause la remplace, et de plusieurs causes la plus petite l'emporte. {@code 1} l'exempte
+     * de toute échelle. L'échelle ne vaut pleinement que loin de tout : à moins de {@code near} blocs d'un obstacle ou
+     * d'un autre engin il avance à 1, et au-delà de {@code far} à pleine échelle. Sa vitesse ne change pas, seulement
+     * les blocs qu'elle lui fait faire ({@link #velocity}). Sans effet par défaut : un corps sans échelle propre.
+     *
+     * <p>Le moteur s'en sert, sous la cause {@code eriniumspace:altitude}, pour la loi d'altitude d'un astre
+     * ({@code environment.altitude.stretch}) : un mod retient un engin à 1 en posant {@code stretch(sa cause, 1, …)}.
+     *
+     * @param cause          qui la pose
+     * @param metresPerBlock les mètres d'un bloc, au moins 1
+     * @param near           en blocs, positif ou nul
+     * @param far            en blocs, plus que {@code near}
+     */
+    default void stretch(Id cause, double metresPerBlock, double near, double far) {
+    }
+
+    /**
+     * Retire l'échelle qu'une cause avait posée ({@link #stretch}) ; sans aucune, il reprend celle de son monde.
+     *
+     * @param cause celle donnée à {@link #stretch}
+     */
+    default void unstretch(Id cause) {
+    }
+
+    /**
      * {@return {@code true} s'il touche le sol ; {@code false} par défaut} C'est ce qui fait les décollages et les
      * atterrissages ({@code TakeoffEvent}, {@code LandingEvent}) : un corps de mod qui ne le dit pas n'en a jamais.
      */

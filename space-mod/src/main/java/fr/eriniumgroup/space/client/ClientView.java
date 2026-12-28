@@ -4,6 +4,7 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.client.ClientSpace;
 import fr.eriniumgroup.space.api.client.DestinationsReply;
 import fr.eriniumgroup.space.api.client.EventView;
+import fr.eriniumgroup.space.api.client.LocalAltitude;
 import fr.eriniumgroup.space.api.client.MapEntry;
 import fr.eriniumgroup.space.api.client.ObjectView;
 import fr.eriniumgroup.space.api.client.RegionView;
@@ -40,6 +41,7 @@ import fr.eriniumgroup.space.core.view.ViewSync;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
 import fr.eriniumgroup.space.network.Nbt;
 import fr.eriniumgroup.space.network.SpaceNetwork;
+import fr.eriniumgroup.space.server.environment.Altitudes;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -86,6 +88,14 @@ public final class ClientView implements ClientSpace {
     private final Map<UUID, ViewData.EventData> events = new LinkedHashMap<>();
     private final Map<UUID, ViewData.ZoneData> zones = new LinkedHashMap<>();
     private ViewData.ViewpointData viewpoint;
+    private ViewData.GroundData ground;
+    private final Set<Id> brokenLaws = new HashSet<>();
+    private final Altitudes altitudes = new Altitudes(id -> EriniumSpace.registrations().findAltitudeLaw(id),
+            (who, error) -> {
+                if (brokenLaws.add(who)) {
+                    EriniumSpace.LOGGER.error("The altitude of {} is ignored: it failed; said once", who, error);
+                }
+            });
     private double viewpointAt;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private final Map<Integer, BiConsumer<ViewData.ReplyData, Throwable>> waiting = new LinkedHashMap<>();
@@ -172,6 +182,8 @@ public final class ClientView implements ClientSpace {
                             added.add(ref);
                         }
                     }
+                } else if (kind == ViewSync.Kind.GROUND) {
+                    ground = change.value() == null ? null : ViewCodec.ground(change.value());
                 } else if (kind == ViewSync.Kind.VIEWPOINT) {
                     viewpoint = change.value() == null ? null : ViewCodec.viewpoint(change.value());
                     viewpointAt = clock.getAsDouble();
@@ -251,6 +263,15 @@ public final class ClientView implements ClientSpace {
         return vacuum;
     }
 
+    @Override
+    public Optional<LocalAltitude> localAltitude() {
+        if (ground == null) {
+            return Optional.empty();
+        }
+        return universe.body(ground.body()).flatMap(body -> altitudes.read(body).map(environment ->
+                new LocalAltitude(body.id(), ground.zeroY(), altitudes.law(environment.altitude()))));
+    }
+
     private void clearContents() {
         systemText.clear();
         bodyText.clear();
@@ -260,6 +281,7 @@ public final class ClientView implements ClientSpace {
         events.clear();
         zones.clear();
         viewpoint = null;
+        ground = null;
     }
 
     /** À la déconnexion : tout est oublié, les demandes en attente échouent. */

@@ -109,6 +109,10 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue MAX_SUBJECTS_PER_TICK;
     public static final ForgeConfigSpec.IntValue MAX_ENTITIES_PER_TICK;
     public static final ForgeConfigSpec.BooleanValue GRAVITY_FALL_DAMAGE;
+    public static final ForgeConfigSpec.BooleanValue ALTITUDE_STRETCH;
+    public static final ForgeConfigSpec.DoubleValue ALTITUDE_CLEARANCE_NEAR;
+    public static final ForgeConfigSpec.DoubleValue ALTITUDE_CLEARANCE_FAR;
+    public static final ForgeConfigSpec.DoubleValue ALTITUDE_TOLERANCE;
     public static final ForgeConfigSpec.DoubleValue MIN_OXYGEN_KPA;
     public static final ForgeConfigSpec.ConfigValue<java.util.List<? extends String>> BREATH_GASES;
     public static final ForgeConfigSpec.DoubleValue COLD_BELOW_KELVIN;
@@ -398,6 +402,18 @@ public final class SpaceConfig {
                 .defineInRange("maxEntitiesPerTick", 512, 0, 100_000);
         GRAVITY_FALL_DAMAGE = builder.comment("Fall damage follows the local gravity: a fall on a light world hurts less.")
                 .define("fallDamage", true);
+        builder.pop();
+        builder.push("altitude");
+        ALTITUDE_STRETCH = builder.comment("Where a body declares an altitude law, a craft on its surface travels the metres of one",
+                "block of its height: it is told its own distance scale (AxionEngine), on every axis. Its speed does not",
+                "change.").define("stretch", true);
+        ALTITUDE_CLEARANCE_NEAR = builder.comment("Within this many blocks of the ground or of another craft, a stretched craft moves at",
+                "one metre per block.").defineInRange("clearanceNear", 16.0, 0.0, 1e6);
+        ALTITUDE_CLEARANCE_FAR = builder.comment("From this many blocks away from everything, the full stretch of its height applies;",
+                "between the two it fades. At least one block more than clearanceNear.")
+                .defineInRange("clearanceFar", 64.0, 1.0, 1e6);
+        ALTITUDE_TOLERANCE = builder.comment("A craft is told its new scale when it changed by more than this share, 0 for every",
+                "change.").defineInRange("tolerance", 0.01, 0.0, 0.5);
         builder.pop();
         builder.push("breath");
         MIN_OXYGEN_KPA = builder.comment("Below this pressure of breathable gas, in kilopascals, creatures do not breathe.")

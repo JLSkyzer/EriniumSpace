@@ -99,4 +99,12 @@ public interface ClientSpace {
     default OptionalDouble localPressure() {
         return OptionalDouble.empty();
     }
+
+    /**
+     * {@return l'altitude là où est le joueur : présente quand il est à la surface d'un astre qui porte
+     * {@code eriniumspace:environment} et que ce joueur le voit, vide ailleurs, et par défaut}
+     */
+    default Optional<LocalAltitude> localAltitude() {
+        return Optional.empty();
+    }
 }

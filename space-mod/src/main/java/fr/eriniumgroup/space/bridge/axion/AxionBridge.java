@@ -28,6 +28,7 @@ import net.minecraftforge.fml.InterModComms;
 /** Le seul paquet du moteur qui touche à AxionEngine. */
 public final class AxionBridge {
     private static Boolean compatible;
+    private static Boolean stretches;
     private static boolean listingRefused;
 
     private AxionBridge() {
@@ -205,6 +206,22 @@ public final class AxionBridge {
             }
         }
         return compatible;
+    }
+
+    /**
+     * Vrai si une assembly de l'AxionEngine chargé sait porter sa propre échelle des distances (A181). Sans elle, les
+     * engins gardent celle de leur monde.
+     */
+    static synchronized boolean stretches() {
+        if (stretches == null) {
+            try {
+                stretches = compatible() && has(Assembly.class, "setDistanceScale")
+                        && has(Assembly.class, "clearDistanceScale");
+            } catch (LinkageError e) {
+                stretches = false;
+            }
+        }
+        return stretches;
     }
 
     private static boolean has(Class<?> type, String method) {

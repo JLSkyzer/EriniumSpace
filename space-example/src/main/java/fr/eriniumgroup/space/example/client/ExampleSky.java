@@ -322,6 +322,90 @@ final class ExampleSky {
         RenderSystem.depthMask(true);
     }
 
+    /**
+     * Le ciel qui s'assombrit avec l'altitude, à dessiner après le ciel du jeu et avant les astres voisins : un voile
+     * noir, les étoiles et le soleil par-dessus, puisque le voile les couvre. {@code sun} est l'angle du soleil depuis le
+     * zénith, en radians.
+     */
+    static void renderAltitude(PoseStack pose, Matrix4f projection, AltitudeSky.View view, double sun) {
+        if (view.darkness() <= 0 || !Looks.hasAir(view.body())) {
+            return;
+        }
+        begin();
+        Matrix4f matrix = pose.last().pose();
+        band(matrix, -Math.PI / 2, Math.PI / 2, new float[] {0, 0, 0}, view.darkness(), view.darkness());
+        RenderSystem.setShaderColor(1, 1, 1, view.darkness());
+        renderStars(matrix, projection);
+        RenderSystem.setShaderColor(1, 1, 1, 1);
+        Vec3d direction = new Vec3d(-Math.sin(sun), Math.cos(sun), 0);
+        speck(matrix, direction, 0.05, 1, 0.97f, 0.85f);
+        end();
+    }
+
+    /** L'astre sous les pieds, dont l'horizon plonge avec l'altitude, cerné de son air ; par-dessus les voisins. */
+    static void renderGround(PoseStack pose, AltitudeSky.View view) {
+        if (view.curve() <= 0) {
+            return;
+        }
+        begin();
+        Matrix4f matrix = pose.last().pose();
+        double horizon = -view.dip();
+        float curve = view.curve();
+        band(matrix, -Math.PI / 2, horizon, AltitudeSky.ground(view.body()), curve, curve);
+        Looks.ATMOSPHERE.read(view.body()).ifPresent(atmosphere -> {
+            int color = atmosphere.color();
+            float[] air = {(color >> 16 & 0xff) / 255f, (color >> 8 & 0xff) / 255f, (color & 0xff) / 255f};
+            band(matrix, horizon - 0.03, horizon, air, 0, curve * 0.85f);
+            band(matrix, horizon, horizon + 0.07, air, curve * 0.85f, 0);
+        });
+        end();
+    }
+
+    private static void begin() {
+        RenderSystem.depthMask(false);
+        RenderSystem.enableBlend();
+        RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+        RenderSystem.setShaderColor(1, 1, 1, 1);
+    }
+
+    private static void end() {
+        RenderSystem.disableBlend();
+        RenderSystem.depthMask(true);
+    }
+
+    /** Une bande de sphère entre deux hauteurs sur l'horizon, en radians, fondue de {@code low} à {@code high}. */
+    private static void band(Matrix4f matrix, double from, double to, float[] color, float low, float high) {
+        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        int steps = 72;
+        int rings = 8;
+        for (int ring = 0; ring < rings; ring++) {
+            double lower = from + (to - from) * ring / rings;
+            double upper = from + (to - from) * (ring + 1) / rings;
+            float under = low + (high - low) * ring / rings;
+            float over = low + (high - low) * (ring + 1) / rings;
+            for (int i = 0; i < steps; i++) {
+                double a = Math.PI * 2 * i / steps;
+                double b = Math.PI * 2 * (i + 1) / steps;
+                vertex(buffer, matrix, around(a, lower), color[0], color[1], color[2], under);
+                vertex(buffer, matrix, around(a, upper), color[0], color[1], color[2], over);
+                vertex(buffer, matrix, around(b, upper), color[0], color[1], color[2], over);
+                vertex(buffer, matrix, around(a, lower), color[0], color[1], color[2], under);
+                vertex(buffer, matrix, around(b, upper), color[0], color[1], color[2], over);
+                vertex(buffer, matrix, around(b, lower), color[0], color[1], color[2], under);
+            }
+        }
+        RenderSystem.disableCull();
+        BufferUploader.drawWithShader(buffer.end());
+        RenderSystem.enableCull();
+    }
+
+    private static Vec3d around(double azimuth, double elevation) {
+        double flat = Math.cos(elevation) * SHELL * 0.95;
+        return new Vec3d(flat * Math.cos(azimuth), Math.sin(elevation) * SHELL * 0.95, flat * Math.sin(azimuth));
+    }
+
     private static void renderStars(Matrix4f matrix, Matrix4f projection) {
         if (stars == null) {
             stars = buildStars();

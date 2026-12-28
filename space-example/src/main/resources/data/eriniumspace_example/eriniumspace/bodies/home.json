@@ -9,5 +9,5 @@
   "sphere_of_influence": 200000,
   "rotation_period": 1200,
   "surfaces": [{"dimension": "minecraft:overworld", "arrival": [0, 0], "entry_y": 100, "exit_y": 500}],
-  "components": {"eriniumspace_example:colors": {"color": "#3f76c4", "secondary_color": "#4f8f45"}, "eriniumspace_example:atmosphere": {"height": 900, "color": "#7fb2ff"}}
+  "components": {"eriniumspace_example:colors": {"color": "#3f76c4", "secondary_color": "#4f8f45"}, "eriniumspace_example:atmosphere": {"height": 900, "color": "#7fb2ff"}, "eriniumspace:environment": {"atmosphere": {"surface_pressure": 101.325, "scale_height": 8500, "ceiling": 40000, "surface_temperature": 288}, "altitude": {"law": "eriniumspace:exponential_fade", "params": {"near": 50, "far": 150, "scale": 20}}}}
 }

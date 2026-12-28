@@ -1652,6 +1652,11 @@ final class VesselServiceImpl implements VesselService {
         }
     }
 
+    /** Les véhicules qui ont un corps. */
+    List<UUID> bodied() {
+        return List.copyOf(bodies.keySet());
+    }
+
     Optional<PilotableBody> pilotable(UUID id) {
         return bodies.get(id) instanceof PilotableBody body && valid(body) ? Optional.of(body) : Optional.empty();
     }

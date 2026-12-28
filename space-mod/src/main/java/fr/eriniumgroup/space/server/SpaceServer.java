@@ -115,6 +115,7 @@ public final class SpaceServer {
     private long tickNanos;
     private double averageTickMillis;
     private Flights flights;
+    private final Stretches stretches;
     private Passages passages;
     private final GroundWatch ground = new GroundWatch(this);
     private long flightNanos;
@@ -154,6 +155,7 @@ public final class SpaceServer {
         this.requests = new ClientRequests(this);
         this.passages = new Passages(this);
         this.flights = new Flights(this);
+        this.stretches = new Stretches(this);
         // Avant les mondes : une prise relue y est reposée dès que son monde s'ouvre.
         this.holds = new ChunkHolds(this, server, simulation.store());
         this.structures = new fr.eriniumgroup.space.server.structures.StructureServiceImpl(server, api,
@@ -589,6 +591,8 @@ public final class SpaceServer {
         long before = System.nanoTime();
         guard("flights", () -> flights.tick());
         flightNanos += System.nanoTime() - before;
+        // Après les vols et les passages : un engin qui vient de quitter la surface la perd dans le même tick.
+        guard("altitude stretch", stretches::tick);
         guard("vessel seats", vessels::tickSeats);
         if (ticks % 5 == 0) {
             guard("region confinement", regions::recall);
@@ -866,6 +870,7 @@ public final class SpaceServer {
                 current.procedural.close();
                 current.dimensions.shutdown();
                 guard("environment effects", current.effects::stop);
+                guard("altitude stretch", current.stretches::clear);
                 guard("vessel bodies", current.vessels::tickBodies);
                 guard("viewpoints", () -> current.server.getPlayerList().getPlayers()
                         .forEach(current.viewpoints::remember));

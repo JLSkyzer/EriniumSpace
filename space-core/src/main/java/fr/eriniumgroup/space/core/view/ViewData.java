@@ -42,6 +42,13 @@ public final class ViewData {
             byte[] clientData) {
     }
 
+    /**
+     * L'astre sur la surface duquel est le joueur, et le Y de son monde à l'altitude zéro : le serveur seul connaît le
+     * niveau de la mer d'un monde.
+     */
+    public record GroundData(Id body, double zeroY) {
+    }
+
     /** Une demande d'un client : les destinations d'un véhicule, ou un départ vers {@code to}. */
     public record RequestData(int number, UUID vessel, Optional<Destination> to) {
     }

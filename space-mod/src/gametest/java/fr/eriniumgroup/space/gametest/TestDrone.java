@@ -53,6 +53,8 @@ final class TestDrone implements PilotableBody {
     final Set<Id> holds = new LinkedHashSet<>();
     private boolean released;
     boolean grounded;
+    /** Les échelles qu'il a reçues, par cause : mètres par bloc, puis les distances sous et au-delà desquelles. */
+    final Map<Id, List<Double>> stretched = new HashMap<>();
     final List<BodyLink> links = new ArrayList<>();
     /** Vrai pour un corps qui ne sait plus dire ses attaches : un mod qui lève. */
     boolean failingLinks;
@@ -128,6 +130,16 @@ final class TestDrone implements PilotableBody {
         grounded = false;
         location = new WorldPos(location.dimension(), location.position().plus(new Vec3d(0, up, 0)),
                 location.orientation());
+    }
+
+    @Override
+    public void stretch(Id cause, double metresPerBlock, double near, double far) {
+        stretched.put(cause, List.of(metresPerBlock, near, far));
+    }
+
+    @Override
+    public void unstretch(Id cause) {
+        stretched.remove(cause);
     }
 
     @Override

@@ -37,7 +37,8 @@ public final class Settings {
             SpaceConfig.MAX_SUBJECTS_PER_TICK, SpaceConfig.MAX_ENTITIES_PER_TICK, SpaceConfig.GRAVITY_FALL_DAMAGE,
             SpaceConfig.MIN_OXYGEN_KPA, SpaceConfig.BREATH_GASES, SpaceConfig.COLD_BELOW_KELVIN,
             SpaceConfig.HEAT_ABOVE_KELVIN, SpaceConfig.VACUUM_BELOW_KPA, SpaceConfig.DOSE_DECAY_PER_HOUR,
-            SpaceConfig.MAX_DOSE);
+            SpaceConfig.MAX_DOSE, SpaceConfig.ALTITUDE_STRETCH, SpaceConfig.ALTITUDE_CLEARANCE_NEAR,
+            SpaceConfig.ALTITUDE_CLEARANCE_FAR, SpaceConfig.ALTITUDE_TOLERANCE);
     private static final Map<ForgeConfigSpec.ConfigValue<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean listening;
 

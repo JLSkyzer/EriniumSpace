@@ -168,6 +168,13 @@ class ViewCodecTest {
     }
 
     @Test
+    void theGroundOfAPlayerSurvivesTheWire() {
+        ViewData.GroundData ground = new ViewData.GroundData(HOME, -63.5);
+
+        assertEquals(ground, ViewCodec.ground(ViewCodec.encode(ground)));
+    }
+
+    @Test
     void damagedBytesAreRefused() {
         assertThrows(java.io.UncheckedIOException.class, () -> ViewCodec.vessel(new byte[] {1, 2, 3}));
     }

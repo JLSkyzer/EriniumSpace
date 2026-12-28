@@ -146,7 +146,7 @@ public final class SyncGameTests {
         return received;
     }
 
-    private static void sync(ServerPlayer player) {
+    static void sync(ServerPlayer player) {
         SpaceServer.get().syncView(player);
     }
 

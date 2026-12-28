@@ -223,6 +223,17 @@ public final class ViewCodec {
                 optional(in, Wire::pose)));
     }
 
+    public static byte[] encode(ViewData.GroundData ground) {
+        return Wire.bytes(out -> {
+            Wire.id(out, ground.body());
+            out.writeDouble(ground.zeroY());
+        });
+    }
+
+    public static ViewData.GroundData ground(byte[] bytes) {
+        return read(bytes, in -> new ViewData.GroundData(Wire.id(in), in.readDouble()));
+    }
+
     public static byte[] encode(ViewData.RequestData request) {
         return Wire.bytes(out -> {
             out.writeInt(request.number());

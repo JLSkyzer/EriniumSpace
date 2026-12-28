@@ -8,6 +8,7 @@ import dev.axion.api.assembly.Transform;
 import dev.axion.api.attach.AttachResult;
 import dev.axion.api.attach.Attachments;
 import dev.axion.api.content.DefinitionDescription;
+import dev.axion.api.physics.DistanceScale;
 import dev.axion.api.vehicle.VehicleControl;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
@@ -24,12 +25,16 @@ import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -51,6 +56,9 @@ final class AxionBody implements PilotableBody {
     private final Assembly assembly;
     private final Supplier<Pose> pose;
     private final Consumer<Pose> relocate;
+
+    /** Ce que cet engin traîne et que chaque cause a mis à l'échelle avec lui : détaché, il la perd. */
+    private final Map<Id, List<Assembly>> scaledWith = new HashMap<>();
 
     AxionBody(Assembly assembly, Supplier<Pose> pose, Consumer<Pose> relocate) {
         this.assembly = assembly;
@@ -131,6 +139,8 @@ final class AxionBody implements PilotableBody {
 
     @Override
     public void release() {
+        // Ce qu'il traînait lui survit : il ne doit pas garder l'échelle.
+        List.copyOf(scaledWith.keySet()).forEach(this::unstretch);
         if (assembly.isValid()) {
             assembly.remove();
         }
@@ -170,6 +180,51 @@ final class AxionBody implements PilotableBody {
     @Override
     public double distanceFactor() {
         return assembly.distanceScale();
+    }
+
+    @Override
+    public void stretch(Id cause, double metresPerBlock, double near, double far) {
+        if (AxionBridge.stretches()) {
+            scale(cause, new DistanceScale(metresPerBlock, DistanceScale.Axes.ALL, near, far));
+        }
+    }
+
+    @Override
+    public void unstretch(Id cause) {
+        if (AxionBridge.stretches()) {
+            scale(cause, null);
+        }
+    }
+
+    /**
+     * Pose ou retire ({@code null}) l'échelle d'une cause sur l'engin et ce qu'il traîne : AxionEngine juge un ensemble
+     * attaché comme un tout, à la plus petite échelle de ses membres. Un engin d'un autre véhicule est laissé à sa
+     * propre échelle.
+     */
+    private void scale(Id cause, @Nullable DistanceScale scale) {
+        String name = cause.toString();
+        List<Assembly> towed = scale == null || !assembly.isValid() ? List.of()
+                : attached().stream().filter(other -> mark(other).isEmpty()).toList();
+        Set<UUID> kept = towed.stream().map(Assembly::id).collect(Collectors.toSet());
+        for (Assembly other : scaledWith.getOrDefault(cause, List.of())) {
+            if (!kept.contains(other.id()) && other.isValid()) {
+                other.clearDistanceScale(name);
+            }
+        }
+        if (towed.isEmpty()) {
+            scaledWith.remove(cause);
+        } else {
+            scaledWith.put(cause, towed);
+        }
+        if (!assembly.isValid()) {
+            return;
+        }
+        if (scale == null) {
+            assembly.clearDistanceScale(name);
+        } else {
+            assembly.setDistanceScale(scale, name);
+            towed.forEach(other -> other.setDistanceScale(scale, name));
+        }
     }
 
     /**

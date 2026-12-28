@@ -195,6 +195,23 @@ A passage between worlds is hidden only if asked for: declare a `PassageVeil` in
 client only) and name it in `TransitRequest.effect`. The engine asks for `eriniumspace:atmosphere` when entering or
 leaving an atmosphere.
 
+## Altitude: the stretched climb and the sky
+
+A body turns the height in its world into an altitude with a law, declared in its `eriniumspace:environment` component:
+the engine's `eriniumspace:exponential_fade` `{near, far, scale}` (one metre per block up to `near` blocks above
+`zero_y`, then more, up to `scale` metres per block from `far`), or your own (`RegisterSpaceEvent.altitudeLaw`, called
+on the server and on the client). Everything that speaks of altitude follows it: gravity, air pressure, and:
+
+- **craft**: a craft on the surface of such a body is told its own distance scale, so a climb of a few hundred blocks
+  is a climb of kilometres (settings `environment.altitude.*`). A body of your own gets `PilotableBody.stretch` and
+  `unstretch`; to keep a craft of yours at one metre per block, stretch it to 1 under a cause of your own.
+- **the sky**: on the client, `ClientSpace.localAltitude()` gives, where the player is on such a surface, the body, the
+  Y of altitude zero and the law: `metres(cameraY)` is the altitude to darken the sky by, and the body gives the radius
+  for the curve of the horizon. The engine draws nothing; the example does.
+
+Declaring the component on one body also turns on, in `AUTO` mode, the effects of what every body says (see
+`docs/CONFIGURATION.md`): a body with a law but no `atmosphere` is a vacuum.
+
 ## Vehicle bodies and crews (Java)
 
 A `VesselType` names the AxionEngine definition of its body (`definition`), or a mod gives the body itself with a

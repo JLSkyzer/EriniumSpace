@@ -390,9 +390,13 @@ Celles des lots 1 à 3 restent : ni contenu ni interface dans le moteur ; tout r
 
 - **coût des dimensions de vol plus hautes** : 151 sections par chunk au lieu de 28 (mémoire, lumière, octets envoyés) ;
 - **stabiliser `twoCraftShareACellWhenCloseAndSplitWhenTheyLeave`** (instable aussi sur la base) ;
-- **élucider la distance parcourue** : à 650 m/s un engin ne fait qu'environ 45 % du chemin attendu (2 982,5 m en
-  200 tics à l'échelle 20, 884,3 m en 60 tics à l'échelle 1, sonde de la tâche 2c). Cause non établie : mise en vitesse,
-  mod ou AxionEngine.
+- **distance parcourue (cause trouvée à la tâche 6b)** : les « 45 % du chemin » de la sonde 2c sont le plafond de vitesse
+  par défaut d'AxionEngine, **300 m/s** par corps (R-180, `docs/guides/PHYSICS.en.md` « Top speed ») : l'engin d'essai
+  `two_seats` n'a pas de `max_speed` (2 982,5 m en 200 tics = 298 m/s ; 884,3 m en 60 tics = 295 m/s, pour 650 demandés).
+  Ce plafond borne la vitesse réelle, pas les blocs divisés par l'échelle. Il se relève par la définition
+  (`"physics": {"max_speed": …}`, schéma 16), `axion-server-overrides.toml`, l'API ou une commande. **Choix recommandé
+  pour l'exemple : garder `"max_speed": 680` dans ses définitions** (le skiff l'a déjà) ; toute nouvelle définition
+  d'engin de l'exemple qui doit dépasser 300 m/s le déclare, et les chiffres de durée se **mesurent** (tâche 11).
 
 **Laissés par la tâche 4 (28/12), à traiter avec les mesures :**
 
@@ -548,7 +552,7 @@ chacune.
 
 | Sonde | Valeur lue | Verdict |
 |---|---|---|
-| 2 : monter, plonger, avancer (650 m/s reposés à chaque tic) | échelle 20, 200 tics : **2 982,5 m** dans les trois directions ; échelle 1, 60 tics : **884,3 m** dans les trois | la distance dans l'univers est la même dans les trois sens. L'engin ne fait qu'environ 45 % du chemin de la vitesse demandée, aux deux échelles : **cause non établie** |
+| 2 : monter, plonger, avancer (650 m/s reposés à chaque tic) | échelle 20, 200 tics : **2 982,5 m** dans les trois directions ; échelle 1, 60 tics : **884,3 m** dans les trois | la distance dans l'univers est la même dans les trois sens. L'engin ne fait qu'environ 45 % du chemin de la vitesse demandée, aux deux échelles : cause trouvée à la tâche 6b (plafond de 300 m/s d'AxionEngine, l'engin d'essai n'a pas de `max_speed`) |
 | 3 : plongée, chunks d'arrivée non prêts (marge tenue à 128, plancher −64) | à la verticale, échelle 20 : gardé, remonté **44 tics** après la limite ; échelle 1 : **perdu** (au tic 116). En biais, échelle 20 : gardé mais **jamais remonté** en 140 tics ; échelle 1 : **perdu au tic 16** (plus bas vu −118,4, retrait sous −128) | **oui, un engin pouvait être perdu** : observé, plus seulement calculé |
 | 4 : AxionEngine hors de la hauteur de construction (`test_deep`, blocs de −2032 à −2017 ; y 1628, 128 et −1372) | assembly valide, pilote assis (0,07 bloc), porte-armure debout emporté (1,33 bloc), treuil attaché (4,00 puis 4,65 blocs), santé 20, chunk qui tique, aux trois hauteurs et après un déplacement | la marge de 1 500 blocs ne pose pas de problème côté serveur. **Sous le plancher non sondé** : les trois hauteurs sont au-dessus du toit de ce monde |
 
@@ -767,3 +771,31 @@ Verts : `EnvironmentApplyGameTests` 27 sur 27 ; `Environment`, `Zone`, `Volume`,
 locale) ; `space-core:test` 485, `space-api:test` 7, `build listTemporary` vert, 4 `@Temporary`. Pas de passe complète
 (tâche 11) ; **relecture indépendante à faire** ; rien vu sur un vrai client (marche en basse pesanteur, saccades des
 objets, son du vide, abonnement à la pression côté client).
+
+### Tâche 6b : montée étirée et ciel (28/12, mini PC)
+
+- **Échelle posée par le moteur** : `Stretches` (chaque tic, après les vols) → `PilotableBody.stretch/unstretch` (nouveaux,
+  sans effet par défaut), cause `eriniumspace:altitude`, axes `ALL`, `near`/`far` d'approche réglables (16/64),
+  tolérance 0,01, redite toutes les 20 tics ; ce que l'engin traîne la reçoit et la perd une fois détaché.
+- **Client** : entrée de vue `GROUND` (astre, Y d'altitude zéro) et `ClientSpace.localAltitude()`.
+- **Exemple** : Terra déclare air et loi (`near` 50, `far` 150, 20) ; ciel, étoiles, astre sous l'horizon et brume dans
+  `AltitudeSky`/`ExampleSky` (seuils de 1 000 à 6 000 m, non jugés à l'œil). Luna et Cinder : tâche 11.
+- **Sondes** (serveur de GameTests) : sous une échelle 4, 5,0 blocs en 20 tics à 20 m/s ; loi retirée, 20,0 blocs. Chute
+  de 110 blocs, loi 50/150/20 et zéro à y 150 : **251 tics, 122,6 m/s au plus** ; sans loi 95 tics, 46,6 m/s ; l'engin
+  se pose aux deux (il arrive près de trois fois plus vite : à juger pour l'atterrissage). 650 m/s demandés, **300 m/s
+  volés** (plafond par défaut d'AxionEngine, `two_seats` sans `max_speed`). Skiff de l'exemple jusqu'à Luna avec la loi :
+  posé 8 038 tics après l'ordre.
+- **Défaut d'AxionEngine trouvé** (`docs/BESOINS-AXIONENGINE.md`, D10) : la dernière échelle propre retirée dans un monde
+  sans échelle, `distanceScale()` garde l'ancienne valeur ; le déplacement, lui, est juste. Non contourné.
+- **Limites** : un engin dont le chunk est déchargé à l'arrêt du serveur garde son échelle dans la sauvegarde (retirée à
+  son retour, tant que le moteur est là) ; vu ni sur un vrai client ni avec un vrai mod de shaders.
+- **Réglages d'essai** : les quatre `environment.altitude.*` manquaient à `Settings.TOUCHED` (cinq échecs en cascade,
+  voir `tasks/lessons.md`).
+
+Vérification : rouge sur la coquille (6 essais sur 10 en échec sur leurs assertions, cœur 1 sur 486) ; la sonde de chute, ajoutée après, n'a pas été vue rouge, et le rendu du ciel n'a
+aucun essai. Verts :
+`AltitudeGameTests` 11 sur 11, `-PaxionOff` 11 sur 11, exemple 32 sur 32, `build listTemporary` (4 `@Temporary`). Passe
+ciblée (`Altitude`, `Environment`, `Sync`, `Passage`, `Dock`, `ServiceGameTests`, `AxionBody`, `FlightGameTests`) : 3
+échecs, dont l'essai d'altitude corrigé ensuite (il lisait `distanceScale`, voir D10) et deux essais connus instables ;
+rejoués seuls, `aCraftFliesInChunksNobodyForced` passe, `twoCraftShareACell…` retombe (3 passes sur 4 en le répétant seul ; instable aussi sur la base). Pas de passe
+complète (tâche 11) ; relecture avec la tâche 7.

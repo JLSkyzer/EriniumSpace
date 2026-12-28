@@ -71,7 +71,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 4 | Zones (L23, M07) : registre, entrées et sorties joueur et engin, data pack | **fait le 28/12** : `ZoneService`, `/space zone`, zones de data pack, `ClientSpace.zones()` (protocole 5) ; `GameTests` ciblés 59 sur 59, `Zone` 17 sur 17 sous `-PaxionOff`, `-Palone` 3 sur 3 (PC fixe), `build listTemporary` vert, `@Temporary` 4 ; recherche linéaire (environ 1 ms pour 1 001 zones) ; rien vu sur un vrai client |
 | 5 | Volumes étanches, fuites, gravité propre d'un volume (M02, M04) | **fait le 28/12** : `VolumeService`, `AirtightRule`, `VolumeEvent`, zones `eriniumspace:environment_override` de forme `cells`, couche `eriniumspace:zone`, cinq réglages `environment.volume.*` ; 12 essais de cœur et 16 essais en jeu ; `GameTests` ciblés 66 sur 66, `Zone` et `Volume` 33 sur 33 sous `-PaxionOff`, `-Palone` 3 sur 3 (PC fixe), `build listTemporary` vert, `@Temporary` 4 ; rien vu sur un vrai client |
 | 6 | Application aux êtres et aux objets (gravité, souffle, température, doses) ; relecture indépendante | **codée le 28/12** : gravité (créatures et objets), chute, souffle, froid, chaleur, vide, radiation et doses, protections et règles de mods, son du vide (client) ; 27 essais `EnvironmentApplyGameTests` (25 vus rouges ; l'essai de coût n'a pas d'assertion, celui de la flèche plantée n'est tombé que sur un code intermédiaire) et 1 essai `-Palone` (vert dès la coquille : le moteur y dort) ; verts 27 sur 27 (PC fixe), ciblés voisins 115 sur 115 (mini PC), `-PaxionOff` 26 sur 26 et `-Palone` 4 sur 4 (PC fixe), cœur 485, API 7, `build listTemporary` vert, `@Temporary` 4 ; **relecture indépendante à faire avant la tâche 7** ; rien vu sur un vrai client |
-| 6b | Espace lointain : montée qui s'étire et ciel qui suit l'altitude (loi livrée en tâche 2) | à faire |
+| 6b | Espace lointain : montée qui s'étire et ciel qui suit l'altitude (loi livrée en tâche 2) | **codée le 28/12** : échelle verticale par engin (`Stretches`), altitude au client (`localAltitude`), ciel et courbure dans l'exemple, Terra déclare sa loi ; `AltitudeGameTests` 11 sur 11, `-PaxionOff` 11 sur 11, exemple 32 sur 32, `build listTemporary` vert, `@Temporary` 4 ; **relecture avec la tâche 7** ; rien vu sur un vrai client |
 | 6c | Ciel des planètes : visibilité selon la lumière et l'air, astéroïdes, comètes et stations vus du sol, notre étoile et nos lunes (traînée des météorites en tâche 10) | à faire |
 | 7 | Fournisseur d'environnement pour AxionEngine (M5b) : pont poussé, zones, gravité radiale `@Temporary` ; relecture indépendante | à faire |
 | 8 | Événements à conditions, conséquences, enchaînements, scénarios, rattrapage par type (L24, L34, M20) | à faire |
@@ -144,6 +144,24 @@ Lot 4, tâche 6 (application ; détail et raisons dans « Écarts à l'exécutio
 - Un auditeur de `EnvironmentExposureEvent` qui lève n'annule pas l'exposition.
 - Essais de fin joués sur le PC fixe (copie locale retirée ensuite), le mini PC étant pris plus d'une demi-heure par une mesure sensible d'une autre session.
 - Son du vide : abonnement du client (protocole réseau 6), rien d'envoyé sans demande ; musique, disques et interface restent.
+
+### Lot 4, tâche 6b (montée étirée et ciel)
+
+- **Une cause, `eriniumspace:altitude`**, posée par engin (`Assembly.setDistanceScale`, axes `ALL`) ; la petite l'emporte
+  (AxionEngine) : un mod retient un engin à 1 en posant sa propre échelle de 1. Ajoutés à l'API : `PilotableBody.stretch`
+  et `unstretch` (par défaut sans effet), `ClientSpace.localAltitude()` (`LocalAltitude`).
+- **Ce que l'engin traîne** (attaché, hors véhicules) est mis à la même échelle, puis la perd une fois détaché : sans cela
+  AxionEngine tient l'ensemble à 1.
+- **Distances d'approche** : `environment.altitude.clearanceNear/Far` = 16 et 64 blocs, les défauts d'AxionEngine ;
+  `tolerance` 0,01 ; redite toutes les 20 tics.
+- **Le serveur retire l'échelle à son arrêt**, pour qu'aucun engin chargé ne la garde dans la sauvegarde si le moteur est retiré.
+- **Le client reçoit l'astre et le Y d'altitude zéro** (entrée de vue `GROUND`, seulement pour un astre qui porte
+  `eriniumspace:environment` et que le joueur voit) : le niveau de la mer d'un monde n'est pas connu du client.
+- **Exemple : Terra seule** déclare `eriniumspace:environment` (air 101,325 kPa, hauteur d'échelle 8,5 km, plafond 40 km,
+  288 K, loi `near` 50 / `far` 150 / 20 m par bloc). Effet de bord voulu par le plan de la tâche 11 : en `AUTO`, la gravité
+  des astres s'applique alors (Luna 1,62 m/s², Cinder 3,7) ; Luna et Cinder n'ont ni loi ni air déclaré ici (tâche 11).
+- **Ciel de l'exemple** : assombrissement de 1 000 à 6 000 m, astre sous l'horizon de 1 500 à 5 000 m (valeurs de départ,
+  non jugées à l'œil).
 
 ## Décisions prises en l'absence de Killian, 27/12
 
@@ -332,6 +350,17 @@ Rien de ce qui suit n'est joué par un essai : aucun vrai client.
 - Un monde déjà créé avec l'ancienne hauteur de la dimension de vol, rouvert avec la nouvelle : non essayé.
 - Un joueur tombé d'un engin : toujours repêché après `flight.recallSeconds` (2 s) ; avec `0`, il tombe désormais bien
   plus longtemps avant d'atteindre le vide.
+
+## Lot 4, tâche 6b : à voir à la main (28/12)
+
+Rien de ce qui suit n'est joué par un essai : aucun vrai client.
+
+- Le ciel de l'exemple en montant (voile noir, étoiles, soleil redessiné, astre sous l'horizon, halo d'air, brume) : couleurs,
+  raccords avec le ciel du jeu et avec la vue de la planète à la sortie d'atmosphère, seuils de 1 000 à 6 000 m.
+- La montée et la descente en skiff avec l'échelle : durée ressentie, fluidité au passage des 50 m et 150 m, atterrissage
+  (la chute de la sonde arrive plus vite : 122 m/s contre 47 m/s sans la loi, depuis 110 blocs).
+- La pesanteur de Luna (1,62 m/s²) désormais appliquée dans l'exemple : marche, saut, pose du skiff.
+- Avec des shaders ou Sodium/Embeddium : le ciel de l'exemple n'a été essayé avec aucun.
 
 ## Reste à vérifier
 

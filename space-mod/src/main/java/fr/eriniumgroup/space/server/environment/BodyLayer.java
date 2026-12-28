@@ -5,14 +5,10 @@ import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
-import fr.eriniumgroup.space.core.bodies.LawRef;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
-import fr.eriniumgroup.space.core.environment.AltitudeLaw;
-import fr.eriniumgroup.space.core.environment.AltitudeLawType;
 import fr.eriniumgroup.space.core.environment.AtmosphereProfile;
-import fr.eriniumgroup.space.core.environment.BuiltinAltitudeLaws;
 import fr.eriniumgroup.space.core.environment.EnvironmentField;
 import fr.eriniumgroup.space.core.environment.EnvironmentLayer;
 import fr.eriniumgroup.space.core.environment.EnvironmentQuery;
@@ -20,11 +16,8 @@ import fr.eriniumgroup.space.core.environment.GravityLaw;
 import fr.eriniumgroup.space.core.environment.RadiationModel;
 import fr.eriniumgroup.space.core.environment.ThermalModel;
 import fr.eriniumgroup.space.core.motion.Ref;
-import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
-import java.util.function.BiConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -41,31 +34,24 @@ public final class BodyLayer implements EnvironmentLayer {
     private static final int PRIORITY = -1000;
     private static final double SOLAR_WATTS = 3.828e26;
     private static final double TICKS_PER_DAY = 24_000;
-    /** Au-delà, les lectures gardées sont oubliées : un mod qui fait varier un astre sans fin ne les accumule pas. */
-    private static final int REMEMBERED = 1024;
 
     private final Supplier<Universe> universe;
     private final DoubleSupplier time;
     private final Function<Id, ServerLevel> levels;
-    private final Function<Id, Optional<AltitudeLawType>> laws;
-    private final BiConsumer<Id, Throwable> onError;
-    private final Map<String, Optional<BodyEnvironment>> declared = new HashMap<>();
-    private final Map<LawRef, AltitudeLaw> built = new HashMap<>();
+    private final Altitudes altitudes;
 
     /**
-     * @param universe l'univers tel qu'il est
-     * @param time     son heure, en secondes
-     * @param levels   le monde d'un identifiant, ou {@code null}
-     * @param laws     la loi d'altitude déclarée sous un identifiant
-     * @param onError  où dire qu'une donnée ou une loi est fausse
+     * @param universe  l'univers tel qu'il est
+     * @param time      son heure, en secondes
+     * @param levels    le monde d'un identifiant, ou {@code null}
+     * @param altitudes ce que les astres disent de leur altitude
      */
     public BodyLayer(Supplier<Universe> universe, DoubleSupplier time, Function<Id, ServerLevel> levels,
-            Function<Id, Optional<AltitudeLawType>> laws, BiConsumer<Id, Throwable> onError) {
+            Altitudes altitudes) {
         this.universe = universe;
         this.time = time;
         this.levels = levels;
-        this.laws = laws;
-        this.onError = onError;
+        this.altitudes = altitudes;
     }
 
     @Override
@@ -95,11 +81,11 @@ public final class BodyLayer implements EnvironmentLayer {
         if (level == null) {
             return;
         }
-        BodyEnvironment environment = read(body).orElse(null);
+        BodyEnvironment environment = altitudes.read(body).orElse(null);
         double zero = environment == null || environment.zeroY().isEmpty() ? level.getSeaLevel()
                 : environment.zeroY().getAsDouble();
         double height = query.y() - zero;
-        double altitude = environment == null ? height : altitude(environment.altitude(), height);
+        double altitude = environment == null ? height : altitudes.altitude(environment.altitude(), height);
         out.gravity(gravity(body, altitude));
         if (environment == null) {
             return;
@@ -128,12 +114,12 @@ public final class BodyLayer implements EnvironmentLayer {
         double background;
         double shield = 0;
         if (around == null) {
-            background = star == null ? 0 : read(star).map(BodyEnvironment::backgroundRadiation).orElse(0.0);
+            background = star == null ? 0 : altitudes.read(star).map(BodyEnvironment::backgroundRadiation).orElse(0.0);
         } else {
             SpacePos centre = position(now, around, seconds).orElseThrow();
             double altitude = centre.distanceTo(at) - around.radius();
             gravity = gravity(around, altitude);
-            BodyEnvironment environment = read(around).orElse(null);
+            BodyEnvironment environment = altitudes.read(around).orElse(null);
             background = environment == null ? 0 : environment.backgroundRadiation();
             if (environment != null) {
                 shield = environment.magneticShield();
@@ -197,52 +183,5 @@ public final class BodyLayer implements EnvironmentLayer {
             }
         }
         return Optional.ofNullable(nearest);
-    }
-
-    private Optional<BodyEnvironment> read(Body body) {
-        String json = body.component(BodyEnvironment.KEY.id()).orElse(null);
-        if (json == null) {
-            return Optional.empty();
-        }
-        if (declared.size() >= REMEMBERED) {
-            declared.clear();
-        }
-        return declared.computeIfAbsent(json, written -> {
-            try {
-                return Optional.of(BodyEnvironment.KEY.decode(written));
-            } catch (IllegalArgumentException error) {
-                onError.accept(body.id(), error);
-                return Optional.empty();
-            }
-        });
-    }
-
-    /** {@return l'altitude de cette hauteur selon la loi de l'astre ; la hauteur si la loi manque ou se trompe} */
-    private double altitude(Optional<LawRef> reference, double height) {
-        if (reference.isEmpty()) {
-            return height;
-        }
-        if (built.size() >= REMEMBERED) {
-            built.clear();
-        }
-        AltitudeLaw law = built.computeIfAbsent(reference.get(), this::create);
-        try {
-            double altitude = law.altitude(height);
-            return Double.isFinite(altitude) ? altitude : height;
-        } catch (RuntimeException | LinkageError error) {
-            onError.accept(reference.get().id(), error);
-            return height;
-        }
-    }
-
-    private AltitudeLaw create(LawRef reference) {
-        try {
-            AltitudeLawType type = laws.apply(reference.id()).orElseThrow(
-                    () -> new IllegalStateException("no mod declares the altitude law " + reference.id()));
-            return Objects.requireNonNull(type.create(reference.paramsJson()), "no law");
-        } catch (RuntimeException | LinkageError error) {
-            onError.accept(reference.id(), error);
-            return BuiltinAltitudeLaws.identity();
-        }
     }
 }
