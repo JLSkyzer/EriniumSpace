@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.api.environment;
 
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 
@@ -64,4 +65,24 @@ public interface EnvironmentService {
      * changements de régions, de zones, d'astres et de réglages l'oublient d'eux-mêmes.
      */
     void invalidate();
+
+    /**
+     * {@return la dose de rayonnement reçue, en sieverts} Zéro pour qui n'a rien reçu. Elle est comptée tant que le
+     * réglage {@code environment.apply.radiation} agit, sauvegardée, et décroît de
+     * {@code environment.radiation.decayPerHour} tant que le serveur tourne.
+     *
+     * @param subject l'UUID du joueur, ou l'identifiant du véhicule
+     */
+    double dose(UUID subject);
+
+    /**
+     * Remplace la dose d'un sujet : un soin, une décontamination, une exposition qu'un mod compte lui-même. Ramenée à
+     * {@code environment.radiation.maxDose}.
+     *
+     * @param subject  l'UUID du joueur, ou l'identifiant du véhicule
+     * @param sieverts la dose, positive ou nulle
+     * @return faux si son enregistrement est illisible : rien n'est changé
+     * @throws IllegalArgumentException si la valeur est négative ou n'est pas un nombre fini
+     */
+    boolean setDose(UUID subject, double sieverts);
 }

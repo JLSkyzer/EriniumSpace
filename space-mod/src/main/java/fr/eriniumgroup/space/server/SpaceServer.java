@@ -53,7 +53,10 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.world.ForgeChunkManager;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
+import net.minecraftforge.event.entity.living.LivingBreatheEvent;
+import net.minecraftforge.event.entity.living.LivingFallEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.level.ChunkDataEvent;
@@ -104,6 +107,8 @@ public final class SpaceServer {
     private final EnvironmentServiceImpl environment;
     private ZoneServiceImpl zones;
     private VolumeServiceImpl volumes;
+    private EnvironmentEffects effects;
+    private long effectsNanos;
     private long levelsNanos;
     private long levelsCalls;
     private int ticks;
@@ -164,6 +169,37 @@ public final class SpaceServer {
         this.environment = new EnvironmentServiceImpl(this);
         this.zones = new ZoneServiceImpl(this);
         this.volumes = new VolumeServiceImpl(this);
+        this.effects = new EnvironmentEffects(this);
+    }
+
+    EnvironmentEffects effects() {
+        return effects;
+    }
+
+    /** Comme un redémarrage pour ce qui s'applique aux êtres : tout est retiré, les doses relues de la sauvegarde. */
+    public void restartEnvironmentEffects() {
+        effects.stop();
+        effects = new EnvironmentEffects(this);
+    }
+
+    /** Le temps que le dernier tick a passé à appliquer l'environnement, pour les mesures. */
+    public long environmentEffectsNanos() {
+        return effectsNanos;
+    }
+
+    /** Les entités vues par le dernier balayage des poids, pour les essais. */
+    public int sweepVisits() {
+        return effects.sweepVisits();
+    }
+
+    /** Combien de fois le journal a noté la panne de cette règle ou de cette protection, pour les essais. */
+    public int effectReports(fr.eriniumgroup.space.core.Id who) {
+        return effects.reports(who);
+    }
+
+    /** Le client de ce joueur veut, ou ne veut plus, connaître la pression autour de lui. */
+    public void listenToPressure(ServerPlayer player, boolean pressure) {
+        effects.listen(player, pressure);
     }
 
     /** Les mondes des surfaces d'astres : leur état, leur création à la demande, leur déchargement au repos. */
@@ -562,6 +598,9 @@ public final class SpaceServer {
         if (ticks % SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get() == 0) {
             guard("zones", zones::sample);
         }
+        long applying = System.nanoTime();
+        guard("environment effects", () -> effects.tick());
+        effectsNanos = System.nanoTime() - applying;
         if (ticks % 100 == 0) {
             guard("region miniatures", mirrors::refresh);
         }
@@ -747,6 +786,42 @@ public final class SpaceServer {
             }
         }
 
+        // Avant les auditeurs de priorité normale : une combinaison d'un mod a le dernier mot sur le souffle.
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.HIGH)
+        public void breathe(LivingBreatheEvent event) {
+            if (current != null && !event.getEntity().level().isClientSide) {
+                guard("breathing", () -> current.effects.breathe(event));
+            }
+        }
+
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.HIGH)
+        public void fall(LivingFallEvent event) {
+            if (current != null && !event.getEntity().level().isClientSide) {
+                guard("fall", () -> current.effects.fall(event));
+            }
+        }
+
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+        public void joinedLevel(EntityJoinLevelEvent event) {
+            if (current != null && !event.getLevel().isClientSide()) {
+                guard("falling entities", () -> current.effects.joined(event.getEntity()));
+            }
+        }
+
+        @SubscribeEvent
+        public void changedWorld(PlayerEvent.PlayerChangedDimensionEvent event) {
+            if (current != null && event.getEntity() instanceof ServerPlayer player) {
+                guard("environment effects", () -> current.effects.changedWorld(player));
+            }
+        }
+
+        @SubscribeEvent
+        public void cloned(PlayerEvent.Clone event) {
+            if (current != null && event.getOriginal() instanceof ServerPlayer original) {
+                guard("environment effects", () -> current.effects.release(original));
+            }
+        }
+
         @SubscribeEvent
         public void tick(TickEvent.ServerTickEvent event) {
             if (event.phase == TickEvent.Phase.END && current != null) {
@@ -790,6 +865,7 @@ public final class SpaceServer {
             if (current != null) {
                 current.procedural.close();
                 current.dimensions.shutdown();
+                guard("environment effects", current.effects::stop);
                 guard("vessel bodies", current.vessels::tickBodies);
                 guard("viewpoints", () -> current.server.getPlayerList().getPlayers()
                         .forEach(current.viewpoints::remember));
@@ -832,6 +908,9 @@ public final class SpaceServer {
                 current.regions.forget(event.getEntity().getUUID());
                 current.visibility.forget(event.getEntity().getUUID());
                 guard("zones", () -> current.zones.left(event.getEntity().getUUID()));
+                if (event.getEntity() instanceof ServerPlayer player) {
+                    guard("environment effects", () -> current.effects.forget(player));
+                }
                 // Avant qu'il quitte son siège : il reste de son équipage.
                 current.vessels.departing(event.getEntity().getUUID());
             }
@@ -907,6 +986,10 @@ public final class SpaceServer {
                 current.regions.forget(event.getEntity().getUUID());
                 // Ce qu'une zone lui faisait ne le suit pas : s'il réapparaît dedans, il y entre à nouveau.
                 guard("zones", () -> current.zones.left(event.getEntity().getUUID()));
+                // Minecraft a pu recopier les attributs de l'ancien corps.
+                if (event.getEntity() instanceof ServerPlayer player) {
+                    guard("environment effects", () -> current.effects.release(player));
+                }
             }
         }
 
@@ -924,6 +1007,9 @@ public final class SpaceServer {
 
         @SubscribeEvent
         public void removed(EntityLeaveLevelEvent event) {
+            if (current != null && !event.getLevel().isClientSide()) {
+                guard("environment effects", () -> current.effects.left(event.getEntity()));
+            }
             Entity.RemovalReason reason = event.getEntity().getRemovalReason();
             if (current != null && !event.getLevel().isClientSide() && reason != null && reason.shouldDestroy()
                     && !(event.getEntity() instanceof ServerPlayer)) {

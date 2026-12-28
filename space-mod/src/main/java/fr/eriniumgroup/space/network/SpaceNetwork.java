@@ -26,7 +26,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
  * serveur.
  */
 public final class SpaceNetwork {
-    private static final String PROTOCOL = "5";
+    private static final String PROTOCOL = "6";
     private static final ResourceLocation NAME = ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "main");
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(NAME, () -> PROTOCOL,
             PROTOCOL::equals, PROTOCOL::equals);
@@ -35,6 +35,7 @@ public final class SpaceNetwork {
     private static int viewIndex;
     private static int replyIndex;
     private static int transitIndex;
+    private static int pressureIndex;
 
     public record Clock(long sequence, double time, double rate) {
     }
@@ -60,6 +61,19 @@ public final class SpaceNetwork {
     }
 
     public record Reply(byte[] reply) {
+    }
+
+    /** Du client vers le serveur : veut-il connaître la pression autour de lui (son du vide). */
+    public record Listen(boolean pressure) {
+    }
+
+    /**
+     * La pression autour du joueur, seulement à qui l'a demandée et quand elle change.
+     *
+     * @param kpa    en kilopascals ; {@code NaN} : personne ne la dit
+     * @param vacuum sous le seuil du vide du serveur
+     */
+    public record Pressure(float kpa, boolean vacuum) {
     }
 
     private SpaceNetwork() {
@@ -105,7 +119,7 @@ public final class SpaceNetwork {
                 .consumerMainThread((message, context) -> handled(context,
                         () -> ClientView.INSTANCE.reply(message.reply)))
                 .add();
-        CHANNEL.messageBuilder(Request.class, id, NetworkDirection.PLAY_TO_SERVER)
+        CHANNEL.messageBuilder(Request.class, id++, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((message, buffer) -> buffer.writeByteArray(message.request))
                 .decoder(buffer -> new Request(buffer.readByteArray(MAX_REQUEST)))
                 .consumerMainThread((message, context) -> handled(context, () -> {
@@ -114,6 +128,26 @@ public final class SpaceNetwork {
                         SpaceServer.guard("request", () -> SpaceServer.get().handleRequest(sender, message.request));
                     }
                 }))
+                .add();
+        CHANNEL.messageBuilder(Listen.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((message, buffer) -> buffer.writeBoolean(message.pressure))
+                .decoder(buffer -> new Listen(buffer.readBoolean()))
+                .consumerMainThread((message, context) -> handled(context, () -> {
+                    ServerPlayer sender = context.get().getSender();
+                    if (sender != null && SpaceServer.get() != null) {
+                        SpaceServer.get().listenToPressure(sender, message.pressure);
+                    }
+                }))
+                .add();
+        pressureIndex = id;
+        CHANNEL.messageBuilder(Pressure.class, id, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((message, buffer) -> {
+                    buffer.writeFloat(message.kpa);
+                    buffer.writeBoolean(message.vacuum);
+                })
+                .decoder(buffer -> new Pressure(buffer.readFloat(), buffer.readBoolean()))
+                .consumerMainThread((message, context) -> handled(context,
+                        () -> ClientView.INSTANCE.pressure(message.kpa, message.vacuum)))
                 .add();
     }
 
@@ -159,6 +193,21 @@ public final class SpaceNetwork {
 
     public static void sendRequest(byte[] request) {
         CHANNEL.sendToServer(new Request(request));
+    }
+
+    public static void sendListen(boolean pressure) {
+        CHANNEL.sendToServer(new Listen(pressure));
+    }
+
+    public static void sendPressure(ServerPlayer player, float kpa, boolean vacuum) {
+        send(player, new Pressure(kpa, vacuum));
+    }
+
+    /** La pression que porte ce paquet, s'il en est ; pour les essais. */
+    public static Optional<Pressure> pressure(ResourceLocation channel, FriendlyByteBuf data) {
+        FriendlyByteBuf copy = new FriendlyByteBuf(data.duplicate());
+        return channel.equals(NAME) && copy.readableBytes() > 1 && copy.readUnsignedByte() == pressureIndex
+                ? Optional.of(new Pressure(copy.readFloat(), copy.readBoolean())) : Optional.empty();
     }
 
     private static void handled(Supplier<NetworkEvent.Context> context, Runnable action) {

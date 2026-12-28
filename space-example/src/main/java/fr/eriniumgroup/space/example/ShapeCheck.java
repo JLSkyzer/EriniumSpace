@@ -107,6 +107,9 @@ final class ShapeCheck {
         event.surfaceProvider(new Terrain());
         event.environmentProvider(new Later());
         event.altitudeLaw(new Stretched());
+        event.environmentRule(new Burn());
+        event.environmentProtection(new Suit());
+        event.breathableGas(id("oxygen"));
     }
 
     static void use(SpaceService space, ServerPlayer player, ServerLevel level) {
@@ -197,6 +200,8 @@ final class ShapeCheck {
             environment.explain(pose).forEach(said -> said.after().temperature());
         });
         environment.invalidate();
+        // La dose d'un joueur, qu'un soin peut retirer.
+        environment.setDose(player.getUUID(), environment.dose(player.getUUID()) / 2);
         // L'univers procédural : réaliser des cellules, savoir ce qui est engendré, matérialiser.
         fr.eriniumgroup.space.api.generation.ProceduralService procedural = space.procedural();
         procedural.seed();
@@ -641,6 +646,35 @@ final class ShapeCheck {
 
         @Override
         public void run(MinecraftServer server, CompoundTag data, int missed) {
+        }
+    }
+
+    private static final class Burn implements fr.eriniumgroup.space.api.environment.EnvironmentRule {
+        @Override
+        public Id id() {
+            return ShapeCheck.id("burn");
+        }
+
+        @Override
+        public void apply(fr.eriniumgroup.space.api.environment.Subject subject,
+                fr.eriniumgroup.space.api.environment.Environment environment,
+                fr.eriniumgroup.space.api.environment.Exposure exposure) {
+            if (exposure.hazard() == fr.eriniumgroup.space.api.environment.Hazard.HEAT) {
+                subject.player().ifPresent(player -> player.setSecondsOnFire((int) Math.ceil(exposure.seconds())));
+            }
+        }
+    }
+
+    private static final class Suit implements fr.eriniumgroup.space.api.environment.EnvironmentProtection {
+        @Override
+        public Id id() {
+            return ShapeCheck.id("suit");
+        }
+
+        @Override
+        public double factor(net.minecraft.world.entity.Entity entity,
+                fr.eriniumgroup.space.api.environment.Hazard hazard) {
+            return entity.isCrouching() ? 0.5 : 1;
         }
     }
 }

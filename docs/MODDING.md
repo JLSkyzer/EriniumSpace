@@ -139,6 +139,39 @@ The engine shows and announces nothing about a mod's events.
 
 Two files for the same type: the first by id is used and the other reported.
 
+## What the environment does to living things (Java)
+
+The engine applies gravity and the lack of air itself; for cold, heat, vacuum and radiation it only says who is exposed,
+and a mod decides what that does (when and where it applies is in [CONFIGURATION.md](CONFIGURATION.md)).
+
+```java
+@SubscribeEvent
+public static void register(RegisterSpaceEvent event) {
+    event.breathableGas(new Id("mymod", "oxygen"));
+    event.environmentProtection(new EnvironmentProtection() {
+        public Id id() { return new Id("mymod", "suit"); }
+        public double factor(Entity entity, Hazard hazard) { return wearsMySuit(entity) ? 0.1 : 1; }
+    });
+    event.environmentRule(new EnvironmentRule() {
+        public Id id() { return new Id("mymod", "burns"); }
+        public void apply(Subject subject, Environment here, Exposure exposure) {
+            // exposure.hazard(), exposure.value(), exposure.dose(), exposure.seconds()
+        }
+    });
+}
+```
+
+- A **subject** is a player or a vehicle. Its exposure is computed every `environment.sampleTicks`. A creative or
+  spectator player is not exposed.
+- `value` is sieverts per hour for radiation, the kelvins beyond the threshold for cold and heat, the kilopascals short
+  of the threshold for vacuum, after protections (each between 0 and 1, multiplied together). `seconds` is the time since
+  the previous sample: multiply by it, the interval is a setting and grows on a crowded server.
+- `factor(Entity, Hazard)` is asked for players. A vehicle is not an entity: override `factor(Subject, Hazard)` to
+  shield it.
+- `EnvironmentExposureEvent` (Forge bus, cancelable) is posted before the rules; cancelled, no dose is counted.
+- `EnvironmentService.dose(subject)` and `setDose` read and change the accumulated radiation, for a medicine say.
+- Entity type tags: `eriniumspace:does_not_breathe` and `eriniumspace:keeps_its_gravity` (what a mod drives itself).
+
 ## What a player's client knows
 
 The server decides. Each player receives, then only the differences of, the star systems, bodies, vehicles, free
@@ -878,6 +911,13 @@ What the engine cannot do, as opposed to what it has not been asked to do yet. E
 - Command suggestions (`/execute in …`) of a client that was already connected do not know a world created after it connected.
 - Memory and start-up time grow with the number of **loaded** worlds. The engine caps them (`dimensions.maxLoaded`) and unloads
   surface worlds at rest; the real cost per world is in the measurements, it is not a promise.
+
+**Gravity and air.**
+- Minecraft writes the gravity of items, arrows and falling blocks in its code: the engine pushes them every tick on the
+  server, and the client, which computes with the gravity of Earth, is corrected a few times a second.
+- An entity of another mod that falls by its own code keeps the gravity of Earth, unless its mod reads
+  `EnvironmentService.at`. Living things follow through `forge:entity_gravity`.
+- Fake players are neither weighed nor suffocated.
 
 **Protection.**
 - Whatever places or breaks blocks without a Forge event (a direct `setBlock` of another mod), and transport by capabilities

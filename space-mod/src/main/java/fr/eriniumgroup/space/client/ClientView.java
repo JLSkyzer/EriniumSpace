@@ -49,6 +49,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -231,6 +232,25 @@ public final class ClientView implements ClientSpace {
         universe = Universes.of(systems.items(), bodies.items(), EriniumSpace.registrations().motions()).universe();
     }
 
+    private float pressure = Float.NaN;
+    private boolean vacuum;
+
+    /** La pression que dit le serveur. */
+    public void pressure(float kpa, boolean isVacuum) {
+        pressure = kpa;
+        vacuum = isVacuum;
+    }
+
+    @Override
+    public OptionalDouble localPressure() {
+        return Float.isNaN(pressure) ? OptionalDouble.empty() : OptionalDouble.of(pressure);
+    }
+
+    /** {@return si le serveur dit que le joueur est dans le vide} */
+    boolean inVacuum() {
+        return vacuum;
+    }
+
     private void clearContents() {
         systemText.clear();
         bodyText.clear();
@@ -247,6 +267,8 @@ public final class ClientView implements ClientSpace {
         incoming.clear();
         resetting = false;
         received = false;
+        pressure = Float.NaN;
+        vacuum = false;
         clearContents();
         universe = empty();
         List<BiConsumer<ViewData.ReplyData, Throwable>> left = List.copyOf(waiting.values());

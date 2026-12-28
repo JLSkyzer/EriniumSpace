@@ -345,6 +345,55 @@ the body; the height of a world limits how far up that goes, which is what the l
 and in an anchored region, the place is a point of space: a vacuum unless it is in the atmosphere of the dominant body.
 In a world that is neither (the Nether, say) the engine says nothing, and every value reads zero.
 
+### Effects on living things and objects
+
+The engine applies what was said, never the zero of a quantity nobody mentioned. Each effect has its switch:
+
+| Value | What is applied |
+|---|---|
+| `OFF` | nothing |
+| `AUTO` | what a zone, a region or a mod's provider says; what bodies say (their gravity included) as soon as **one** body carries `eriniumspace:environment` |
+| `ON` | everything the chain says, the gravity of every body with a surface included |
+
+Turning a switch off, leaving a zone, dying, changing world or disconnecting removes what was put on an entity; nothing
+of it is saved with the entity. Fake players (the machines of other mods) are not treated: their mod does what it needs.
+
+- **Gravity** (`eriniumspace:gravity` modifier on `forge:entity_gravity`) for living things; dropped items, arrows,
+  falling blocks, primed TNT, experience orbs and the thrown projectiles of Minecraft are pushed every tick, within
+  `environment.gravity.maxEntitiesPerTick`. Clients compute the fall of objects with the gravity of Earth and are
+  corrected a few times a second. Objects of other kinds, and entity types tagged `eriniumspace:keeps_its_gravity`, are
+  left alone.
+- **Breathing**: where the breathable gas is under `environment.breath.minOxygenKpa`, creatures lose air and drown as
+  Minecraft does. The breathable gases are those mods declare (`RegisterSpaceEvent.breathableGas`) and those of
+  `environment.breath.gases`; with none, or where the composition is not said, only the total pressure counts. Undead,
+  types tagged `eriniumspace:does_not_breathe`, creative and spectator players are not concerned.
+- **Cold, heat, vacuum, radiation**: the engine hurts nobody. It computes the exposure of players and vehicles,
+  publishes `EnvironmentExposureEvent` and calls the `EnvironmentRule`s of mods, after their `EnvironmentProtection`s;
+  radiation accumulates a saved dose (`/space check` reports the ones that cannot be read).
+
+| Key | Default | Description |
+|---|---|---|
+| `environment.apply.gravity` | `AUTO` | Gravity of places on creatures and falling objects |
+| `environment.apply.breathing` | `AUTO` | Air to breathe, and exposure to vacuum |
+| `environment.apply.temperature` | `AUTO` | Exposure to cold and heat |
+| `environment.apply.radiation` | `AUTO` | Exposure to radiation and the dose |
+| `environment.maxSubjectsPerTick` | `256` | Most players, vehicles and creatures looked at in one tick; more are looked at less often than every `environment.sampleTicks` |
+| `environment.gravity.maxEntitiesPerTick` | `512` | Most falling objects looked at in one tick, `0` for none; the others are caught up at their turn |
+| `environment.gravity.fallDamage` | `true` | A fall counts in proportion to the local gravity |
+| `environment.breath.minOxygenKpa` | `10.0` | Pressure of breathable gas under which creatures do not breathe, `0` to never stop anyone |
+| `environment.breath.gases` | `[]` | Gases that can be breathed, besides those of mods |
+| `environment.thermal.coldBelowKelvin` | `273.15` | Below, a subject is exposed to cold |
+| `environment.thermal.heatAboveKelvin` | `323.15` | Above, a subject is exposed to heat |
+| `environment.vacuum.belowKpa` | `6.3` | Below this pressure (where body fluids boil), a subject is exposed to vacuum |
+| `environment.radiation.decayPerHour` | `0.0` | Sieverts every dose loses per hour the server runs, applied every ten seconds |
+| `environment.radiation.maxDose` | `1000.0` | A dose grows no further |
+
+One client setting, in `eriniumspace-client.toml`:
+
+| Key | Default | Description |
+|---|---|---|
+| `environment.client.vacuumSound` | `false` | In a vacuum, the sounds of the world are not heard (music, records and the interface are). The server then sends this client the pressure around it when it changes (5 bytes), and nothing otherwise |
+
 ## Zones
 
 A zone is a shape around a place that does something: a radiation belt, a nebula, a debris field. The engine says who is

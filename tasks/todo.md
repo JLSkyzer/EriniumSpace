@@ -70,7 +70,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 3 | `EnvironmentService` et fournisseurs (L07, M01, M04, M05, M06), `/space environment` | **fait le 28/12** : 26 essais en jeu et 1 essai de cœur nouveaux, vus rouges ; ciblés 52 sur 52, `-Palone` 3 sur 3 (PC fixe), `build listTemporary` vert, `@Temporary` 4 ; aucun effet sur les êtres (tâche 6) ; rien vu sur un vrai client |
 | 4 | Zones (L23, M07) : registre, entrées et sorties joueur et engin, data pack | **fait le 28/12** : `ZoneService`, `/space zone`, zones de data pack, `ClientSpace.zones()` (protocole 5) ; `GameTests` ciblés 59 sur 59, `Zone` 17 sur 17 sous `-PaxionOff`, `-Palone` 3 sur 3 (PC fixe), `build listTemporary` vert, `@Temporary` 4 ; recherche linéaire (environ 1 ms pour 1 001 zones) ; rien vu sur un vrai client |
 | 5 | Volumes étanches, fuites, gravité propre d'un volume (M02, M04) | **fait le 28/12** : `VolumeService`, `AirtightRule`, `VolumeEvent`, zones `eriniumspace:environment_override` de forme `cells`, couche `eriniumspace:zone`, cinq réglages `environment.volume.*` ; 12 essais de cœur et 16 essais en jeu ; `GameTests` ciblés 66 sur 66, `Zone` et `Volume` 33 sur 33 sous `-PaxionOff`, `-Palone` 3 sur 3 (PC fixe), `build listTemporary` vert, `@Temporary` 4 ; rien vu sur un vrai client |
-| 6 | Application aux êtres et aux objets (gravité, souffle, température, doses) ; relecture indépendante | à faire |
+| 6 | Application aux êtres et aux objets (gravité, souffle, température, doses) ; relecture indépendante | **codée le 28/12** : gravité (créatures et objets), chute, souffle, froid, chaleur, vide, radiation et doses, protections et règles de mods, son du vide (client) ; 27 essais `EnvironmentApplyGameTests` (25 vus rouges ; l'essai de coût n'a pas d'assertion, celui de la flèche plantée n'est tombé que sur un code intermédiaire) et 1 essai `-Palone` (vert dès la coquille : le moteur y dort) ; verts 27 sur 27 (PC fixe), ciblés voisins 115 sur 115 (mini PC), `-PaxionOff` 26 sur 26 et `-Palone` 4 sur 4 (PC fixe), cœur 485, API 7, `build listTemporary` vert, `@Temporary` 4 ; **relecture indépendante à faire avant la tâche 7** ; rien vu sur un vrai client |
 | 6b | Espace lointain : montée qui s'étire et ciel qui suit l'altitude (loi livrée en tâche 2) | à faire |
 | 6c | Ciel des planètes : visibilité selon la lumière et l'air, astéroïdes, comètes et stations vus du sol, notre étoile et nos lunes (traînée des météorites en tâche 10) | à faire |
 | 7 | Fournisseur d'environnement pour AxionEngine (M5b) : pont poussé, zones, gravité radiale `@Temporary` ; relecture indépendante | à faire |
@@ -130,6 +130,20 @@ Lot 4, tâche 5 (volumes étanches ; détail et raisons dans « Écarts à l'ex�
   `setEnvironment`, `volumes()` et `leaking()` ajoutés à `VolumeService`.
 - Pas de commande `/space volume` (le plan n'en prévoit pas) : seuls les mods pressurisent.
 - Essais joués sur le PC fixe (copie locale), le mini PC étant pris par une mesure sensible d'une autre session.
+
+Lot 4, tâche 6 (application ; détail et raisons dans « Écarts à l'exécution » du plan) :
+
+- `AUTO` jugé par grandeur et par lieu (et non pour tout le serveur).
+- `EnvironmentRule` reçoit une `Exposure` (risque, valeur, dose, secondes) au lieu d'un nombre.
+- Ajouts à l'API : `dose` / `setDose`, `breathableGas` (et réglage `environment.breath.gases`), `ClientSpace.localPressure`, deux tags de types d'entités.
+- Seuils de départ, réglables et non éprouvés en jeu : oxygène 10 kPa, froid 273,15 K, chaleur 323,15 K, vide 6,3 kPa, dose au plus 1 000 Sv sans décroissance, 256 sujets et 512 objets par tick.
+- L'air n'est refusé que quand c'est certain ; morts-vivants, créatif, spectateur et faux joueurs épargnés.
+- La chute suit la pesanteur (réglage `environment.gravity.fallDamage`).
+- Objets : seules les choses de Minecraft qui tombent sont poussées ; transformateur d'accès sur `AbstractArrow.inGround`.
+- Doses pour les joueurs et les engins seulement ; décroissance appliquée toutes les 10 s.
+- Un auditeur de `EnvironmentExposureEvent` qui lève n'annule pas l'exposition.
+- Essais de fin joués sur le PC fixe (copie locale retirée ensuite), le mini PC étant pris plus d'une demi-heure par une mesure sensible d'une autre session.
+- Son du vide : abonnement du client (protocole réseau 6), rien d'envoyé sans demande ; musique, disques et interface restent.
 
 ## Décisions prises en l'absence de Killian, 27/12
 

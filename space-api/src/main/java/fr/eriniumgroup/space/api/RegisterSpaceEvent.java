@@ -5,7 +5,9 @@ import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.api.environment.AirtightRule;
+import fr.eriniumgroup.space.api.environment.EnvironmentProtection;
 import fr.eriniumgroup.space.api.environment.EnvironmentProvider;
+import fr.eriniumgroup.space.api.environment.EnvironmentRule;
 import fr.eriniumgroup.space.api.generation.SystemGenerator;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
@@ -246,4 +248,27 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param factory la fabrique
      */
     public abstract void zoneShape(ZoneShape.Factory factory);
+
+    /**
+     * Déclare une règle d'exposition : ce que le froid, la chaleur, le vide ou le rayonnement font à un joueur ou à un
+     * véhicule.
+     *
+     * @param rule la règle
+     */
+    public abstract void environmentRule(EnvironmentRule rule);
+
+    /**
+     * Déclare une protection : combinaison, blindage.
+     *
+     * @param protection la protection
+     */
+    public abstract void environmentProtection(EnvironmentProtection protection);
+
+    /**
+     * Déclare un gaz que les créatures respirent (l'oxygène d'un mod). Le moteur n'en connaît aucun : tant que rien
+     * n'est déclaré, ici ou dans le réglage {@code environment.breath.gases}, seule la pression totale compte.
+     *
+     * @param gas le gaz, tel qu'il est nommé dans les compositions
+     */
+    public abstract void breathableGas(Id gas);
 }

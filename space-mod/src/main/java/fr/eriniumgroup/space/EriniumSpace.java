@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.bridge.rank.RankBridge;
+import fr.eriniumgroup.space.config.SpaceClientConfig;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.server.Definitions;
@@ -30,6 +31,7 @@ public final class EriniumSpace {
 
     public EriniumSpace(FMLJavaModLoadingContext context) {
         context.registerConfig(ModConfig.Type.SERVER, SpaceConfig.SPEC);
+        context.registerConfig(ModConfig.Type.CLIENT, SpaceClientConfig.SPEC);
         // Une fois tous les mods construits : chacun déclare à son tour, des deux côtés.
         context.getModEventBus().addListener((FMLLoadCompleteEvent event) -> event.enqueueWork(
                 () -> {

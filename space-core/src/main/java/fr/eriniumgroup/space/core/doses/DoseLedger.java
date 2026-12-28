@@ -117,6 +117,37 @@ public final class DoseLedger {
     }
 
     /**
+     * Replaces the dose of a subject; zero forgets it.
+     *
+     * @param subject  the player or the vessel
+     * @param sieverts its new dose
+     * @return false if its record cannot be read: nothing is changed
+     * @throws IllegalArgumentException if the value is negative or not a finite number
+     */
+    public boolean set(UUID subject, double sieverts) {
+        if (!(sieverts >= 0) || !Double.isFinite(sieverts)) {
+            throw new IllegalArgumentException("not a dose: " + sieverts);
+        }
+        if (kept.contains(subject)) {
+            return false;
+        }
+        if (sieverts == dose(subject)) {
+            return true;
+        }
+        Transaction write = new Transaction();
+        remember(subject);
+        if (sieverts > 0) {
+            doses.put(subject, sieverts);
+            write.put(key(subject), encode(sieverts));
+        } else {
+            doses.remove(subject);
+            write.remove(key(subject));
+        }
+        store.commit(write);
+        return true;
+    }
+
+    /**
      * Makes every dose decay by that much per hour; a dose that reaches zero is forgotten.
      *
      * @param perHour the sieverts lost per hour; zero, negative or not a number: nothing

@@ -1,0 +1,1260 @@
+package fr.eriniumgroup.space.gametest;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.RegisterSpaceEvent;
+import fr.eriniumgroup.space.api.SpaceApi;
+import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.environment.BodyEnvironment;
+import fr.eriniumgroup.space.api.environment.Environment;
+import fr.eriniumgroup.space.api.environment.EnvironmentExposureEvent;
+import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
+import fr.eriniumgroup.space.api.environment.EnvironmentProtection;
+import fr.eriniumgroup.space.api.environment.EnvironmentRule;
+import fr.eriniumgroup.space.api.environment.Exposure;
+import fr.eriniumgroup.space.api.environment.Hazard;
+import fr.eriniumgroup.space.api.environment.Subject;
+import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.api.zones.SubjectKind;
+import fr.eriniumgroup.space.api.zones.Zone;
+import fr.eriniumgroup.space.api.zones.ZoneShapes;
+import fr.eriniumgroup.space.config.ApplyMode;
+import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.Surface;
+import fr.eriniumgroup.space.core.coordinates.Quat;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.Motion;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.network.SpaceNetwork;
+import fr.eriniumgroup.space.server.SpaceServer;
+import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestAssertException;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.item.FallingBlockEntity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.projectile.Arrow;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.ForgeHooks;
+import net.minecraftforge.common.ForgeMod;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+/**
+ * Ce que l'environnement fait aux êtres et aux objets : pesanteur, souffle, expositions et doses. Chaque essai a son
+ * lot : les zones qu'il pose autour de sa structure toucheraient les voisins.
+ */
+@GameTestHolder(EriniumSpace.ID)
+@PrefixGameTestTemplate(false)
+public final class EnvironmentApplyGameTests {
+    private static final Id HOME = new Id(EriniumSpace.ID, "home");
+    private static final Id OVERWORLD = new Id("minecraft", "overworld");
+    private static final Id OXYGEN = new Id(EriniumSpace.ID, "test_oxygen");
+    private static final Id NEON = new Id(EriniumSpace.ID, "test_neon");
+    private static final Id CARBON = new Id(EriniumSpace.ID, "test_carbon");
+    private static final Id RECORDING = new Id(EriniumSpace.ID, "test_rule_recording");
+    private static final Id BROKEN = new Id(EriniumSpace.ID, "test_rule_broken");
+    private static final Id PROTECTION = new Id(EriniumSpace.ID, "test_protection");
+    private static final ResourceKey<Level> MOON = ResourceKey.create(Registries.DIMENSION,
+            ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "moon"));
+    private static final int FAR_X = 1_000_000;
+    private static final double EARTH = 9.81;
+    private static final double LUNAR = 1.62;
+    private static final double BASE = 0.08;
+
+    /** Le facteur de la protection d'essai pour ce sujet ; {@code -42} : elle lève. */
+    private static final Map<UUID, Double> FACTORS = new HashMap<>();
+    private static final Map<UUID, List<Exposure>> RULED = new HashMap<>();
+    private static final Map<UUID, List<Subject>> RULED_SUBJECTS = new HashMap<>();
+    private static final List<UUID> BREAKS = new ArrayList<>();
+
+    static void declare(RegisterSpaceEvent event) {
+        event.breathableGas(OXYGEN);
+        event.environmentRule(new EnvironmentRule() {
+            @Override
+            public Id id() {
+                return RECORDING;
+            }
+
+            @Override
+            public void apply(Subject subject, Environment environment, Exposure exposure) {
+                RULED.computeIfAbsent(subject.id(), id -> new ArrayList<>()).add(exposure);
+                RULED_SUBJECTS.computeIfAbsent(subject.id(), id -> new ArrayList<>()).add(subject);
+            }
+        });
+        event.environmentRule(new EnvironmentRule() {
+            @Override
+            public Id id() {
+                return BROKEN;
+            }
+
+            @Override
+            public void apply(Subject subject, Environment environment, Exposure exposure) {
+                if (BREAKS.contains(subject.id())) {
+                    throw new IllegalStateException("broken rule");
+                }
+            }
+        });
+        event.environmentProtection(new EnvironmentProtection() {
+            @Override
+            public Id id() {
+                return PROTECTION;
+            }
+
+            @Override
+            public double factor(Entity entity, Hazard hazard) {
+                return of(entity.getUUID());
+            }
+
+            @Override
+            public double factor(Subject subject, Hazard hazard) {
+                return of(subject.id());
+            }
+
+            private double of(UUID who) {
+                double factor = FACTORS.getOrDefault(who, 1.0);
+                if (factor == -42) {
+                    throw new IllegalStateException("broken protection");
+                }
+                return factor;
+            }
+        });
+    }
+
+    // Outils
+
+    /** Une exception dans une séquence ferait tomber le serveur : tout devient un échec de l'essai. */
+    private static Runnable guard(Runnable action) {
+        return () -> {
+            try {
+                action.run();
+            } catch (GameTestAssertException e) {
+                throw e;
+            } catch (RuntimeException | AssertionError e) {
+                EriniumSpace.LOGGER.error("environment apply test", e);
+                throw new GameTestAssertException(String.valueOf(e));
+            }
+        };
+    }
+
+    private static MinecraftServer server(GameTestHelper helper) {
+        return helper.getLevel().getServer();
+    }
+
+    private static SpaceService space(GameTestHelper helper) {
+        return SpaceApi.require(server(helper));
+    }
+
+    private static ServerLevel overworld(GameTestHelper helper) {
+        return server(helper).overworld();
+    }
+
+    private static CompoundTag data(String key, double value) {
+        CompoundTag data = new CompoundTag();
+        data.putDouble(key, value);
+        return data;
+    }
+
+    private static CompoundTag air(double pressure, Id gas, double share) {
+        CompoundTag data = data("pressure", pressure);
+        CompoundTag composition = new CompoundTag();
+        if (gas != null) {
+            composition.putDouble(gas.toString(), share);
+        }
+        data.put("composition", composition);
+        return data;
+    }
+
+    private static CompoundTag vacuum() {
+        return air(0, null, 0);
+    }
+
+    private static Anchor inWorld(Vec3 at) {
+        return new Anchor(Ref.level(OVERWORLD), Motion.fixed(at.x, at.y, at.z));
+    }
+
+    private static Anchor inSpace(double x, double y, double z) {
+        return new Anchor(Ref.body(HOME), Motion.fixed(x, y, z));
+    }
+
+    /** Une zone de conditions propres de ces côtés, centrée ici, dans l'Overworld. */
+    private static Zone zone(GameTestHelper helper, Vec3 at, double sizeX, double sizeY, double sizeZ,
+            CompoundTag data) {
+        return space(helper).zones().create(EnvironmentOverride.TYPE, inWorld(at),
+                ZoneShapes.box(sizeX, sizeY, sizeZ), data);
+    }
+
+    private static void remove(GameTestHelper helper, Zone... zones) {
+        for (Zone zone : zones) {
+            if (zone != null && space(helper).zones().get(zone.id()).isPresent()) {
+                space(helper).zones().remove(zone.id());
+            }
+        }
+    }
+
+    /** Une place à soi, loin de tout, en plein ciel : ni eau ni roche. */
+    private static Vec3 spot(GameTestHelper helper, int test) {
+        return new Vec3(FAR_X + test * 1000 + 0.5, 200, 0.5);
+    }
+
+    /**
+     * Le sol du milieu du chunk de la structure, qui tourne : la structure elle-même est sous terre, et un chunk voisin
+     * ne tourne pas. Les colonnes d'essai restent à moins de 7 blocs de là, dans le chunk.
+     */
+    private static Vec3 surface(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos structure = helper.absolutePos(BlockPos.ZERO);
+        int x = (structure.getX() & ~15) + 8;
+        int z = (structure.getZ() & ~15) + 8;
+        level.getChunk(x >> 4, z >> 4);
+        return new Vec3(x + 0.5, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z + 0.5);
+    }
+
+    /** Un joueur d'essai en survie, qui reste où on le pose : {@code doTick} le ferait tomber hors de sa zone. */
+    private static ServerPlayer survivor(GameTestHelper helper, ServerLevel level, Vec3 at) {
+        ServerPlayer player = TestPlayers.connected(helper);
+        player.setGameMode(GameType.SURVIVAL);
+        player.setNoGravity(true);
+        player.teleportTo(level, at.x, at.y, at.z, 0, 0);
+        return player;
+    }
+
+    private static void leave(ServerPlayer... players) {
+        for (ServerPlayer player : players) {
+            if (player != null && player.server.getPlayerList().getPlayer(player.getUUID()) == player) {
+                player.server.getPlayerList().remove(player);
+            }
+        }
+    }
+
+    private static Mob mob(ServerLevel level, EntityType<? extends Mob> type, Vec3 at) {
+        Mob mob = type.create(level);
+        mob.moveTo(at.x, at.y, at.z, 0, 0);
+        mob.setPersistenceRequired();
+        level.addFreshEntity(mob);
+        return mob;
+    }
+
+    private static double weight(LivingEntity entity) {
+        return entity.getAttribute(ForgeMod.ENTITY_GRAVITY.get()).getValue();
+    }
+
+    private static boolean weighsAsOnTheMoon(LivingEntity entity) {
+        return Math.abs(weight(entity) - BASE * LUNAR / EARTH) < 1e-6;
+    }
+
+    private static boolean weighsAsUsual(LivingEntity entity) {
+        return Math.abs(weight(entity) - BASE) < 1e-9
+                && entity.getAttribute(ForgeMod.ENTITY_GRAVITY.get()).getModifiers().isEmpty();
+    }
+
+    private static double dose(GameTestHelper helper, UUID who) {
+        return space(helper).environment().dose(who);
+    }
+
+    /** Les réglages d'origine : un essai tombé ne laisse rien au suivant. */
+    private static void fresh() {
+        Settings.reset();
+        FACTORS.clear();
+        RULED.clear();
+        RULED_SUBJECTS.clear();
+        BREAKS.clear();
+    }
+
+    // Pesanteur
+
+    @GameTest(template = "empty", batch = "envApplyFall", timeoutTicks = 200)
+    public static void lowGravityLetsAPlayerFallSlower(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 ground = surface(helper);
+        Vec3 high = ground.add(0, 40, 0);
+        Vec3 control = high.add(6, 0, 0);
+        Zone[] zone = new Zone[1];
+        Mob[] pig = new Mob[2];
+        ServerPlayer[] player = new ServerPlayer[1];
+        double[] start = new double[2];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, ground.add(0, 25, 0), 7, 60, 7, data("gravity", LUNAR));
+                    pig[0] = mob(level, EntityType.PIG, high);
+                    pig[1] = mob(level, EntityType.PIG, control);
+                    for (Mob each : pig) {
+                        each.setNoGravity(true);
+                    }
+                    player[0] = survivor(helper, level, high.add(2, 0, 0));
+                }))
+                .thenIdle(25)
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(weighsAsOnTheMoon(player[0]), "the player weighs " + weight(player[0]));
+                    helper.assertTrue(weighsAsOnTheMoon(pig[0]), "the pig weighs " + weight(pig[0]));
+                    helper.assertTrue(weighsAsUsual(pig[1]), "the pig outside weighs " + weight(pig[1]));
+                    pig[0].setPos(high);
+                    pig[1].setPos(control);
+                    for (int i = 0; i < 2; i++) {
+                        pig[i].setDeltaMovement(Vec3.ZERO);
+                        pig[i].setNoGravity(false);
+                        start[i] = pig[i].getY();
+                    }
+                }))
+                .thenIdle(20)
+                .thenExecute(guard(() -> {
+                    double slow = start[0] - pig[0].getY();
+                    double usual = start[1] - pig[1].getY();
+                    EriniumSpace.LOGGER.info("env apply: in 20 ticks a pig falls {} blocks on the moon and {} outside",
+                            slow, usual);
+                    remove(helper, zone[0]);
+                    pig[0].discard();
+                    pig[1].discard();
+                    leave(player[0]);
+                    helper.assertTrue(usual > 5, "the control only falls " + usual);
+                    helper.assertTrue(slow > 0.5 && slow < usual * 0.35, "falls " + slow + " against " + usual);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyFallDamage", timeoutTicks = 200)
+    public static void fallDamageFollowsTheLocalGravity(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 ground = surface(helper);
+        Zone[] zone = new Zone[1];
+        Mob[] pig = new Mob[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, ground, 7, 7, 7, data("gravity", LUNAR));
+                    pig[0] = mob(level, EntityType.PIG, ground);
+                }))
+                .thenIdle(15)
+                .thenExecute(guard(() -> {
+                    float[] light = ForgeHooks.onLivingFall(pig[0], 20, 1);
+                    helper.assertTrue(light != null && Math.abs(light[0] - 20 * LUNAR / EARTH) < 0.01,
+                            "a fall of 20 blocks on the moon counts " + (light == null ? "nothing" : light[0]));
+                    Settings.hold(SpaceConfig.GRAVITY_FALL_DAMAGE, false);
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenIdle(2)
+                .thenExecute(guard(() -> {
+                    float[] heavy = ForgeHooks.onLivingFall(pig[0], 20, 1);
+                    Settings.reset();
+                    remove(helper, zone[0]);
+                    pig[0].discard();
+                    helper.assertTrue(heavy != null && heavy[0] == 20, "with the setting off the fall counts "
+                            + (heavy == null ? "nothing" : heavy[0]));
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyLeave", timeoutTicks = 200)
+    public static void theModifierIsRemovedWhenTheZoneIsLeft(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 1);
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, at, 7, 7, 7, data("gravity", LUNAR));
+                    player[0] = survivor(helper, overworld(helper), at);
+                }))
+                .thenIdle(15)
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(weighsAsOnTheMoon(player[0]), "the player weighs " + weight(player[0]));
+                    player[0].teleportTo(overworld(helper), at.x + 50, at.y, at.z, 0, 0);
+                }))
+                .thenIdle(12)
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(weighsAsUsual(player[0]), "out of the zone the player weighs "
+                            + weight(player[0]));
+                    player[0].teleportTo(overworld(helper), at.x, at.y, at.z, 0, 0);
+                }))
+                .thenIdle(12)
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(weighsAsOnTheMoon(player[0]), "back in, the player weighs " + weight(player[0]));
+                    remove(helper, zone[0]);
+                }))
+                .thenIdle(12)
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(weighsAsUsual(player[0]), "the zone gone, the player weighs "
+                            + weight(player[0]));
+                    leave(player[0]);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyGone", timeoutTicks = 300)
+    public static void theModifierIsRemovedOnDisconnectDeathAndWorldChange(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 2);
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[3];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, at, 9, 9, 9, data("gravity", LUNAR));
+                    for (int i = 0; i < 3; i++) {
+                        player[i] = survivor(helper, overworld(helper), at.add(i - 1, 0, 0));
+                    }
+                }))
+                .thenIdle(15)
+                .thenExecute(guard(() -> {
+                    for (ServerPlayer each : player) {
+                        helper.assertTrue(weighsAsOnTheMoon(each), "a player weighs " + weight(each));
+                    }
+                    ServerPlayer gone = player[0];
+                    leave(gone);
+                    helper.assertTrue(weighsAsUsual(gone), "disconnected, weighs " + weight(gone));
+
+                    ServerPlayer dead = player[1];
+                    dead.kill();
+                    player[1] = server(helper).getPlayerList().respawn(dead, false);
+                    player[1].connection.player = player[1];
+                    helper.assertTrue(weighsAsUsual(dead), "the dead body weighs " + weight(dead));
+                    helper.assertTrue(weighsAsUsual(player[1]), "respawned, weighs " + weight(player[1]));
+
+                    ServerPlayer traveller = player[2];
+                    traveller.teleportTo(server(helper).getLevel(Level.NETHER), 0.5, 100, 0.5, 0, 0);
+                    helper.assertTrue(weighsAsUsual(traveller), "in the Nether, weighs " + weight(traveller));
+                }))
+                .thenIdle(15)
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(weighsAsUsual(player[2]), "later in the Nether, weighs " + weight(player[2]));
+                    remove(helper, zone[0]);
+                    leave(player[1], player[2]);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyOff", timeoutTicks = 300)
+    public static void noModifierRemainsWhenTheSettingIsTurnedOff(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 ground = surface(helper);
+        Zone[] zone = new Zone[1];
+        Mob[] pig = new Mob[1];
+        ServerPlayer[] player = new ServerPlayer[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, ground, 9, 9, 9, data("gravity", LUNAR));
+                    pig[0] = mob(level, EntityType.PIG, ground);
+                    player[0] = survivor(helper, level, ground);
+                }))
+                .thenIdle(15)
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(weighsAsOnTheMoon(pig[0]) && weighsAsOnTheMoon(player[0]), "not applied first: "
+                            + weight(pig[0]) + " " + weight(player[0]));
+                    Settings.hold(SpaceConfig.APPLY_GRAVITY, ApplyMode.OFF);
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenIdle(3)
+                .thenExecute(guard(() -> {
+                    boolean off = weighsAsUsual(pig[0]) && weighsAsUsual(player[0]);
+                    String weights = weight(pig[0]) + " " + weight(player[0]);
+                    Settings.reset();
+                    remove(helper, zone[0]);
+                    pig[0].discard();
+                    leave(player[0]);
+                    helper.assertTrue(off, "turned off, they weigh " + weights);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyObjects", timeoutTicks = 200)
+    public static void aNonLivingEntityFallsWithTheLocalGravity(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 ground = surface(helper);
+        Zone[] zone = new Zone[1];
+        Entity[][] things = new Entity[2][3];
+        double[][] start = new double[2][3];
+        helper.startSequence()
+                .thenExecute(guard(() -> zone[0] = zone(helper, ground.add(0, 25, 0), 5, 70, 9, data("gravity", LUNAR))))
+                .thenIdle(3)
+                .thenExecute(guard(() -> {
+                    for (int side = 0; side < 2; side++) {
+                        Vec3 high = ground.add(side == 0 ? 0 : 6, 40, 0);
+                        ItemEntity item = new ItemEntity(level, high.x, high.y, high.z - 2,
+                                new ItemStack(Items.STICK), 0, 0, 0);
+                        level.addFreshEntity(item);
+                        Arrow arrow = new Arrow(level, high.x, high.y, high.z);
+                        level.addFreshEntity(arrow);
+                        BlockPos block = BlockPos.containing(high.x, high.y, high.z + 2);
+                        things[side] = new Entity[] {item, arrow,
+                                FallingBlockEntity.fall(level, block, Blocks.SAND.defaultBlockState())};
+                        for (int i = 0; i < 3; i++) {
+                            start[side][i] = things[side][i].getY();
+                        }
+                    }
+                }))
+                .thenIdle(20)
+                .thenExecute(guard(() -> {
+                    List<String> wrong = new ArrayList<>();
+                    for (int i = 0; i < 3; i++) {
+                        double slow = start[0][i] - things[0][i].getY();
+                        double usual = start[1][i] - things[1][i].getY();
+                        String name = things[0][i].getType().getDescriptionId();
+                        EriniumSpace.LOGGER.info("env apply: in 20 ticks {} falls {} on the moon and {} outside", name,
+                                slow, usual);
+                        double ratio = slow / usual;
+                        if (!(usual > 3) || Math.abs(ratio - LUNAR / EARTH) > 0.08) {
+                            wrong.add(name + " falls " + slow + " against " + usual);
+                        }
+                        things[0][i].discard();
+                        things[1][i].discard();
+                    }
+                    remove(helper, zone[0]);
+                    helper.assertTrue(wrong.isEmpty(), String.join("; ", wrong));
+                }))
+                .thenSucceed();
+    }
+
+    /** Une flèche plantée ne doit pas accumuler de vitesse : libérée, elle tombe, elle ne s'envole pas. */
+    @GameTest(template = "empty", batch = "envApplyStuck", timeoutTicks = 300)
+    public static void anArrowInTheGroundIsNotPushed(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 base = surface(helper);
+        BlockPos stone = BlockPos.containing(base.add(0, 20, 0));
+        Zone[] zone = new Zone[1];
+        Arrow[] arrow = new Arrow[1];
+        double[] stuck = new double[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    level.setBlockAndUpdate(stone, Blocks.STONE.defaultBlockState());
+                    zone[0] = zone(helper, base.add(0, 20, 0), 7, 40, 7, data("gravity", LUNAR));
+                    arrow[0] = new Arrow(level, stone.getX() + 0.5, stone.getY() + 2.5, stone.getZ() + 0.5);
+                    arrow[0].setDeltaMovement(0, -1, 0);
+                    level.addFreshEntity(arrow[0]);
+                }))
+                .thenIdle(60)
+                .thenExecute(guard(() -> {
+                    stuck[0] = arrow[0].getY();
+                    helper.assertTrue(stuck[0] > stone.getY() + 0.5 && stuck[0] < stone.getY() + 1.5,
+                            "the arrow is not stuck in the block: " + stuck[0]);
+                    level.setBlockAndUpdate(stone, Blocks.AIR.defaultBlockState());
+                }))
+                .thenExecuteFor(10, guard(() -> helper.assertTrue(arrow[0].getY() < stuck[0] + 0.001,
+                        "the freed arrow flies up: " + arrow[0].getY() + " from " + stuck[0])))
+                .thenExecute(guard(() -> {
+                    double now = arrow[0].getY();
+                    arrow[0].discard();
+                    remove(helper, zone[0]);
+                    helper.assertTrue(now < stuck[0] - 0.2, "the freed arrow does not fall: " + now);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyBudget", timeoutTicks = 400)
+    public static void theSweepNeverExceedsItsBudget(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 ground = surface(helper);
+        Zone[] zone = new Zone[1];
+        List<ItemEntity> items = new ArrayList<>();
+        int[] most = new int[1];
+        Settings.hold(SpaceConfig.MAX_ENTITIES_PER_TICK, 100);
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, ground.add(0, 10, 0), 9, 40, 9, data("gravity", LUNAR));
+                    for (int i = 0; i < 2000; i++) {
+                        // Une épée ne se rassemble pas avec sa voisine : deux mille entités restent.
+                        ItemEntity item = new ItemEntity(level, ground.x, ground.y + 20, ground.z,
+                                new ItemStack(Items.WOODEN_SWORD), 0, 0, 0);
+                        level.addFreshEntity(item);
+                        items.add(item);
+                    }
+                }))
+                .thenExecuteFor(40, guard(() -> {
+                    int visits = SpaceServer.get().sweepVisits();
+                    most[0] = Math.max(most[0], visits);
+                    helper.assertTrue(visits <= 100, "the sweep looked at " + visits + " entities in one tick");
+                }))
+                .thenExecute(guard(() -> {
+                    items.forEach(Entity::discard);
+                    remove(helper, zone[0]);
+                    Settings.reset();
+                    helper.assertTrue(most[0] == 100, "the sweep looked at no more than " + most[0]);
+                }))
+                .thenSucceed();
+    }
+
+    /** Une étiquette de type d'entité : ce qu'un mod conduit lui-même n'est pas touché. */
+    @GameTest(template = "empty", batch = "envApplyTag", timeoutTicks = 200)
+    public static void aTaggedTypeKeepsItsGravity(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 ground = surface(helper);
+        Zone[] zone = new Zone[1];
+        Mob[] mobs = new Mob[2];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, ground, 9, 9, 9, data("gravity", LUNAR));
+                    mobs[0] = mob(level, EntityType.PANDA, ground);
+                    mobs[1] = mob(level, EntityType.PIG, ground);
+                }))
+                .thenIdle(15)
+                .thenExecute(guard(() -> {
+                    boolean kept = weighsAsUsual(mobs[0]);
+                    boolean changed = weighsAsOnTheMoon(mobs[1]);
+                    mobs[0].discard();
+                    mobs[1].discard();
+                    remove(helper, zone[0]);
+                    helper.assertTrue(changed, "the pig is not on the moon");
+                    helper.assertTrue(kept, "the tagged panda was changed");
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyDeclared", timeoutTicks = 300)
+    public static void autoTurnsOnWhenABodyDeclaresItsEnvironment(GameTestHelper helper) {
+        fresh();
+        ServerLevel moon = server(helper).getLevel(MOON);
+        ServerPlayer[] player = new ServerPlayer[1];
+        SpaceService space = space(helper);
+        helper.startSequence()
+                .thenExecute(guard(() -> player[0] = survivor(helper, moon, new Vec3(0.5, moon.getSeaLevel(), 0.5))))
+                .thenIdle(15)
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(weighsAsUsual(player[0]), "nothing is declared, the player weighs "
+                            + weight(player[0]));
+                    Body home = space.universe().body(HOME).orElseThrow();
+                    space.bodies().put(BodyEnvironment.KEY.set(home.toBuilder(), BodyEnvironment.builder().build())
+                            .build());
+                }))
+                .thenIdle(15)
+                .thenExecute(guard(() -> {
+                    double weighs = weight(player[0]);
+                    space.bodies().reset(HOME);
+                    helper.assertTrue(weighs < BASE * 0.2, "a body declares its environment, the player weighs "
+                            + weighs);
+                }))
+                .thenIdle(15)
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(weighsAsUsual(player[0]), "the declaration gone, the player weighs "
+                            + weight(player[0]));
+                    Settings.hold(SpaceConfig.APPLY_GRAVITY, ApplyMode.ON);
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenIdle(15)
+                .thenExecute(guard(() -> {
+                    double on = weight(player[0]);
+                    Settings.reset();
+                    leave(player[0]);
+                    helper.assertTrue(on < BASE * 0.2, "with ON the player weighs " + on);
+                }))
+                .thenSucceed();
+    }
+
+    /** Là où aucune couche ne dit rien, les zéros des conditions n'atteignent personne : ni poids, ni air, ni dose. */
+    @GameTest(template = "empty", batch = "envApplySilent", timeoutTicks = 300)
+    public static void aPlaceNobodySpeaksOfIsLeftAsItIs(GameTestHelper helper) {
+        fresh();
+        ServerLevel nether = server(helper).getLevel(Level.NETHER);
+        Vec3 at = spot(helper, 16);
+        BlockPos pos = BlockPos.containing(at);
+        ServerPlayer[] player = new ServerPlayer[1];
+        Mob[] pig = new Mob[1];
+        nether.setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, true);
+        nether.getChunk(pos);
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    player[0] = survivor(helper, nether, at);
+                    pig[0] = mob(nether, EntityType.PIG, at.add(2, 0, 0));
+                    pig[0].setNoAi(true);
+                    pig[0].setNoGravity(true);
+                }))
+                .thenExecuteFor(40, guard(() -> player[0].doTick()))
+                .thenExecute(guard(() -> {
+                    String weights = weight(player[0]) + " " + weight(pig[0]);
+                    boolean usual = weighsAsUsual(player[0]) && weighsAsUsual(pig[0]);
+                    int air = player[0].getAirSupply();
+                    UUID who = player[0].getUUID();
+                    double dose = dose(helper, who);
+                    List<Exposure> ruled = RULED.getOrDefault(who, List.of());
+                    leave(player[0]);
+                    pig[0].discard();
+                    nether.setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, false);
+                    helper.assertTrue(usual, "the player and the pig weigh " + weights);
+                    helper.assertTrue(air == 300, "the air supply is " + air);
+                    helper.assertTrue(dose == 0 && ruled.isEmpty(), "dose " + dose + ", heard " + ruled);
+                }))
+                .thenSucceed();
+    }
+
+    // Souffle
+
+    @GameTest(template = "empty", batch = "envApplyBreath", timeoutTicks = 300)
+    public static void aPlayerWithoutOxygenStopsBreathing(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 3);
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[3];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, at, 9, 9, 9, vacuum());
+                    player[0] = survivor(helper, overworld(helper), at);
+                    player[1] = survivor(helper, overworld(helper), at.add(100, 0, 0));
+                    player[2] = survivor(helper, overworld(helper), at.add(1, 0, 0));
+                    player[2].setGameMode(GameType.CREATIVE);
+                }))
+                .thenExecuteFor(60, guard(() -> {
+                    for (ServerPlayer each : player) {
+                        each.doTick();
+                    }
+                }))
+                .thenExecute(guard(() -> {
+                    int[] air = {player[0].getAirSupply(), player[1].getAirSupply(), player[2].getAirSupply()};
+                    leave(player);
+                    remove(helper, zone[0]);
+                    helper.assertTrue(air[0] < 260, "in the vacuum the air supply is " + air[0]);
+                    helper.assertTrue(air[1] == 300, "outside the air supply is " + air[1]);
+                    helper.assertTrue(air[2] == 300, "in creative the air supply is " + air[2]);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyRoom", timeoutTicks = 400)
+    public static void aSealedRoomLetsThePlayerBreathe(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = overworld(helper);
+        BlockPos first = BlockPos.containing(spot(helper, 4)).atY(200);
+        BlockPos middle = first.offset(2, 2, 2);
+        Zone[] zone = new Zone[2];
+        ServerPlayer[] player = new ServerPlayer[2];
+        level.setChunkForced(first.getX() >> 4, first.getZ() >> 4, true);
+        for (BlockPos pos : BlockPos.betweenClosed(first.offset(-1, -1, -1), first.offset(5, 5, 5))) {
+            boolean inside = pos.getX() >= first.getX() && pos.getX() < first.getX() + 5 && pos.getY() >= first.getY()
+                    && pos.getY() < first.getY() + 5 && pos.getZ() >= first.getZ() && pos.getZ() < first.getZ() + 5;
+            Block block = inside ? Blocks.AIR : Blocks.STONE;
+            level.setBlock(pos, block.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        }
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, Vec3.atCenterOf(middle), 40, 40, 40, vacuum());
+                    zone[1] = space(helper).volumes().pressurize(level, middle, Environment.builder().gravity(EARTH)
+                            .pressure(101.3).temperature(293).gas(OXYGEN, 0.21).build());
+                    player[0] = survivor(helper, level, Vec3.atBottomCenterOf(middle.below(2)));
+                    player[1] = survivor(helper, level, Vec3.atBottomCenterOf(middle.offset(10, -2, 0)));
+                }))
+                .thenExecuteFor(60, guard(() -> {
+                    player[0].doTick();
+                    player[1].doTick();
+                }))
+                .thenExecute(guard(() -> {
+                    int inside = player[0].getAirSupply();
+                    int outside = player[1].getAirSupply();
+                    leave(player);
+                    remove(helper, zone);
+                    level.setChunkForced(first.getX() >> 4, first.getZ() >> 4, false);
+                    helper.assertTrue(inside == 300, "in the sealed room the air supply is " + inside);
+                    helper.assertTrue(outside < 260, "outside it the air supply is " + outside);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyGases", timeoutTicks = 400)
+    public static void onlyEnoughOfABreathableGasKeepsAPlayerAlive(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 5);
+        List<CompoundTag> airs = List.of(air(101, OXYGEN, 0.21), air(101, OXYGEN, 0.05), air(101, CARBON, 1),
+                air(101, NEON, 1), data("pressure", 101), air(5, OXYGEN, 1));
+        Zone[] zone = new Zone[airs.size()];
+        ServerPlayer[] player = new ServerPlayer[airs.size()];
+        Settings.hold(SpaceConfig.BREATH_GASES, List.of(NEON.toString()));
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenExecute(guard(() -> {
+                    for (int i = 0; i < airs.size(); i++) {
+                        zone[i] = zone(helper, at.add(100 * i, 0, 0), 9, 9, 9, airs.get(i));
+                        player[i] = survivor(helper, overworld(helper), at.add(100 * i, 0, 0));
+                    }
+                }))
+                .thenExecuteFor(50, guard(() -> {
+                    for (ServerPlayer each : player) {
+                        each.doTick();
+                    }
+                }))
+                .thenExecute(guard(() -> {
+                    List<Boolean> breathes = new ArrayList<>();
+                    for (ServerPlayer each : player) {
+                        breathes.add(each.getAirSupply() == 300);
+                    }
+                    leave(player);
+                    remove(helper, zone);
+                    Settings.reset();
+                    // Assez d'oxygène, trop peu, aucun gaz connu, un gaz du réglage, composition tue, pression trop basse.
+                    helper.assertTrue(breathes.equals(List.of(true, false, false, true, true, false)),
+                            "who breathes: " + breathes);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyCreatures", timeoutTicks = 300)
+    public static void creaturesSuffocateButNotTheUndeadNorTheTagged(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 ground = surface(helper);
+        Zone[] zone = new Zone[1];
+        Mob[] mobs = new Mob[3];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, ground, 11, 11, 11, vacuum());
+                    mobs[0] = mob(level, EntityType.PIG, ground);
+                    mobs[1] = mob(level, EntityType.ZOMBIE, ground);
+                    mobs[2] = mob(level, EntityType.GOAT, ground);
+                    for (Mob each : mobs) {
+                        each.setNoAi(true);
+                    }
+                }))
+                .thenIdle(60)
+                .thenExecute(guard(() -> {
+                    int[] air = {mobs[0].getAirSupply(), mobs[1].getAirSupply(), mobs[2].getAirSupply()};
+                    for (Mob each : mobs) {
+                        each.discard();
+                    }
+                    remove(helper, zone[0]);
+                    helper.assertTrue(air[0] < 260, "the pig has " + air[0] + " air");
+                    helper.assertTrue(air[1] == 300, "the zombie has " + air[1] + " air");
+                    helper.assertTrue(air[2] == 300, "the tagged goat has " + air[2] + " air");
+                }))
+                .thenSucceed();
+    }
+
+    // Expositions et doses
+
+    @GameTest(template = "empty", batch = "envApplyDose", timeoutTicks = 300)
+    public static void radiationAccumulatesTheDose(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 6);
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[2];
+        double[] dose = new double[1];
+        int[] tick = new int[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, at, 9, 9, 9, data("radiation", 3600));
+                    player[0] = survivor(helper, overworld(helper), at);
+                    player[1] = survivor(helper, overworld(helper), at.add(100, 0, 0));
+                }))
+                .thenIdle(30)
+                .thenExecute(guard(() -> {
+                    dose[0] = dose(helper, player[0].getUUID());
+                    tick[0] = server(helper).getTickCount();
+                    helper.assertTrue(dose[0] > 0, "no dose after 30 ticks");
+                }))
+                .thenIdle(100)
+                .thenExecute(guard(() -> {
+                    double got = dose(helper, player[0].getUUID()) - dose[0];
+                    double expected = (server(helper).getTickCount() - tick[0]) / 20.0;
+                    double outside = dose(helper, player[1].getUUID());
+                    List<Exposure> ruled = RULED.getOrDefault(player[0].getUUID(), List.of());
+                    UUID who = player[0].getUUID();
+                    leave(player);
+                    remove(helper, zone[0]);
+                    helper.assertTrue(Math.abs(got - expected) <= 0.55, "1 Sv/s for " + expected + " s gave " + got);
+                    helper.assertTrue(outside == 0, "outside: " + outside);
+                    helper.assertTrue(!ruled.isEmpty() && ruled.stream().allMatch(e -> e.hazard() == Hazard.RADIATION
+                            && e.value() == 3600) && ruled.stream().mapToDouble(Exposure::seconds).max().orElse(0) > 0,
+                            "the rule heard " + ruled);
+                    helper.assertTrue(ruled.get(ruled.size() - 1).dose() > 4 && dose(helper, who) > 4,
+                            "the rule is not told the dose: " + ruled.get(ruled.size() - 1));
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyProtection", timeoutTicks = 300)
+    public static void aProtectionLowersTheDose(GameTestHelper helper) {
+        fresh();
+        protection(helper, spot(helper, 7), new double[] {1, 0.5, 0}, new double[] {1, 0.5, 0});
+    }
+
+    @GameTest(template = "empty", batch = "envApplyClamp", timeoutTicks = 300)
+    public static void protectionFactorIsClamped(GameTestHelper helper) {
+        fresh();
+        // Trop, négatif, pas un nombre, et une protection qui lève.
+        protection(helper, spot(helper, 8), new double[] {1, 5, -3, Double.NaN, -42}, new double[] {1, 1, 0, 1, 1});
+    }
+
+    private static void protection(GameTestHelper helper, Vec3 at, double[] factors, double[] shares) {
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[factors.length];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, at, 17, 9, 9, data("radiation", 3600));
+                    for (int i = 0; i < factors.length; i++) {
+                        player[i] = survivor(helper, overworld(helper), at.add(i, 0, 0));
+                        FACTORS.put(player[i].getUUID(), factors[i]);
+                    }
+                }))
+                .thenIdle(105)
+                .thenExecute(guard(() -> {
+                    List<String> wrong = new ArrayList<>();
+                    double whole = dose(helper, player[0].getUUID());
+                    for (int i = 1; i < factors.length; i++) {
+                        double got = dose(helper, player[i].getUUID());
+                        if (!(Math.abs(got - shares[i] * whole) <= 0.6)) {
+                            wrong.add("factor " + factors[i] + " gives " + got + " of " + whole);
+                        }
+                    }
+                    leave(player);
+                    remove(helper, zone[0]);
+                    FACTORS.clear();
+                    helper.assertTrue(whole > 3, "no dose to compare with: " + whole);
+                    helper.assertTrue(wrong.isEmpty(), String.join("; ", wrong));
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyCancel", timeoutTicks = 300)
+    public static void exposureEventCanBeCancelled(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 9);
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[2];
+        List<EnvironmentExposureEvent> heard = new ArrayList<>();
+        Consumer<EnvironmentExposureEvent> listener = event -> {
+            if (player[0] != null && event.subject().id().equals(player[0].getUUID())) {
+                heard.add(event);
+                event.setCanceled(true);
+            }
+        };
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, EnvironmentExposureEvent.class, listener);
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, at, 9, 9, 9, data("radiation", 3600));
+                    player[0] = survivor(helper, overworld(helper), at);
+                    player[1] = survivor(helper, overworld(helper), at.add(1, 0, 0));
+                }))
+                .thenIdle(45)
+                .thenExecute(guard(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(listener);
+                    UUID cancelled = player[0].getUUID();
+                    double dose = dose(helper, cancelled);
+                    double other = dose(helper, player[1].getUUID());
+                    boolean ruled = RULED.containsKey(cancelled);
+                    leave(player);
+                    remove(helper, zone[0]);
+                    helper.assertTrue(!heard.isEmpty() && heard.get(0).hazard() == Hazard.RADIATION
+                            && heard.get(0).value() == 3600
+                            && heard.get(0).subject().kind() == SubjectKind.PLAYER
+                            && heard.get(0).environment().radiation() == 3600, "heard " + heard.size() + " events");
+                    helper.assertTrue(dose == 0 && !ruled, "cancelled, the dose is " + dose + ", ruled " + ruled);
+                    helper.assertTrue(other > 0, "the other has no dose");
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyBrokenRule", timeoutTicks = 300)
+    public static void aRuleThatThrowsIsLoggedAndDoesNotBreakTheTick(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 10);
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[2];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, at, 9, 9, 9, data("radiation", 3600));
+                    player[0] = survivor(helper, overworld(helper), at);
+                    player[1] = survivor(helper, overworld(helper), at.add(1, 0, 0));
+                    BREAKS.add(player[0].getUUID());
+                }))
+                .thenIdle(45)
+                .thenExecute(guard(() -> {
+                    double first = dose(helper, player[0].getUUID());
+                    double second = dose(helper, player[1].getUUID());
+                    int heard = RULED.getOrDefault(player[0].getUUID(), List.of()).size();
+                    int reports = SpaceServer.get().effectReports(BROKEN);
+                    BREAKS.clear();
+                    leave(player);
+                    remove(helper, zone[0]);
+                    helper.assertTrue(first > 1 && second > 1, "doses " + first + " " + second);
+                    helper.assertTrue(heard >= 3, "the other rule heard " + heard);
+                    helper.assertTrue(reports == 1, "the broken rule was logged " + reports + " times");
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyColdHeat", timeoutTicks = 300)
+    public static void coldHeatAndVacuumArePublished(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 11);
+        List<CompoundTag> places = List.of(data("temperature", 100), data("temperature", 400), vacuum(),
+                data("temperature", 300));
+        Zone[] zone = new Zone[places.size()];
+        ServerPlayer[] player = new ServerPlayer[places.size()];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    for (int i = 0; i < places.size(); i++) {
+                        zone[i] = zone(helper, at.add(100 * i, 0, 0), 9, 9, 9, places.get(i));
+                        player[i] = survivor(helper, overworld(helper), at.add(100 * i, 0, 0));
+                    }
+                }))
+                .thenIdle(25)
+                .thenExecute(guard(() -> {
+                    List<String> heard = new ArrayList<>();
+                    for (ServerPlayer each : player) {
+                        List<Exposure> ruled = RULED.getOrDefault(each.getUUID(), List.of());
+                        heard.add(ruled.isEmpty() ? "nothing" : ruled.get(0).hazard() + " "
+                                + Math.round(ruled.get(0).value() * 100) / 100.0 + " " + ruled.get(0).dose());
+                    }
+                    leave(player);
+                    remove(helper, zone);
+                    helper.assertTrue(heard.equals(List.of("COLD 173.15 0.0", "HEAT 76.85 0.0", "VACUUM 6.3 0.0",
+                            "nothing")), "heard " + heard);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyRestart")
+    public static void theDoseSurvivesARestart(GameTestHelper helper) {
+        fresh();
+        UUID player = UUID.randomUUID();
+        UUID vessel = UUID.randomUUID();
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(space(helper).environment().setDose(player, 7), "the dose was not set");
+                    space(helper).environment().setDose(vessel, 0.25);
+                    SpaceServer.get().restartEnvironmentEffects();
+                    helper.assertTrue(dose(helper, player) == 7 && dose(helper, vessel) == 0.25,
+                            "read back " + dose(helper, player) + " " + dose(helper, vessel));
+                    space(helper).environment().setDose(player, 5000);
+                    helper.assertTrue(dose(helper, player) == 1000, "above the maximum: " + dose(helper, player));
+                    space(helper).environment().setDose(player, 0);
+                    space(helper).environment().setDose(vessel, 0);
+                    SpaceServer.get().restartEnvironmentEffects();
+                    helper.assertTrue(dose(helper, player) == 0, "a cured player keeps " + dose(helper, player));
+                }))
+                .thenSucceed();
+    }
+
+    /** Le mod de la règle retiré, ou l'effet coupé : la dose reste, personne ne la compte plus. */
+    @GameTest(template = "empty", batch = "envApplyKept", timeoutTicks = 400)
+    public static void aRemovedRuleKeepsTheDose(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 12);
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[1];
+        double[] dose = new double[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, at, 9, 9, 9, data("radiation", 3600));
+                    player[0] = survivor(helper, overworld(helper), at);
+                }))
+                .thenIdle(45)
+                .thenExecute(guard(() -> Settings.hold(SpaceConfig.APPLY_RADIATION, ApplyMode.OFF)))
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenIdle(3)
+                .thenExecute(guard(() -> {
+                    dose[0] = dose(helper, player[0].getUUID());
+                    helper.assertTrue(dose[0] > 1, "no dose: " + dose[0]);
+                    SpaceServer.get().restartEnvironmentEffects();
+                }))
+                .thenIdle(40)
+                .thenExecute(guard(() -> {
+                    double now = dose(helper, player[0].getUUID());
+                    Settings.reset();
+                    leave(player[0]);
+                    remove(helper, zone[0]);
+                    helper.assertTrue(now == dose[0], "switched off, the dose went from " + dose[0] + " to " + now);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyDecay", timeoutTicks = 700)
+    public static void theDoseDecaysAndStopsAtItsMaximum(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 13);
+        UUID healing = UUID.randomUUID();
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[1];
+        Settings.hold(SpaceConfig.DOSE_DECAY_PER_HOUR, 360.0);
+        Settings.hold(SpaceConfig.MAX_DOSE, 3.0);
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenExecute(guard(() -> {
+                    space(helper).environment().setDose(healing, 50);
+                    helper.assertTrue(dose(helper, healing) == 3, "the maximum is not held: " + dose(helper, healing));
+                    zone[0] = zone(helper, at, 9, 9, 9, data("radiation", 36000));
+                    player[0] = survivor(helper, overworld(helper), at);
+                }))
+                .thenIdle(410)
+                .thenExecute(guard(() -> {
+                    double decayed = dose(helper, healing);
+                    double capped = dose(helper, player[0].getUUID());
+                    space(helper).environment().setDose(healing, 0);
+                    leave(player[0]);
+                    remove(helper, zone[0]);
+                    Settings.reset();
+                    // 0,1 Sv/s pendant environ vingt secondes.
+                    helper.assertTrue(decayed > 0.5 && decayed < 2.1, "after 20 s the dose of 3 is " + decayed);
+                    helper.assertTrue(capped <= 3 && capped >= 2, "the dose of the player is " + capped);
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "envApplyVessel", timeoutTicks = 300)
+    public static void aVesselHasItsOwnDose(GameTestHelper helper) {
+        fresh();
+        SpaceService space = space(helper);
+        BlockPos ground = BlockPos.containing(spot(helper, 14));
+        Zone[] zone = new Zone[2];
+        Vessel[] ship = new Vessel[2];
+        ServerPlayer[] player = new ServerPlayer[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = space.zones().create(EnvironmentOverride.TYPE, inSpace(7e7, 0, 0),
+                            ZoneShapes.sphere(1000), data("radiation", 3600));
+                    zone[1] = zone(helper, Vec3.atCenterOf(ground), 9, 9, 9, data("radiation", 7200));
+                    ship[0] = space.vessels().request(TestDeclarations.SHIP).at(Destination.orbit(HOME)).create();
+                    ship[1] = space.vessels().request(TestDeclarations.SHIP).at(Destination.orbit(HOME)).create();
+                    space.vessels().release(ship[0].id(), inSpace(7e7, 0, 0));
+                    space.vessels().land(ship[1].id(), HOME, Surface.MAIN, new WorldPos(OVERWORLD,
+                            new Vec3d(ground.getX() + 0.5, ground.getY(), ground.getZ() + 0.5), Quat.IDENTITY));
+                    player[0] = survivor(helper, overworld(helper), Vec3.atCenterOf(ground).add(200, 0, 0));
+                }))
+                .thenIdle(45)
+                .thenExecute(guard(() -> {
+                    double flying = dose(helper, ship[0].id());
+                    double landed = dose(helper, ship[1].id());
+                    double nobody = dose(helper, player[0].getUUID());
+                    List<Subject> subjects = RULED_SUBJECTS.getOrDefault(ship[0].id(), List.of());
+                    space.vessels().remove(ship[0].id());
+                    space.vessels().remove(ship[1].id());
+                    leave(player[0]);
+                    remove(helper, zone);
+                    helper.assertTrue(flying > 1 && landed > 2, "doses of the vessels " + flying + " " + landed);
+                    helper.assertTrue(nobody == 0, "the far player has " + nobody);
+                    helper.assertTrue(!subjects.isEmpty() && subjects.get(0).kind() == SubjectKind.VESSEL
+                            && subjects.get(0).player().isEmpty(), "the rule heard " + subjects);
+                }))
+                .thenSucceed();
+    }
+
+    // Le son du vide
+
+    /** La pression ne part que vers qui l'a demandée, et seulement quand elle change. */
+    @GameTest(template = "empty", batch = "envApplyPressure", timeoutTicks = 300)
+    public static void thePressureIsSentOnlyToWhoAsks(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 15);
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[2];
+        List<SpaceNetwork.Pressure> asked = new ArrayList<>();
+        List<SpaceNetwork.Pressure> other = new ArrayList<>();
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, at, 9, 9, 9, vacuum());
+                    player[0] = survivor(helper, overworld(helper), at);
+                    player[1] = survivor(helper, overworld(helper), at.add(1, 0, 0));
+                    SpaceServer.get().listenToPressure(player[0], true);
+                }))
+                .thenIdle(45)
+                .thenExecute(guard(() -> {
+                    drain(player[0], asked);
+                    drain(player[1], other);
+                    player[0].teleportTo(overworld(helper), at.x + 100, at.y, at.z, 0, 0);
+                }))
+                .thenIdle(25)
+                .thenExecute(guard(() -> {
+                    drain(player[0], asked);
+                    drain(player[1], other);
+                    leave(player);
+                    remove(helper, zone[0]);
+                    helper.assertTrue(asked.size() == 2 && asked.get(0).kpa() == 0 && asked.get(0).vacuum()
+                            && Float.isNaN(asked.get(1).kpa()) && !asked.get(1).vacuum(), "sent " + asked);
+                    helper.assertTrue(other.isEmpty(), "sent without being asked: " + other);
+                }))
+                .thenSucceed();
+    }
+
+    private static void drain(ServerPlayer player, List<SpaceNetwork.Pressure> into) {
+        EmbeddedChannel channel = (EmbeddedChannel) player.connection.connection.channel();
+        channel.runPendingTasks();
+        Object message;
+        while ((message = channel.readOutbound()) != null) {
+            if (message instanceof ClientboundCustomPayloadPacket payload) {
+                SpaceNetwork.pressure(payload.getIdentifier(), payload.getData()).ifPresent(into::add);
+            }
+        }
+    }
+
+    // Coût, noté et non jugé
+
+    @GameTest(template = "empty", batch = "envApplyCost", timeoutTicks = 600)
+    public static void theCostOfAHundredPlayersAndOfTheSweepIsWritten(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 ground = surface(helper);
+        Zone[] zone = new Zone[1];
+        List<ServerPlayer> players = new ArrayList<>();
+        List<ItemEntity> items = new ArrayList<>();
+        long[] nanos = new long[3];
+        int[] ticks = new int[1];
+        CompoundTag everything = air(50, OXYGEN, 0.5);
+        everything.putDouble("gravity", LUNAR);
+        everything.putDouble("radiation", 1);
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, ground.add(0, 10, 0), 25, 40, 25, everything);
+                    for (int i = 0; i < 100; i++) {
+                        players.add(survivor(helper, level, ground.add(i % 10, 0, i / 10)));
+                    }
+                }))
+                .thenIdle(20)
+                .thenExecuteFor(100, guard(() -> {
+                    long spent = SpaceServer.get().environmentEffectsNanos();
+                    nanos[0] += spent;
+                    nanos[1] = Math.max(nanos[1], spent);
+                    ticks[0]++;
+                }))
+                .thenExecute(guard(() -> {
+                    players.forEach(player -> leave(player));
+                    for (int i = 0; i < 2000; i++) {
+                        ItemEntity item = new ItemEntity(level, ground.x + i % 7, ground.y + 25, ground.z + i % 5,
+                                new ItemStack(Items.WOODEN_SWORD), 0, 0, 0);
+                        level.addFreshEntity(item);
+                        items.add(item);
+                    }
+                }))
+                .thenIdle(2)
+                .thenExecuteFor(8, guard(() -> nanos[2] += SpaceServer.get().environmentEffectsNanos()))
+                .thenExecute(guard(() -> {
+                    items.forEach(Entity::discard);
+                    remove(helper, zone[0]);
+                    EriniumSpace.LOGGER.info("env apply cost: 100 players, {} us a tick on average over {} ticks, worst"
+                            + " {} us; 2000 falling items (512 a tick), {} us a tick",
+                            nanos[0] / ticks[0] / 1000, ticks[0], nanos[1] / 1000, nanos[2] / 8 / 1000);
+                }))
+                .thenSucceed();
+    }
+}

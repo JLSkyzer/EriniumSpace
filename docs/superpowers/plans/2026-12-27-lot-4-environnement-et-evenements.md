@@ -725,3 +725,45 @@ service de zones) ; le refus du fil hors serveur et celui de déplacer un volume
 `Volume` 48 sur 48 avec `-Prepeat=3` ; `Zone`, `Environment`, `Service`, `Volume` 66 sur 66 ; `Zone` et `Volume`
 33 sur 33 sous `-PaxionOff` ; `-Palone` 3 sur 3 ; `space-core:test` 484, `space-api:test` 7 ; `build listTemporary`
 vert, 4 `@Temporary`. Pas de passe complète (tâche 11) ; rien vu sur un vrai client.
+
+### Tâche 6 : application aux êtres et aux objets (28/12, mini PC)
+
+- **`AUTO` est jugé par grandeur et par lieu**, pas pour tout le serveur : une grandeur s'applique là où une couche autre
+  que `body` l'a dite (zone, région, fournisseur), et ce que disent les astres ne compte que si **un** corps porte
+  `eriniumspace:environment`. `ON` applique tout ce qui est dit, `OFF` rien ; jamais le zéro d'une grandeur que personne
+  n'a dite. Sans cela un fournisseur qui parle quelque part allumait la gravité des astres partout.
+- **`EnvironmentRule.apply(Subject, Environment, Exposure)`** au lieu d'un `double` : la règle doit savoir de quel risque,
+  quelle dose et sur quelle durée (`Exposure`).
+- **Ajouts à l'API** : `EnvironmentService.dose/setDose` (un soin, un médicament), `RegisterSpaceEvent.breathableGas`,
+  `ClientSpace.localPressure()`, tags `eriniumspace:does_not_breathe` et `eriniumspace:keeps_its_gravity`,
+  `EnvironmentExposureEvent` (reporté de la tâche 3). Au cœur, `DoseLedger.set`.
+- **Souffle** : le moteur ne refuse l'air que quand c'est certain (pression dite, gaz respirable sous
+  `minOxygenKpa`) ; sans gaz déclaré ni composition dite, la pression totale compte. Morts-vivants, types étiquetés,
+  joueurs en créatif ou spectateur et faux joueurs ne sont pas concernés. L'eau reste à Minecraft.
+- **Entités non vivantes** : objets, flèches, blocs qui tombent, TNT, orbes et projectiles lancés **de Minecraft** (un
+  projectile de mod peut peser autrement : le pousser le ferait monter). Transformateur d'accès ajouté
+  (`AbstractArrow.inGround`). La position n'est renvoyée aux clients qu'un tick sur cinq.
+- **Son dans le vide** : le client ne s'abonne que si son réglage est vrai (deux paquets nouveaux, protocole 6, 5 octets
+  par changement) ; serveur sans abonné, rien n'est envoyé. Musique, disques et sons d'interface restent.
+- **Joueurs factices** : ni pesés ni étouffés ni exposés ; documenté (décision de Killian du 26/12).
+- **Trouvé en faisant les essais** : une flèche et un projectile bougent **puis** pèsent ; la poussée donnée avant leur
+  premier tick, ou au tick qui libère une flèche plantée, les faisait tomber deux fois trop peu puis remonter. Corrigé
+  (la pesanteur n'est rendue que pour les ticks qui l'ont retirée), essai `anArrowInTheGroundIsNotPushed` resserré.
+- **Coût mesuré** (mini PC, serveur de GameTests à froid, charge machine non contrôlée, donc un ordre de grandeur et pas
+  un seuil) : 100 joueurs dans une zone qui dit tout, 1,2 à 1,7 ms par tick en moyenne (pire 17 à 20 ms) ; 2 000 objets
+  dans la zone, 512 par tick, 2,0 à 3,3 ms. Par joueur et par relevé, environ 80 µs sont le calcul de la chaîne (tâches 3
+  à 5, cache manqué), 40 à 55 µs l'exposition. Rien n'est optimisé ; le tout est borné par `maxSubjectsPerTick` et
+  `gravity.maxEntitiesPerTick`.
+- **Limites** : les entités de mods qui tombent par leur propre code gardent la pesanteur de la Terre ; le client calcule
+  la chute des objets avec celle de la Terre et il est recalé ; un habitacle demande une zone ou un volume ; une créature
+  au-delà du budget est jugée plus rarement.
+
+Vérification : rouge sur la coquille (mini PC), 24 essais sur 26 en échec sur leurs assertions ; les deux autres sont la
+mesure de coût (sans assertion) et `anArrowInTheGroundIsNotPushed`, qui a ensuite pris un vrai défaut.
+`aPlaceNobodySpeaksOfIsLeftAsItIs`, ajouté à la fin, a été vu rouge par neutralisation (`AUTO` appliquant tout : « weigh
+0.0 0.0 ») : l'essai `-Palone` seul ne le voit pas, le moteur y dort. `DoseLedger.set` neutralisé : essai de cœur rouge.
+Verts : `EnvironmentApplyGameTests` 27 sur 27 ; `Environment`, `Zone`, `Volume`, `Service`, `Event`, `Sync`,
+`Dependency` 115 sur 115 (mini PC) ; `-PaxionOff` 26 sur 26 (avant l'ajout du 27e) et `-Palone` 4 sur 4 (PC fixe, copie
+locale) ; `space-core:test` 485, `space-api:test` 7, `build listTemporary` vert, 4 `@Temporary`. Pas de passe complète
+(tâche 11) ; **relecture indépendante à faire** ; rien vu sur un vrai client (marche en basse pesanteur, saccades des
+objets, son du vide, abonnement à la pression côté client).

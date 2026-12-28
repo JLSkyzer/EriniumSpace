@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.environment.EnvironmentService;
@@ -17,6 +18,7 @@ import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.server.environment.BodyLayer;
 import fr.eriniumgroup.space.server.environment.EnvironmentCache;
 import fr.eriniumgroup.space.server.environment.ProviderLayer;
+import fr.eriniumgroup.space.server.environment.Reading;
 import fr.eriniumgroup.space.server.environment.RegionLayer;
 import fr.eriniumgroup.space.server.environment.Views;
 import fr.eriniumgroup.space.server.environment.ZoneLayer;
@@ -27,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 
@@ -47,6 +50,9 @@ final class EnvironmentServiceImpl implements EnvironmentService {
 
     private final SpaceServer space;
     private int depth;
+    /** L'univers pour lequel {@link #bodiesDeclare} vaut. */
+    private Universe declaredFor;
+    private boolean bodiesDeclare;
     private final EnvironmentChain chain;
     private final EnvironmentCache<Answer> cache = new EnvironmentCache<>();
     private final Map<Id, Integer> reports = new HashMap<>();
@@ -87,10 +93,44 @@ final class EnvironmentServiceImpl implements EnvironmentService {
         return answer(pose).contributions();
     }
 
+    /** Les conditions de ce bloc et ce que les réglages d'application peuvent en prendre. */
+    Reading reading(ServerLevel level, BlockPos pos) {
+        Answer answer = answer(level, pos);
+        return Reading.of(answer.environment(), answer.contributions(), bodiesDeclare());
+    }
+
+    Reading reading(Pose pose) {
+        Answer answer = answer(pose);
+        return Reading.of(answer.environment(), answer.contributions(), bodiesDeclare());
+    }
+
+    /** Vrai dès qu'un astre porte {@code eriniumspace:environment} : relu quand l'univers change. */
+    private boolean bodiesDeclare() {
+        Universe now = space.universe().universe();
+        if (now != declaredFor) {
+            declaredFor = now;
+            bodiesDeclare = now.bodies().stream()
+                    .anyMatch(body -> body.component(BodyEnvironment.KEY.id()).isPresent());
+        }
+        return bodiesDeclare;
+    }
+
     @Override
     public void invalidate() {
         onServerThread();
         cache.clear();
+    }
+
+    @Override
+    public double dose(UUID subject) {
+        onServerThread();
+        return space.effects().dose(subject);
+    }
+
+    @Override
+    public boolean setDose(UUID subject, double sieverts) {
+        onServerThread();
+        return space.effects().setDose(subject, sieverts);
     }
 
     /** Combien de fois la panne de cette couche, de cette loi ou de cette donnée a été écrite au journal. */

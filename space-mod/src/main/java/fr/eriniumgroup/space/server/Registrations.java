@@ -10,7 +10,9 @@ import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.api.environment.AirtightRule;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
+import fr.eriniumgroup.space.api.environment.EnvironmentProtection;
 import fr.eriniumgroup.space.api.environment.EnvironmentProvider;
+import fr.eriniumgroup.space.api.environment.EnvironmentRule;
 import fr.eriniumgroup.space.api.generation.SystemGenerator;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
@@ -86,6 +88,9 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<ZoneType> zoneTypes = new Registry<>("zone type");
     final Registry<ZoneShape.Factory> zoneShapes = new Registry<>("zone shape");
     final Registry<AirtightRule> airtightRules = new Registry<>("airtight rule");
+    final Registry<EnvironmentRule> environmentRules = new Registry<>("environment rule");
+    final Registry<EnvironmentProtection> environmentProtections = new Registry<>("environment protection");
+    final Registry<Id> breathableGases = new Registry<>("breathable gas");
 
     private final Motions motions = new Motions();
 
@@ -185,7 +190,7 @@ public final class Registrations extends RegisterSpaceEvent {
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, zoneTypes, zoneShapes,
-                airtightRules));
+                airtightRules, environmentRules, environmentProtections, breathableGases));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -236,6 +241,24 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void airtightRule(AirtightRule rule) {
         airtightRules.add(rule.id(), rule, mod());
+    }
+
+    @Override
+    public void environmentRule(EnvironmentRule rule) {
+        environmentRules.add(rule.id(), rule, mod());
+    }
+
+    @Override
+    public void environmentProtection(EnvironmentProtection protection) {
+        environmentProtections.add(protection.id(), protection, mod());
+    }
+
+    @Override
+    public void breathableGas(Id gas) {
+        // Deux mods peuvent dire le même gaz.
+        if (breathableGases.get(gas).isEmpty()) {
+            breathableGases.add(gas, gas, mod());
+        }
     }
 
     @Override

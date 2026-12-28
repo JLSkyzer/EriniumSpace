@@ -876,6 +876,7 @@ public final class SpaceCommands {
         problems.addAll(space.regions().problems());
         problems.addAll(space.structures().problems());
         problems.addAll(space.zoneProblems());
+        problems.addAll(space.effects().problems());
         if (problems.isEmpty()) {
             reply(context, "Space data: no problem found");
         }

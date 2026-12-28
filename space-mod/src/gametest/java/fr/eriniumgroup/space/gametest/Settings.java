@@ -32,7 +32,12 @@ public final class Settings {
             SpaceConfig.GRAVITY_FALLOFF, SpaceConfig.DEEP_SPACE_KELVIN, SpaceConfig.LUMINOSITY_SCALE,
             SpaceConfig.STAR_DOSE, SpaceConfig.OPERATOR_LEVEL, SpaceConfig.ZONES_PER_OWNER, SpaceConfig.ZONES_TOTAL,
             SpaceConfig.VOLUME_MAX_BLOCKS, SpaceConfig.VOLUME_RECHECK_SECONDS, SpaceConfig.VOLUME_MIN_RECHECK_TICKS,
-            SpaceConfig.VOLUME_BLOCKS_PER_TICK, SpaceConfig.VOLUME_LEAK_PER_SECOND);
+            SpaceConfig.VOLUME_BLOCKS_PER_TICK, SpaceConfig.VOLUME_LEAK_PER_SECOND, SpaceConfig.APPLY_GRAVITY,
+            SpaceConfig.APPLY_BREATHING, SpaceConfig.APPLY_TEMPERATURE, SpaceConfig.APPLY_RADIATION,
+            SpaceConfig.MAX_SUBJECTS_PER_TICK, SpaceConfig.MAX_ENTITIES_PER_TICK, SpaceConfig.GRAVITY_FALL_DAMAGE,
+            SpaceConfig.MIN_OXYGEN_KPA, SpaceConfig.BREATH_GASES, SpaceConfig.COLD_BELOW_KELVIN,
+            SpaceConfig.HEAT_ABOVE_KELVIN, SpaceConfig.VACUUM_BELOW_KPA, SpaceConfig.DOSE_DECAY_PER_HOUR,
+            SpaceConfig.MAX_DOSE);
     private static final Map<ForgeConfigSpec.ConfigValue<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean listening;
 

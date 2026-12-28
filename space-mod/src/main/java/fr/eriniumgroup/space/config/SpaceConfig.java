@@ -102,6 +102,20 @@ public final class SpaceConfig {
     /** 0 : personne n'est repris. */
     public static final ForgeConfigSpec.IntValue RECALL_SECONDS;
     public static final ForgeConfigSpec.IntValue ENVIRONMENT_SAMPLE_TICKS;
+    public static final ForgeConfigSpec.EnumValue<ApplyMode> APPLY_GRAVITY;
+    public static final ForgeConfigSpec.EnumValue<ApplyMode> APPLY_BREATHING;
+    public static final ForgeConfigSpec.EnumValue<ApplyMode> APPLY_TEMPERATURE;
+    public static final ForgeConfigSpec.EnumValue<ApplyMode> APPLY_RADIATION;
+    public static final ForgeConfigSpec.IntValue MAX_SUBJECTS_PER_TICK;
+    public static final ForgeConfigSpec.IntValue MAX_ENTITIES_PER_TICK;
+    public static final ForgeConfigSpec.BooleanValue GRAVITY_FALL_DAMAGE;
+    public static final ForgeConfigSpec.DoubleValue MIN_OXYGEN_KPA;
+    public static final ForgeConfigSpec.ConfigValue<java.util.List<? extends String>> BREATH_GASES;
+    public static final ForgeConfigSpec.DoubleValue COLD_BELOW_KELVIN;
+    public static final ForgeConfigSpec.DoubleValue HEAT_ABOVE_KELVIN;
+    public static final ForgeConfigSpec.DoubleValue VACUUM_BELOW_KPA;
+    public static final ForgeConfigSpec.DoubleValue DOSE_DECAY_PER_HOUR;
+    public static final ForgeConfigSpec.DoubleValue MAX_DOSE;
     public static final ForgeConfigSpec.ConfigValue<java.util.List<? extends String>> ENVIRONMENT_DISABLED;
     public static final ForgeConfigSpec.BooleanValue GRAVITY_FALLOFF;
     public static final ForgeConfigSpec.DoubleValue DEEP_SPACE_KELVIN;
@@ -366,9 +380,35 @@ public final class SpaceConfig {
                 "eriniumspace:body, eriniumspace:region or eriniumspace:zone for those of the engine.")
                 .defineListAllowEmpty(java.util.List.of("disabledProviders"), java.util.List::of,
                         value -> value instanceof String);
+        builder.comment("Which effects of the environment are applied to living things and objects. OFF: never. AUTO: only",
+                "what someone declared (a zone, a region or a mod's provider says it, or a body carries",
+                "eriniumspace:environment). ON: everything the engine knows, the gravity of bodies included.")
+                .push("apply");
+        APPLY_GRAVITY = builder.defineEnum("gravity", ApplyMode.AUTO);
+        APPLY_BREATHING = builder.defineEnum("breathing", ApplyMode.AUTO);
+        APPLY_TEMPERATURE = builder.defineEnum("temperature", ApplyMode.AUTO);
+        APPLY_RADIATION = builder.defineEnum("radiation", ApplyMode.AUTO);
+        builder.pop();
+        MAX_SUBJECTS_PER_TICK = builder.comment("Most players, vessels and creatures the engine looks at in one tick. More than this many",
+                "are looked at less often than every sampleTicks.").defineInRange("maxSubjectsPerTick", 256, 1, 100_000);
         builder.push("gravity");
         GRAVITY_FALLOFF = builder.comment("Gravity falls with the square of the distance to the centre of the body.")
                 .define("altitudeFalloff", true);
+        MAX_ENTITIES_PER_TICK = builder.comment("Most falling items, arrows and blocks whose weight is corrected in one tick, 0 for none.")
+                .defineInRange("maxEntitiesPerTick", 512, 0, 100_000);
+        GRAVITY_FALL_DAMAGE = builder.comment("Fall damage follows the local gravity: a fall on a light world hurts less.")
+                .define("fallDamage", true);
+        builder.pop();
+        builder.push("breath");
+        MIN_OXYGEN_KPA = builder.comment("Below this pressure of breathable gas, in kilopascals, creatures do not breathe.")
+                .defineInRange("minOxygenKpa", 10.0, 0.0, 1e12);
+        BREATH_GASES = builder.comment("Gases creatures breathe, besides those mods declare. With none at all, only the total",
+                "pressure counts.").defineListAllowEmpty(java.util.List.of("gases"), java.util.List::of,
+                value -> value instanceof String);
+        builder.pop();
+        builder.push("vacuum");
+        VACUUM_BELOW_KPA = builder.comment("Below this pressure, in kilopascals, a player or a vessel is exposed to vacuum.")
+                .defineInRange("belowKpa", 6.3, 0.0, 1e12);
         builder.pop();
         DEEP_SPACE_KELVIN = builder.comment("Temperature of a place in space that is in no atmosphere, in kelvins.")
                 .defineInRange("deepSpaceKelvin", 2.7, 0, 1e9);
@@ -376,11 +416,18 @@ public final class SpaceConfig {
         LUMINOSITY_SCALE = builder.comment("Power of a body of luminosity 1, as a share of that of the Sun (3.828e26 W). It drives the",
                 "temperature of the bodies that declare none. A universe with compressed distances lowers it.")
                 .defineInRange("luminosityScale", 1.0, 0, 1e12);
+        COLD_BELOW_KELVIN = builder.comment("Below this temperature, in kelvins, a player or a vessel is exposed to cold.")
+                .defineInRange("coldBelowKelvin", 273.15, 0, 1e9);
+        HEAT_ABOVE_KELVIN = builder.comment("Above this temperature, in kelvins, a player or a vessel is exposed to heat.")
+                .defineInRange("heatAboveKelvin", 323.15, 0, 1e9);
         builder.pop();
         builder.push("radiation");
         STAR_DOSE = builder.comment("Dose rate that a star of luminosity 1 gives at one metre, in sieverts per hour; it falls with",
                 "the square of the distance. 0: stars send nothing, only the declared background counts.")
                 .defineInRange("starDoseAtOneMetre", 0.0, 0, 1e30);
+        DOSE_DECAY_PER_HOUR = builder.comment("Sieverts every accumulated dose loses per hour the server runs.")
+                .defineInRange("decayPerHour", 0.0, 0.0, 1e12);
+        MAX_DOSE = builder.comment("A dose grows no further than this many sieverts.").defineInRange("maxDose", 1000.0, 0.0, 1e12);
         builder.pop();
         builder.push("zones");
         ZONES_PER_OWNER = builder.comment("Most zones one owner may have among those made in the game, 0 for no limit.")

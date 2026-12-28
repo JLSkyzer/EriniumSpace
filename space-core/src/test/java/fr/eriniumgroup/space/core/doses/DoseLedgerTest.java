@@ -43,6 +43,20 @@ class DoseLedgerTest {
     }
 
     @Test
+    void aDoseCanBeReplacedAndForgotten() throws IOException {
+        DoseLedger ledger = open();
+        ledger.add(A, 5);
+        assertTrue(ledger.set(A, 1.25));
+        assertTrue(ledger.set(B, 3));
+        assertEquals(1.25, open().dose(A), 1e-12);
+        assertEquals(3, open().dose(B), 1e-12);
+        assertTrue(ledger.set(A, 0));
+        assertEquals(0, open().dose(A), 0);
+        assertThrows(IllegalArgumentException.class, () -> ledger.set(A, -1));
+        assertThrows(IllegalArgumentException.class, () -> ledger.set(A, Double.NaN));
+    }
+
+    @Test
     void doseDecays() throws IOException {
         DoseLedger ledger = open();
         ledger.add(A, 10);
