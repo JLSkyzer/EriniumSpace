@@ -985,3 +985,45 @@ Preuves : rouge contre une coquille (17 sur 18 ; `withoutAxionEngine…` est ver
 le source set `film` de l'exemple compile.
 Régression ciblée : moteur 223 sur 223 (vol, passages, amarrage, corps AxionEngine, environnement, altitude, zones,
 volumes, surfaces, ciel, sondes), exemple entier 35 sur 35.
+
+### Tâche 8 : événements à conditions et conséquences (28/12)
+
+**L34, ce qui existait réellement** (étape 1, la description du plan corrigée) : l'historique était borné par
+`events.history` ; le rattrapage, borné par le seul réglage global `events.catchUp` (occurrence en cours comprise), avec
+des identifiants déterministes ; une occurrence finie avant le démarrage du moteur allait droit à l'historique sans
+annonce ; l'heure d'univers pendant l'arrêt suit la politique de l'horloge. **Aucune date réelle n'était gardée**, et il
+n'y avait pas de rattrapage par type.
+
+Fait : `EventCondition`, `EventConditions`, `EventChain`, `Scenario`, `ScenarioProgress`, `EndReason` (dans
+`space-api/spaceevents` seulement) ; `canStart`, `conditions`, `whileConditions`, `onTick`, `onEnd` sur
+`SpaceEventType`, tous par défaut ; au cœur, format 3 des événements (rang d'enchaînement, sans conditions, dates
+réelles ; le format 2 est lu), tables `event_chains`, `event_scenarios`, `event_last`, `catch_up` des data packs ;
+`server/ScenarioLoader`, `/space scenario list|start|stop` ; réglages `events.maxActive` 16, `maxChainDepth` 8,
+`maxPending` 256, `tickSeconds` 1, `restartGraceSeconds` 30.
+
+Écarts au plan :
+
+- **`events.tickSeconds` n'existait pas** (le plan le disait existant) : ajouté, 1 s, la cadence d'avant. Débuts et fins
+  restent jugés toutes les 20 ticks.
+- **Un seul jeu de types**, dans `space-api` (le paquet `events` du cœur n'est pas public) : pas de
+  `core/events/{EventCondition, EventConditions, EventChain, Scenario}`, et les trois essais de conditions sont dans
+  `space-api/src/test`.
+- **`whileConditions()`** ajouté (le « while » du plan) ; `EventContext.anchor()` pour `environmentAt`.
+- **La condition d'un enchaînement est jugée à la fin du premier**, pas au départ du suivant : on ne sauvegarde qu'un
+  type et une heure, jamais de code. Les conditions du type suivant sont jugées à son heure.
+- **Occurrence dont une condition est fausse** : abandonnée et comptée ; la période suivante réessaie. Demande immédiate :
+  `SpaceRefusedException` de raison `CONDITION` (nouvelle) ; programmée : abandonnée.
+- **Limite `maxActive`** : demande refusée (`LIMIT_REACHED`), occurrence abandonnée, enchaînement et étape de scénario en
+  attente. `EventRequest.ignoreConditions()` n'en dispense pas.
+- **Grâce au redémarrage** (`restartGraceSeconds`) : un événement commencé avant le démarrage n'est pas jugé sur ses
+  conditions de durée tant que les joueurs n'ont pas pu revenir.
+- La borne `maxChainDepth` porte sur les `EventChain` et sur les départs demandés les uns dans les autres depuis
+  `onEnd` ; un départ qu'un mod programme lui-même n'est pas une chaîne.
+
+Preuves (mini PC) : `build listTemporary` vert (javadoc comprise), cœur 508, API 10, exemple 32 essais JUnit,
+`@Temporary` 5 ; GameTests ciblés du moteur 27 sur 27 (`EventConditionGameTests` 16, `EventGameTests`,
+`SyncGameTests`), exemple entier 35 sur 35. **Le code a été écrit avant les essais** : le rouge a été obtenu après coup
+par neutralisation, 13 essais sur 16 en neutralisant le service, les 3 autres (lot abandonné, long arrêt, dates
+réelles) en neutralisant le cœur. `existingEventTypesStillWork` n'est pas un essai à part : `EventGameTests` et
+l'exemple, inchangés, le jouent. Non vu : les tests JUnit du cœur ajoutés n'ont pas été vus rouges ; rien sur un vrai
+serveur avec des joueurs ni après un vrai redémarrage (l'essai recrée le service).

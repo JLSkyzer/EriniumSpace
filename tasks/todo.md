@@ -74,7 +74,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 6b | Espace lointain : montée qui s'étire et ciel qui suit l'altitude (loi livrée en tâche 2) | **codée le 28/12** : échelle verticale par engin (`Stretches`), altitude au client (`localAltitude`), ciel et courbure dans l'exemple, Terra déclare sa loi ; `AltitudeGameTests` 11 sur 11, `-PaxionOff` 11 sur 11, exemple 32 sur 32, `build listTemporary` vert, `@Temporary` 4 ; **relecture avec la tâche 7** ; rien vu sur un vrai client |
 | 6c | Ciel des planètes : visibilité selon la lumière et l'air, astéroïdes, comètes et stations vus du sol, notre étoile et nos lunes (traînée des météorites en tâche 10) | **faite le 28/12** : loi `eriniumspace:daylight`, `ClientSpace.localSky()`, ciel des sols de l'exemple ; `build listTemporary` vert, moteur ciblé 47 sur 47, exemple 35 sur 35, `@Temporary` 4 ; vu sur captures d'un vrai client (jour, nuit, Luna) ; **relecture avec la tâche 7** |
 | 7 | Fournisseur d'environnement pour AxionEngine (M5b) : pont poussé, zones, gravité radiale `@Temporary` ; relecture indépendante | **codée le 28/12** : mondes, surfaces et zones poussés, gravité radiale provisoire, `environment.axion.*` ; `AxionEnvironmentGameTests` 18 sur 18 (17 vus rouges), `-PaxionOff` 18 sur 18, `build listTemporary` vert, `@Temporary` **5** ; air approché à 10,7 % près de la densité au sol ; **relecture indépendante à faire** ; rien vu sur un vrai client |
-| 8 | Événements à conditions, conséquences, enchaînements, scénarios, rattrapage par type (L24, L34, M20) | à faire |
+| 8 | Événements à conditions, conséquences, enchaînements, scénarios, rattrapage par type (L24, L34, M20) | **faite le 28/12** : GameTests ciblés 27 sur 27 (rouge obtenu par neutralisation), exemple 35 sur 35, `build listTemporary` vert, `@Temporary` 5 ; **relecture indépendante à faire** ; passe complète à la tâche 11 |
 | 9 | Météo spatiale et planétaire (M20, M05, M06) | à faire |
 | 10 | Météorites (M19) ; relecture indépendante | à faire |
 | 11 | Exemple, documentation (anglais), mesures, passe complète, film `Lot 4 - Environnement.mp4` | à faire |
@@ -218,6 +218,16 @@ Ré-épinglage d'AxionEngine du 28/12 (détail dans « Écarts à l'exécution �
 - **Gravité radiale** activée par défaut (`environment.axion.radialGravity`), comme le plan. **À savoir** : dans un
   monde de vol le skiff de l'exemple n'est plus en vol stationnaire près d'un astre, il tombe doucement vers lui
   (son contrôleur lit une gravité nulle).
+
+Lot 4, tâche 8 (événements ; détail dans « Écarts à l'exécution » du plan) :
+
+- Condition fausse : l'événement n'a pas lieu (abandonné, compté, raison `CONDITION` pour une demande), pas reporté.
+- La condition d'un enchaînement est jugée à la fin du premier ; rien que des données en attente.
+- Scénarios : un seul en cours par identifiant, **aucun ne démarre seul** (API ou `/space scenario start`) ; à décider
+  s'il faut un démarrage automatique.
+- Départs : `events.maxActive` 16, `maxChainDepth` 8, `maxPending` 256, `tickSeconds` 1, `restartGraceSeconds` 30
+  (non éprouvés en jeu).
+- Au redémarrage, les événements en cours échappent 30 s à leurs conditions de durée.
 
 ## Décisions prises en l'absence de Killian, 27/12
 
