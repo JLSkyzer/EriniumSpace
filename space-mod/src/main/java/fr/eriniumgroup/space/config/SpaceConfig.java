@@ -101,6 +101,12 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue LANDING_TICKS;
     /** 0 : personne n'est repris. */
     public static final ForgeConfigSpec.IntValue RECALL_SECONDS;
+    public static final ForgeConfigSpec.IntValue ENVIRONMENT_SAMPLE_TICKS;
+    public static final ForgeConfigSpec.ConfigValue<java.util.List<? extends String>> ENVIRONMENT_DISABLED;
+    public static final ForgeConfigSpec.BooleanValue GRAVITY_FALLOFF;
+    public static final ForgeConfigSpec.DoubleValue DEEP_SPACE_KELVIN;
+    public static final ForgeConfigSpec.DoubleValue LUMINOSITY_SCALE;
+    public static final ForgeConfigSpec.DoubleValue STAR_DOSE;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -344,6 +350,31 @@ public final class SpaceConfig {
                 "Not measured: a starting value.").defineInRange("maxCells", 4096, 0, 1_000_000);
         PROCEDURAL_CELLS_PER_TICK = builder.comment("Cells generated per server tick. The universe is rebuilt once per tick that",
                 "generated any, whatever this is. Not measured: a starting value.").defineInRange("cellsPerTick", 1, 1, 1000);
+        builder.pop();
+
+        builder.push("environment");
+        ENVIRONMENT_SAMPLE_TICKS = builder.comment("Ticks for which the environment of a block is remembered. Changes of regions,",
+                "bodies and these settings are seen at once.").defineInRange("sampleTicks", 10, 1, 1200);
+        ENVIRONMENT_DISABLED = builder.comment("Layers that are skipped: identifiers of environment providers, and",
+                "eriniumspace:body or eriniumspace:region for those of the engine.")
+                .defineListAllowEmpty(java.util.List.of("disabledProviders"), java.util.List::of,
+                        value -> value instanceof String);
+        builder.push("gravity");
+        GRAVITY_FALLOFF = builder.comment("Gravity falls with the square of the distance to the centre of the body.")
+                .define("altitudeFalloff", true);
+        builder.pop();
+        DEEP_SPACE_KELVIN = builder.comment("Temperature of a place in space that is in no atmosphere, in kelvins.")
+                .defineInRange("deepSpaceKelvin", 2.7, 0, 1e9);
+        builder.push("thermal");
+        LUMINOSITY_SCALE = builder.comment("Power of a body of luminosity 1, as a share of that of the Sun (3.828e26 W). It drives the",
+                "temperature of the bodies that declare none. A universe with compressed distances lowers it.")
+                .defineInRange("luminosityScale", 1.0, 0, 1e12);
+        builder.pop();
+        builder.push("radiation");
+        STAR_DOSE = builder.comment("Dose rate that a star of luminosity 1 gives at one metre, in sieverts per hour; it falls with",
+                "the square of the distance. 0: stars send nothing, only the declared background counts.")
+                .defineInRange("starDoseAtOneMetre", 0.0, 0, 1e30);
+        builder.pop();
         builder.pop();
 
         SPEC = builder.build();

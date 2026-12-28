@@ -101,6 +101,7 @@ public final class SpaceServer {
     private final long universeSeed;
     private Procedural procedural;
     private final Surfaces surfaces;
+    private final EnvironmentServiceImpl environment;
     private long levelsNanos;
     private long levelsCalls;
     private int ticks;
@@ -158,6 +159,7 @@ public final class SpaceServer {
         // Une fois que tout ce dont on se sert existe : les cellules déjà réalisées sont refaites par leur générateur.
         this.procedural = new Procedural(this, universeSeed);
         this.surfaces = new Surfaces(this);
+        this.environment = new EnvironmentServiceImpl(this);
     }
 
     /** Les mondes des surfaces d'astres : leur état, leur création à la demande, leur déchargement au repos. */
@@ -354,6 +356,15 @@ public final class SpaceServer {
 
     Flights flights() {
         return flights;
+    }
+
+    EnvironmentServiceImpl environment() {
+        return environment;
+    }
+
+    /** Combien de fois le journal a noté la panne de cette couche d'environnement, pour les essais. */
+    public int environmentReports(fr.eriniumgroup.space.core.Id layer) {
+        return environment.reports(layer);
     }
 
     /** Termine sans attendre le prochain tour les trajets dont l'heure est passée. */

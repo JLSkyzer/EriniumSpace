@@ -35,6 +35,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
@@ -298,6 +299,38 @@ final class Flights {
                     pose.position().relativeTo(centre.position()), pose.orientation(), flying.velocity(), flying.at()));
             return true;
         }).orElse(false);
+    }
+
+    /**
+     * {@return où est dans l'espace ce bloc d'un monde de vol : la place du véhicule le plus proche dans sa parcelle,
+     * décalée d'un mètre par bloc ; vide hors d'un monde de vol et dans une parcelle sans véhicule}
+     */
+    Optional<Pose> poseAt(Id dimension, BlockPos pos) {
+        FlightZone zone = zones.get(dimension);
+        if (zone == null) {
+            return Optional.empty();
+        }
+        Vec3d block = new Vec3d(pos.getX(), pos.getY(), pos.getZ());
+        FlightGrid.Cell cell = FlightGrid.at(zone, block);
+        FleetVessel nearest = null;
+        double best = Double.POSITIVE_INFINITY;
+        for (FleetVessel vessel : space.vessels().flying()) {
+            if (vessel.state() instanceof VesselState.Flying flying && flying.at().dimension().equals(dimension)
+                    && FlightGrid.at(zone, flying.at().position()).equals(cell)) {
+                double distance = block.minus(flying.at().position()).length();
+                if (distance < best) {
+                    nearest = vessel;
+                    best = distance;
+                }
+            }
+        }
+        if (nearest == null) {
+            return Optional.empty();
+        }
+        Vec3d aside = block.minus(((VesselState.Flying) nearest.state()).at().position());
+        UUID id = nearest.id();
+        return space.places().context(space.simulation().clock().time()).poseOf(Ref.vessel(id))
+                .map(craft -> Pose.at(craft.position().plus(aside)));
     }
 
     /** Ce depuis quoi compter une place : l'astre dans la sphère duquel elle est, sinon le système. */

@@ -386,6 +386,14 @@ Celles des lots 1 à 3 restent : ni contenu ni interface dans le moteur ; tout r
 
 **Interfaces:** consomme toutes les tâches 1 à 10 ; ne produit que de l'exemple, de la documentation, des mesures et le film.
 
+**Laissés par la tâche 2c (28/12), à traiter avec les mesures :**
+
+- **coût des dimensions de vol plus hautes** : 151 sections par chunk au lieu de 28 (mémoire, lumière, octets envoyés) ;
+- **stabiliser `twoCraftShareACellWhenCloseAndSplitWhenTheyLeave`** (instable aussi sur la base) ;
+- **élucider la distance parcourue** : à 650 m/s un engin ne fait qu'environ 45 % du chemin attendu (2 982,5 m en
+  200 tics à l'échelle 20, 884,3 m en 60 tics à l'échelle 1, sonde de la tâche 2c). Cause non établie : mise en vitesse,
+  mod ou AxionEngine.
+
 - [ ] **Step 1: essais de l'exemple** (API publique seule) : `lunaHasLowGravityForThePlayer` (chute plus lente que sur Home, mesurée) ; `homeHasABreathableAirAndLunaHasNone` ; `theRadiationBeltAccumulatesDoseAndTheSuitProtects` ; `theHabitatHoldsAirAndLeaksWhenBroken` ; `theNebulaSlowsTheSkiff` (le skiff de l'exemple lit `view.environment()` : **vérifie le contrat de la tâche 7**) ; `theSolarStormRaisesTheRadiationOnlyWhenItsConditionHolds` ; `aMeteorShowerDigsACraterOnCinder` ; `theExampleStillWorksWithoutAxionEngine` (`-PaxionOff`).
 - [ ] **Step 2: passe complète** (lanceur, `-Machine minipc`, aucune autre session ne lance ; **une seule fois, en fin de lot**) : `.\gradlew.bat build listTemporary --rerun-tasks` (**5 `@Temporary`** attendus, dont `RadialGravity`) ; GameTests du moteur avec AxionEngine ; avec `-PaxionOff` ; avec `-Palone` ; GameTests de l'exemple avec et sans AxionEngine. Lire chaque ligne `All N required tests passed`. Tout essai tombé hors périmètre se rejoue seul sur la base avant d'être imputé au lot. Un essai instable : `-Prepeat=20`, dit avec la cause (leçon : pas de relance jusqu'au vert).
 - [ ] **Step 3: mesures** (`-Sensible`, une valeur chacune, **pas un objectif**) consignées dans « Écarts à l'exécution » : une requête de la chaîne (ns) à 1, 5 et 20 fournisseurs ; 1 000 zones en requête linéaire ; échantillonnage de 100 joueurs ; balayage de 512 et 2 000 entités non vivantes ; parcours de volume de 1 000 et 20 000 blocs ; pose de 64 zones chez AxionEngine ; pose d'un cratère (ms par tic) ; coût de la chaîne d'événements ; **valider ou corriger chaque valeur par défaut du tableau des réglages et le dire**.
@@ -580,4 +588,51 @@ seuls :
 | skiff à froid, 3 lancements par pin | 3/3 sur chaque pin (en `-Prepeat=6` : 4 échecs sur 6 aux mêmes numéros sur les deux pins : artefact de répétition) |
 
 **Lecture, sans conclure au-delà :** `aCraftFliesInChunksNobodyForced` tombe à chaque passe large (3 sur 3) sur le nouveau pin et n'a pas tombé sur l'ancien (1 passe large) ni seul sur aucun des deux ; AxionEngine journalise la même ligne R-649 aux deux pins (« tenue … le chunk devant elle ne suit pas encore d'entité », 299 m/s) mais sur l'ancien l'engin repart (1 511 m), sur le nouveau il reste à 0 m/s. Les budgets de chunks réellement en vigueur dans ces essais étaient 64/256 (le fichier `run/gametest/config/axion-server.toml` date du 24/12 et garde ses valeurs) ; 192/768 n'a été essayé que sur `FlightGameTests` seule (aucun changement). `twoCraftShare…` et `anExpiredHoldIsReleased` tombent aussi sur l'ancien pin ou à des passes différentes : essais sensibles à la charge, **pas imputés au pin**. Le pin ne peut pas être annulé : Maven ne garde que le dernier instantané.
+
+### Tâche 3 : `EnvironmentService` et fournisseurs (28/12, PC fixe)
+
+Livré : `SpaceService.environment()` (`at`, `explain`, `invalidate`), les couches `eriniumspace:body` et
+`eriniumspace:region`, les fournisseurs des mods (`RegisterSpaceEvent.environmentProvider`), les lois d'altitude des mods
+(`AltitudeLawType`, `RegisterSpaceEvent.altitudeLaw`), `RegionType.environment`, `/space environment [pos]`, six
+réglages, l'enregistrement de `BodyEnvironment.KEY` par le moteur (le moteur seul reste endormi : `-Palone` 3 sur 3).
+
+Écarts au texte de la tâche :
+
+- **Priorités** : `body` à -1000 et `region` à -500 au lieu de `body` à 0. Un fournisseur de mod à la priorité par défaut
+  (0) dont l'identifiant trie avant `eriniumspace` aurait été écrasé par l'astre.
+- **`EnvironmentQuery.dimension` est devenu `Optional<Id>`** : un point de `at(Pose)` n'est dans aucun monde. Aucune
+  version publiée n'est touchée. `pose` est rempli pour un point de l'espace et pour un bloc qui y est.
+- **Où est un bloc dans l'espace** : région ancrée la plus intérieure, sinon véhicule le plus proche dans la même
+  parcelle d'un monde de vol (un mètre par bloc), sinon surface d'un astre, sinon rien. Une parcelle de vol sans véhicule
+  n'est nulle part.
+- **Dans l'espace**, tout est dit : vide, sauf dans l'air que déclare l'astre qui domine (l'étoile domine presque tout
+  son système). **Sur une surface** sans `eriniumspace:environment`, seule la gravité est dite.
+- **Ce dont personne n'a rien dit vaut zéro dans `at`** ; la tâche 6 doit appliquer ce qui a été **dit** (`explain`), pas
+  des zéros, sans quoi le Nether deviendrait le vide.
+- **Surcharge par région** : `RegionType.environment(region, level, pos, current)`, par défaut rien.
+- **`EnvironmentExposureEvent` reporté à la tâche 6** : il porte `Hazard` et `Subject`, qui y naissent, et rien ne le
+  publierait ici.
+- **« Invalidé à l'enregistrement d'un fournisseur »** : les enregistrements n'ont lieu qu'au chargement. Remplacé par
+  `EnvironmentService.invalidate()`, pour un mod dont la réponse change ; essais renommés en conséquence
+  (`theCacheIsForgottenWhenAModSaysItsAnswerChanged`, `theCacheExpiresAfterSampleTicks`,
+  `aBatchAbandonedRestoresTheEnvironment`).
+- **Réglages ajoutés au tableau** : `environment.deepSpaceKelvin` (2,7), `environment.thermal.luminosityScale` (1 : une
+  luminosité de 1 vaut le Soleil réel ; aux distances comprimées les températures déduites sont énormes, déclarer
+  `surface_temperature` ou baisser), `environment.radiation.starDoseAtOneMetre` (0 : les étoiles n'envoient rien).
+  `maxSubjectsPerTick` et `maxEntitiesPerTick` restent à la tâche 6.
+- **Un fournisseur qui redemande l'environnement** est arrêté à la huitième demande emboîtée (sinon la pile déborde).
+- **`ShapeCheck`** : les nouvelles formes y sont compilées (`space-example`), il n'y a pas d'`api/ShapeCheck`.
+- **Javadoc** : les nouveaux textes de `space-api` sont en français (convention dominante du module), ceux de
+  `space-core` en anglais. `BodyEnvironment` (tâche 2, anglais) n'est pas réécrit.
+
+Constaté en essayant :
+
+- Un monde va de -2032 à 2031 (`Box.WORLD`) : les altitudes d'une surface au-delà ne s'obtiennent que par une loi.
+- Changer un réglage et le relire dans le même tick peut lever « fichier utilisé par un autre processus » : les essais
+  qui changent un réglage sont dans leur propre lot et attendent `Settings.settled`.
+
+Vérification (PC fixe, copie locale, le mini PC étant pris par une mesure sensible d'une autre session) :
+essais vus rouges d'abord (25 sur 25 des premiers, l'essai d'emboîtement ensuite, l'essai de la trace du cœur) ;
+`space-core:test` vert ; `build listTemporary` vert, 4 `@Temporary` ; `GameTests `Environment`, `Service`, `Region` et `Sync` 52 sur 52, `-Palone` 3 sur 3`. Pas de passe complète
+(tâche 11) ; `-PaxionOff` non joué ; rien vu sur un vrai client.
 

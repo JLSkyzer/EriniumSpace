@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.api;
 import fr.eriniumgroup.space.api.bodies.BodyService;
 import fr.eriniumgroup.space.api.chunks.ChunkHoldService;
 import fr.eriniumgroup.space.api.dimensions.DimensionService;
+import fr.eriniumgroup.space.api.environment.EnvironmentService;
 import fr.eriniumgroup.space.api.generation.ProceduralService;
 import fr.eriniumgroup.space.api.objects.ObjectService;
 import fr.eriniumgroup.space.api.ownership.OwnershipService;
@@ -107,6 +108,9 @@ public interface SpaceService {
 
     /** {@return les mondes des surfaces d'astres : leur état, leur création à la demande, leur déchargement au repos} */
     SurfaceService surfaces();
+
+    /** {@return les conditions en tout point : gravité, air, température, rayonnement, grandeurs des mods} */
+    EnvironmentService environment();
 
     /**
      * {@return la graine de l'univers, écrite une fois à la création du monde de jeu ; les graines des mondes en sont

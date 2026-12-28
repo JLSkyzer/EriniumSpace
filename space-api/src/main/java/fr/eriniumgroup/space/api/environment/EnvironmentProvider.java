@@ -7,14 +7,20 @@ import net.minecraft.server.level.ServerLevel;
 
 /**
  * Modifie les conditions : base pressurisée, champ de gravité, nuage radioactif. Les fournisseurs s'appliquent l'un
- * après l'autre, par priorité croissante, le dernier ayant le dernier mot.
+ * après l'autre, par priorité croissante, le dernier ayant le dernier mot, après les couches du moteur (voir
+ * {@link EnvironmentService}). Déclaré par {@code RegisterSpaceEvent.environmentProvider}.
+ *
+ * <p>Seul ce qu'il change compte comme dit : rendre {@code current}, ou {@code current.toBuilder()} avec quelques
+ * valeurs changées, ne dit rien des autres. Une valeur impossible (pas un nombre, pression négative) est ignorée, et un
+ * fournisseur qui lève est ignoré pour ce point et noté une fois dans le journal. Il peut demander les conditions
+ * d'un autre bloc ; des demandes emboîtées les unes dans les autres sont refusées au-delà de la huitième.
  */
 public interface EnvironmentProvider {
 
     /** {@return son identifiant} */
     Id id();
 
-    /** {@return sa priorité} */
+    /** {@return sa priorité, lue une fois} */
     default int priority() {
         return 0;
     }

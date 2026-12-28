@@ -1,0 +1,181 @@
+package fr.eriniumgroup.space.server;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.environment.Contribution;
+import fr.eriniumgroup.space.api.environment.Environment;
+import fr.eriniumgroup.space.api.environment.EnvironmentService;
+import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.environment.EnvironmentChain;
+import fr.eriniumgroup.space.core.environment.EnvironmentField;
+import fr.eriniumgroup.space.core.environment.EnvironmentLayer;
+import fr.eriniumgroup.space.core.environment.EnvironmentQuery;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.server.environment.BodyLayer;
+import fr.eriniumgroup.space.server.environment.EnvironmentCache;
+import fr.eriniumgroup.space.server.environment.ProviderLayer;
+import fr.eriniumgroup.space.server.environment.RegionLayer;
+import fr.eriniumgroup.space.server.environment.Views;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+
+/** La chaîne des couches, ce qu'il faut pour dire où est un bloc, et les réponses gardées. */
+final class EnvironmentServiceImpl implements EnvironmentService {
+
+    /** Les conditions d'un point et qui les a dites. */
+    private record Answer(Environment environment, List<Contribution> contributions) {
+    }
+
+    /** Ce dont dépendent les réponses gardées. */
+    private record Stamp(Universe universe, long regions, List<?> disabled, boolean falloff, double deepSpace,
+            double luminosity, double dose) {
+    }
+
+    /** Un fournisseur peut regarder à côté, pas sans fin : au-delà, sa demande est refusée. */
+    private static final int DEEPEST = 8;
+
+    private final SpaceServer space;
+    private int depth;
+    private final EnvironmentChain chain;
+    private final EnvironmentCache<Answer> cache = new EnvironmentCache<>();
+    private final Map<Id, Integer> reports = new HashMap<>();
+
+    EnvironmentServiceImpl(SpaceServer space) {
+        this.space = space;
+        Registrations declared = EriniumSpace.registrations();
+        List<EnvironmentLayer> layers = new ArrayList<>();
+        layers.add(new BodyLayer(() -> space.universe().universe(), () -> space.simulation().clock().time(),
+                this::level, declared.altitudeLaws::get, this::report));
+        layers.add(new RegionLayer(this::level, (level, pos) -> space.regions().allAt(level, pos),
+                declared.regionTypes::get, this::report));
+        declared.environmentProviders.all().forEach(provider -> layers.add(new ProviderLayer(provider.id(), provider,
+                this::level, this::report)));
+        this.chain = new EnvironmentChain(layers,
+                id -> SpaceConfig.ENVIRONMENT_DISABLED.get().contains(id.toString()), this::report);
+    }
+
+    @Override
+    public Environment at(ServerLevel level, BlockPos pos) {
+        return answer(level, pos).environment();
+    }
+
+    @Override
+    public Environment at(Pose pose) {
+        return answer(pose).environment();
+    }
+
+    @Override
+    public List<Contribution> explain(ServerLevel level, BlockPos pos) {
+        return answer(level, pos).contributions();
+    }
+
+    @Override
+    public List<Contribution> explain(Pose pose) {
+        return answer(pose).contributions();
+    }
+
+    @Override
+    public void invalidate() {
+        onServerThread();
+        cache.clear();
+    }
+
+    /** Combien de fois la panne de cette couche, de cette loi ou de cette donnée a été écrite au journal. */
+    int reports(Id who) {
+        return reports.getOrDefault(who, 0);
+    }
+
+    private void report(Id who, Throwable error) {
+        if (reports.putIfAbsent(who, 1) == null) {
+            EriniumSpace.LOGGER.error("The environment ignores {}, which failed; said once", who, error);
+        }
+    }
+
+    private Answer answer(ServerLevel level, BlockPos pos) {
+        onServerThread();
+        Id dimension = Convert.dimension(level);
+        Stamp stamp = new Stamp(space.universe().universe(), space.regions().revision(),
+                List.copyOf(SpaceConfig.ENVIRONMENT_DISABLED.get()), SpaceConfig.GRAVITY_FALLOFF.get(),
+                SpaceConfig.DEEP_SPACE_KELVIN.get(), SpaceConfig.LUMINOSITY_SCALE.get(), SpaceConfig.STAR_DOSE.get());
+        return cache.get(dimension, pos, space.server().getTickCount(), SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get(),
+                stamp, () -> sample(new EnvironmentQuery(Optional.of(dimension), pos.getX(), pos.getY(), pos.getZ(),
+                        inSpace(level, pos), (long) space.simulation().clock().time())));
+    }
+
+    /** Sans cache : un point de l'espace ne se redemande pas au même endroit. */
+    private Answer answer(Pose pose) {
+        onServerThread();
+        return sample(new EnvironmentQuery(Optional.empty(), 0, 0, 0, Optional.of(pose),
+                (long) space.simulation().clock().time()));
+    }
+
+    /** {@return où ce bloc est dans l'espace, s'il y est : région ancrée, ou bord d'un véhicule en vol} */
+    private Optional<Pose> inSpace(ServerLevel level, BlockPos pos) {
+        Id dimension = Convert.dimension(level);
+        double time = space.simulation().clock().time();
+        Optional<Pose> anchored = space.regions().recordsAt(dimension, pos).stream().findFirst()
+                .filter(region -> region.anchorIfAny().isPresent())
+                .flatMap(region -> space.places().context(time).poseOf(Ref.region(region.id())));
+        return anchored.or(() -> space.flights().poseAt(dimension, pos));
+    }
+
+    private Answer sample(EnvironmentQuery query) {
+        if (depth >= DEEPEST) {
+            throw new IllegalStateException("the environment was asked from inside its own layers too deep");
+        }
+        depth++;
+        try {
+            List<Contribution> said = new ArrayList<>();
+            EnvironmentField field = chain.sample(query, (layer, before, after) -> {
+                Set<Id> changed = changed(before, after);
+                if (!changed.isEmpty()) {
+                    said.add(new Contribution(layer, Views.resolved(after), changed));
+                }
+            });
+            return new Answer(Views.resolved(field), List.copyOf(said));
+        } finally {
+            depth--;
+        }
+    }
+
+    private static Set<Id> changed(EnvironmentField before, EnvironmentField after) {
+        Set<Id> changed = new LinkedHashSet<>();
+        // Double.compare tient NaN égal à lui-même : ce que personne n'a dit n'a pas changé.
+        if (Double.compare(before.gravity(), after.gravity()) != 0) {
+            changed.add(Contribution.GRAVITY);
+        }
+        if (Double.compare(before.pressure(), after.pressure()) != 0) {
+            changed.add(Contribution.PRESSURE);
+        }
+        if (!before.composition().equals(after.composition())) {
+            changed.add(Contribution.COMPOSITION);
+        }
+        if (Double.compare(before.temperature(), after.temperature()) != 0) {
+            changed.add(Contribution.TEMPERATURE);
+        }
+        if (Double.compare(before.radiation(), after.radiation()) != 0) {
+            changed.add(Contribution.RADIATION);
+        }
+        after.valueKeys().stream().filter(key -> !before.value(key).equals(after.value(key))).forEach(changed::add);
+        return changed;
+    }
+
+    private ServerLevel level(Id dimension) {
+        return space.server().getLevel(Convert.levelKey(dimension));
+    }
+
+    private void onServerThread() {
+        if (!space.server().isSameThread()) {
+            throw new IllegalStateException("Erinium Space services are for the server thread only");
+        }
+    }
+}

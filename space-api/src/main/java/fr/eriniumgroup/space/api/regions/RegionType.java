@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.api.regions;
 
 import fr.eriniumgroup.space.api.DataType;
 import fr.eriniumgroup.space.api.SpaceApi;
+import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.ownership.Actions;
 import fr.eriniumgroup.space.core.Id;
 import net.minecraft.core.BlockPos;
@@ -188,5 +189,19 @@ public interface RegionType extends DataType {
      * @param region la région
      */
     default void expired(MinecraftServer server, Region region) {
+    }
+
+    /**
+     * {@return les conditions en ce bloc d'une région de ce type ; {@code current} si elle n'a rien à y changer} Une base
+     * pressurisée les rend avec sa pression et ses gaz, lus dans {@code region.data()}. Seul ce qui change compte comme
+     * dit, comme pour un {@code EnvironmentProvider}. Les régions les plus intérieures passent en dernier.
+     *
+     * @param region  la région
+     * @param level   le monde
+     * @param pos     le bloc
+     * @param current ce que disent les couches précédentes
+     */
+    default Environment environment(Region region, ServerLevel level, BlockPos pos, Environment current) {
+        return current;
     }
 }

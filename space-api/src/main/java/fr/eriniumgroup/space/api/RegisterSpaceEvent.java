@@ -4,6 +4,7 @@ import fr.eriniumgroup.space.api.bodies.ComponentKey;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
+import fr.eriniumgroup.space.api.environment.EnvironmentProvider;
 import fr.eriniumgroup.space.api.generation.SystemGenerator;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
@@ -21,6 +22,7 @@ import fr.eriniumgroup.space.api.vessels.VesselType;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
+import fr.eriniumgroup.space.core.environment.AltitudeLawType;
 import fr.eriniumgroup.space.core.motion.MotionType;
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.fml.event.IModBusEvent;
@@ -203,4 +205,20 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param migration la conversion
      */
     public abstract void tableMigration(TableMigration migration);
+
+    /**
+     * Déclare un fournisseur d'environnement. Les identifiants {@code eriniumspace:body} et {@code eriniumspace:region}
+     * sont ceux des couches du moteur, et refusés.
+     *
+     * @param provider le fournisseur
+     */
+    public abstract void environmentProvider(EnvironmentProvider provider);
+
+    /**
+     * Déclare une loi d'altitude, que les astres nomment dans le champ {@code altitude} de leur
+     * {@code BodyEnvironment}.
+     *
+     * @param law la loi
+     */
+    public abstract void altitudeLaw(AltitudeLawType law);
 }

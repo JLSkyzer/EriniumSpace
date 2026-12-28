@@ -67,7 +67,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 2 | Cœur : lois de gravité, atmosphère, température, radiation et doses, chaîne de couches, `BodyEnvironment` ; ajout du 27/12 : loi hauteur → altitude | **fait le 27/12** : 46 essais nouveaux (42 cœur, 4 API), tous vus rouges ; `space-core:test` 460 sur 460, `space-api:test` 4 sur 4, `build listTemporary` vert, `@Temporary` 4 ; aucun effet en jeu (rien ne lit encore ces lois) ; écarts au plan notés |
 | 2b | Espace lointain : fond noir en vol, planète sous le vaisseau à la sortie (exemple) | **fait le 27/12** : skiff à 1,3 rayon à l'aplomb (13 000 m, essai rouge à 25 000 m sur le côté), 5 essais du skiff et `build` verts ; fond noir **jamais vu** (voir « À voir à la main ») ; D2 corrigée ; `@Temporary` 4 |
 | 2c | Espace lointain : recentrage symétrique, après sondes | **fait le 28/12** : sondes (un engin qui plongeait pouvait être perdu), marge de 1 500 blocs sur les côtés et en hauteur, hauteur corrigée d'abord et seule, plancher de la dimension de vol à −2032 ; essais ciblés 125 sur 127 (les 2 rejoués seuls, `twoCraftShareACell…` instable aussi sur la base), `@Temporary` 4 ; rien vu sur un vrai client |
-| 3 | `EnvironmentService` et fournisseurs (L07, M01, M04, M05, M06), `/space environment` | à faire |
+| 3 | `EnvironmentService` et fournisseurs (L07, M01, M04, M05, M06), `/space environment` | **fait le 28/12** : 26 essais en jeu et 1 essai de cœur nouveaux, vus rouges ; ciblés 52 sur 52, `-Palone` 3 sur 3 (PC fixe), `build listTemporary` vert, `@Temporary` 4 ; aucun effet sur les êtres (tâche 6) ; rien vu sur un vrai client |
 | 4 | Zones (L23, M07) : registre, entrées et sorties joueur et engin, data pack | à faire |
 | 5 | Volumes étanches, fuites, gravité propre d'un volume (M02, M04) | à faire |
 | 6 | Application aux êtres et aux objets (gravité, souffle, température, doses) ; relecture indépendante | à faire |
@@ -84,6 +84,25 @@ Décisions prises en l'absence de Killian pour ce plan : D1 à D11 du plan (appl
 **27/12, Killian** : pas d'empilement de dimensions en Y ; les six corrections de
 `docs/superpowers/specs/2026-12-27-analyse-espace-lointain.md` sont ajoutées au lot 4 (section « Espace lointain » du plan),
 avec la loi hauteur → altitude fixée avant la tâche 2.
+
+**28/12, Killian** : « je t'autorise à utiliser le pc fixe et mini pc en respectant le verrou jusqu'à nouvel ordre ». Le
+mini PC reste le lieu normal ; sur le PC fixe, même lanceur et mêmes règles, depuis une copie locale hors de `M:`.
+
+## Décisions prises en l'absence de Killian, 28/12
+
+Lot 4, tâche 3 (détail et raisons dans « Écarts à l'exécution » du plan ; option recommandée retenue, rien d'irréversible,
+rien n'est publié) :
+
+- Couches du moteur avant celles des mods : `body` -1000, `region` -500, mods 0.
+- `EnvironmentQuery.dimension` devient `Optional`.
+- Dans l'espace, le vide est dit ; sur une surface sans données, seule la gravité ; ailleurs, rien (lu comme zéro). La
+  tâche 6 n'appliquera que ce qui est dit.
+- Une loi de rayonnement et de température réglable : `luminosityScale` 1, `starDoseAtOneMetre` 0.
+- `/space environment [pos]` ouvert à tous, comme le dit le plan (« niveau 0 ») : un joueur peut donc interroger un bloc
+  lointain, dont l'air d'une base. À restreindre si ce n'est pas voulu.
+- `EnvironmentExposureEvent` reporté à la tâche 6.
+- `invalidate()` et `explain(Pose)` ajoutés à l'API ; demandes emboîtées d'un fournisseur limitées à 8.
+- Essais joués sur le PC fixe, le mini PC étant pris par une mesure sensible d'une autre session.
 
 ## Décisions prises en l'absence de Killian, 27/12
 

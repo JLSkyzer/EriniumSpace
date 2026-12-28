@@ -323,6 +323,26 @@ The file is refused, with the reason in the log and in `/space check`, unless
 AxionEngine reads its own per-dimension settings file first: a server that sets a distance scale or gravity there for
 the same dimension keeps its values, and the engine follows the scale each craft reports.
 
+## Environment
+
+Gravity, air, temperature and radiation at any block or point of space (`SpaceService.environment()`,
+`/space environment [pos]`, open to everyone). The engine gives no body any value: a body says what it is like with the
+component `eriniumspace:environment`, written by a data pack or a mod.
+
+| Key | Default | Description |
+|---|---|---|
+| `environment.sampleTicks` | `10` | Ticks for which the answer about a block is remembered. Changes of regions, bodies and these settings are seen at once; a mod whose provider changes its answer asks the engine to forget |
+| `environment.disabledProviders` | `[]` | Layers that are skipped: identifiers of environment providers of mods, and `eriniumspace:body` or `eriniumspace:region` for those of the engine. Identifiers of mods that are no longer installed are kept and ignored |
+| `environment.gravity.altitudeFalloff` | `true` | Gravity falls with the square of the distance to the centre of the body; `false`: the surface gravity at every altitude |
+| `environment.deepSpaceKelvin` | `2.7` | Temperature of a place in space that is in no atmosphere |
+| `environment.thermal.luminosityScale` | `1.0` | Power of a body of luminosity 1, as a share of that of the Sun (3.828e26 W). Only for bodies that declare no `surface_temperature`. A universe with compressed distances lowers it, or declares temperatures: at real power and a few thousand kilometres from a star, derived temperatures are tens of thousands of kelvins |
+| `environment.radiation.starDoseAtOneMetre` | `0.0` | Dose rate a star of luminosity 1 gives at one metre, in Sv/h; it falls with the square of the distance. `0`: stars send nothing, only declared `background_radiation` counts |
+
+On the surface of a body, the altitude is `y − zero_y` (sea level by default), turned into metres by the altitude law of
+the body; the height of a world limits how far up that goes, which is what the laws are for. Aboard a craft in flight
+and in an anchored region, the place is a point of space: a vacuum unless it is in the atmosphere of the dominant body.
+In a world that is neither (the Nether, say) the engine says nothing, and every value reads zero.
+
 ## Permissions with Erinium Rank Renewed
 
 Erinium Rank Renewed is optional. When it is there, these keys are declared:

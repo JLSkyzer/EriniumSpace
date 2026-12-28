@@ -20,7 +20,8 @@ class EnvironmentChainTest {
     private static final Id OXYGEN = Id.parse("t:oxygen");
     private static final Id K = Id.parse("t:k");
     private static final Id J = Id.parse("t:j");
-    private static final EnvironmentQuery HERE = new EnvironmentQuery(Id.parse("t:world"), 1, 2, 3, Optional.empty(), 0);
+    private static final EnvironmentQuery HERE = new EnvironmentQuery(Optional.of(Id.parse("t:world")), 1, 2, 3,
+            Optional.empty(), 0);
 
     private final List<String> errors = new ArrayList<>();
 
@@ -185,8 +186,26 @@ class EnvironmentChainTest {
     void aQueryRefusesWhatIsNotAPlace() {
         assertThrows(NullPointerException.class, () -> new EnvironmentQuery(null, 0, 0, 0, Optional.empty(), 0));
         assertThrows(IllegalArgumentException.class,
-                () -> new EnvironmentQuery(Id.parse("t:world"), Double.NaN, 0, 0, Optional.empty(), 0));
+                () -> new EnvironmentQuery(Optional.empty(), Double.NaN, 0, 0, Optional.empty(), 0));
         assertThrows(IllegalArgumentException.class,
-                () -> new EnvironmentQuery(Id.parse("t:world"), 0, 0, Double.POSITIVE_INFINITY, Optional.empty(), 0));
+                () -> new EnvironmentQuery(Optional.empty(), 0, 0, Double.POSITIVE_INFINITY, Optional.empty(), 0));
+    }
+
+    @Test
+    void aTraceTellsWhatEachLayerThatAnsweredDid() {
+        List<String> seen = new ArrayList<>();
+        EnvironmentChain chain = new EnvironmentChain(List.of(
+                layer("t:off", 0, out -> out.gravity(9)),
+                layer("t:first", 1, out -> out.gravity(3)),
+                layer("t:broken", 2, out -> {
+                    out.gravity(7);
+                    throw new IllegalStateException("broken");
+                }),
+                layer("t:second", 3, out -> out.pressure(5))),
+                id -> id.equals(Id.parse("t:off")), (id, error) -> errors.add(id.toString()));
+        EnvironmentField field = chain.sample(HERE, (id, before, after) -> seen.add(
+                id + " " + before.gravity() + "/" + before.pressure() + " " + after.gravity() + "/" + after.pressure()));
+        assertEquals(List.of("t:first NaN/NaN 3.0/NaN", "t:second 3.0/NaN 3.0/5.0"), seen);
+        assertEquals(3, field.gravity(), 0);
     }
 }

@@ -105,6 +105,8 @@ final class ShapeCheck {
         event.tableMigration(new Ledger());
         event.systemGenerator(new Stars());
         event.surfaceProvider(new Terrain());
+        event.environmentProvider(new Later());
+        event.altitudeLaw(new Stretched());
     }
 
     static void use(SpaceService space, ServerPlayer player, ServerLevel level) {
@@ -185,6 +187,16 @@ final class ShapeCheck {
         space.structures().job(capture.id()).ifPresent(job -> job.state());
         space.structures().jobs().forEach(job -> job.id());
         space.seed();
+        // Les conditions en un point, qui les a dites, et l'oubli des réponses gardées quand un fournisseur change d'avis.
+        fr.eriniumgroup.space.api.environment.EnvironmentService environment = space.environment();
+        environment.at(level, BlockPos.ZERO).pressure();
+        environment.explain(level, BlockPos.ZERO).forEach(said -> said.changed()
+                .contains(fr.eriniumgroup.space.api.environment.Contribution.PRESSURE));
+        space.poseOf(Ref.body(id("rock"))).ifPresent(pose -> {
+            environment.at(pose).radiation();
+            environment.explain(pose).forEach(said -> said.after().temperature());
+        });
+        environment.invalidate();
         // L'univers procédural : réaliser des cellules, savoir ce qui est engendré, matérialiser.
         fr.eriniumgroup.space.api.generation.ProceduralService procedural = space.procedural();
         procedural.seed();
@@ -417,6 +429,24 @@ final class ShapeCheck {
 
         @Override
         public void expired(MinecraftServer server, Region region) {
+        }
+
+        @Override
+        public Environment environment(Region region, ServerLevel level, BlockPos pos, Environment current) {
+            return current.toBuilder().pressure(region.data().getDouble("pressure")).build();
+        }
+    }
+
+    /** Une loi d'altitude : chaque bloc vaut autant de mètres que le dit l'astre. */
+    private static final class Stretched implements fr.eriniumgroup.space.core.environment.AltitudeLawType {
+        @Override
+        public Id id() {
+            return ShapeCheck.id("stretched");
+        }
+
+        @Override
+        public fr.eriniumgroup.space.core.environment.AltitudeLaw create(String paramsJson) {
+            return fr.eriniumgroup.space.core.environment.BuiltinAltitudeLaws.identity();
         }
     }
 

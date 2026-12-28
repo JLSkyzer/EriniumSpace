@@ -36,12 +36,26 @@ public final class EnvironmentChain {
         this.onError = Objects.requireNonNull(onError, "onError");
     }
 
+    /** Told what each layer of a sample did. */
+    @FunctionalInterface
+    public interface Trace {
+        /**
+         * A layer answered: it was not disabled and did not fail. Both fields are to be read only.
+         *
+         * @param layer  its identifier
+         * @param before what was said before it
+         * @param after  what is said with it
+         */
+        void applied(Id layer, EnvironmentField before, EnvironmentField after);
+    }
+
     /**
      * {@return what the layers say about this place} A new field each time.
      *
      * @param query the place
+     * @param trace told what each layer did, in the order they apply
      */
-    public EnvironmentField sample(EnvironmentQuery query) {
+    public EnvironmentField sample(EnvironmentQuery query, Trace trace) {
         EnvironmentField result = new EnvironmentField();
         for (Step step : steps) {
             if (disabled.test(step.id())) {
@@ -55,8 +69,20 @@ public final class EnvironmentChain {
                 onError.accept(step.id(), error);
                 continue;
             }
-            result = result.merge(work.finite());
+            EnvironmentField before = result;
+            result = before.merge(work.finite());
+            trace.applied(step.id(), before, result);
         }
         return result;
+    }
+
+    /**
+     * {@return what the layers say about this place} A new field each time.
+     *
+     * @param query the place
+     */
+    public EnvironmentField sample(EnvironmentQuery query) {
+        return sample(query, (layer, before, after) -> {
+        });
     }
 }

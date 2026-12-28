@@ -8,6 +8,8 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import fr.eriniumgroup.space.api.chunks.ChunkHold;
 import fr.eriniumgroup.space.api.dimensions.DimensionInfo;
+import fr.eriniumgroup.space.api.environment.Contribution;
+import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.core.dimensions.Seeds;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.motion.Ref;
@@ -29,22 +31,27 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.time.UniverseClock;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.ToIntBiFunction;
+import java.util.stream.Collectors;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.CompoundTagArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.commands.arguments.UuidArgument;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.Level;
@@ -73,6 +80,12 @@ public final class SpaceCommands {
                             return builder.buildFuture();
                         })
                         .executes(context -> run(context, SpaceCommands::body))))
+                .then(Commands.literal("environment")
+                        .executes(context -> run(context, (command, space) -> environment(command, space,
+                                BlockPos.containing(command.getSource().getPosition()))))
+                        .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                                .executes(context -> run(context, (command, space) -> environment(command, space,
+                                        BlockPosArgument.getBlockPos(command, "pos"))))))
                 .then(Commands.literal("event").requires(Permissions.command("event", 0))
                         .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::events)))
                         .then(Commands.literal("start").then(Commands.argument("type", ResourceLocationArgument.id())
@@ -246,6 +259,41 @@ public final class SpaceCommands {
         if (space != null) {
             visibleBodies(source, space).forEach(body -> builder.suggest(body.id().toString()));
         }
+    }
+
+    /** Qui dit quoi en ce bloc, puis ce qu'il en est. */
+    private static int environment(CommandContext<CommandSourceStack> context, SpaceServer space, BlockPos pos) {
+        ServerLevel level = context.getSource().getLevel();
+        List<Contribution> layers = space.environment().explain(level, pos);
+        layers.forEach(layer -> reply(context, layer.source() + ": " + said(layer.after(), layer.changed())));
+        Environment here = space.environment().at(level, pos);
+        Set<Id> all = new LinkedHashSet<>(List.of(Contribution.GRAVITY, Contribution.PRESSURE,
+                Contribution.TEMPERATURE, Contribution.RADIATION, Contribution.COMPOSITION));
+        all.addAll(here.valueKeys());
+        reply(context, "environment at " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + ": "
+                + said(here, all));
+        return layers.size();
+    }
+
+    private static String said(Environment environment, Set<Id> quantities) {
+        return quantities.stream().map(quantity -> {
+            if (quantity.equals(Contribution.GRAVITY)) {
+                return String.format(Locale.ROOT, "gravity %.2f m/s2", environment.gravity());
+            }
+            if (quantity.equals(Contribution.PRESSURE)) {
+                return String.format(Locale.ROOT, "pressure %.2f kPa", environment.pressure());
+            }
+            if (quantity.equals(Contribution.TEMPERATURE)) {
+                return String.format(Locale.ROOT, "temperature %.1f K", environment.temperature());
+            }
+            if (quantity.equals(Contribution.RADIATION)) {
+                return String.format(Locale.ROOT, "radiation %.3g Sv/h", environment.radiation());
+            }
+            if (quantity.equals(Contribution.COMPOSITION)) {
+                return "air " + environment.composition();
+            }
+            return quantity + " " + environment.value(quantity).orElse(0);
+        }).collect(Collectors.joining(", "));
     }
 
     private static int bodies(CommandContext<CommandSourceStack> context, SpaceServer space) {

@@ -7,6 +7,8 @@ import fr.eriniumgroup.space.api.bodies.ComponentKey;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
+import fr.eriniumgroup.space.api.environment.BodyEnvironment;
+import fr.eriniumgroup.space.api.environment.EnvironmentProvider;
 import fr.eriniumgroup.space.api.generation.SystemGenerator;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
@@ -22,6 +24,12 @@ import fr.eriniumgroup.space.api.vessels.VesselAttachmentType;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
 import fr.eriniumgroup.space.api.vessels.VesselType;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.LawRef;
+import fr.eriniumgroup.space.core.environment.AltitudeLaw;
+import fr.eriniumgroup.space.core.environment.AltitudeLawType;
+import fr.eriniumgroup.space.core.environment.BuiltinAltitudeLaws;
+import fr.eriniumgroup.space.server.environment.BodyLayer;
+import fr.eriniumgroup.space.server.environment.RegionLayer;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.motion.MotionType;
@@ -67,6 +75,8 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<TableMigration> migrations = new Registry<>("table migration");
     final Registry<SystemGenerator> systemGenerators = new Registry<>("system generator");
     final Registry<SurfaceProvider> surfaceProviders = new Registry<>("surface provider");
+    final Registry<EnvironmentProvider> environmentProviders = new Registry<>("environment provider");
+    final Registry<AltitudeLawType> altitudeLaws = new Registry<>("altitude law");
 
     private final Motions motions = new Motions();
 
@@ -82,6 +92,23 @@ public final class Registrations extends RegisterSpaceEvent {
         BuiltinLaws.clocks().forEach(clock -> levelClocks.add(clock.id(), clock, EriniumSpace.ID));
         BuiltinLaws.weathers().forEach(weather -> levelWeathers.add(weather.id(), weather, EriniumSpace.ID));
         surfaceProviders.add(TemplateProvider.ID, new TemplateProvider(), EriniumSpace.ID);
+        // Déclarés par le moteur, ils ne le réveillent pas.
+        components.add(BodyEnvironment.KEY.id(), BodyEnvironment.KEY, EriniumSpace.ID);
+        altitudeLaws.add(BuiltinAltitudeLaws.EXPONENTIAL_FADE, exponentialFade(), EriniumSpace.ID);
+    }
+
+    private static AltitudeLawType exponentialFade() {
+        return new AltitudeLawType() {
+            @Override
+            public Id id() {
+                return BuiltinAltitudeLaws.EXPONENTIAL_FADE;
+            }
+
+            @Override
+            public AltitudeLaw create(String paramsJson) {
+                return BuiltinAltitudeLaws.of(new LawRef(id(), paramsJson)).orElseThrow();
+            }
+        };
     }
 
     /** Ce que le moteur fournit sous les mêmes formes que les mods. */
@@ -139,7 +166,7 @@ public final class Registrations extends RegisterSpaceEvent {
         return new ArrayList<>(List.of(systems, bodies, motionTypes, components, vesselTypes, destinationTypes,
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, ownershipProviders, clockPolicies, storageBackends, migrations,
-                systemGenerators, surfaceProviders));
+                systemGenerators, surfaceProviders, environmentProviders, altitudeLaws));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -166,6 +193,20 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void body(Body body) {
         bodies.add(body.id(), body, mod());
+    }
+
+    @Override
+    public void environmentProvider(EnvironmentProvider provider) {
+        Id id = provider.id();
+        if (BodyLayer.ID.equals(id) || RegionLayer.ID.equals(id)) {
+            throw new IllegalStateException("environment provider " + id + " is a layer of the engine");
+        }
+        environmentProviders.add(id, provider, mod());
+    }
+
+    @Override
+    public void altitudeLaw(AltitudeLawType law) {
+        altitudeLaws.add(law.id(), law, mod());
     }
 
     @Override

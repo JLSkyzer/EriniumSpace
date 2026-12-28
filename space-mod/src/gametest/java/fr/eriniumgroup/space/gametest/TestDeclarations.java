@@ -130,6 +130,7 @@ public final class TestDeclarations {
         event.regionType(RegionGameTests.type(RegionGameTests.SHARED));
         MachineProtectionGameTests.declare(event);
         CaptureGameTests.declare(event);
+        EnvironmentGameTests.declare(event);
         event.levelClock(LevelLawGameTests.clock());
         event.levelClock(LevelLawGameTests.brokenClock());
         event.levelWeather(LevelLawGameTests.weather());
