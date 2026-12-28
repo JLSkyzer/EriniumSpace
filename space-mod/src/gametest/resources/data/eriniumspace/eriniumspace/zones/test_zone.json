@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "type": "eriniumspace:test_zone_counting",
+  "anchor": {
+    "around": {"kind": "eriniumspace:level", "key": "minecraft:overworld"},
+    "motion": {"type": "eriniumspace:fixed", "params": {"x": 700000.5, "y": 64.5, "z": 0.5}}
+  },
+  "shape": {"type": "eriniumspace:box", "params": {"min": [-5, -5, -5], "max": [5, 5, 5]}},
+  "data": {"Note": "pack", "Dose": 2.5}
+}

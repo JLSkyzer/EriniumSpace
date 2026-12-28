@@ -68,7 +68,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 2b | Espace lointain : fond noir en vol, planète sous le vaisseau à la sortie (exemple) | **fait le 27/12** : skiff à 1,3 rayon à l'aplomb (13 000 m, essai rouge à 25 000 m sur le côté), 5 essais du skiff et `build` verts ; fond noir **jamais vu** (voir « À voir à la main ») ; D2 corrigée ; `@Temporary` 4 |
 | 2c | Espace lointain : recentrage symétrique, après sondes | **fait le 28/12** : sondes (un engin qui plongeait pouvait être perdu), marge de 1 500 blocs sur les côtés et en hauteur, hauteur corrigée d'abord et seule, plancher de la dimension de vol à −2032 ; essais ciblés 125 sur 127 (les 2 rejoués seuls, `twoCraftShareACell…` instable aussi sur la base), `@Temporary` 4 ; rien vu sur un vrai client |
 | 3 | `EnvironmentService` et fournisseurs (L07, M01, M04, M05, M06), `/space environment` | **fait le 28/12** : 26 essais en jeu et 1 essai de cœur nouveaux, vus rouges ; ciblés 52 sur 52, `-Palone` 3 sur 3 (PC fixe), `build listTemporary` vert, `@Temporary` 4 ; aucun effet sur les êtres (tâche 6) ; rien vu sur un vrai client |
-| 4 | Zones (L23, M07) : registre, entrées et sorties joueur et engin, data pack | à faire |
+| 4 | Zones (L23, M07) : registre, entrées et sorties joueur et engin, data pack | **fait le 28/12** : `ZoneService`, `/space zone`, zones de data pack, `ClientSpace.zones()` (protocole 5) ; `GameTests` ciblés 59 sur 59, `Zone` 17 sur 17 sous `-PaxionOff`, `-Palone` 3 sur 3 (PC fixe), `build listTemporary` vert, `@Temporary` 4 ; recherche linéaire (environ 1 ms pour 1 001 zones) ; rien vu sur un vrai client |
 | 5 | Volumes étanches, fuites, gravité propre d'un volume (M02, M04) | à faire |
 | 6 | Application aux êtres et aux objets (gravité, souffle, température, doses) ; relecture indépendante | à faire |
 | 6b | Espace lointain : montée qui s'étire et ciel qui suit l'altitude (loi livrée en tâche 2) | à faire |
@@ -104,6 +104,17 @@ rien n'est publié) :
 - `EnvironmentExposureEvent` reporté à la tâche 6.
 - `invalidate()` et `explain(Pose)` ajoutés à l'API ; demandes emboîtées d'un fournisseur limitées à 8.
 - Essais joués sur le PC fixe, le mini PC étant pris par une mesure sensible d'une autre session.
+
+Lot 4, tâche 4 (zones ; détail dans « Écarts à l'exécution » du plan) :
+
+- `/space zone list|info` au niveau opérateur, `create`, `remove`, `move` au niveau 3 ; clé Rank `eriniumspace.command.zone`.
+- Formes `box` et `sphere` publiques dans `space-api` (`ZoneShapes`), pas dans le cœur.
+- `create(Owner, …)` et `Zone.owner()` ajoutés ; `maxPerOwner` 256 (zones possédées), `maxTotal` 4096, 0 = sans limite ;
+  pas de clé Rank pour relever la limite d'un joueur.
+- `Ref.level(dimension)` pour fixer une zone dans un monde ; une zone autour d'un véhicule posé le suit dans son monde.
+- Zones de data pack en lecture seule, non comptées.
+- Rien n'est sauvegardé de qui est dedans : après un redémarrage, on entre à nouveau.
+- Une zone autour d'un astre ou d'un véhicule n'empêche pas de le retirer.
 
 ## Décisions prises en l'absence de Killian, 27/12
 

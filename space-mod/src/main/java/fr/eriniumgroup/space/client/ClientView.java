@@ -10,6 +10,8 @@ import fr.eriniumgroup.space.api.client.RegionView;
 import fr.eriniumgroup.space.api.client.TravelReply;
 import fr.eriniumgroup.space.api.client.UniverseChangedEvent;
 import fr.eriniumgroup.space.api.client.VesselView;
+import fr.eriniumgroup.space.api.client.ZoneView;
+import fr.eriniumgroup.space.api.zones.ZoneShape;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
 import fr.eriniumgroup.space.core.Id;
@@ -81,6 +83,7 @@ public final class ClientView implements ClientSpace {
     private final Map<UUID, ViewData.ObjectData> objects = new LinkedHashMap<>();
     private final Map<UUID, ViewData.RegionData> regions = new LinkedHashMap<>();
     private final Map<UUID, ViewData.EventData> events = new LinkedHashMap<>();
+    private final Map<UUID, ViewData.ZoneData> zones = new LinkedHashMap<>();
     private ViewData.ViewpointData viewpoint;
     private double viewpointAt;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
@@ -183,6 +186,8 @@ public final class ClientView implements ClientSpace {
                         put(objects, id, value == null ? null : ViewCodec.object(value));
                     } else if (kind == ViewSync.Kind.REGION) {
                         put(regions, id, value == null ? null : ViewCodec.region(value));
+                    } else if (kind == ViewSync.Kind.ZONE) {
+                        put(zones, id, value == null ? null : ViewCodec.zone(value));
                     } else {
                         put(events, id, value == null ? null : ViewCodec.event(value));
                     }
@@ -233,6 +238,7 @@ public final class ClientView implements ClientSpace {
         objects.clear();
         regions.clear();
         events.clear();
+        zones.clear();
         viewpoint = null;
     }
 
@@ -614,6 +620,61 @@ public final class ClientView implements ClientSpace {
             @Override
             public Optional<byte[]> miniature() {
                 return data.miniature().map(byte[]::clone);
+            }
+        };
+    }
+
+    @Override
+    public Collection<ZoneView> zones() {
+        return zones.values().stream().map(ClientView::view).toList();
+    }
+
+    private static ZoneView view(ViewData.ZoneData data) {
+        return new ZoneView() {
+            @Override
+            public UUID id() {
+                return data.id();
+            }
+
+            @Override
+            public Id type() {
+                return data.type();
+            }
+
+            @Override
+            public Optional<Owner> owner() {
+                return data.owner();
+            }
+
+            @Override
+            public Anchor anchor() {
+                return data.anchor();
+            }
+
+            @Override
+            public Id shapeType() {
+                return data.shape();
+            }
+
+            @Override
+            public String shapeParams() {
+                return data.shapeParams();
+            }
+
+            @Override
+            public Optional<ZoneShape> shape() {
+                return EriniumSpace.registrations().zoneShape(data.shape()).flatMap(factory -> {
+                    try {
+                        return Optional.of(factory.read(data.shapeParams()));
+                    } catch (RuntimeException e) {
+                        return Optional.empty();
+                    }
+                });
+            }
+
+            @Override
+            public CompoundTag clientData() {
+                return Nbt.read(data.clientData());
             }
         };
     }

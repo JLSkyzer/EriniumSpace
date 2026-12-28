@@ -30,7 +30,7 @@ public final class Settings {
             SpaceConfig.PROCEDURAL_GENERATOR, SpaceConfig.PROCEDURAL_AUTO_RADIUS, SpaceConfig.PROCEDURAL_MAX_CELLS,
             SpaceConfig.PROCEDURAL_CELLS_PER_TICK, SpaceConfig.ENVIRONMENT_SAMPLE_TICKS, SpaceConfig.ENVIRONMENT_DISABLED,
             SpaceConfig.GRAVITY_FALLOFF, SpaceConfig.DEEP_SPACE_KELVIN, SpaceConfig.LUMINOSITY_SCALE,
-            SpaceConfig.STAR_DOSE, SpaceConfig.OPERATOR_LEVEL);
+            SpaceConfig.STAR_DOSE, SpaceConfig.OPERATOR_LEVEL, SpaceConfig.ZONES_PER_OWNER, SpaceConfig.ZONES_TOTAL);
     private static final Map<ForgeConfigSpec.ConfigValue<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean listening;
 

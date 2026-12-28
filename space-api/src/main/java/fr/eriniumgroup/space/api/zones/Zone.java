@@ -1,7 +1,9 @@
 package fr.eriniumgroup.space.api.zones;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.motion.Anchor;
+import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 
@@ -25,4 +27,9 @@ public interface Zone {
 
     /** {@return la version sous laquelle ces données sont écrites} */
     int dataVersion();
+
+    /** {@return son propriétaire, s'il en a un} */
+    default Optional<Owner> owner() {
+        return Optional.empty();
+    }
 }

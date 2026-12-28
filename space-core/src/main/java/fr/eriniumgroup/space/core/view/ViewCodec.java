@@ -189,6 +189,23 @@ public final class ViewCodec {
                 optional(in, Wire::anchor), Wire.blob(in)));
     }
 
+    public static byte[] encode(ViewData.ZoneData zone, ToIntFunction<Id> lawVersion) {
+        return Wire.bytes(out -> {
+            Wire.uuid(out, zone.id());
+            Wire.id(out, zone.type());
+            Wire.owner(out, zone.owner().orElse(null));
+            Wire.anchor(out, zone.anchor(), lawVersion);
+            Wire.id(out, zone.shape());
+            Wire.text(out, zone.shapeParams());
+            Wire.blob(out, zone.clientData());
+        });
+    }
+
+    public static ViewData.ZoneData zone(byte[] bytes) {
+        return read(bytes, in -> new ViewData.ZoneData(Wire.uuid(in), Wire.id(in),
+                Optional.ofNullable(Wire.owner(in)), Wire.anchor(in), Wire.id(in), Wire.text(in), Wire.blob(in)));
+    }
+
     public static byte[] encode(ViewData.ViewpointData viewpoint, ToIntFunction<Id> lawVersion) {
         return Wire.bytes(out -> {
             optional(out, viewpoint.follows(), (to, ref) -> {

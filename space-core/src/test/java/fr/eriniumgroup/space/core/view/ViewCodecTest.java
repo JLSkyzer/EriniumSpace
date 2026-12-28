@@ -112,6 +112,14 @@ class ViewCodecTest {
         assertEquals(Optional.empty(), eventRead.anchor());
         assertEquals(2, eventRead.end());
 
+        ViewData.ZoneData zone = new ViewData.ZoneData(ID, new Id("test", "belt"), Optional.of(Owner.player(ID)), ANCHOR,
+                new Id("eriniumspace", "sphere"), "{\"radius\":5.0}", new byte[] {6});
+        ViewData.ZoneData zoneRead = ViewCodec.zone(ViewCodec.encode(zone, law -> 9));
+        assertEquals(zone.owner(), zoneRead.owner());
+        assertEquals(zone.anchor(), zoneRead.anchor());
+        assertEquals(zone.shapeParams(), zoneRead.shapeParams());
+        assertArrayEquals(zone.clientData(), zoneRead.clientData());
+
         assertEquals(Optional.of(Ref.body(HOME)),
                 ViewCodec.viewpoint(ViewCodec.encode(ViewData.ViewpointData.following(Ref.body(HOME)), law -> 0)).follows());
         ViewData.ViewpointData fixed = ViewCodec.viewpoint(ViewCodec.encode(ViewData.ViewpointData.at(POSE), law -> 0));

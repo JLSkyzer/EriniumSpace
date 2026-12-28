@@ -102,6 +102,7 @@ public final class SpaceServer {
     private Procedural procedural;
     private final Surfaces surfaces;
     private final EnvironmentServiceImpl environment;
+    private ZoneServiceImpl zones;
     private long levelsNanos;
     private long levelsCalls;
     private int ticks;
@@ -160,6 +161,7 @@ public final class SpaceServer {
         this.procedural = new Procedural(this, universeSeed);
         this.surfaces = new Surfaces(this);
         this.environment = new EnvironmentServiceImpl(this);
+        this.zones = new ZoneServiceImpl(this);
     }
 
     /** Les mondes des surfaces d'astres : leur état, leur création à la demande, leur déchargement au repos. */
@@ -358,6 +360,25 @@ public final class SpaceServer {
         return flights;
     }
 
+    ZoneServiceImpl zones() {
+        return zones;
+    }
+
+    /** Comme un redémarrage pour les zones : relues de la sauvegarde, personne n'est encore dedans. */
+    public void restartZones() {
+        zones = new ZoneServiceImpl(this);
+    }
+
+    /** Un relevé des occupants sans attendre son tick, pour les essais. */
+    public void sampleZones() {
+        zones.sample();
+    }
+
+    /** Ce qui ne va pas avec les zones sauvegardées, pour les essais et {@code /space check}. */
+    public java.util.List<String> zoneProblems() {
+        return zones.problems();
+    }
+
     EnvironmentServiceImpl environment() {
         return environment;
     }
@@ -411,6 +432,7 @@ public final class SpaceServer {
         universe.data(data.systems(), data.bodies(), data.componentVersions());
         // Les fichiers écartés ou les composants gardés ont pu changer même si l'univers est le même.
         publish(universe.universe());
+        zones.dataReloaded();
     }
 
     void setTimeRate(double rate) {
@@ -524,6 +546,9 @@ public final class SpaceServer {
             guard("region confinement", regions::recall);
         }
         guard("cell erasing", regions::erase);
+        if (ticks % SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get() == 0) {
+            guard("zones", zones::sample);
+        }
         if (ticks % 100 == 0) {
             guard("region miniatures", mirrors::refresh);
         }
@@ -777,6 +802,7 @@ public final class SpaceServer {
                 }
                 current.regions.forget(event.getEntity().getUUID());
                 current.visibility.forget(event.getEntity().getUUID());
+                guard("zones", () -> current.zones.left(event.getEntity().getUUID()));
                 // Avant qu'il quitte son siège : il reste de son équipage.
                 current.vessels.departing(event.getEntity().getUUID());
             }
@@ -850,6 +876,8 @@ public final class SpaceServer {
         public void respawned(PlayerEvent.PlayerRespawnEvent event) {
             if (current != null) {
                 current.regions.forget(event.getEntity().getUUID());
+                // Ce qu'une zone lui faisait ne le suit pas : s'il réapparaît dedans, il y entre à nouveau.
+                guard("zones", () -> current.zones.left(event.getEntity().getUUID()));
             }
         }
 

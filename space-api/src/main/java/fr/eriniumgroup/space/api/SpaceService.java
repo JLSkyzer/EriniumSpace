@@ -112,6 +112,9 @@ public interface SpaceService {
     /** {@return les conditions en tout point : gravité, air, température, rayonnement, grandeurs des mods} */
     EnvironmentService environment();
 
+    /** {@return les zones : des volumes avec un effet, et qui est dedans} */
+    fr.eriniumgroup.space.api.zones.ZoneService zones();
+
     /**
      * {@return la graine de l'univers, écrite une fois à la création du monde de jeu ; les graines des mondes en sont
      * dérivées}

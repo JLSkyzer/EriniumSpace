@@ -1,0 +1,531 @@
+package fr.eriniumgroup.space.server;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.api.zones.SubjectKind;
+import fr.eriniumgroup.space.api.zones.Zone;
+import fr.eriniumgroup.space.api.zones.ZoneService;
+import fr.eriniumgroup.space.api.zones.ZoneShape;
+import fr.eriniumgroup.space.api.zones.ZoneType;
+import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.internal.Blob;
+import fr.eriniumgroup.space.core.internal.Refused;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.MotionContext;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.core.vessels.VesselState;
+import fr.eriniumgroup.space.core.zones.ZoneRecord;
+import fr.eriniumgroup.space.core.zones.ZoneRegistry;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+
+/**
+ * Les zones du serveur : celles créées en jeu, sauvegardées, et celles des data packs. Une zone est fixée à une chose de
+ * l'univers ou à un monde ; une zone fixée à un véhicule posé suit aussi le véhicule dans son monde.
+ */
+final class ZoneServiceImpl implements ZoneService {
+    private final SpaceServer space;
+    private final Registrations types = EriniumSpace.registrations();
+    private final ZoneRegistry registry;
+    private final ZoneTracker tracker = new ZoneTracker();
+    private ZoneDataPacks.Read packs;
+    /** La forme lue et la loi de chaque enregistrement, refaites quand il change. */
+    private final Map<UUID, Entry> entries = new HashMap<>();
+
+    /**
+     * Ce qui ne se calcule qu'une fois par enregistrement ; {@code problem} dit pourquoi il ne contient rien.
+     * {@code anchor} est la forme courante de sa place : la même avant et après un redémarrage.
+     */
+    private record Entry(ZoneRecord record, Anchor anchor, ZoneShape shape,
+            @Nullable Function<MotionContext, Pose> law, @Nullable String problem) {
+    }
+
+    /** Une zone placée à un instant ; {@code world} : la dimension dont sa place est en blocs, sinon l'espace. */
+    private record Located(ZoneSnapshot zone, Pose pose, @Nullable Id world, double radius) {
+    }
+
+    /** Où se trouve quelqu'un : dans un monde, et dans l'univers quand il y a une place. */
+    private record Place(@Nullable Id world, @Nullable Vec3d at, @Nullable SpacePos space) {
+    }
+
+    /** Une forme que rien ne sait lire : gardée telle quelle, elle ne contient rien. */
+    private record Unread(Id type, String params) implements ZoneShape {
+        @Override
+        public boolean contains(Vec3d offset) {
+            return false;
+        }
+
+        @Override
+        public double boundingRadius() {
+            return 0;
+        }
+    }
+
+    ZoneServiceImpl(SpaceServer space) {
+        this.space = space;
+        this.registry = new ZoneRegistry(space.simulation().store(),
+                law -> types.motions().type(law).map(type -> type.version()).orElse(0),
+                type -> types.zoneTypes.get(type).isPresent());
+        this.packs = ZoneDataPacks.read(Definitions.zones());
+        registry.all().forEach(this::upgrade);
+        problems().forEach(problem -> EriniumSpace.LOGGER.warn("Space zones: {}", problem));
+    }
+
+    private void upgrade(ZoneRecord zone) {
+        ZoneType type = types.zoneTypes.get(zone.type()).orElse(null);
+        if (type == null || zone.data().version() >= type.dataVersion()) {
+            return;
+        }
+        try {
+            CompoundTag data = type.upgrade(Convert.tag(zone.data().bytes()), zone.data().version());
+            registry.update(zone.withData(new Blob(type.dataVersion(), Convert.bytes(data))));
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("Data of zone {} could not be upgraded and is kept as it is", zone.id(), e);
+        }
+    }
+
+    boolean fromPack(UUID id) {
+        return packs.zones().containsKey(id);
+    }
+
+    /** Les zones des data packs sont relues ; ceux qui sont dans une zone disparue en sortiront au prochain relevé. */
+    void dataReloaded() {
+        packs = ZoneDataPacks.read(Definitions.zones());
+        entries.clear();
+    }
+
+    List<String> problems() {
+        List<String> problems = new ArrayList<>(registry.problems());
+        problems.addAll(packs.problems());
+        for (ZoneRecord zone : packs.zones().values()) {
+            if (types.zoneTypes.get(zone.type()).isEmpty()) {
+                problems.add("zone " + zone.id() + " of a data pack has the unknown type " + zone.type());
+            }
+        }
+        for (ZoneRecord zone : records()) {
+            String problem = entry(zone).problem();
+            if (problem != null) {
+                problems.add("zone " + zone.id() + ": " + problem);
+            }
+        }
+        return problems;
+    }
+
+    // Les changements
+
+    @Override
+    public Zone create(Id type, Anchor at, ZoneShape shape, CompoundTag data) {
+        return add(null, type, at, shape, data);
+    }
+
+    @Override
+    public Zone create(Owner owner, Id type, Anchor at, ZoneShape shape, CompoundTag data) {
+        return add(java.util.Objects.requireNonNull(owner, "owner"), type, at, shape, data);
+    }
+
+    private Zone add(@Nullable Owner owner, Id type, Anchor at, ZoneShape shape, CompoundTag data) {
+        onServerThread();
+        ZoneType kind = type(type);
+        ZoneShape.Factory factory = factory(shape);
+        int perOwner = SpaceConfig.ZONES_PER_OWNER.get();
+        int total = SpaceConfig.ZONES_TOTAL.get();
+        ZoneRecord record = new ZoneRecord(UUID.randomUUID(), type, checked(at), factory.type(), shape.params(),
+                factory.version(), new Blob(kind.dataVersion(), Convert.bytes(data)), owner);
+        Convert.refusing(() -> registry.add(record, perOwner == 0 ? -1 : perOwner, total == 0 ? -1 : total));
+        return snapshot(record);
+    }
+
+    @Override
+    public Zone move(UUID id, Anchor at) {
+        onServerThread();
+        return snapshot(registry.update(game(id).withAnchor(checked(at))));
+    }
+
+    @Override
+    public Zone setShape(UUID id, ZoneShape shape) {
+        onServerThread();
+        ZoneRecord record = game(id);
+        ZoneShape.Factory factory = factory(shape);
+        return snapshot(registry.update(record.withShape(factory.type(), shape.params(), factory.version())));
+    }
+
+    @Override
+    public Zone setData(UUID id, CompoundTag data) {
+        onServerThread();
+        ZoneRecord record = game(id);
+        ZoneType kind = type(record.type());
+        Blob replaced = Convert.refusing(() -> record.data().replacedBy(Convert.bytes(data), kind.dataVersion()));
+        return snapshot(registry.update(record.withData(replaced)));
+    }
+
+    @Override
+    public void remove(UUID id) {
+        onServerThread();
+        game(id);
+        registry.remove(id);
+        entries.remove(id);
+        tracker.removed(id);
+    }
+
+    private ZoneRecord game(UUID id) {
+        ZoneRecord record = registry.get(id).orElse(null);
+        if (record != null) {
+            return record;
+        }
+        if (packs.zones().containsKey(id)) {
+            throw Convert.refused(Refused.Reason.NOT_ALLOWED, "zone " + id + " comes from a data pack: read only");
+        }
+        throw new IllegalArgumentException("no zone " + id);
+    }
+
+    private ZoneType type(Id id) {
+        return types.zoneTypes.get(id).orElseThrow(() -> new IllegalArgumentException("unknown zone type " + id));
+    }
+
+    /** La fabrique de cette forme, qui sait relire ses paramètres : sans quoi elle ne survivrait pas. */
+    private ZoneShape.Factory factory(ZoneShape shape) {
+        ZoneShape.Factory factory = types.zoneShapes.get(shape.type())
+                .orElseThrow(() -> new IllegalArgumentException("unknown zone shape " + shape.type()));
+        factory.read(shape.params());
+        return factory;
+    }
+
+    private Anchor checked(Anchor anchor) {
+        return new Anchor(anchor.around(), types.motions().current(anchor.motion()));
+    }
+
+    // Les recherches
+
+    @Override
+    public Optional<Zone> get(UUID id) {
+        onServerThread();
+        return record(id).map(this::snapshot);
+    }
+
+    @Override
+    public Collection<Zone> all() {
+        onServerThread();
+        return records().stream().<Zone>map(this::snapshot).toList();
+    }
+
+    @Override
+    public Collection<Zone> at(SpacePos position) {
+        onServerThread();
+        return containing(located(context(), zone -> true), new Place(null, null, position)).stream()
+                .<Zone>map(Function.identity()).toList();
+    }
+
+    @Override
+    public List<Zone> at(ServerLevel level, BlockPos pos) {
+        onServerThread();
+        MotionContext context = context();
+        Place place = new Place(Convert.dimension(level), new Vec3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5),
+                spaceAt(level, pos, context));
+        return containing(located(context, zone -> true), place).stream().<Zone>map(Function.identity()).toList();
+    }
+
+    @Override
+    public Set<UUID> occupants(Zone zone) {
+        onServerThread();
+        return tracker.occupants(zone.id());
+    }
+
+    private Optional<ZoneRecord> record(UUID id) {
+        return registry.get(id).or(() -> Optional.ofNullable(packs.zones().get(id)));
+    }
+
+    private List<ZoneRecord> records() {
+        List<ZoneRecord> records = new ArrayList<>(registry.all());
+        records.addAll(packs.zones().values());
+        return records;
+    }
+
+    private Entry entry(ZoneRecord record) {
+        Entry entry = entries.get(record.id());
+        if (entry == null || entry.record() != record) {
+            entry = read(record);
+            entries.put(record.id(), entry);
+        }
+        return entry;
+    }
+
+    private Entry read(ZoneRecord record) {
+        Function<MotionContext, Pose> law = null;
+        Anchor anchor = record.anchor();
+        try {
+            anchor = checked(anchor);
+            law = types.motions().compile(anchor);
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("Anchor of zone {} cannot be read", record.id(), e);
+        }
+        ZoneShape unread = new Unread(record.shape(), record.shapeParams());
+        ZoneShape.Factory factory = types.zoneShapes.get(record.shape()).orElse(null);
+        if (factory == null) {
+            return new Entry(record, anchor, unread, law, "unknown shape " + record.shape() + ": kept, contains nothing");
+        }
+        try {
+            if (record.shapeVersion() > factory.version()) {
+                return new Entry(record, anchor, unread, law, "shape written by a newer version: kept, contains nothing");
+            }
+            String params = record.shapeVersion() < factory.version()
+                    ? factory.upgrade(record.shapeParams(), record.shapeVersion()) : record.shapeParams();
+            return new Entry(record, anchor, java.util.Objects.requireNonNull(factory.read(params), "shape"), law, null);
+        } catch (RuntimeException e) {
+            return new Entry(record, anchor, unread, law, "unreadable shape, contains nothing: " + e.getMessage());
+        }
+    }
+
+    private Zone snapshot(ZoneRecord record) {
+        Entry entry = entry(record);
+        return new ZoneSnapshot(record, entry.anchor(), entry.shape());
+    }
+
+    // Les places
+
+    private MotionContext context() {
+        return levels(space.places().context(space.simulation().clock().time()));
+    }
+
+    /**
+     * Le même univers, où un monde a aussi une pose : son origine, pour les zones qui y sont fixées. Chaque chose n'est
+     * placée qu'une fois : mille zones autour d'un astre ne recalculent pas mille fois son orbite.
+     */
+    private static MotionContext levels(MotionContext base) {
+        Map<Ref, Optional<Pose>> placed = new HashMap<>();
+        return new MotionContext() {
+            @Override
+            public double time() {
+                return base.time();
+            }
+
+            @Override
+            public MotionContext at(double time) {
+                return levels(base.at(time));
+            }
+
+            @Override
+            public Optional<Pose> poseOf(Ref ref) {
+                if (!ref.kind().equals(Ref.LEVEL)) {
+                    Optional<Pose> known = placed.get(ref);
+                    if (known == null) {
+                        known = base.poseOf(ref);
+                        placed.put(ref, known);
+                    }
+                    return known;
+                }
+                try {
+                    return Optional.of(Pose.at(SpacePos.origin(Id.parse(ref.key()))));
+                } catch (IllegalArgumentException e) {
+                    return Optional.empty();
+                }
+            }
+
+            @Override
+            public Optional<Pose> poseOf(Destination destination) {
+                return base.poseOf(destination);
+            }
+        };
+    }
+
+    private List<Located> located(MotionContext context, Predicate<ZoneRecord> wanted) {
+        List<Located> located = new ArrayList<>();
+        for (ZoneRecord record : records()) {
+            if (!wanted.test(record)) {
+                continue;
+            }
+            Entry entry = entry(record);
+            if (entry.law() == null || entry.problem() != null) {
+                continue;
+            }
+            Ref around = record.anchor().around();
+            Id world = null;
+            MotionContext seen = context;
+            if (around.kind().equals(Ref.LEVEL)) {
+                world = parse(around.key());
+            } else if (around.kind().equals(Ref.VESSEL)) {
+                WorldPos landed = landed(around.key());
+                if (landed != null) {
+                    world = landed.dimension();
+                    seen = standing(context, around, landed);
+                }
+            }
+            Pose pose;
+            try {
+                pose = entry.law().apply(seen);
+            } catch (RuntimeException e) {
+                EriniumSpace.LOGGER.error("Anchor of zone {} failed", record.id(), e);
+                continue;
+            }
+            if (pose == null || world == null && around.kind().equals(Ref.LEVEL)) {
+                continue;
+            }
+            ZoneShape shape = entry.shape();
+            double radius = ModCalls.ask("size of zone " + record.id(), 0.0, shape::boundingRadius);
+            located.add(new Located(new ZoneSnapshot(record, entry.anchor(), shape), pose, world, radius));
+        }
+        return located;
+    }
+
+    @Nullable
+    private static Id parse(String id) {
+        try {
+            return Id.parse(id);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** Où ce véhicule est posé, ou {@code null} : posé, sa place dans l'univers ne le distingue pas de son astre. */
+    @Nullable
+    private WorldPos landed(String key) {
+        try {
+            return space.vessels().get(UUID.fromString(key))
+                    .map(vessel -> vessel.state() instanceof VesselState.Landed state ? state.at() : null).orElse(null);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** Le même univers, où ce véhicule posé a sa pose dans son monde, en blocs. */
+    private static MotionContext standing(MotionContext base, Ref vessel, WorldPos at) {
+        Pose here = new Pose(SpacePos.origin(at.dimension()).plus(at.position()), at.orientation(), Vec3d.ZERO,
+                Vec3d.ZERO);
+        return new MotionContext() {
+            @Override
+            public double time() {
+                return base.time();
+            }
+
+            @Override
+            public MotionContext at(double time) {
+                return standing(base.at(time), vessel, at);
+            }
+
+            @Override
+            public Optional<Pose> poseOf(Ref ref) {
+                return ref.equals(vessel) ? Optional.of(here) : base.poseOf(ref);
+            }
+
+            @Override
+            public Optional<Pose> poseOf(Destination destination) {
+                return base.poseOf(destination);
+            }
+        };
+    }
+
+    /** La place d'un bloc dans l'univers : région ancrée, véhicule en vol tout près, sinon l'astre de cette surface. */
+    @Nullable
+    private SpacePos spaceAt(ServerLevel level, BlockPos pos, MotionContext context) {
+        Id dimension = Convert.dimension(level);
+        boolean anchored = space.regions().recordsAt(dimension, pos).stream().findFirst()
+                .filter(here -> here.anchorIfAny().isPresent()).isPresent();
+        Optional<Pose> flying = anchored ? Optional.empty() : space.flights().poseAt(dimension, pos);
+        return flying.or(() -> space.viewpoints().positionOf(level, pos)).map(Pose::position).orElse(null);
+    }
+
+    /** Les zones qui contiennent cette place, de la plus petite à la plus grande. */
+    private static List<ZoneSnapshot> containing(List<Located> located, Place place) {
+        List<Located> found = new ArrayList<>();
+        for (Located zone : located) {
+            if (contains(zone, place)) {
+                found.add(zone);
+            }
+        }
+        if (found.size() > 1) {
+            found.sort(Comparator.comparingDouble(Located::radius).thenComparing(zone -> zone.zone().id()));
+        }
+        return found.stream().map(Located::zone).toList();
+    }
+
+    private static boolean contains(Located zone, Place place) {
+        Vec3d offset;
+        if (zone.world() != null) {
+            if (!zone.world().equals(place.world())) {
+                return false;
+            }
+            offset = place.at().minus(zone.pose().position().relativeTo(SpacePos.origin(zone.world())));
+        } else {
+            SpacePos at = place.space();
+            if (at == null || !at.system().equals(zone.pose().position().system())) {
+                return false;
+            }
+            offset = at.relativeTo(zone.pose().position());
+        }
+        if (offset.length() > zone.radius() + 1e-6) {
+            return false;
+        }
+        Vec3d local = zone.pose().orientation().conjugate().rotate(offset);
+        return ModCalls.allows("shape of zone " + zone.zone().id(), () -> zone.zone().shape().contains(local));
+    }
+
+    // Les occupants
+
+    /** Relève qui est dans les zones dont le type est là, et annonce les entrées, les sorties et le temps passé. */
+    void sample() {
+        if (tracker.isEmpty() && packs.zones().isEmpty() && registry.all().isEmpty()) {
+            return;
+        }
+        MotionContext context = context();
+        List<Located> located = located(context, record -> types.zoneTypes.get(record.type()).isPresent());
+        Map<ZoneTracker.Subject, ZoneTracker.Present> now = new LinkedHashMap<>();
+        for (ServerPlayer player : space.server().getPlayerList().getPlayers()) {
+            if (player.isAlive()) {
+                now.put(new ZoneTracker.Subject(player.getUUID(), SubjectKind.PLAYER),
+                        new ZoneTracker.Present(player, containing(located, place(player, context))));
+            }
+        }
+        for (Vessel vessel : space.vessels().all()) {
+            now.put(new ZoneTracker.Subject(vessel.id(), SubjectKind.VESSEL),
+                    new ZoneTracker.Present(vessel, containing(located, place(vessel, context))));
+        }
+        tracker.apply(now, id -> record(id).isPresent());
+    }
+
+    private Place place(ServerPlayer player, MotionContext context) {
+        SpacePos at = space.vessels().vesselOf(player.getUUID())
+                .flatMap(vessel -> context.poseOf(vessel.ref())).map(Pose::position)
+                .orElseGet(() -> spaceAt(player.serverLevel(), player.blockPosition(), context));
+        return new Place(Convert.dimension(player.level()), new Vec3d(player.getX(), player.getY(), player.getZ()), at);
+    }
+
+    private Place place(Vessel vessel, MotionContext context) {
+        SpacePos at = context.poseOf(vessel.ref()).map(Pose::position).orElse(null);
+        VesselState state = vessel.state();
+        WorldPos world = state instanceof VesselState.Landed landed ? landed.at()
+                : state instanceof VesselState.Flying flying ? flying.at() : null;
+        return world == null ? new Place(null, null, at) : new Place(world.dimension(), world.position(), at);
+    }
+
+    /** Un joueur parti, ou réapparu : il sort de toutes les zones. */
+    void left(UUID player) {
+        tracker.leaveAll(new ZoneTracker.Subject(player, SubjectKind.PLAYER));
+    }
+
+    private void onServerThread() {
+        if (!space.server().isSameThread()) {
+            throw new IllegalStateException("Erinium Space services are for the server thread only");
+        }
+    }
+}

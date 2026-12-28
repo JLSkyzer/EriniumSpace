@@ -35,7 +35,7 @@ import net.minecraft.util.profiling.ProfilerFiller;
 public final class Definitions extends SimplePreparableReloadListener<Definitions.Raw> {
     /** Le texte des fichiers, par genre. */
     record Raw(Map<Id, String> systems, Map<Id, String> bodies, Map<Id, String> spaces, Map<Id, String> events,
-            Map<Id, String> flights, boolean declared) {
+            Map<Id, String> flights, Map<Id, String> zones, boolean declared) {
     }
 
     /** Ce que les data packs disent des systèmes et des astres. */
@@ -51,13 +51,14 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     private static volatile List<String> problems = List.of();
     private static volatile List<String> fileProblems = List.of();
     private static volatile Data data = new Data(List.of(), List.of(), Map.of());
+    private static volatile Map<Id, String> zones = Map.of();
     private static volatile boolean declared;
 
     @Override
     protected Raw prepare(ResourceManager resources, ProfilerFiller profiler) {
         return new Raw(read(resources, "eriniumspace/systems"), read(resources, FOLDER),
                 read(resources, "eriniumspace/spaces"), read(resources, "eriniumspace/events"),
-                read(resources, "eriniumspace/flight"),
+                read(resources, "eriniumspace/flight"), read(resources, "eriniumspace/zones"),
                 !resources.listResources("eriniumspace", path -> true).isEmpty());
     }
 
@@ -111,6 +112,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
         fileProblems.forEach(problem -> EriniumSpace.LOGGER.error("Invalid space definition: {}", problem));
         data = new Data(loadedSystems.items(), loadedBodies.items(), loadedBodies.componentVersions());
         declared = found.declared();
+        zones = found.zones();
         SpaceServer space = SpaceServer.get();
         if (space != null) {
             space.dataReloaded(data);
@@ -135,6 +137,11 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
 
     static Data data() {
         return data;
+    }
+
+    /** Les zones des data packs, en texte : les types et les formes des mods les lisent sur le serveur. */
+    static Map<Id, String> zones() {
+        return zones;
     }
 
     /** Vrai si un data pack ou un mod a au moins un fichier pour le moteur. */

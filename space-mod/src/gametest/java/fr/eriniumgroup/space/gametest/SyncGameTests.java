@@ -121,7 +121,7 @@ public final class SyncGameTests {
     }
 
     /** Ce qui est parti vers ce joueur depuis le dernier relevé. */
-    private record Received(List<byte[]> views, List<byte[]> replies) {
+    record Received(List<byte[]> views, List<byte[]> replies) {
         List<ViewSync.Change> changes() {
             return views.stream().flatMap(view -> ViewCodec.packet(view).changes().stream()).toList();
         }
@@ -132,7 +132,7 @@ public final class SyncGameTests {
         }
     }
 
-    private static Received received(ServerPlayer player) {
+    static Received received(ServerPlayer player) {
         EmbeddedChannel channel = (EmbeddedChannel) player.connection.connection.channel();
         channel.runPendingTasks();
         Received received = new Received(new ArrayList<>(), new ArrayList<>());

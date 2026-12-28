@@ -10,6 +10,11 @@ import fr.eriniumgroup.space.api.chunks.ChunkHold;
 import fr.eriniumgroup.space.api.dimensions.DimensionInfo;
 import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.environment.Environment;
+import fr.eriniumgroup.space.api.zones.Zone;
+import fr.eriniumgroup.space.api.zones.ZoneShape;
+import fr.eriniumgroup.space.api.zones.ZoneShapes;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.dimensions.Seeds;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.motion.Ref;
@@ -55,6 +60,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
@@ -88,6 +94,32 @@ public final class SpaceCommands {
                                 .requires(Permissions.command("environment", 0))
                                 .executes(context -> run(context, (command, space) -> environment(command, space,
                                         BlockPosArgument.getBlockPos(command, "pos"))))))
+                .then(Commands.literal("zone").requires(Permissions.command("zone", 0))
+                        .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::zones)))
+                        .then(Commands.literal("info").then(zone("id")
+                                .executes(context -> run(context, SpaceCommands::zoneInfo))))
+                        .then(Commands.literal("create").requires(Permissions.command("zone", 3))
+                                .then(Commands.argument("type", ResourceLocationArgument.id())
+                                        .suggests((context, builder) -> {
+                                            EriniumSpace.registrations().zoneTypes.all()
+                                                    .forEach(type -> builder.suggest(type.id().toString()));
+                                            return builder.buildFuture();
+                                        })
+                                        .then(Commands.literal("sphere").then(Commands.argument("radius",
+                                                DoubleArgumentType.doubleArg(0)).executes(context -> run(context,
+                                                        SpaceCommands::createSphere))))
+                                        .then(Commands.literal("box")
+                                                .then(Commands.argument("x", DoubleArgumentType.doubleArg(0))
+                                                        .then(Commands.argument("y", DoubleArgumentType.doubleArg(0))
+                                                                .then(Commands.argument("z",
+                                                                        DoubleArgumentType.doubleArg(0))
+                                                                        .executes(context -> run(context,
+                                                                                SpaceCommands::createBox))))))))
+                        .then(Commands.literal("remove").requires(Permissions.command("zone", 3)).then(zone("id")
+                                .executes(context -> run(context, SpaceCommands::removeZone))))
+                        .then(Commands.literal("move").requires(Permissions.command("zone", 3)).then(zone("id")
+                                .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                                        .executes(context -> run(context, SpaceCommands::moveZone))))))
                 .then(Commands.literal("event").requires(Permissions.command("event", 0))
                         .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::events)))
                         .then(Commands.literal("start").then(Commands.argument("type", ResourceLocationArgument.id())
@@ -214,6 +246,96 @@ public final class SpaceCommands {
             }
             return builder.buildFuture();
         });
+    }
+
+    /** Une zone par son identifiant, proposées celles qui existent. */
+    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, UUID> zone(String name) {
+        return Commands.argument(name, UuidArgument.uuid()).suggests((context, builder) -> {
+            SpaceServer space = SpaceServer.get();
+            if (space != null) {
+                space.zones().all().forEach(zone -> builder.suggest(zone.id().toString()));
+            }
+            return builder.buildFuture();
+        });
+    }
+
+    private static int zones(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        Collection<Zone> zones = space.zones().all();
+        zones.forEach(zone -> reply(context, said(space, zone)));
+        reply(context, zones.size() + " zones");
+        return zones.size();
+    }
+
+    private static String said(SpaceServer space, Zone zone) {
+        return zone.id() + " " + zone.type() + " " + zone.shape().type() + " " + zone.shape().params() + " around "
+                + zone.anchor().around().kind() + " " + zone.anchor().around().key()
+                + (space.zones().fromPack(zone.id()) ? " (data pack)" : "")
+                + (EriniumSpace.registrations().zoneTypes.get(zone.type()).isEmpty() ? " (unknown type: no effect)" : "");
+    }
+
+    private static int zoneInfo(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        UUID id = UuidArgument.getUuid(context, "id");
+        Zone zone = space.zones().get(id).orElse(null);
+        if (zone == null) {
+            context.getSource().sendFailure(Component.literal("No zone " + id));
+            return 0;
+        }
+        reply(context, said(space, zone));
+        reply(context, "motion " + zone.anchor().motion().type() + " " + zone.anchor().motion().params());
+        zone.owner().ifPresent(owner -> reply(context, "owner " + owner.provider() + " " + owner.key()));
+        reply(context, "data " + zone.data() + " (version " + zone.dataVersion() + ")");
+        reply(context, "inside " + space.zones().occupants(zone));
+        return 1;
+    }
+
+    private static int createSphere(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return createZone(context, space, () -> ZoneShapes.sphere(DoubleArgumentType.getDouble(context, "radius")));
+    }
+
+    private static int createBox(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return createZone(context, space, () -> ZoneShapes.box(DoubleArgumentType.getDouble(context, "x"),
+                DoubleArgumentType.getDouble(context, "y"), DoubleArgumentType.getDouble(context, "z")));
+    }
+
+    /** Là où se trouve la source, fixée à son monde. */
+    private static int createZone(CommandContext<CommandSourceStack> context, SpaceServer space,
+            java.util.function.Supplier<ZoneShape> shape) {
+        CommandSourceStack source = context.getSource();
+        Id type = Convert.id(ResourceLocationArgument.getId(context, "type"));
+        Vec3 at = source.getPosition();
+        return changeZone(context, () -> "Zone " + space.zones().create(type,
+                new Anchor(Ref.level(Convert.dimension(source.getLevel())), Motion.fixed(at.x, at.y, at.z)),
+                shape.get(), new CompoundTag()).id() + " created");
+    }
+
+    private static int moveZone(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        BlockPos pos = BlockPosArgument.getBlockPos(context, "pos");
+        Id dimension = Convert.dimension(context.getSource().getLevel());
+        UUID id = UuidArgument.getUuid(context, "id");
+        return changeZone(context, () -> {
+            space.zones().move(id, new Anchor(Ref.level(dimension),
+                    Motion.fixed(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)));
+            return "Zone " + id + " moved";
+        });
+    }
+
+    private static int removeZone(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        UUID id = UuidArgument.getUuid(context, "id");
+        return changeZone(context, () -> {
+            space.zones().remove(id);
+            return "Zone " + id + " removed";
+        });
+    }
+
+    private static int changeZone(CommandContext<CommandSourceStack> context,
+            java.util.function.Supplier<String> change) {
+        try {
+            reply(context, change.get());
+            return 1;
+        } catch (IllegalArgumentException | SpaceRefusedException e) {
+            context.getSource().sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
     }
 
     /** Un véhicule par son identifiant, proposés ceux de la flotte. */
@@ -753,6 +875,7 @@ public final class SpaceCommands {
         space.simulation().writeFailures().ifPresent(problems::add);
         problems.addAll(space.regions().problems());
         problems.addAll(space.structures().problems());
+        problems.addAll(space.zoneProblems());
         if (problems.isEmpty()) {
             reply(context, "Space data: no problem found");
         }

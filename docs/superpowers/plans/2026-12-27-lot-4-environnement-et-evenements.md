@@ -636,3 +636,52 @@ essais vus rouges d'abord (25 sur 25 des premiers, l'essai d'emboîtement ensuit
 `space-core:test` vert ; `build listTemporary` vert, 4 `@Temporary` ; `GameTests `Environment`, `Service`, `Region` et `Sync` 52 sur 52, `-Palone` 3 sur 3`. Pas de passe complète
 (tâche 11) ; `-PaxionOff` non joué ; rien vu sur un vrai client.
 
+
+### Tâche 4 : zones (28/12, PC fixe)
+
+Avant la tâche, commit séparé : `/space environment <pos>` demande le niveau opérateur (décision prise en l'absence de
+Killian, voir `tasks/todo.md`), alors que le plan disait « niveau 0 ».
+
+Livré : `SpaceService.zones()` (`create` avec ou sans propriétaire, `get`, `all`, `at(SpacePos)`, `at(ServerLevel,
+BlockPos)`, `occupants`, `move`, `setShape`, `setData`, `remove`), `ZoneEnterEvent`/`ZoneLeaveEvent` et `SubjectKind`,
+`onEnter`/`onLeave`/`onTick` sur `ZoneType` (`default` vides, pour un joueur et pour un véhicule),
+`RegisterSpaceEvent.zoneType`/`zoneShape`, `ZoneShapes` (boîte et sphère), `ClientSpace.zones()` et `ZoneView`
+(protocole réseau 4 → 5), zones de data pack, `/space zone list|info|create|remove|move`, deux réglages.
+
+Écarts au texte de la tâche :
+
+- **Formes intégrées dans `space-api`** (`api/zones/ZoneShapes`, essais `ZoneShapesTest`) et non `core/zones` : l'API
+  publique ne peut pas référencer le cœur interne.
+- **`Ref.level(dimension)`** (`eriniumspace:level`), ajout au cœur : une zone posée dans un monde a ses décalages en
+  blocs. Sans lui, aucune zone ne pouvait désigner un endroit d'une surface (un bloc y est au centre de son astre).
+- **Une zone autour d'un véhicule posé le suit dans son monde.** Sa pose dans l'univers est le centre de l'astre : la
+  zone aurait couvert tout l'astre.
+- **`maxPerOwner` ne compte que les zones qui ont un propriétaire** (surcharge `create(Owner, …)` ajoutée) ;
+  `maxTotal` compte toutes celles créées en jeu, pas celles des data packs ; 0 = sans limite. Pas de clé Rank
+  `eriniumspace.zone.max`.
+- **Zones de data pack en lecture seule** (`NOT_ALLOWED`), identifiant tiré du nom du fichier, donc le même après un
+  rechargement. Un type qui veut garder un état doit créer ses zones en jeu.
+- **`list` et `info` au niveau opérateur** (le plan disait seulement « niveau 3 sauf list/info ») : la liste dit où sont
+  les choses. `create` pose la zone là où est la source, dans son monde ; les zones de l'espace viennent des data packs
+  et des mods.
+- **Cadence** : `environment.sampleTicks` pour les joueurs **et** les véhicules (leur état est déjà tenu à jour par le
+  moteur, `tickBodies` compris). Un joueur mort est dehors ; réapparition et déconnexion font sortir aussitôt. Rien n'est
+  sauvegardé : après un redémarrage, qui est dedans entre à nouveau.
+- **Type absent** : la zone est gardée, listée et trouvée par `at`, sans entrée ni sortie ; ses données ne sont pas
+  remplaçables. **Forme absente ou illisible** : gardée, ne contient rien. Les deux sont dits par `/space check`.
+- **Retirer un astre ou un véhicule n'est pas empêché par une zone autour de lui** (les régions, elles, l'empêchent) :
+  la zone n'a plus de place et ne contient rien.
+- **L'essai « avec et sans AxionEngine »** se joue avec `test_ship`, un véhicule sans corps (état posé, libre), la même
+  suite étant rejouée sous `-PaxionOff`. Un engin d'AxionEngine conduit n'est pas essayé dans une zone : sa position
+  vient de l'état que `tickBodies` recopie déjà.
+
+Mesures (PC fixe, 1 001 zones, hors seuil, quatre passes) : une requête `at` 600 à 1 120 µs, un relevé 200 à 1 210 µs
+avec 1 ou 2 joueurs. La recherche est linéaire : à 4 096 zones (le plafond par défaut), compter environ quatre fois
+plus (estimation, non mesurée). Un index spatial reste à faire si la tâche 11 le juge trop cher.
+
+Vérification (PC fixe, copie locale) : 6 essais de cœur et 1 essai d'API sur 3 vus rouges sur leurs assertions, 16 essais
+en jeu vus rouges (14 sur une assertion, 2 sur une erreur : la coquille, et un essai qui nommait mal la surface) ;
+`aZoneAroundALandedVesselStaysNearIt`, écrit après le code, vu rouge en neutralisant le code qu'il couvre ;
+`space-core:test` et `space-api:test` verts ; `build listTemporary` vert, 4 `@Temporary` ; `GameTests` `Zone`, `Service`,
+`Sync` et `Environment` 59 sur 59 ; `Zone` 17 sur 17 sous `-PaxionOff` ; `-Palone` 3 sur 3. Pas de passe complète
+(tâche 11) ; rien vu sur un vrai client.

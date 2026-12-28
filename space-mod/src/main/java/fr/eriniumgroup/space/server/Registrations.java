@@ -30,6 +30,9 @@ import fr.eriniumgroup.space.core.environment.AltitudeLawType;
 import fr.eriniumgroup.space.core.environment.BuiltinAltitudeLaws;
 import fr.eriniumgroup.space.server.environment.BodyLayer;
 import fr.eriniumgroup.space.server.environment.RegionLayer;
+import fr.eriniumgroup.space.api.zones.ZoneShape;
+import fr.eriniumgroup.space.api.zones.ZoneShapes;
+import fr.eriniumgroup.space.api.zones.ZoneType;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.motion.MotionType;
@@ -77,6 +80,8 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<SurfaceProvider> surfaceProviders = new Registry<>("surface provider");
     final Registry<EnvironmentProvider> environmentProviders = new Registry<>("environment provider");
     final Registry<AltitudeLawType> altitudeLaws = new Registry<>("altitude law");
+    final Registry<ZoneType> zoneTypes = new Registry<>("zone type");
+    final Registry<ZoneShape.Factory> zoneShapes = new Registry<>("zone shape");
 
     private final Motions motions = new Motions();
 
@@ -93,6 +98,8 @@ public final class Registrations extends RegisterSpaceEvent {
         BuiltinLaws.weathers().forEach(weather -> levelWeathers.add(weather.id(), weather, EriniumSpace.ID));
         surfaceProviders.add(TemplateProvider.ID, new TemplateProvider(), EriniumSpace.ID);
         // Déclarés par le moteur, ils ne le réveillent pas.
+        zoneShapes.add(ZoneShapes.BOX, ZoneShapes.boxes(), EriniumSpace.ID);
+        zoneShapes.add(ZoneShapes.SPHERE, ZoneShapes.spheres(), EriniumSpace.ID);
         components.add(BodyEnvironment.KEY.id(), BodyEnvironment.KEY, EriniumSpace.ID);
         altitudeLaws.add(BuiltinAltitudeLaws.EXPONENTIAL_FADE, exponentialFade(), EriniumSpace.ID);
     }
@@ -148,6 +155,11 @@ public final class Registrations extends RegisterSpaceEvent {
         return destinationTypes.get(id);
     }
 
+    /** La sorte de forme de zone, pour que le client relise celles qu'il reçoit. */
+    public Optional<ZoneShape.Factory> zoneShape(Id id) {
+        return zoneShapes.get(id);
+    }
+
     public Optional<TrajectoryPlanner> planner(Id id) {
         return planners.get(id);
     }
@@ -166,7 +178,7 @@ public final class Registrations extends RegisterSpaceEvent {
         return new ArrayList<>(List.of(systems, bodies, motionTypes, components, vesselTypes, destinationTypes,
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, ownershipProviders, clockPolicies, storageBackends, migrations,
-                systemGenerators, surfaceProviders, environmentProviders, altitudeLaws));
+                systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, zoneTypes, zoneShapes));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -193,6 +205,16 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void body(Body body) {
         bodies.add(body.id(), body, mod());
+    }
+
+    @Override
+    public void zoneType(ZoneType type) {
+        zoneTypes.add(type.id(), type, mod());
+    }
+
+    @Override
+    public void zoneShape(ZoneShape.Factory factory) {
+        zoneShapes.add(factory.type(), factory, mod());
     }
 
     @Override

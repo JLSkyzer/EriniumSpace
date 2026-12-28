@@ -345,6 +345,44 @@ the body; the height of a world limits how far up that goes, which is what the l
 and in an anchored region, the place is a point of space: a vacuum unless it is in the atmosphere of the dominant body.
 In a world that is neither (the Nether, say) the engine says nothing, and every value reads zero.
 
+## Zones
+
+A zone is a shape around a place that does something: a radiation belt, a nebula, a debris field. The engine says who is
+inside; the zone's type, declared by a mod (`RegisterSpaceEvent.zoneType`), says what happens (`onEnter`, `onLeave`,
+`onTick`, and `ZoneEnterEvent`/`ZoneLeaveEvent` on the Forge bus). Shapes are `eriniumspace:box`
+(`{"min":[x,y,z],"max":[x,y,z]}`), `eriniumspace:sphere` (`{"radius":r}`) and those of mods, in metres from the place of
+the zone, turned with it.
+
+A zone is anchored to something of the universe (a body, a vehicle, a region) or to a Minecraft world
+(`eriniumspace:level`, key: the dimension; offsets are then blocks). A block on a surface is at the centre of its body for
+the zones of space. A zone anchored to a landed vehicle stays around it in its world.
+
+A player is where their feet are. Who is inside is read every `environment.sampleTicks`: each crossing is told once, `onTick` runs at each reading, and
+nothing is saved, so a restart, a respawn or a new connection enter again. Dead players are outside.
+
+Data packs declare zones in `data/<pack>/eriniumspace/zones/<name>.json`, read only:
+
+```json
+{"format": 1, "type": "mod:belt",
+ "anchor": {"around": {"kind": "eriniumspace:body", "key": "mod:planet"}},
+ "shape": {"type": "eriniumspace:sphere", "params": {"radius": 5000}},
+ "data": {"Dose": 2.5}}
+```
+
+(`anchor.motion` takes a motion law like bodies do; `shape.version` and `data_version` are optional.) Zones made in the
+game (`SpaceService.zones()`, `/space zone create`) are saved; one whose type comes from a mod that is gone is kept and
+does nothing.
+
+`/space zone list` and `/space zone info <id>` take the operator level (`permissions.operator_level`) or the Rank key
+`eriniumspace.command.zone`; `create`, `remove` and `move` take level 3. `create <type> sphere <radius>` and
+`create <type> box <x> <y> <z>` put the zone where the command is run, fixed to that world; zones of space are made by
+data packs and mods.
+
+| Key | Default | Description |
+|---|---|---|
+| `environment.zones.maxPerOwner` | `256` | Zones one owner may have among those made in the game, `0` for no limit |
+| `environment.zones.maxTotal` | `4096` | Zones made in the game, all owners together, `0` for no limit; zones of data packs are not counted |
+
 ## Permissions with Erinium Rank Renewed
 
 Erinium Rank Renewed is optional. When it is there, these keys are declared:
@@ -354,4 +392,4 @@ Erinium Rank Renewed is optional. When it is there, these keys are declared:
 | `eriniumspace.admin` | boolean | Counts as operator |
 | `eriniumspace.vessel.max` | integer | Vehicles this player may own; `-1` (default) keeps `limits.vesselsPerOwner`, `0` forbids |
 | `eriniumspace.region.max` | integer | Regions this player may own; `-1` (default) keeps `limits.regionsPerOwner`, `0` forbids |
-| `eriniumspace.command.<name>` | boolean | Use one administration command: `event`, `time`, `stats`, `check`, `backup`, `dock`, `undock`, `links`, `energy`, `environment` (`/space environment <pos>`) |
+| `eriniumspace.command.<name>` | boolean | Use one administration command: `event`, `time`, `stats`, `check`, `backup`, `dock`, `undock`, `links`, `energy`, `environment` (`/space environment <pos>`), `zone` |

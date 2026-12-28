@@ -60,6 +60,9 @@ public interface ClientSpace {
     /** {@return les régions connues} */
     Collection<RegionView> regions();
 
+    /** {@return les zones connues} */
+    Collection<ZoneView> zones();
+
     /** {@return les événements spatiaux connus, en cours ou programmés} */
     Collection<EventView> events();
 

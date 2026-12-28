@@ -1,0 +1,161 @@
+package fr.eriniumgroup.space.core.zones;
+
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Owner;
+import fr.eriniumgroup.space.core.internal.Refused;
+import fr.eriniumgroup.space.core.internal.Wire;
+import fr.eriniumgroup.space.core.storage.Key;
+import fr.eriniumgroup.space.core.storage.Records;
+import fr.eriniumgroup.space.core.storage.Transaction;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
+
+/**
+ * Les zones créées en jeu et leur sauvegarde. Un enregistrement illisible, ou écrit par un moteur plus récent, est
+ * signalé, ignoré et laissé tel quel ; une zone dont le type est absent est gardée et signalée.
+ */
+public final class ZoneRegistry {
+    private static final String TABLE = "zones";
+    private static final int FORMAT = 1;
+
+    private final Records store;
+    private final ToIntFunction<Id> lawVersion;
+    private final Predicate<Id> known;
+    private final Map<UUID, ZoneRecord> zones = new LinkedHashMap<>();
+    private final List<String> unreadable = new ArrayList<>();
+    private long revision;
+
+    /**
+     * @param lawVersion la version actuelle d'une loi de mouvement, pour les ancrages écrits
+     * @param known      si un type de zone est déclaré
+     */
+    public ZoneRegistry(Records store, ToIntFunction<Id> lawVersion, Predicate<Id> known) {
+        this.store = store;
+        this.lawVersion = lawVersion;
+        this.known = known;
+        for (String shard : store.shards(TABLE)) {
+            store.readShard(TABLE, shard).forEach((id, bytes) -> {
+                try {
+                    ZoneRecord zone = Wire.read(bytes, in -> decode(UUID.fromString(id), in));
+                    zones.put(zone.id(), zone);
+                } catch (IOException | RuntimeException e) {
+                    unreadable.add("zone " + id + " is unreadable and ignored: " + e.getMessage());
+                }
+            });
+        }
+    }
+
+    public List<String> problems() {
+        List<String> problems = new ArrayList<>(unreadable);
+        for (ZoneRecord zone : zones.values()) {
+            if (!known.test(zone.type())) {
+                problems.add("zone " + zone.id() + " has the unknown type " + zone.type() + ": kept without effect");
+            }
+        }
+        return problems;
+    }
+
+    /** Augmente à chaque changement : qui l'affiche sait quand se rafraîchir. */
+    public long revision() {
+        return revision;
+    }
+
+    public Optional<ZoneRecord> get(UUID id) {
+        return Optional.ofNullable(zones.get(id));
+    }
+
+    public Collection<ZoneRecord> all() {
+        return List.copyOf(zones.values());
+    }
+
+    /**
+     * Ajoute une zone ; limite négative : aucune. {@code perOwner} ne compte que les zones d'un propriétaire.
+     */
+    public ZoneRecord add(ZoneRecord zone, int perOwner, int total) {
+        if (zones.containsKey(zone.id())) {
+            throw new IllegalArgumentException("zone " + zone.id() + " already exists");
+        }
+        if (total >= 0 && zones.size() >= total) {
+            throw new Refused(Refused.Reason.LIMIT_REACHED, "there are already " + total + " zones");
+        }
+        Owner owner = zone.owner();
+        if (owner != null && perOwner >= 0
+                && zones.values().stream().filter(other -> owner.equals(other.owner())).count() >= perOwner) {
+            throw new Refused(Refused.Reason.LIMIT_REACHED, "this owner already has " + perOwner + " zones");
+        }
+        return write(zone);
+    }
+
+    public ZoneRecord update(ZoneRecord zone) {
+        if (!zones.containsKey(zone.id())) {
+            throw new IllegalArgumentException("no zone " + zone.id());
+        }
+        return write(zone);
+    }
+
+    public void remove(UUID id) {
+        if (!zones.containsKey(id)) {
+            return;
+        }
+        remember(id);
+        zones.remove(id);
+        revision++;
+        store.commit(new Transaction().remove(key(id)));
+    }
+
+    private ZoneRecord write(ZoneRecord zone) {
+        byte[] bytes = Wire.bytes(out -> encode(out, zone));
+        remember(zone.id());
+        zones.put(zone.id(), zone);
+        revision++;
+        store.commit(new Transaction().put(key(zone.id()), bytes));
+        return zone;
+    }
+
+    /** Si le lot en cours est abandonné, cette zone revient à ce qu'elle est maintenant. */
+    private void remember(UUID id) {
+        ZoneRecord before = zones.get(id);
+        store.onRollback(() -> {
+            if (before == null) {
+                zones.remove(id);
+            } else {
+                zones.put(id, before);
+            }
+            revision++;
+        });
+    }
+
+    private static Key key(UUID id) {
+        return new Key(TABLE, id.toString().substring(0, 1), id.toString());
+    }
+
+    private void encode(DataOutputStream out, ZoneRecord zone) throws IOException {
+        out.writeInt(FORMAT);
+        Wire.id(out, zone.type());
+        Wire.anchor(out, zone.anchor(), lawVersion);
+        Wire.id(out, zone.shape());
+        Wire.text(out, zone.shapeParams());
+        out.writeInt(zone.shapeVersion());
+        Wire.data(out, zone.data());
+        Wire.owner(out, zone.owner());
+    }
+
+    private static ZoneRecord decode(UUID id, DataInputStream in) throws IOException {
+        int format = in.readInt();
+        if (format != FORMAT) {
+            throw new IOException("unknown zone format " + format + (format > FORMAT ? ", written by a newer engine" : ""));
+        }
+        return new ZoneRecord(id, Wire.id(in), Wire.anchor(in), Wire.id(in), Wire.text(in), in.readInt(), Wire.data(in),
+                Wire.owner(in));
+    }
+}

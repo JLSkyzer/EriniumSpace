@@ -38,6 +38,10 @@ public final class ViewData {
     public record EventData(UUID id, Id type, double start, double end, Optional<Anchor> anchor, byte[] clientData) {
     }
 
+    public record ZoneData(UUID id, Id type, Optional<Owner> owner, Anchor anchor, Id shape, String shapeParams,
+            byte[] clientData) {
+    }
+
     /** Une demande d'un client : les destinations d'un véhicule, ou un départ vers {@code to}. */
     public record RequestData(int number, UUID vessel, Optional<Destination> to) {
     }

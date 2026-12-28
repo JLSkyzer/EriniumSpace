@@ -12,6 +12,8 @@ import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselType;
+import fr.eriniumgroup.space.api.zones.Zone;
+import fr.eriniumgroup.space.api.zones.ZoneType;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
@@ -100,6 +102,10 @@ final class Visibility {
             if (ref.kind().equals(Ref.BODY)) {
                 return body(ref.key());
             }
+            // Un monde de Minecraft n'a rien à cacher : la zone qui s'y trouve décide seule.
+            if (ref.kind().equals(Ref.LEVEL)) {
+                return true;
+            }
             UUID id;
             try {
                 id = UUID.fromString(ref.key());
@@ -148,6 +154,12 @@ final class Visibility {
             RegionType type = types.regionTypes.get(region.type()).orElse(null);
             return type != null && ModCalls.allows("visibility of " + region.type(),
                     () -> type.visibleTo(player, region));
+        }
+
+        boolean zone(Zone zone) {
+            ZoneType type = types.zoneTypes.get(zone.type()).orElse(null);
+            return type != null && ModCalls.allows("visibility of " + zone.type(),
+                    () -> type.visibleTo(player, zone)) && anchor(zone.anchor());
         }
 
         boolean event(SpaceEvent event) {
@@ -286,6 +298,11 @@ final class Visibility {
                 visible.put(entry(ViewSync.Kind.REGION, region.id()), ViewCodec.encode(data(sight, region), laws));
             }
         }
+        for (Zone zone : space.zones().all()) {
+            if (sight.zone(zone)) {
+                visible.put(entry(ViewSync.Kind.ZONE, zone.id()), ViewCodec.encode(data(sight, zone), laws));
+            }
+        }
         for (SpaceEvent event : space.events().active()) {
             event(sight, event, visible, laws);
         }
@@ -392,6 +409,12 @@ final class Visibility {
                 region.owner(), region.name(), region.anchor().filter(sight::anchor),
                 clientData(region.type().toString(), () -> type.clientData(sight.player, region)),
                 mirrored ? space.mirrors().miniature(region.id()) : Optional.empty());
+    }
+
+    private ViewData.ZoneData data(Sight sight, Zone zone) {
+        ZoneType type = types.zoneTypes.get(zone.type()).orElseThrow();
+        return new ViewData.ZoneData(zone.id(), zone.type(), zone.owner(), zone.anchor(), zone.shape().type(),
+                zone.shape().params(), clientData(zone.type().toString(), () -> type.clientData(sight.player, zone)));
     }
 
     private void event(Sight sight, SpaceEvent event, Map<ViewSync.Entry, byte[]> visible, ToIntFunction<Id> laws) {

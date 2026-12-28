@@ -19,6 +19,8 @@ import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
 import fr.eriniumgroup.space.api.vessels.VesselAttachmentType;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
 import fr.eriniumgroup.space.api.vessels.VesselType;
+import fr.eriniumgroup.space.api.zones.ZoneShape;
+import fr.eriniumgroup.space.api.zones.ZoneType;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
@@ -221,4 +223,19 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param law la loi
      */
     public abstract void altitudeLaw(AltitudeLawType law);
+
+    /**
+     * Déclare un type de zone.
+     *
+     * @param type le type
+     */
+    public abstract void zoneType(ZoneType type);
+
+    /**
+     * Déclare une sorte de forme de zone. {@code eriniumspace:box} et {@code eriniumspace:sphere} sont celles du moteur
+     * ({@code ZoneShapes}).
+     *
+     * @param factory la fabrique
+     */
+    public abstract void zoneShape(ZoneShape.Factory factory);
 }

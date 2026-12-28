@@ -107,6 +107,8 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.DoubleValue DEEP_SPACE_KELVIN;
     public static final ForgeConfigSpec.DoubleValue LUMINOSITY_SCALE;
     public static final ForgeConfigSpec.DoubleValue STAR_DOSE;
+    public static final ForgeConfigSpec.IntValue ZONES_PER_OWNER;
+    public static final ForgeConfigSpec.IntValue ZONES_TOTAL;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -374,6 +376,12 @@ public final class SpaceConfig {
         STAR_DOSE = builder.comment("Dose rate that a star of luminosity 1 gives at one metre, in sieverts per hour; it falls with",
                 "the square of the distance. 0: stars send nothing, only the declared background counts.")
                 .defineInRange("starDoseAtOneMetre", 0.0, 0, 1e30);
+        builder.pop();
+        builder.push("zones");
+        ZONES_PER_OWNER = builder.comment("Most zones one owner may have among those made in the game, 0 for no limit.")
+                .defineInRange("maxPerOwner", 256, 0, 1_000_000);
+        ZONES_TOTAL = builder.comment("Most zones made in the game, all owners together, 0 for no limit. Zones of data packs are",
+                "not counted.").defineInRange("maxTotal", 4096, 0, 1_000_000);
         builder.pop();
         builder.pop();
 

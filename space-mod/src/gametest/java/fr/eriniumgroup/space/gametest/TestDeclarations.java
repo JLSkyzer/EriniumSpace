@@ -131,6 +131,7 @@ public final class TestDeclarations {
         MachineProtectionGameTests.declare(event);
         CaptureGameTests.declare(event);
         EnvironmentGameTests.declare(event);
+        ZoneGameTests.declare(event);
         event.levelClock(LevelLawGameTests.clock());
         event.levelClock(LevelLawGameTests.brokenClock());
         event.levelWeather(LevelLawGameTests.weather());
