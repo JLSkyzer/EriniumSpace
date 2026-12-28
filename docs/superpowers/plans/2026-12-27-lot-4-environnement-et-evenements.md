@@ -799,3 +799,69 @@ ciblée (`Altitude`, `Environment`, `Sync`, `Passage`, `Dock`, `ServiceGameTests
 échecs, dont l'essai d'altitude corrigé ensuite (il lisait `distanceScale`, voir D10) et deux essais connus instables ;
 rejoués seuls, `aCraftFliesInChunksNobodyForced` passe, `twoCraftShareACell…` retombe (3 passes sur 4 en le répétant seul ; instable aussi sur la base). Pas de passe
 complète (tâche 11) ; relecture avec la tâche 7.
+
+### Épingle du 28/12 : `f96f9acb` (api -263, mod -256) et passe large
+
+**Snapshot.** `20261228.073108`, publié par le job `publication-maven` de la CI verte de `f96f9acb` (07:30:51 à 07:32:44
+UTC) ; SHA-1 des deux jars résolus égaux à ceux du dépôt. Depuis `995bc4ac`, la seule différence d'`axion-api` est une
+javadoc (`Assembly.setLinearVelocity` et `setAngularVelocity` pendant l'attente R-649) ; depuis `9d3bd062`, seul
+`ax-physics` (`distance.rs`) a changé. `build listTemporary --rerun-tasks --refresh-dependencies` vert, 4 `@Temporary`,
+JUnit 486 + 7 + 29 sans échec. L'instantané intermédiaire `9d3bd062` (api -262, mod -255) a été joué puis abandonné
+pour celui-ci (résultats ci-dessous).
+
+**Ce qu'Erinium Space pousse pendant l'attente** (question ouverte d'AxionEngine) : le moteur n'appelle ni
+`applyImpulse` ni `applyForce` (seul l'essai de sonde P7 emploie `applyForce`) ; il impose des vitesses
+(`AxionBody.setMotion`) et des téléportations. **Le mod d'exemple, lui, pousse à chaque tick** par le contrôleur du
+skiff (`SkiffController` : `ControllerOutput.force` et `torque`), et la définition du skiff porte un propulseur. Ce que
+ces forces font à un engin tenu devant un chunk n'a pas été mesuré.
+
+**Passes sur `-263`/`-256`** (mini PC pour la compilation et le moteur complet ; le reste sur le PC fixe, copie locale
+retirée ensuite, le mini PC étant pris par des mesures sensibles d'autres sessions) :
+
+| Passe | Résultat |
+|---|---|
+| moteur complet (mini PC) | 467 sur 469 : `anExpiredHoldIsReleased` et `aCraftFliesInChunksNobodyForced` |
+| moteur `-PaxionOff` (PC fixe) | 468 sur 468 **sans** `theSweepNeverExceedsItsBudget`, joué à part (voir plus bas) |
+| moteur `-Palone` | 4 sur 4 |
+| exemple / exemple `-PaxionOff` | 32 sur 32 / 32 sur 32 |
+| groupe de vol (`Flight`, `Passage`, `Docking`, `AxionBody`) | 75 sur 75 |
+| le même groupe, serveur cadencé à 20 tics/s (mini PC) | 75 sur 75 |
+| moteur complet cadencé (PC fixe) | **pas allé au bout** : interrompu après la chute du balayage ; aucun autre échec jusque-là |
+
+**Sur `-262`/`-255`** (mini PC) : moteur 468 sur 469 (`aCraftFliesInChunksNobodyForced`), `-PaxionOff` arrêté à 302 sur
+469 (le balayage, voir plus bas), `-Palone` 4 sur 4, exemple 32 et 32, groupe de vol 74 sur 75
+(`twoVesselsPassAtOnce`).
+
+**Échecs, avec leurs messages.**
+
+- `aCraftFliesInChunksNobodyForced` : « 120 ticks at 600 m/s made only 14.987525939941406 m: craft at
+  Vec3d[x=0.7493762969970703, y=128.0, z=0.0] speed 0.0 scale 20.0 ticking true state speed 0.0 », après « R-649 : …
+  est tenue en (0, 0) … elle allait à 299.3 m/s ». **Il n'est pas corrigé sur un serveur d'essais qui enchaîne ses tics**
+  (le même message en passe large à `-261`, `-262` et `-263`). **Comparaison, rejoué seul, en alternance, sur le mini
+  PC** : `-261`/`-254` échoue 3 fois sur 3 (14,99 m) ; `-263`/`-256` échoue 3 fois sur 3 (14,99 m deux fois, 377,8 m une
+  fois). Ce n'est donc pas une régression de l'épingle (le 27/12, rejoué seul, il passait). Dans ces six passes l'engin
+  est encore à la vitesse 0 au bout des 120 tics (2 à 3 s réelles) ; ce qu'il ferait ensuite n'est pas observé. Sur un
+  serveur **cadencé à 20 tics/s** il passe (1 544,7 m, 222 m/s), mais **R-649 ne s'y déclenche pas** pendant cet essai :
+  la reprise de la vitesse annoncée par AxionEngine n'est donc éprouvée par aucune de nos passes.
+- `anExpiredHoldIsReleased` : « the hold is still there 2227 ms after being asked for 2500 ms » ; seul, passe. Essai de
+  durée, déjà tombé à l'ancienne épingle le 27/12.
+- `twoVesselsPassAtOnce` (à `-262`) : « state Landed[body=eriniumspace:home, …, y=471.93, z=-5991.5] » ; passe seul à
+  `-263` et dans les passes de `-263`. Déjà vu instable le 18/12, avec un autre message ; non comparé à l'ancienne épingle.
+- `theSweepNeverExceedsItsBudget` : « the sweep looked at 128 (puis 151, puis 108) entities in one tick » dans les
+  passes larges, `-PaxionOff` ou non ; seul, passe. **Défaut de l'essai** : `Settings.settled()` est vrai dès le `hold`,
+  sa première lecture de `sweepVisits()` date du balayage précédent, fait avec le budget par défaut ; plus de 100 objets
+  laissés par d'autres essais le font tomber, et il ne retire alors pas ses 2 000 épées (environ 300 ms par tick
+  ensuite : une passe ne finit pas en un temps raisonnable). Non corrigé ici (hors tâche).
+
+**D10** : corrigée à `-263` (`AltitudeGameTests` lit 1,0 après le retrait, contre 4,0 à `-262`) ; l'essai l'exige
+désormais.
+
+**Cadence à 20 tics/s** : un fichier d'essai temporaire (`ServerTickEvent` + `managedBlock`), posé le temps de la passe
+puis retiré, jamais commité. Il borne la vitesse sans la garantir : 200 tics en 11,2 s en médiane sur le PC fixe (min
+9,6 s), environ 14 s sur le mini PC, avec des blocs bien plus lents (jusqu'à 87 s).
+
+**Charge pendant les passes** : mini PC, processeur 6 à 96 % (moyennes 9 à 28 %), 5,8 à 15,8 Go libres, une autre
+session AxionEngine présente pendant la seconde passe complète (non relevée pour la comparaison et le groupe
+cadencé) ; PC fixe partagé avec les builds et les films d'un
+autre projet (processeur relevé jusqu'à 94 %, 7,8 à 16,3 Go libres). Configuration AxionEngine : 64/256 chunks sur le
+mini PC (fichier du 24/12), 192/768 sur la copie neuve du PC fixe.

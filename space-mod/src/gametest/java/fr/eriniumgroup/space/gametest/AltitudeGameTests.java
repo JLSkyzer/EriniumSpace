@@ -329,8 +329,6 @@ public final class AltitudeGameTests {
                 }))
                 .thenIdle(10)
                 .thenExecute(world.step(() -> {
-                    // La valeur lue (`distanceFactor`) reste à 4 : AxionEngine ne la rejuge plus dans un monde sans
-                    // aucune échelle (docs/BESOINS-AXIONENGINE.md). C'est le chemin parcouru qui fait foi.
                     Optional<?> own = AxionApi.get().assemblies().byId(world.body(id[0]).key().orElseThrow())
                             .orElseThrow().ownDistanceScale();
                     helper.assertTrue(own.isEmpty(), "the stretch stays: " + own);
@@ -340,9 +338,13 @@ public final class AltitudeGameTests {
                 .thenIdle(20)
                 .thenExecute(world.step(() -> {
                     double blocks = world.body(id[0]).location().position().x() - from[0];
+                    double factor = world.body(id[0]).distanceFactor();
                     EriniumSpace.LOGGER.info("altitude probe: {} blocks east in 20 ticks once the law is gone, "
-                            + "factor read {}", blocks, world.body(id[0]).distanceFactor());
+                            + "factor read {}", blocks, factor);
                     helper.assertTrue(blocks > 16 && blocks < 24, blocks + " blocks without any law");
+                    // La dernière échelle propre retirée, la valeur lue doit retomber à 1 (D10 de
+                    // docs/BESOINS-AXIONENGINE.md) : elle restait à 4 jusqu'à l'épingle 20261228.055857.
+                    helper.assertTrue(Math.abs(factor - 1) < 0.05, "the factor read stays at " + factor);
                     // Une definition sans `max_speed` est bornée par AxionEngine à 300 m/s (R-180), quoi qu'on demande.
                     world.body(id[0]).setMotion(new Vec3d(650, 0, 0), Vec3d.ZERO);
                 }))

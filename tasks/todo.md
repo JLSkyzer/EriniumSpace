@@ -88,6 +88,9 @@ avec la loi hauteur → altitude fixée avant la tâche 2.
 **28/12, Killian** : « je t'autorise à utiliser le pc fixe et mini pc en respectant le verrou jusqu'à nouvel ordre ». Le
 mini PC reste le lieu normal ; sur le PC fixe, même lanceur et mêmes règles, depuis une copie locale hors de `M:`.
 
+**28/12, Killian** (rapporté par la session coordinatrice) : après la vidéo « Atterrissage et pesanteur », la loi
+d'altitude de Terra est **validée telle quelle**, chute d'un engin longue puis brutale comprise. Rien à changer au code.
+
 ## Décisions prises en l'absence de Killian, 28/12
 
 Lot 4, tâche 3 (détail et raisons dans « Écarts à l'exécution » du plan ; option recommandée retenue, rien d'irréversible,
@@ -144,6 +147,20 @@ Lot 4, tâche 6 (application ; détail et raisons dans « Écarts à l'exécutio
 - Un auditeur de `EnvironmentExposureEvent` qui lève n'annule pas l'exposition.
 - Essais de fin joués sur le PC fixe (copie locale retirée ensuite), le mini PC étant pris plus d'une demi-heure par une mesure sensible d'une autre session.
 - Son du vide : abonnement du client (protocole réseau 6), rien d'envoyé sans demande ; musique, disques et interface restent.
+
+Ré-épinglage d'AxionEngine du 28/12 (détail dans « Écarts à l'exécution » du plan du lot 4) :
+
+- Épingle api -263 / mod -256 (`f96f9acb`) à la place de `9d3bd062`, à la demande de la session coordinatrice.
+- Compilation et moteur complet sur le mini PC ; le reste sur le PC fixe (copie locale retirée ensuite), le mini PC
+  étant pris par des mesures sensibles d'autres sessions.
+- Mes propres serveurs d'essais figés par l'essai du balayage ont été arrêtés (un sur le mini PC, deux sur le PC
+  fixe) ; `-PaxionOff` rejoué sans cet essai, joué à part.
+- `AltitudeGameTests` exige désormais que le facteur lu retombe à 1 après le retrait de l'échelle (D10).
+- Épingle commitée malgré `aCraftFliesInChunksNobodyForced` en échec hors cadence : l'ancienne épingle échoue pareil
+  (3 sur 3 chacune, rejoué seul).
+- [ ] À corriger (hors de cette tâche) : `theSweepNeverExceedsItsBudget` tombe en passe large et laisse 2 000 objets,
+  ce qui fige la passe ; attendre un balayage après le réglage et retirer les objets même en cas d'échec.
+- [ ] Non mesuré : les forces du contrôleur du skiff sur un engin tenu devant un chunk (R-649).
 
 ### Lot 4, tâche 6b (montée étirée et ciel)
 
