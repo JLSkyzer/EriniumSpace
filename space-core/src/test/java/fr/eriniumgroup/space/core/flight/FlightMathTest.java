@@ -90,6 +90,15 @@ class FlightMathTest {
     }
 
     @Test
+    void theHeightMarginIsTheSettingOrWhatTheDimensionLeaves() {
+        // Un plancher loin sous les cases : la marge réglée.
+        assertEquals(1500, FlightMath.margin(1500, 128, -2032));
+        // Un monde ordinaire : 192 blocs entre les cases et le plancher, jamais sous le plancher.
+        assertEquals(192, FlightMath.margin(1500, 128, -64));
+        assertEquals(16, FlightMath.margin(16, 128, -64));
+    }
+
+    @Test
     void whatIsShownBetweenTwoStatesNeverGoesPastTheLastOne() {
         Vec3d before = new Vec3d(0, 0, 0);
         Vec3d last = new Vec3d(10, -20, 30);

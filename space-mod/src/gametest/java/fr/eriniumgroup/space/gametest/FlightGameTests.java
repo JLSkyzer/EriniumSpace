@@ -335,9 +335,10 @@ public final class FlightGameTests {
                     y[0] = sky.space(id).y();
                     sky.body(id).setMotion(new Vec3d(0, -200, 0), Vec3d.ZERO);
                 })
-                // Le vide est sous le plancher de la dimension : tant que l'engin en reste loin, rien ne le blesse. Sa
-                // vitesse par bloc dépend de l'échelle que lui donne AxionEngine, et un recentrage attend quelques ticks.
-                .thenExecuteFor(200, () -> helper.assertTrue(sky.at(id).y() > sky.level.getMinBuildHeight() + 16,
+                // Il est remonté dès qu'il passe 16 blocs sous la hauteur de sa case : il n'en descend jamais de beaucoup
+                // plus. Sa vitesse par bloc dépend de l'échelle que lui donne AxionEngine, et un recentrage attend
+                // quelques ticks.
+                .thenExecuteFor(200, () -> helper.assertTrue(sky.at(id).y() > 128 - 48,
                         "the craft keeps diving: " + sky.at(id)))
                 .thenExecute(() -> {
                     double fallen = y[0] - sky.space(id).y();
@@ -347,6 +348,107 @@ public final class FlightGameTests {
                     helper.assertTrue(pilot[0].getVehicle() != null && pilot[0].level() == sky.level,
                             "the pilot got off");
                     Settings.release(SpaceConfig.RECENTER_HEIGHT);
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Avec les réglages par défaut, un engin s'éloigne de 1400 blocs de l'origine de sa case en haut, en bas ou de côté
+     * sans être déplacé ; au-delà de 1500, il y est ramené, et seule la direction qui dépasse bouge quand c'est la
+     * hauteur. Sa place dans l'espace ne change jamais. Avec un corps de mod : avec ou sans AxionEngine.
+     */
+    @GameTest(template = "empty", batch = "flightMargin", timeoutTicks = 1200)
+    public static void aCraftDriftsAsFarUpOrDownAsSidewaysBeforeBeingBroughtBack(GameTestHelper helper) {
+        Sky sky = new Sky(helper, 14);
+        UUID id = sky.craft(TestDrone.TYPE);
+        Vec3d[] mark = new Vec3d[1];
+        var sequence = helper.startSequence()
+                .thenExecute(() -> sky.fly(id, sky.offset(0)))
+                .thenWaitUntil(() -> {
+                    sky.force(id);
+                    helper.assertTrue(sky.vessels.bodyOf(id).isPresent(), "no drone yet");
+                })
+                .thenExecute(() -> sky.near(id, GameType.CREATIVE, 10))
+                .thenIdle(10)
+                .thenExecute(() -> mark[0] = sky.space(id));
+        for (Vec3d within : List.of(new Vec3d(0, 1400, 0), new Vec3d(0, -1400, 0), new Vec3d(1400, 0, 0))) {
+            sequence = sequence
+                    .thenExecute(() -> sky.putDrone(id, within))
+                    .thenIdle(30)
+                    .thenExecute(() -> helper.assertTrue(sky.fromOrigin(id).minus(within).length() < 1e-6,
+                            "moved although within 1500 blocks: " + within + " became " + sky.fromOrigin(id)));
+        }
+        Vec3d[][] beyond = {
+                {new Vec3d(1600, 0, 0), Vec3d.ZERO},
+                {new Vec3d(700, -1600, 300), new Vec3d(700, 0, 300)},
+                {new Vec3d(700, 1600, 300), new Vec3d(700, 0, 300)}};
+        for (Vec3d[] step : beyond) {
+            sequence = sequence
+                    .thenExecute(() -> sky.putDrone(id, step[0]))
+                    .thenWaitUntil(() -> helper.assertTrue(sky.fromOrigin(id).minus(step[1]).length() < 1e-6,
+                            "from " + step[0] + " expected " + step[1] + ", got " + sky.fromOrigin(id)));
+        }
+        sequence.thenIdle(3)
+                .thenExecute(() -> {
+                    double moved = sky.space(id).minus(mark[0]).length();
+                    helper.assertTrue(moved < 1, "recentring moved the craft " + moved + " m in space");
+                    sky.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Très haut comme très bas, le pilote reste assis et ce qui est debout dessus le reste, recentrage compris. */
+    @GameTest(template = "empty", batch = "flightFarCrew", timeoutTicks = 1200)
+    public static void theCrewStaysAboardFarAboveAndFarBelow(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Sky sky = new Sky(helper, 15);
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        ArmorStand[] standing = new ArmorStand[1];
+        ServerPlayer[] pilot = new ServerPlayer[1];
+        Vec3d[] mark = new Vec3d[1];
+        var sequence = helper.startSequence()
+                .thenExecute(() -> sky.fly(id, sky.offset(0)))
+                .thenWaitUntil(() -> sky.ready(id))
+                .thenExecute(() -> pilot[0] = sky.pilot(id, GameType.SURVIVAL))
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    Vec3d at = sky.at(id);
+                    ArmorStand stand = EntityType.ARMOR_STAND.create(sky.level);
+                    stand.setPos(at.x(), at.y() + 2, at.z());
+                    sky.level.addFreshEntity(stand);
+                    standing[0] = stand;
+                })
+                .thenWaitUntil(() -> helper.assertTrue(sky.body(id).carried().contains(standing[0]),
+                        "nothing stands on the craft: " + standing[0].position() + " over " + sky.at(id)))
+                .thenExecute(() -> mark[0] = sky.space(id));
+        Runnable aboard = () -> {
+            helper.assertTrue(pilot[0].getVehicle() != null, "the pilot got off at " + sky.at(id));
+            helper.assertTrue(pilot[0].getHealth() == pilot[0].getMaxHealth(), "the pilot was hurt at " + sky.at(id));
+            helper.assertTrue(standing[0].position().distanceTo(Sky.vec(sky.at(id))) < 8,
+                    "the one standing on it was left at " + standing[0].position() + ", craft at " + sky.at(id));
+        };
+        for (double height : new double[] {1400, -1400}) {
+            sequence = sequence
+                    .thenExecute(() -> sky.moveBody(id, new Vec3d(0, height, 0)))
+                    .thenIdle(30)
+                    .thenExecute(() -> {
+                        helper.assertTrue(Math.abs(sky.fromOrigin(id).y() - height) < 2,
+                                "not left at " + height + ": " + sky.fromOrigin(id));
+                        aboard.run();
+                    });
+        }
+        sequence.thenExecute(() -> sky.moveBody(id, new Vec3d(0, -1600, 0)))
+                .thenWaitUntil(() -> helper.assertTrue(Math.abs(sky.fromOrigin(id).y()) < 2,
+                        "not brought back: " + sky.fromOrigin(id)))
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    aboard.run();
+                    double moved = sky.space(id).minus(mark[0]).length();
+                    helper.assertTrue(moved < 1, "recentring moved the craft " + moved + " m in space");
+                    standing[0].discard();
                     sky.close();
                 })
                 .thenSucceed();
@@ -821,6 +923,12 @@ public final class FlightGameTests {
             return TestDrone.CRAFTS.get(id);
         }
 
+        /** Relâche les chunks forcés jusqu'ici : {@link #force} et {@link #ready} reforcent ceux d'après. */
+        void unforce() {
+            forced.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
+            forced.clear();
+        }
+
         /** Le corps est là, avec ses sièges. */
         void ready(UUID id) {
             force(id);
@@ -840,6 +948,27 @@ public final class FlightGameTests {
         Vec3d origin(UUID id) {
             Vec3d at = state(id).at().position();
             return new Vec3d(Math.round(at.x() / 16384) * 16384.0, 128, Math.round(at.z() / 16384) * 16384.0);
+        }
+
+        /** Sa place en blocs depuis l'origine de sa case. */
+        Vec3d fromOrigin(UUID id) {
+            return state(id).at().position().minus(origin(id));
+        }
+
+        /** Pose un drone à cette place depuis l'origine de sa case, et tient ses chunks. */
+        void putDrone(UUID id, Vec3d fromOrigin) {
+            WorldPos now = drone(id).location();
+            drone(id).location = new WorldPos(now.dimension(), origin(id).plus(fromOrigin), now.orientation());
+            ChunkPos chunk = new ChunkPos(block(drone(id).location().position()));
+            if (level.setChunkForced(chunk.x, chunk.z, true)) {
+                forced.add(chunk);
+            }
+        }
+
+        /** Déplace un engin à cette place depuis l'origine de sa case, comme un mod : ce n'est pas du chemin. */
+        void moveBody(UUID id, Vec3d fromOrigin) {
+            WorldPos now = body(id).location();
+            body(id).moveTo(new WorldPos(now.dimension(), origin(id).plus(fromOrigin), now.orientation()), false);
         }
 
         void into(ServerPlayer player, Vec3d at) {

@@ -117,7 +117,7 @@ class FlightGroupsTest {
         Vec3d below = new Vec3d(10, 128 - 129, 0);
         FlightGroups.Unit diving = unit(A, below, Vec3d.ZERO, true, 1);
         Map<UUID, Vec3d> moves = arrange(diving);
-        near(new Vec3d(0, 128, 0), after(moves, diving));
+        near(new Vec3d(10, 128, 0), after(moves, diving));
         // Un peu plus haut que la limite, rien ne bouge.
         assertEquals(Map.of(), arrange(unit(A, new Vec3d(10, 0.5, 0), Vec3d.ZERO, true, 1)));
     }
@@ -140,6 +140,41 @@ class FlightGroupsTest {
         Vec3d far = new Vec3d(4500, 0, 0);
         assertEquals(Map.of(), arrange(unit(A, far, Vec3d.ZERO, true, 1),
                 unit(B, far.plus(new Vec3d(10, 0, 0)), new Vec3d(10, 0, 0), false, 0)));
+    }
+
+    @Test
+    void onlyTheHeightMovesWhenOnlyTheHeightIsExceeded() {
+        FlightGroups.Unit high = unit(A, origin(1, 0).plus(new Vec3d(700, 300, -200)), Vec3d.ZERO, true, 1);
+        near(origin(1, 0).plus(new Vec3d(700, 0, -200)), after(arrange(high), high));
+    }
+
+    @Test
+    void theHeightIsCorrectedBeforeTheDistanceAcross() {
+        // La hauteur d'abord : dans la même colonne, ses chunks tournent déjà et rien ne la retarde.
+        FlightGroups.Unit both = unit(A, origin(0, 0).plus(new Vec3d(5000, -200, 0)), Vec3d.ZERO, true, 1);
+        Vec3d first = after(arrange(both), both);
+        near(origin(0, 0).plus(new Vec3d(5000, 0, 0)), first);
+        FlightGroups.Unit raised = unit(A, first, Vec3d.ZERO, true, 1);
+        near(origin(0, 0), after(arrange(raised), raised));
+    }
+
+    @Test
+    void aHeightCorrectionIsNotDelayedByASplit() {
+        Vec3d apart = new Vec3d(1600, 0, 0);
+        FlightGroups.Unit manned = unit(A, origin(0, 0).plus(new Vec3d(0, -200, 0)), Vec3d.ZERO, true, 2);
+        FlightGroups.Unit leaving = unit(B, origin(0, 0).plus(new Vec3d(1600, -200, 0)), apart, true, 1);
+        Map<UUID, Vec3d> moves = arrange(manned, leaving);
+        near(origin(0, 0), after(moves, manned));
+        near(origin(0, 0).plus(apart), after(moves, leaving));
+    }
+
+    @Test
+    void aHeightCorrectionIsNotDelayedByAJoin() {
+        FlightGroups.Unit diving = unit(A, origin(0, 0).plus(new Vec3d(0, -200, 0)), Vec3d.ZERO, true, 1);
+        FlightGroups.Unit other = unit(B, origin(1, 0), new Vec3d(300, 0, 0), true, 2);
+        Map<UUID, Vec3d> moves = arrange(diving, other);
+        near(origin(0, 0), after(moves, diving));
+        near(other.at(), after(moves, other));
     }
 
     @Test

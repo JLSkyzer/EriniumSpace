@@ -66,6 +66,8 @@ final class Flights {
     private static final double AHEAD_MOST = 512;
     /** Le temps au plus qu'on attend les chunks d'une arrivée avant d'y déplacer un engin quand même. */
     private static final int PRELOAD_TICKS = 100;
+    /** La marge en hauteur au moins qu'une dimension de vol laisse sous ses cases : le plancher du réglage. */
+    private static final int LEAST_MARGIN = 8;
 
     private final SpaceServer space;
     /** Ce que le moteur sait d'un corps en vol depuis qu'il le voit ; rien après un redémarrage. */
@@ -185,6 +187,7 @@ final class Flights {
             }
         }
         Definitions.flightProblems(problems);
+        usable.values().forEach(this::tellMargin);
         zones = usable;
         apply();
     }
@@ -208,13 +211,31 @@ final class Flights {
         } else if (!(zone.cellSpacing() - 2 * radius - 2 * split > zone.far())) {
             said = "cell_spacing - 2 * flight.recenterRadius - 2 * flight.splitDistance must be over 'far': "
                     + zone.cellSpacing() + " - " + 2 * radius + " - " + 2 * split + " is not over " + zone.far();
-        } else if (zone.height() - SpaceConfig.RECENTER_HEIGHT.get() < level.getMinBuildHeight()
+        } else if (zone.height() - LEAST_MARGIN < level.getMinBuildHeight()
                 || zone.height() >= level.getMaxBuildHeight()) {
-            said = "height " + zone.height() + " must stay " + SpaceConfig.RECENTER_HEIGHT.get()
-                    + " (flight.recenterHeight) over the floor " + level.getMinBuildHeight() + " and under the roof "
-                    + level.getMaxBuildHeight() + " of the dimension";
+            said = "height " + zone.height() + " must stay " + LEAST_MARGIN + " blocks over the floor "
+                    + level.getMinBuildHeight() + " and under the roof " + level.getMaxBuildHeight()
+                    + " of the dimension";
         }
         return Optional.ofNullable(said);
+    }
+
+    /** La marge en hauteur de cette zone : la réglée, ou ce que le plancher de sa dimension laisse. */
+    private double heightMargin(FlightZone zone) {
+        double wanted = SpaceConfig.RECENTER_HEIGHT.get();
+        ServerLevel level = Convert.level(space.server(), zone.dimension());
+        return level == null ? wanted : FlightMath.margin(wanted, zone.height(), level.getMinBuildHeight());
+    }
+
+    /** Dit une fois qu'une dimension est trop peu profonde pour la marge réglée. */
+    private void tellMargin(FlightZone zone) {
+        double used = heightMargin(zone);
+        String said = "flight zone of " + zone.dimension() + ": flight.recenterHeight " + SpaceConfig.RECENTER_HEIGHT.get()
+                + " does not fit over the floor of the dimension under cells at height " + zone.height() + ", " + used
+                + " blocks are used (a lower min_y in its dimension type gives the full margin)";
+        if (used < SpaceConfig.RECENTER_HEIGHT.get() && told.add(said)) {
+            EriniumSpace.LOGGER.warn("{}", said);
+        }
     }
 
     private void apply() {
@@ -408,7 +429,7 @@ final class Flights {
                 unit.get(0).position.relativeTo(common), unit.stream().allMatch(this::settled) && unit.get(0).body != null,
                 unit.stream().mapToInt(craft -> craft.record.crew().size()).sum())));
         Map<UUID, Vec3d> moves = FlightGroups.arrange(zone, arranged, new FlightGroups.Limits(
-                SpaceConfig.RECENTER_RADIUS.get(), SpaceConfig.RECENTER_HEIGHT.get(),
+                SpaceConfig.RECENTER_RADIUS.get(), heightMargin(zone),
                 SpaceConfig.JOIN_DISTANCE.get(), SpaceConfig.SPLIT_DISTANCE.get()));
         moves.forEach((id, to) -> {
             List<Craft> unit = units.get(id);

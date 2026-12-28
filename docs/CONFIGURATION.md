@@ -30,8 +30,8 @@ only matter once it is awake.
 | `clients.requestsPerSecond` | `20` | Request packets read per player and second, departure orders included. Past it a few are answered `busy`, the rest are dropped unread |
 | `clients.destinationListsPerSecond` | `4` | Destination lists computed per player and second: each one costs an estimate per destination |
 | `clients.flightSyncTicks` | `2` | Ticks between two updates of the pose of a flying vessel sent to its crew. Their client interpolates between two |
-| `flight.recenterRadius` | `4096` | Blocks a group of craft may drift from the origin of its cell before it is brought back. The universe position does not change |
-| `flight.recenterHeight` | `128` | Blocks the lowest craft of a group may be under or over the height of its cell before the group is brought back, so that a diving craft never reaches the void of the dimension |
+| `flight.recenterRadius` | `1500` | Blocks a group of craft may drift sideways from the origin of its cell before it is brought back. The universe position does not change |
+| `flight.recenterHeight` | `1500` | Blocks the lowest craft of a group may be under or over the height of its cell before the group is brought back to that height, without moving it sideways, so that a diving craft never reaches the void of the dimension. Where the floor of the flight dimension is closer than that under the cells, the distance to the floor is used instead and the log says so |
 | `flight.joinDistance` | `1000` | Metres of space under which two craft fly in the same cell, as far apart in blocks as in metres. Must be under `flight.splitDistance` |
 | `flight.splitDistance` | `1500` | Metres over which two craft of a cell leave it for cells of their own. Must be under the `near` of the zone |
 | `flight.maxStep` | `64` | Longest path of one tick counted as flight, in blocks, for a craft whose speed does not say more: a longer jump is a teleport and moves nothing in space. A fast craft is allowed 1.5 times the path its speed makes in a tick (and 2 blocks more), so the speed cap of the physics engine never turns it into a teleport |
@@ -306,9 +306,15 @@ dimension itself (ordinary Minecraft `dimension` and `dimension_type` files):
 | `dimension` | The dimension craft fly in. It must not be the world of a surface |
 | `system` | The star system it covers. One zone per system and per dimension |
 | `cell_spacing` | Blocks between the origins of two cells. Craft that are far apart in space fly in cells of their own |
-| `height` | Height of the origins. `height - flight.recenterHeight` must stay above the floor of the dimension |
+| `height` | Height of the origins, at least 8 blocks over the floor of the dimension and under its roof |
 | `scale` | Metres of space covered by one block of flight when nothing is near (AxionEngine distance scale) |
 | `near`, `far` | Blocks: within `near` of anything a craft moves at scale 1, beyond `far` at the full scale |
+
+For the same room upward, downward and sideways, give the flight dimension a floor at least `flight.recenterHeight`
+blocks under `height` (in its `dimension_type`: `"min_y": -2032, "height": 2416` with `height` 128 leaves the whole
+default margin, and keeps the roof where the Overworld has nothing built either). Craft, seats and what stands on them
+are entities: they work above the roof of the dimension. With a shallower floor the zone still works, with a smaller
+vertical margin.
 
 The file is refused, with the reason in the log and in `/space check`, unless
 `flight.joinDistance < flight.splitDistance < near` and

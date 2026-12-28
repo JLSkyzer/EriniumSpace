@@ -81,6 +81,18 @@ public final class FlightMath {
     }
 
     /**
+     * {@return la marge en hauteur que la dimension permet, en blocs : la marge réglée, ou moins si le plancher est plus
+     * près de l'origine des cases que cela}
+     *
+     * @param wanted la marge réglée
+     * @param height la hauteur de l'origine des cases
+     * @param floor  le plancher de la dimension
+     */
+    public static double margin(double wanted, double height, double floor) {
+        return Math.min(wanted, height - floor);
+    }
+
+    /**
      * {@return {@code true} si deux véhicules sont assez près pour passer dans la même case} La distance de
      * rapprochement est sous celle de séparation : entre les deux, rien ne change.
      *

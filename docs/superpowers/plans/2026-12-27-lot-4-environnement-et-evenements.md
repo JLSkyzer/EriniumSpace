@@ -524,6 +524,47 @@ rayon 10 000, puis posé sur la Lune sans avoir été repris par Terra). `SkiffG
 | Seul le skiff est déplacé (`vessel.type()`), pas les véhicules d'autres mods | c'est le seul engin de l'exemple qui monte ; un véhicule sans zone de vol resterait immobile à cette place au lieu d'orbiter |
 | Aucun réglage du moteur | consigne ; à décider après avoir vu l'image |
 
+### Tâche 2c : sondes et recentrage symétrique (28/12, mini PC)
+
+Sondes `FlightReachProbeGameTests` (lignes `flight probe S2/S3/S4` du journal), jouées **avant** le correctif, une fois
+chacune.
+
+| Sonde | Valeur lue | Verdict |
+|---|---|---|
+| 2 : monter, plonger, avancer (650 m/s reposés à chaque tic) | échelle 20, 200 tics : **2 982,5 m** dans les trois directions ; échelle 1, 60 tics : **884,3 m** dans les trois | la distance dans l'univers est la même dans les trois sens. L'engin ne fait qu'environ 45 % du chemin de la vitesse demandée, aux deux échelles : **cause non établie** |
+| 3 : plongée, chunks d'arrivée non prêts (marge tenue à 128, plancher −64) | à la verticale, échelle 20 : gardé, remonté **44 tics** après la limite ; échelle 1 : **perdu** (au tic 116). En biais, échelle 20 : gardé mais **jamais remonté** en 140 tics ; échelle 1 : **perdu au tic 16** (plus bas vu −118,4, retrait sous −128) | **oui, un engin pouvait être perdu** : observé, plus seulement calculé |
+| 4 : AxionEngine hors de la hauteur de construction (`test_deep`, blocs de −2032 à −2017 ; y 1628, 128 et −1372) | assembly valide, pilote assis (0,07 bloc), porte-armure debout emporté (1,33 bloc), treuil attaché (4,00 puis 4,65 blocs), santé 20, chunk qui tique, aux trois hauteurs et après un déplacement | la marge de 1 500 blocs ne pose pas de problème côté serveur. **Sous le plancher non sondé** : les trois hauteurs sont au-dessus du toit de ce monde |
+
+Correctif : marge par défaut de 1 500 blocs sur les côtés (`flight.recenterRadius` 4096 → 1500) et en hauteur
+(`flight.recenterHeight` 128 → 1500) ; la hauteur se corrige **d'abord et seule** (ni x ni z, ni départ, ni
+rapprochement ce tic-là) ; la zone de vol de l'exemple et celle des essais descendent à `min_y` −2032 (hauteur 2416,
+toit inchangé à 384).
+
+| Écart | Raison |
+|---|---|
+| La hauteur passe avant le départ d'un groupe et le rapprochement, et pas seulement « sans toucher x/z » | la sonde 3 montre que la perte vient de l'attente des chunks d'arrivée : un déplacement dans la même colonne n'attend rien |
+| Une dimension trop peu profonde n'est plus refusée : la marge est ramenée à ce que le plancher laisse, dite une fois au journal ; seul un plancher à moins de 8 blocs des cases refuse | sans cela, le nouveau défaut de 1 500 aurait refusé toute zone existante à plancher −64 |
+| Le refus d'une case au-dessus du toit **n'est pas levé** | inutile avec un plancher bas ; une dimension très mince mettrait tout hors de la hauteur de construction, ce qu'aucun vrai client n'a montré |
+| Les fichiers de réglages déjà écrits gardent 4096 et 128 | comportement de Forge ; à remettre à la main pour profiter des nouveaux défauts |
+| Un groupe qui contient un engin sans corps n'est toujours pas recentré | antérieur à la tâche |
+
+**Rouges vus avant le code** : cœur 6 sur 465 ; en jeu 10 sur 13 (les deux nouveaux essais de `FlightGameTests` et les
+deux plongées à l'échelle 1 ; les six autres venaient d'un seuil trop strict de la sonde 2). L'exigence « remonté en 5 tics
+au plus » des essais de plongée a été ajoutée après le rouge : les valeurs d'avant (44 tics, jamais) la feraient tomber,
+mais elle n'a pas été vue rouge par assertion.
+
+**Vérification** : `space-core` 465 sur 465, `space-api` 4 sur 4 ; essais en jeu ciblés 125 sur 127 ; `FlightGameTests`
+avec `-PaxionOff` 16 sur 16 ; `SkiffGameTests` 5 sur 5 ; `build listTemporary` vert, 4 `@Temporary`. Les 2 échecs, rejoués
+seuls :
+
+- `aCraftFliesInChunksNobodyForced` : passé 15 fois sur 15 avec le changement, 10 sur 10 sur la base `93cc09d` ;
+- `twoCraftShareACellWhenCloseAndSplitWhenTheyLeave` : **instable aussi sur la base**. Échecs par répétition : base 3/10,
+  5/30, 7/15 ; avec le changement 4/5, 5/10, 8/20, 3/15, et 8/20 avec le changement et un plancher à −64. Dans les mêmes
+  lancements : base 10 sur 25, changement 8 sur 25. Mêmes messages des deux côtés. La hauteur de la dimension ne change
+  pas le taux (8/20 avec les deux planchers).
+  Réserve : les séries de 30 et de 15 sur la base ont tourné avec une configuration AxionEngine neuve, les autres avec
+  celle du dossier d’essai.
+
 ### Passe complète de la tâche 1 et épingle (27/12, mini PC)
 
 | Étape | Résultat |

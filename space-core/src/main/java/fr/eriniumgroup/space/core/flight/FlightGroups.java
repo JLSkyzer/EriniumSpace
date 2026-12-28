@@ -16,7 +16,8 @@ import java.util.UUID;
 /**
  * Qui partage une case de la zone de vol, et où. Les véhicules proches dans l'espace sont mis dans une même case, à la
  * même distance en blocs qu'en mètres ; ceux qui se sont éloignés la quittent ; et un groupe trop loin de l'origine de
- * sa case, ou trop bas, y est ramené d'un bloc.
+ * sa case y est ramené d'un bloc. La hauteur passe avant le reste : un groupe trop bas ou trop haut est remis à la
+ * hauteur de sa case sans bouger de côté, et rien d'autre ne le déplace ce tick.
  */
 public final class FlightGroups {
     /** En deçà, un véhicule est à sa place. */
@@ -40,7 +41,7 @@ public final class FlightGroups {
      * Les distances réglées.
      *
      * @param recenterRadius le plus loin qu'un groupe s'écarte de l'origine de sa case, à l'horizontale, en blocs
-     * @param recenterHeight le plus qu'il descend sous la hauteur de sa case, ou monte au-dessus pour son plus bas
+     * @param recenterHeight le plus que son engin le plus bas s'écarte de la hauteur de sa case, dessous ou dessus
      * @param join           en deçà, en mètres, deux véhicules passent dans la même case
      * @param split          au-delà, en mètres, deux véhicules d'une case la quittent l'un l'autre
      */
@@ -77,12 +78,23 @@ public final class FlightGroups {
         units.stream().sorted(Comparator.comparing(Unit::id)).forEach(unit ->
                 groups.computeIfAbsent(FlightGrid.at(zone, unit.at()), cell -> new ArrayList<>())
                         .add(new Placed(unit)));
-        split(zone, groups, limits);
-        join(groups, limits);
-        groups.values().forEach(FlightGroups::align);
+        // La hauteur d'abord, et seule : dans la même colonne, dont les chunks tournent déjà, rien ne la retarde. Un
+        // départ, un rapprochement ou un retour vers l'origine vise des chunks peut-être absents, qu'on attend pendant
+        // que l'engin continue de tomber : ils viennent aux ticks suivants.
+        Set<FlightGrid.Cell> raised = new HashSet<>();
+        groups.forEach((cell, group) -> {
+            if (atHeight(zone, group, limits)) {
+                raised.add(cell);
+            }
+        });
+        split(zone, groups, raised, limits);
+        join(groups, raised, limits);
         Map<UUID, Vec3d> moves = new LinkedHashMap<>();
         groups.forEach((cell, group) -> {
-            recentre(zone, cell, group, limits);
+            if (!raised.contains(cell)) {
+                align(group);
+                recentre(zone, cell, group, limits);
+            }
             for (Placed placed : group) {
                 if (placed.unit.movable() && placed.at.minus(placed.unit.at()).length() > STILL) {
                     moves.put(placed.unit.id(), placed.at);
@@ -92,9 +104,30 @@ public final class FlightGroups {
         return moves;
     }
 
+    /** Remet à la hauteur de sa case un groupe qui s'en est trop écarté, sans le bouger de côté ; vrai s'il l'a fait. */
+    private static boolean atHeight(FlightZone zone, List<Placed> group, Limits limits) {
+        if (!movable(group)) {
+            return false;
+        }
+        double up = zone.height() - lowest(group);
+        if (Math.abs(up) <= limits.recenterHeight()) {
+            return false;
+        }
+        group.forEach(placed -> placed.shift(new Vec3d(0, up, 0)));
+        return true;
+    }
+
+    private static double lowest(List<Placed> group) {
+        return group.stream().mapToDouble(placed -> placed.at.y()).min().orElseThrow();
+    }
+
     /** Ce qui n'est plus lié de proche en proche à moins de {@code split} quitte la case. */
-    private static void split(FlightZone zone, Map<FlightGrid.Cell, List<Placed>> groups, Limits limits) {
+    private static void split(FlightZone zone, Map<FlightGrid.Cell, List<Placed>> groups, Set<FlightGrid.Cell> raised,
+                              Limits limits) {
         for (FlightGrid.Cell cell : List.copyOf(groups.keySet())) {
+            if (raised.contains(cell)) {
+                continue;
+            }
             List<List<Placed>> parts = connected(groups.get(cell), limits.split());
             if (parts.size() < 2) {
                 continue;
@@ -144,8 +177,9 @@ public final class FlightGroups {
     private record Meeting(FlightGrid.Cell from, FlightGrid.Cell to, Placed mover, Placed target) {
     }
 
-    private static void join(Map<FlightGrid.Cell, List<Placed>> groups, Limits limits) {
-        for (Optional<Meeting> found = meeting(groups, limits); found.isPresent(); found = meeting(groups, limits)) {
+    private static void join(Map<FlightGrid.Cell, List<Placed>> groups, Set<FlightGrid.Cell> raised, Limits limits) {
+        for (Optional<Meeting> found = meeting(groups, raised, limits); found.isPresent();
+                found = meeting(groups, raised, limits)) {
             Meeting meet = found.get();
             Vec3d place = meet.target().at.plus(meet.mover().unit.space().minus(meet.target().unit.space()));
             Vec3d shift = place.minus(meet.mover().at);
@@ -155,8 +189,9 @@ public final class FlightGroups {
         }
     }
 
-    private static Optional<Meeting> meeting(Map<FlightGrid.Cell, List<Placed>> groups, Limits limits) {
-        List<FlightGrid.Cell> cells = List.copyOf(groups.keySet());
+    private static Optional<Meeting> meeting(Map<FlightGrid.Cell, List<Placed>> groups, Set<FlightGrid.Cell> raised,
+                                            Limits limits) {
+        List<FlightGrid.Cell> cells = groups.keySet().stream().filter(cell -> !raised.contains(cell)).toList();
         for (int i = 0; i < cells.size(); i++) {
             for (int j = i + 1; j < cells.size(); j++) {
                 List<Placed> one = groups.get(cells.get(i));
@@ -210,14 +245,13 @@ public final class FlightGroups {
         Vec3d origin = FlightGrid.origin(zone, cell).position();
         double x = 0;
         double z = 0;
-        double lowest = Double.POSITIVE_INFINITY;
         for (Placed placed : group) {
             x += placed.at.x() / group.size();
             z += placed.at.z() / group.size();
-            lowest = Math.min(lowest, placed.at.y());
         }
+        double lowest = lowest(group);
         Vec3d across = new Vec3d(x - origin.x(), 0, z - origin.z());
-        // La hauteur se juge au plus bas : le vide est en dessous, rien n'arrête au-dessus.
+        // La hauteur se juge au plus bas : le vide est en dessous. Un rapprochement peut l'avoir mise hors marge.
         if (FlightMath.recentre(across, limits.recenterRadius()).isEmpty()
                 && Math.abs(lowest - origin.y()) <= limits.recenterHeight()) {
             return;

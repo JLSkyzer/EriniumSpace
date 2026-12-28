@@ -66,7 +66,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 1 | Sondes Minecraft/Forge (gravité des créatures, `LivingBreatheEvent`, objets, météorite vanilla) et AxionEngine à l'épingle (zones, plafond de 64, gravité par force) | **fait le 27/12** (voir « Écarts à l'exécution » du plan : P1 à P9, valeurs lues) ; deux corrections au plan (A4 : les zones d'un monde fermé restent chez AxionEngine ; tâche 10 : `hurtMarked` à chaque tic) ; aucun choix D1 à D11 contredit ; `@Temporary` toujours 4 |
 | 2 | Cœur : lois de gravité, atmosphère, température, radiation et doses, chaîne de couches, `BodyEnvironment` ; ajout du 27/12 : loi hauteur → altitude | **fait le 27/12** : 46 essais nouveaux (42 cœur, 4 API), tous vus rouges ; `space-core:test` 460 sur 460, `space-api:test` 4 sur 4, `build listTemporary` vert, `@Temporary` 4 ; aucun effet en jeu (rien ne lit encore ces lois) ; écarts au plan notés |
 | 2b | Espace lointain : fond noir en vol, planète sous le vaisseau à la sortie (exemple) | **fait le 27/12** : skiff à 1,3 rayon à l'aplomb (13 000 m, essai rouge à 25 000 m sur le côté), 5 essais du skiff et `build` verts ; fond noir **jamais vu** (voir « À voir à la main ») ; D2 corrigée ; `@Temporary` 4 |
-| 2c | Espace lointain : recentrage symétrique, après sondes | à faire |
+| 2c | Espace lointain : recentrage symétrique, après sondes | **fait le 28/12** : sondes (un engin qui plongeait pouvait être perdu), marge de 1 500 blocs sur les côtés et en hauteur, hauteur corrigée d'abord et seule, plancher de la dimension de vol à −2032 ; essais ciblés 125 sur 127 (les 2 rejoués seuls, `twoCraftShareACell…` instable aussi sur la base), `@Temporary` 4 ; rien vu sur un vrai client |
 | 3 | `EnvironmentService` et fournisseurs (L07, M01, M04, M05, M06), `/space environment` | à faire |
 | 4 | Zones (L23, M07) : registre, entrées et sorties joueur et engin, data pack | à faire |
 | 5 | Volumes étanches, fuites, gravité propre d'un volume (M02, M04) | à faire |
@@ -259,6 +259,19 @@ Non filmé : clavier, clic sur coque et ailes, amarrage et remorquage, serveur d
 - Au sol, les astres voisins tournent avec la rotation de l'astre (`ExampleSky.renderNeighbours`), pas dans l'espace : une
   lune vue au zénith au décollage peut se retrouver ailleurs une fois en vol (lu dans le code, pas regardé ; antérieur à la
   tâche 2b).
+
+## Lot 4, tâche 2c : à voir à la main (28/12)
+
+Rien de ce qui suit n'est joué par un essai : aucun vrai client.
+
+- Voler au-dessus de y 320 et loin sous y 0 dans la dimension de vol : rendu de l'engin, du pilote et des chunks vides,
+  brouillard et ciel à ces hauteurs.
+- Le recentrage se voit-il, sur les côtés (désormais tous les 1 500 blocs) et en hauteur (x et z ne bougent plus) ?
+- Coût d'une dimension de vol de 2 416 blocs de haut (151 sections par chunk au lieu de 28) : mémoire, lumière, octets
+  envoyés. Non mesuré (tâche 11).
+- Un monde déjà créé avec l'ancienne hauteur de la dimension de vol, rouvert avec la nouvelle : non essayé.
+- Un joueur tombé d'un engin : toujours repêché après `flight.recallSeconds` (2 s) ; avec `0`, il tombe désormais bien
+  plus longtemps avant d'atteindre le vide.
 
 ## Reste à vérifier
 

@@ -175,11 +175,12 @@ public final class SpaceConfig {
 
         builder.comment("Flight zones (data/<ns>/eriniumspace/flight/*.json). A zone these distances do not fit is",
                 "refused, with the reason in the log.").push("flight");
-        RECENTER_RADIUS = builder.comment("Blocks a group of craft may drift from the origin of its cell before it is",
-                "brought back.").defineInRange("recenterRadius", 4096d, 16, 1e7);
+        RECENTER_RADIUS = builder.comment("Blocks a group of craft may drift sideways from the origin of its cell",
+                "before it is brought back.").defineInRange("recenterRadius", 1500d, 16, 1e7);
         RECENTER_HEIGHT = builder.comment("Blocks the lowest craft of a group may be under or over the height of its",
-                "cell before the group is brought back, far above the void of the dimension.")
-                .defineInRange("recenterHeight", 128d, 8, 2000);
+                "cell before the group is brought back to that height, without moving it sideways. Less is",
+                "used where the floor of the flight dimension is closer than that under the cells.")
+                .defineInRange("recenterHeight", 1500d, 8, 2000);
         JOIN_DISTANCE = builder.comment("Metres of space under which two craft fly in the same cell, as far apart in",
                 "blocks as in metres. Must be under splitDistance.").defineInRange("joinDistance", 1000d, 1, 1e6);
         SPLIT_DISTANCE = builder.comment("Metres over which two craft of a cell leave it for cells of their own.",
