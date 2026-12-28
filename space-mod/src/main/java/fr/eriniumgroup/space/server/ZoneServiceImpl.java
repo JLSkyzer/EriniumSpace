@@ -73,7 +73,7 @@ final class ZoneServiceImpl implements ZoneService {
 
     /** Les zones à une révision : celles d'un monde par colonnes, celles des véhicules, celles de l'espace. */
     private record Index(long revision, ZoneGrid<Indexed> worlds, List<Indexed> vessels, List<Indexed> space,
-            boolean overrides) {
+            boolean overrides, Map<Id, List<ZoneRecord>> overridesByWorld) {
     }
 
     /**
@@ -237,11 +237,8 @@ final class ZoneServiceImpl implements ZoneService {
         }
         MotionContext context = context();
         List<Standing> found = new ArrayList<>();
-        for (ZoneRecord record : records()) {
-            Ref around = record.anchor().around();
-            if (!override(record) || !around.kind().equals(Ref.LEVEL) || !dimension.equals(parse(around.key()))) {
-                continue;
-            }
+        for (ZoneRecord record : index().overridesByWorld().getOrDefault(dimension, List.of())) {
+            examined++;
             Entry entry = entry(record);
             Pose pose = entry.law() == null || entry.problem() != null ? null : pose(record, entry, context);
             if (pose != null) {
@@ -250,6 +247,19 @@ final class ZoneServiceImpl implements ZoneService {
             }
         }
         return found;
+    }
+
+    /**
+     * Les zones de conditions propres qui contiennent ce point d'un monde, et la place de l'univers qu'il est, sauf celles
+     * accrochées à ce que {@code without} désigne ; de la plus petite à la plus grande.
+     */
+    List<Zone> overridesAt(Id dimension, Vec3d at, SpacePos position, Predicate<Ref> without) {
+        if (!index().overrides()) {
+            return List.of();
+        }
+        return containing(index(), context(), new IdentityHashMap<>(),
+                record -> override(record) && !without.test(record.anchor().around()),
+                new Place(dimension, at, position)).stream().<Zone>map(Function.identity()).toList();
     }
 
     private static boolean override(ZoneRecord record) {
@@ -511,9 +521,16 @@ final class ZoneServiceImpl implements ZoneService {
         List<Indexed> vessels = new ArrayList<>();
         List<Indexed> elsewhere = new ArrayList<>();
         boolean overrides = false;
+        Map<Id, List<ZoneRecord>> overridesByWorld = new HashMap<>();
         MotionContext context = context();
         for (ZoneRecord record : records()) {
             overrides |= override(record);
+            if (override(record) && record.anchor().around().kind().equals(Ref.LEVEL)) {
+                Id world = parse(record.anchor().around().key());
+                if (world != null) {
+                    overridesByWorld.computeIfAbsent(world, ignored -> new ArrayList<>()).add(record);
+                }
+            }
             Entry entry = entry(record);
             if (entry.law() == null || entry.problem() != null) {
                 continue;
@@ -541,7 +558,7 @@ final class ZoneServiceImpl implements ZoneService {
                 worlds.add(world, centre.x(), centre.z(), radius, new Indexed(record, entry, radius, fixed));
             }
         }
-        return new Index(revision, worlds, vessels, elsewhere, overrides);
+        return new Index(revision, worlds, vessels, elsewhere, overrides, overridesByWorld);
     }
 
     @Nullable

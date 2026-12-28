@@ -524,6 +524,58 @@ public final class EventConditionGameTests {
                 .thenSucceed();
     }
 
+    /** Une étape refusée, par une condition du type ou par un mod, n'est pas retentée à chaque tour des événements. */
+    @GameTest(template = "empty", batch = "eventretry", timeoutTicks = 900)
+    public static void aRefusedScenarioStepWaitsBeforeItsNextTry(GameTestHelper helper) {
+        Settings.reset();
+        EventService events = events(helper);
+        STEP_A.reset();
+        STEP_B.reset();
+        events.stopScenario(SCENARIO);
+        STEP_A.can = false;
+        long skipped = events.skippedByCondition(STEP_A.id);
+        int[] cancelled = new int[1];
+        long[] tried = new long[2];
+        Consumer<SpaceEventStartEvent> cancel = e -> {
+            if (e.spaceEvent().type().equals(STEP_A.id)) {
+                cancelled[0]++;
+                e.setCanceled(true);
+            }
+        };
+        events.startScenario(SCENARIO);
+        helper.startSequence()
+                .thenIdle(205)
+                .thenExecute(() -> {
+                    tried[0] = events.skippedByCondition(STEP_A.id) - skipped;
+                    events.stopScenario(SCENARIO);
+                    STEP_A.can = true;
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, SpaceEventStartEvent.class,
+                            cancel);
+                    events.startScenario(SCENARIO);
+                })
+                .thenIdle(205)
+                .thenExecute(() -> {
+                    events.stopScenario(SCENARIO);
+                    tried[1] = cancelled[0];
+                    cancelled[0] = 0;
+                    // Avec une attente courte, elle est bien retentée.
+                    Settings.hold(SpaceConfig.EVENT_SCENARIO_RETRY, 2);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenExecute(() -> events.startScenario(SCENARIO))
+                .thenIdle(105)
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(cancel);
+                    events.stopScenario(SCENARIO);
+                    STEP_A.reset();
+                    Settings.reset();
+                    helper.assertTrue(tried[0] == 1 && tried[1] == 1 && cancelled[0] >= 2 && cancelled[0] <= 4,
+                            "in ten seconds a refused step was tried " + tried[0] + " times, a cancelled one " + tried[1]
+                                    + " times; with a wait of 2 s, " + cancelled[0] + " times in five seconds");
+                })
+                .thenSucceed();
+    }
+
     private static ScenarioProgress progress(GameTestHelper helper, Id scenario) {
         return events(helper).scenarios().stream().filter(p -> p.scenario().equals(scenario)).findFirst()
                 .orElseThrow(() -> new net.minecraft.gametest.framework.GameTestAssertException(

@@ -64,6 +64,11 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
     private final Map<Id, Long> skipped = new HashMap<>();
     /** Pourquoi le dernier départ de chaque événement ajouté à l'instant a été refusé. */
     private final Map<UUID, Refused.Reason> refusals = new HashMap<>();
+    /** Les étapes de scénario refusées : laquelle, et à quel tick. Un redémarrage les retente aussitôt. */
+    private final Map<Id, Refusal> refusedSteps = new HashMap<>();
+
+    private record Refusal(int step, int tick) {
+    }
     /** Des départs demandés les uns dans les autres : une fin qui relance aussitôt ne boucle pas. */
     private int nesting;
 
@@ -230,7 +235,7 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
                 runs.remove(id);
                 return;
             }
-            if (run.readyAt() > now() || full()) {
+            if (run.readyAt() > now() || full() || waits(run)) {
                 return;
             }
             start(scenario.steps().get(run.step()), run);
@@ -238,6 +243,13 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
                 return;
             }
         }
+    }
+
+    /** Vrai tant que le refus de cette étape est trop récent pour la retenter ({@code events.scenarioRetrySeconds}). */
+    private boolean waits(ScenarioRuns.Run run) {
+        Refusal refusal = refusedSteps.get(run.scenario());
+        return refusal != null && refusal.step() == run.step()
+                && space.server().getTickCount() - refusal.tick() < SpaceConfig.EVENT_SCENARIO_RETRY.get() * 20;
     }
 
     private void next(Scenario scenario, int step) {
@@ -268,6 +280,9 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
         // Vide sans refus : terminé aussitôt et déjà sorti de l'historique ({@code events.history} à zéro).
         if (draft.add().isEmpty() && refusals.containsKey(draft.id)) {
             runs.put(run);
+            refusedSteps.put(run.scenario(), new Refusal(run.step(), space.server().getTickCount()));
+        } else {
+            refusedSteps.remove(run.scenario());
         }
     }
 
@@ -616,6 +631,7 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
         if (runs.get(id).isPresent()) {
             throw Convert.refused(Refused.Reason.IN_USE, "scenario " + id + " is already running");
         }
+        refusedSteps.remove(id);
         ScenarioRuns.Run run = new ScenarioRuns.Run(id, 0, now() + scenario.steps().get(0).delaySeconds(), null);
         if (!runs.put(run)) {
             throw Convert.refused(Refused.Reason.NEWER_DATA, "the saved progress of scenario " + id + " is unreadable");
@@ -626,7 +642,8 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
     @Override
     public boolean stopScenario(Id id) {
         onServerThread();
-        return runs.remove(Objects.requireNonNull(id, "scenario"));
+        refusedSteps.remove(Objects.requireNonNull(id, "scenario"));
+        return runs.remove(id);
     }
 
     @Override

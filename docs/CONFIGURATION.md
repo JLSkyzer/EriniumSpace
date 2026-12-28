@@ -21,6 +21,7 @@ only matter once it is awake.
 | `events.maxPending` | `256` | Chained events waiting for their time; past it, further ones are dropped and logged |
 | `events.tickSeconds` | `1` | Real seconds between two checks of the running events: their while conditions and their `onTick` |
 | `events.restartGraceSeconds` | `30` | Real seconds after a start during which the while conditions of the events that began before it are not judged, so that players have time to come back |
+| `events.scenarioRetrySeconds` | `30` | Real seconds (20 server ticks each) a scenario waits before trying again a step that was refused (a condition of its event type false, `events.maxActive` reached, or its start cancelled by a mod); `0` tries at every check. The step's own condition is still read at every check. Not kept across a restart |
 | `travel.defaultSpeed` | `8000` | Metres per universe second of a voyage, when nothing else decides |
 | `travel.minimumSeconds` | `30` | Duration of the shortest voyage, in universe seconds |
 | `vessels.reseatSeconds` | `15` | Seconds a player who was seated has to be seated again after rejoining, before leaving the crew (a cancelable `VesselLeaveEvent`); `0` keeps them aboard for ever |
@@ -429,10 +430,16 @@ AxionEngine does not ask the engine: the engine pushes what its chain says, ever
 
 - **Whole worlds**: a gravity, pointing down, and an air. A flight world takes what is said at its middle; with nothing
   said it keeps no gravity, no wind and no air. A surface takes the gravity of its body at its ground, and its air. Any
-  other world takes what is said at `(0, sea level, 0)`. Regions and zones are not part of it. A world nobody says
-  anything about is not touched. Two surfaces sharing a world are pushed only if they agree. Air is given only where a
-  pressure was said (a body carrying `eriniumspace:environment`, a mod's provider); gravity and temperature follow
-  `environment.apply.gravity` and `environment.apply.temperature`.
+  other world takes what is said at `(0, sea level, 0)`. Regions and zones are not part of it. A mod's provider takes
+  part only through `EnvironmentProvider.applyToWorld`, which says nothing unless the mod writes it: what a provider says
+  of one block is never given to a whole world. A world nobody says anything about is not touched. Two surfaces sharing
+  a world are pushed only if they agree. Air is given only where a pressure was said (a body carrying
+  `eriniumspace:environment`, a mod's provider); gravity and temperature follow `environment.apply.gravity` and
+  `environment.apply.temperature`.
+- **Other mods' settings**: the gusts another mod set on a dimension through AxionEngine's API, and its wind (also in a
+  flight world, where ours only means "no wind"), are kept when the engine pushes or withdraws its own. So are its
+  gravity and air where the engine says none. What another mod erased of ours is said again at the next pass. Not
+  covered: a value the server's own AxionEngine file hides at that moment.
 - **The air of a surface is an approximation.** AxionEngine knows one exponential of the block height, which cannot
   follow an altitude law: the engine picks the one whose largest miss is the smallest, from the ground to the exit of the
   surface. With the law of the example (`near` 50, `far` 150, `scale` 20, an 8,500 m atmosphere), measured: a scale
@@ -446,12 +453,20 @@ AxionEngine does not ask the engine: the engine pushes what its chain says, ever
 - **The gravity of a surface** is that of its ground: it does not fall with altitude for craft.
 - **Zones**: the `eriniumspace:environment_override` zones fixed to a world (anchor on the world) that say a gravity, a
   pressure or a temperature become AxionEngine zones (`eriniumspace:zone/<id>`; zones of other mods are never touched).
-  Spheres and upright boxes are exact; a turned box becomes its upright box, cells the box that holds them, a shape of a
-  mod the sphere of its radius. Zones attached to a craft (they would pull on its own hull) or to a point of space are
-  not given, and a leaking room gives no air. `/space environment` says what was left out in that world.
+  Spheres and upright boxes are exact; a turned box becomes its upright box, a shape of a mod the sphere of its radius.
+  Zones made of cells (pressurized volumes among them) are never given, whatever their data says: AxionEngine sends its
+  zones to clients, and their box would show where a base is. For a craft to feel such a place, declare a box or a
+  sphere zone over it. Zones attached to a craft (they would pull on its own hull) or to a point of space are not given,
+  and a leaking room gives no air. `/space environment` says what was left out in that world.
 - **Radial gravity**: in a flight world, a craft is pulled toward the body that dominates it, by what that body (and the
-  providers of mods) say where it is. AxionEngine has no radial gravity: a force is pushed every tick, a provisional
-  measure. A vehicle controller still reads a zero gravity there.
+  providers of mods, `apply(Pose, …)`) say where it is, and so is what it tows without being a vehicle of its own.
+  Where an `eriniumspace:environment_override` zone or a region says a gravity at the craft, `0` included, the engine
+  does not pull: a zone AxionEngine was given applies its own, and one it was not given (hidden, made of cells, or of a
+  point of space) leaves the craft with neither. The zones of the craft itself and of what is docked to it do not count.
+  AxionEngine has no radial gravity: a force is pushed every tick, a provisional measure, decided every
+  `environment.axion.radialSampleTicks`. A vehicle controller still reads a zero gravity there.
+- **Sleeping craft**: AxionEngine does not wake a craft at rest when its gravity changes; the engine does (a zero force)
+  for the craft of a world whose gravity changes, and for those in or near a zone that appears, moves, changes or goes.
 - Players are not moved by any of this: the engine applies the environment to them itself. The server file of
   AxionEngine wins over what the engine pushes. Without AxionEngine, or with one that has no environment zones, craft
   keep what it gives them.
@@ -461,10 +476,11 @@ AxionEngine does not ask the engine: the engine pushes what its chain says, ever
 | `environment.axion.push` | `true` | `false`: nothing of the environment is given; flight worlds keep no gravity and no air |
 | `environment.axion.maxZones` | `48` | Most zones given in one world, the closest to a craft first. AxionEngine takes 64 per world, those of other mods included; the ones it refuses are counted |
 | `environment.axion.moveThreshold` | `1.0` | A zone that moved less than this many blocks is not sent again |
-| `environment.axion.maxChangesPerRefresh` | `16` | Most zones sent in one refresh of a world; the rest waits for the next one (starting value, not measured) |
-| `environment.axion.hiddenZones` | `false` | Zones hidden from players (data `visible` not `true`) are not given: AxionEngine sends its zones to clients, where a modified client could read their place and gravity |
+| `environment.axion.maxChangesPerRefresh` | `16` | Most zones sent in one refresh of a world (starting value, not measured). New zones go first, then those that have waited longest; `/space environment` says how many wait |
+| `environment.axion.hiddenZones` | `false` | Zones hidden from players (data `visible` not `true`) are not given: AxionEngine sends its zones to clients, where a modified client could read their place and gravity. Zones made of cells are never given, even with `true` |
 | `environment.axion.densityPerKpa` | `0.01209` | Air density (kg/m³) of one kilopascal: 1.225 kg/m³ at 101.325 kPa |
 | `environment.axion.radialGravity` | `true` | The pull toward the dominating body in flight worlds |
+| `environment.axion.radialSampleTicks` | `5` | Ticks between two computations of that pull for a craft (1 to 200); the force is given every tick |
 
 The example mod has one client setting of its own, in `eriniumspace_example-client.toml`:
 

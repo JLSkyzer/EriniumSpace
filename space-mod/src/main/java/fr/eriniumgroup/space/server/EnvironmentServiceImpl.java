@@ -10,6 +10,7 @@ import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.environment.EnvironmentChain;
 import fr.eriniumgroup.space.core.environment.EnvironmentField;
 import fr.eriniumgroup.space.core.environment.EnvironmentLayer;
@@ -55,8 +56,9 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     private Universe declaredFor;
     private boolean bodiesDeclare;
     private final EnvironmentChain chain;
-    /** La même sans les zones ni les régions : ce qui vaut pour un monde entier. */
+    /** La même sans les zones ni les régions, les fournisseurs n'y disant que ce qui vaut pour un monde entier. */
     private final EnvironmentChain wide;
+    private final EnvironmentLayer regionLayer;
     private final EnvironmentCache<Answer> cache = new EnvironmentCache<>();
     private final Map<Id, Integer> reports = new HashMap<>();
     private final Altitudes altitudes;
@@ -76,7 +78,9 @@ final class EnvironmentServiceImpl implements EnvironmentService {
                 this::level, this::report)));
         this.chain = chain(layers);
         this.wide = chain(layers.stream()
-                .filter(layer -> !(layer instanceof RegionLayer) && !(layer instanceof ZoneLayer)).toList());
+                .filter(layer -> !(layer instanceof RegionLayer) && !(layer instanceof ZoneLayer))
+                .map(layer -> layer instanceof ProviderLayer provider ? provider.wholeWorld() : layer).toList());
+        this.regionLayer = layers.stream().filter(RegionLayer.class::isInstance).findFirst().orElseThrow();
     }
 
     private EnvironmentChain chain(List<EnvironmentLayer> layers) {
@@ -122,6 +126,17 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     Reading world(Id dimension, double x, double y, double z) {
         return outside(new EnvironmentQuery(Optional.of(dimension), x, y, z, Optional.empty(),
                 (long) space.simulation().clock().time()));
+    }
+
+    /** Vrai si une région dit la pesanteur à ce point d'un monde. */
+    boolean regionsSayGravity(Id dimension, Vec3d at) {
+        if (SpaceConfig.ENVIRONMENT_DISABLED.get().contains(RegionLayer.ID.toString())) {
+            return false;
+        }
+        EnvironmentField field = new EnvironmentField();
+        regionLayer.apply(new EnvironmentQuery(Optional.of(dimension), at.x(), at.y(), at.z(), Optional.empty(),
+                (long) space.simulation().clock().time()), field);
+        return !Double.isNaN(field.gravity());
     }
 
     /** Les mêmes en un point de l'espace. */

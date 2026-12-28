@@ -23,6 +23,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -378,6 +379,77 @@ public final class AxionEnvironmentProbeGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * Demandé par AxionEngine : de combien un engin libre, seul dans un monde sans pesanteur ni air où il n'y a qu'une
+     * zone à 1,6 m/s², accélère en un tick, et ce que rend {@code environmentAt} à sa place. Chaque definition, dans la
+     * zone puis sous la même pesanteur posée au monde entier.
+     */
+    @GameTest(template = "empty", batch = "axionEnvZoneFall", timeoutTicks = 1600)
+    public static void probeLoneCraftFallPerTick(GameTestHelper helper) {
+        if (skipped(helper)) {
+            return;
+        }
+        PhysicsService physics = AxionApi.get().physics();
+        ServerLevel level = flight(helper);
+        EnvironmentZones zones = physics.environmentZones(FLIGHT);
+        Vector low = new Vector(0, -1.6, 0);
+        Air none = new Air(0, 63, 8500, 288.15);
+        DefinitionRef[] definitions = {BUGGY, BUGGY,
+                new DefinitionRef(new ResourceLocation(EriniumSpace.ID, "two_seats")),
+                new DefinitionRef(new ResourceLocation(EriniumSpace.ID, "two_seats"))};
+        GameTestSequence sequence = helper.startSequence();
+        for (int run = 0; run < definitions.length; run++) {
+            boolean zoned = run % 2 == 0;
+            Vec3 at = new Vec3(230000.5 + run * 1000, 300, 0.5);
+            Craft craft = new Craft(helper, level, at, 1);
+            craft.definition = definitions[run];
+            List<String> ticks = new ArrayList<>();
+            double[] previous = new double[3];
+            sequence.thenExecute(guard(() -> {
+                        clear(zones);
+                        physics.setEnvironment(FLIGHT,
+                                new DimensionEnvironment(zoned ? Vector.ZERO : low, Vector.ZERO, none));
+                        if (zoned) {
+                            zones.put(EnvironmentZone.sphere(PREFIX + "lone",
+                                    new Vector(at.x, at.y, at.z), 100).gravity(low, Operation.REPLACE));
+                        }
+                    }))
+                    .thenWaitUntil(guard(craft::loaded))
+                    .thenExecute(guard(craft::spawn))
+                    .thenWaitUntil(guard(craft::ready))
+                    .thenIdle(5)
+                    .thenExecute(guard(() -> {
+                        previous[0] = craft.assembly.linearVelocity().y;
+                        previous[1] = craft.assembly.transform().position().y;
+                        previous[2] = previous[0];
+                    }))
+                    .thenIdle(1)
+                    .thenExecuteFor(20, guard(() -> {
+                        double speed = craft.assembly.linearVelocity().y;
+                        double height = craft.assembly.transform().position().y;
+                        EnvironmentSample sample = physics.environmentAt(level, craft.assembly.transform().position());
+                        ticks.add(String.format(java.util.Locale.ROOT, "v %.6f a %.4f dy %.6f g %.4f rho %.4f",
+                                speed, (speed - previous[0]) * 20, height - previous[1], sample.gravity().y(),
+                                sample.airDensity()));
+                        previous[0] = speed;
+                        previous[1] = height;
+                    }))
+                    .thenExecute(guard(() -> {
+                        double mean = (previous[0] - previous[2]) * 20 / (ticks.size());
+                        EriniumSpace.LOGGER.info("axion env probe fall: {} alone, gravity 1.6 {}: mass {} kg, scale {},"
+                                + " mean acceleration {} m/s2 over {} ticks; each tick: {}", craft.definition.id(),
+                                zoned ? "from one zone" : "of the whole world, no zone",
+                                craft.assembly.massProperties().orElseThrow().mass(), craft.assembly.distanceScale(),
+                                mean, ticks.size(), String.join(" | ", ticks));
+                        craft.close();
+                        clear(zones);
+                        physics.setEnvironment(FLIGHT, DimensionEnvironment.NONE);
+                        helper.assertTrue(mean < -1.0 && mean > -1.8, "acceleration " + mean);
+                    }));
+        }
+        sequence.thenSucceed();
+    }
+
     private static EnvironmentZone zone(String id) {
         return EnvironmentZone.box(id, new Vector(0, 0, 0), new Vector(10, 10, 10));
     }
@@ -429,6 +501,9 @@ public final class AxionEnvironmentProbeGameTests {
         Assembly assembly;
         private ServerPlayer player;
 
+        /** La definition posée ; le buggy d'exemple si l'essai n'en dit pas d'autre. */
+        DefinitionRef definition = BUGGY;
+
         Craft(GameTestHelper helper, ServerLevel level, Vec3 at, int ahead) {
             this.helper = helper;
             this.level = level;
@@ -454,7 +529,7 @@ public final class AxionEnvironmentProbeGameTests {
             player.setGameMode(GameType.CREATIVE);
             player.getAbilities().flying = true;
             player.teleportTo(level, at.x, at.y, at.z + 6, 0, 0);
-            assembly = AxionApi.get().assemblies().spawn(level, BUGGY, at, new Quaternionf());
+            assembly = AxionApi.get().assemblies().spawn(level, definition, at, new Quaternionf());
         }
 
         void ready() {

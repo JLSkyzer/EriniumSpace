@@ -21,10 +21,12 @@ import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
+import javax.annotation.Nullable;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.fml.InterModComms;
 
@@ -206,18 +208,38 @@ public final class AxionBridge {
         return environmentCompatible;
     }
 
-    /** Donne à un monde entier cet environnement. À n'appeler que si {@link #ready}. */
-    public static void environment(Id dimension, EnvironmentPush.World world) {
-        EnvironmentBridge.world(dimension, world);
+    /**
+     * Donne à un monde entier cet environnement. À n'appeler que si {@link #ready}. Ce que d'autres mods ont posé par
+     * l'API n'est repris que si {@link #environmentSupported}.
+     *
+     * @param level  le monde, {@code null} s'il n'est pas ouvert
+     * @param before ce qu'il avait reçu du moteur
+     */
+    public static void environment(Id dimension, @Nullable ServerLevel level, EnvironmentPush.World before,
+            EnvironmentPush.World world) {
+        EnvironmentBridge.world(dimension, environmentSupported() ? level : null, before, world);
+    }
+
+    /** {@return vrai si ce que ce monde a reçu du moteur n'y est plus} À n'appeler que si {@link #environmentSupported}. */
+    public static boolean environmentErased(ServerLevel level, EnvironmentPush.World world) {
+        return EnvironmentBridge.erased(level, world);
+    }
+
+    /** Réveille les engins d'un monde. À n'appeler que si {@link #environmentSupported}. */
+    public static void wake(ServerLevel level) {
+        EnvironmentBridge.wake(level, box -> true);
     }
 
     /**
      * Fait porter à ce monde ces zones du moteur, et elles seules. À n'appeler que si {@link #environmentSupported}.
      *
-     * @param most les poses faites au plus cette fois
+     * @param level   le monde dont les engins sont réveillés quand sa pesanteur change, {@code null} : personne
+     * @param most    les poses faites au plus cette fois
+     * @param waiting les zones qui attendent leur tour, mises à jour ici
      */
-    public static EnvironmentPush.Synced environmentZones(Id dimension, List<EnvironmentPush.Zone> zones, int most) {
-        return EnvironmentBridge.zones(dimension, zones, most);
+    public static EnvironmentPush.Synced environmentZones(@Nullable ServerLevel level, Id dimension,
+            List<EnvironmentPush.Zone> zones, int most, Set<String> waiting) {
+        return EnvironmentBridge.zones(level, dimension, zones, most, waiting);
     }
 
     /** {@return où sont les engins d'AxionEngine de ce monde} À n'appeler que si {@link #environmentSupported}. */
@@ -231,11 +253,33 @@ public final class AxionBridge {
     }
 
     /**
-     * Donne à l'engin de ce corps, pour ce tick, une accélération dans le repère du monde. Faux si le corps n'est pas un
-     * engin d'AxionEngine, ou s'il ne bouge pas. À n'appeler que si {@link #environmentSupported}.
+     * {@return vrai si ce corps est un engin d'AxionEngine qu'une force peut bouger, lui ou ce qu'il traîne} À n'appeler
+     * que si {@link #environmentSupported}.
      */
-    public static boolean pull(PilotableBody body, Vec3d acceleration) {
-        return body instanceof AxionBody axion && RadialGravity.pull(axion.assembly(), acceleration);
+    public static boolean pullable(PilotableBody body) {
+        return body instanceof AxionBody axion && axion.assembly().isValid()
+                && (!axion.assembly().isFrozen() || !axion.towed().isEmpty());
+    }
+
+    /**
+     * Donne pour ce tick une accélération dans le repère du monde à l'engin de ce corps et à ce qu'il traîne sans être un
+     * véhicule, chacun avec sa masse. Un véhicule attaché reçoit la sienne. À n'appeler que si
+     * {@link #environmentSupported}.
+     *
+     * @param pulled les engins déjà servis ce tick, complétés ici
+     */
+    public static void pull(PilotableBody body, Vec3d acceleration, Set<UUID> pulled) {
+        if (!(body instanceof AxionBody axion)) {
+            return;
+        }
+        if (pulled.add(axion.assembly().id())) {
+            RadialGravity.pull(axion.assembly(), acceleration);
+        }
+        for (Assembly other : axion.towed()) {
+            if (pulled.add(other.id())) {
+                RadialGravity.pull(other, acceleration);
+            }
+        }
     }
 
     /**

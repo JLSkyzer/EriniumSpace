@@ -73,7 +73,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 6 | Application aux êtres et aux objets (gravité, souffle, température, doses) ; relecture indépendante | **codée le 28/12** : gravité (créatures et objets), chute, souffle, froid, chaleur, vide, radiation et doses, protections et règles de mods, son du vide (client) ; 27 essais `EnvironmentApplyGameTests` (25 vus rouges ; l'essai de coût n'a pas d'assertion, celui de la flèche plantée n'est tombé que sur un code intermédiaire) et 1 essai `-Palone` (vert dès la coquille : le moteur y dort) ; verts 27 sur 27 (PC fixe), ciblés voisins 115 sur 115 (mini PC), `-PaxionOff` 26 sur 26 et `-Palone` 4 sur 4 (PC fixe), cœur 485, API 7, `build listTemporary` vert, `@Temporary` 4 ; **relecture indépendante à faire avant la tâche 7** ; rien vu sur un vrai client |
 | 6b | Espace lointain : montée qui s'étire et ciel qui suit l'altitude (loi livrée en tâche 2) | **codée le 28/12** : échelle verticale par engin (`Stretches`), altitude au client (`localAltitude`), ciel et courbure dans l'exemple, Terra déclare sa loi ; `AltitudeGameTests` 11 sur 11, `-PaxionOff` 11 sur 11, exemple 32 sur 32, `build listTemporary` vert, `@Temporary` 4 ; **relecture avec la tâche 7** ; rien vu sur un vrai client |
 | 6c | Ciel des planètes : visibilité selon la lumière et l'air, astéroïdes, comètes et stations vus du sol, notre étoile et nos lunes (traînée des météorites en tâche 10) | **faite le 28/12** : loi `eriniumspace:daylight`, `ClientSpace.localSky()`, ciel des sols de l'exemple ; `build listTemporary` vert, moteur ciblé 47 sur 47, exemple 35 sur 35, `@Temporary` 4 ; vu sur captures d'un vrai client (jour, nuit, Luna) ; **relecture avec la tâche 7** |
-| 7 | Fournisseur d'environnement pour AxionEngine (M5b) : pont poussé, zones, gravité radiale `@Temporary` ; relecture indépendante | **codée le 28/12** : mondes, surfaces et zones poussés, gravité radiale provisoire, `environment.axion.*` ; `AxionEnvironmentGameTests` 18 sur 18 (17 vus rouges), `-PaxionOff` 18 sur 18, `build listTemporary` vert, `@Temporary` **5** ; air approché à 10,7 % près de la densité au sol ; **relecture indépendante à faire** ; rien vu sur un vrai client |
+| 7 | Fournisseur d'environnement pour AxionEngine (M5b) : pont poussé, zones, gravité radiale `@Temporary` ; relecture indépendante | **codée le 28/12** : mondes, surfaces et zones poussés, gravité radiale provisoire, `environment.axion.*` ; `AxionEnvironmentGameTests` 18 sur 18 (17 vus rouges), `-PaxionOff` 18 sur 18, `build listTemporary` vert, `@Temporary` **5** ; air approché à 10,7 % près de la densité au sol ; **relecture indépendante à faire** ; rien vu sur un vrai client ; **relecture indépendante faite et corrigée le 28/12** (11 points et la reprise des scénarios de la tâche 8) |
 | 8 | Événements à conditions, conséquences, enchaînements, scénarios, rattrapage par type (L24, L34, M20) | **faite le 28/12** : GameTests ciblés 27 sur 27 (rouge obtenu par neutralisation), exemple 35 sur 35, `build listTemporary` vert, `@Temporary` 5 ; **relecture indépendante à faire** ; passe complète à la tâche 11 |
 | 9 | Météo spatiale et planétaire (M20, M05, M06) | à faire |
 | 10 | Météorites (M19) ; relecture indépendante | à faire |
@@ -218,6 +218,18 @@ Ré-épinglage d'AxionEngine du 28/12 (détail dans « Écarts à l'exécution �
 - **Gravité radiale** activée par défaut (`environment.axion.radialGravity`), comme le plan. **À savoir** : dans un
   monde de vol le skiff de l'exemple n'est plus en vol stationnaire près d'un astre, il tombe doucement vers lui
   (son contrôleur lit une gravité nulle).
+
+Lot 4, relecture de la tâche 7 (détail dans « Écarts à l'exécution » du plan ; option recommandée, rien d'irréversible) :
+
+- **Zones de cellules jamais données à AxionEngine**, même visibles : un engin ne sent une pièce pressurisée que si un
+  mod déclare par-dessus une zone boîte ou sphère.
+- **La radiale se tait aussi devant une région** qui dit la pesanteur, pas seulement une zone. Là où la zone n'a pas été
+  donnée à AxionEngine (cachée, cellules, point de l'espace), l'engin n'a alors ni l'une ni l'autre.
+- **`EnvironmentProvider.applyToWorld`** : un fournisseur existant ne touche plus les mondes entiers tant qu'il ne
+  l'écrit pas (rien n'est publié).
+- **Vent d'un autre mod dans un monde de vol** : il passe avant notre vent nul.
+- Réglages neufs : `environment.axion.radialSampleTicks` 5, `events.scenarioRetrySeconds` 30 (attente, pas d'abandon ;
+  non gardée après un redémarrage).
 
 Lot 4, tâche 8 (événements ; détail dans « Écarts à l'exécution » du plan) :
 

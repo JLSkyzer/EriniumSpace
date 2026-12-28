@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
@@ -60,7 +61,7 @@ public final class EnvironmentGameTests {
     private static final Id SUN = new Id(EriniumSpace.ID, "sun");
     private static final Id LOW = new Id(EriniumSpace.ID, "test_env_low");
     private static final Id HIGH = new Id(EriniumSpace.ID, "test_env_high");
-    private static final Id AIR_REGION = new Id(EriniumSpace.ID, "test_air");
+    static final Id AIR_REGION = new Id(EriniumSpace.ID, "test_air");
     private static final Id TEN = new Id(EriniumSpace.ID, "test_ten");
     private static final Id OXYGEN = new Id(EriniumSpace.ID, "test_oxygen");
     private static final Id SMELL = new Id(EriniumSpace.ID, "test_smell");
@@ -78,6 +79,9 @@ public final class EnvironmentGameTests {
     static UnaryOperator<Environment> low;
     private static UnaryOperator<Environment> high;
     static UnaryOperator<Environment> inSpace;
+    /** Ce que le premier répond pour un bloc précis, et pour un monde entier. */
+    static BiFunction<BlockPos, Environment, Environment> near;
+    static UnaryOperator<Environment> wide;
 
     static void declare(RegisterSpaceEvent event) {
         event.environmentProvider(provider(LOW, 0));
@@ -100,8 +104,15 @@ public final class EnvironmentGameTests {
 
             @Override
             public Environment apply(ServerLevel level, BlockPos pos, Environment current) {
+                if (priority == 0 && near != null) {
+                    return near.apply(pos, current);
+                }
                 UnaryOperator<Environment> answer = priority == 0 ? low : high;
                 return answer == null ? current : answer.apply(current);
+            }
+
+            public Environment applyToWorld(ServerLevel level, BlockPos pos, Environment current) {
+                return priority == 0 && wide != null ? wide.apply(current) : current;
             }
 
             @Override
@@ -120,7 +131,10 @@ public final class EnvironmentGameTests {
 
             @Override
             public Environment environment(Region region, ServerLevel level, BlockPos pos, Environment current) {
-                return current.toBuilder().pressure(region.data().getDouble("pressure")).gas(OXYGEN, 1).build();
+                Environment.Builder said = current.toBuilder().pressure(region.data().getDouble("pressure"))
+                        .gas(OXYGEN, 1);
+                return region.data().contains("gravity") ? said.gravity(region.data().getDouble("gravity")).build()
+                        : said.build();
             }
         };
     }

@@ -986,6 +986,46 @@ le source set `film` de l'exemple compile.
 Régression ciblée : moteur 223 sur 223 (vol, passages, amarrage, corps AxionEngine, environnement, altitude, zones,
 volumes, surfaces, ciel, sondes), exemple entier 35 sur 35.
 
+#### Relecture indépendante de la tâche 7, corrigée (28/12, PC fixe depuis une copie locale)
+
+Chaque point a été reproduit par un essai avant d'être corrigé ; aucun n'était faux.
+
+- **Zones de cellules** (volumes compris) : plus jamais données, quel que soit `visible` et avec `hiddenZones`.
+- **Plafond d'envois** : les nouvelles d'abord, puis les plus anciennes en attente ; un refus ne compte pas ;
+  `/space environment` dit combien attendent.
+- **Radiale et zones** : elle se tait où une zone de conditions propres ou une **région** dit la pesanteur (0 compris),
+  sauf les zones de l'engin et de ce qui lui est amarré.
+- **Ce que l'engin traîne** reçoit la force, avec sa masse.
+- **Monde entier** : `EnvironmentProvider.applyToWorld` (par défaut sans effet) ; ce qu'un fournisseur dit d'un bloc
+  n'est plus donné au monde.
+- **Coût** : corps non AxionEngine et engins figés écartés d'abord, calcul tous les
+  `environment.axion.radialSampleTicks` (5), force à chaque tick. Mesuré (PC fixe seul, 10 engins pilotés, 10 figés, 10
+  corps d'un mod, 400 ticks, peu d'astres) : **671 et 949 µs/tick avant** (deux passes, 30 calculs par tick), **139
+  µs/tick après** (2 calculs par tick).
+- **Essais qui passaient avec un code cassé** : la décision et l'astre visé sont lus (`SpaceServer.axionRadialPull`),
+  la garde contre la double pesanteur a son essai, la zone gardée est celle qu'un tri par identifiant laisserait.
+- **Hauteur d'échelle** au moins 0,1 bloc.
+- **Vent et rafales d'un autre mod** : relus (`environment(level)`) et reposés ; ce qu'il a effacé du nôtre est redit.
+- **Engin endormi** : confirmé en jeu (0 m/s après une zone à 5 m/s² puis après un monde à 5 m/s²) ; réveillé par une
+  force nulle (`D14`). Après : 9,2 et 7,9 m/s.
+- **`overridesIn`** : les zones sont rangées par monde dans l'index.
+- **Étape de scénario refusée** (tâche 8) : retentée après `events.scenarioRetrySeconds` (30 s), au lieu de chaque tour
+  (10 et 11 essais en 10 s avant, 1 après).
+
+Mesure demandée par AxionEngine (engin seul, une seule zone à 1,6 m/s² dans un monde sans pesanteur ni air, puis la
+même pesanteur au monde entier sans zone ; relevé tick par tick, 20 ticks) : le `two_seats` d'essai accélère de
+**1,6000 m/s² à chaque tick** ; le buggy d'exemple de 1,5736 à 1,5043, l'écart à 1,6 croissant avec la vitesse (0,026 à
+0,55 m/s, 0,096 à 1,94 m/s). Zone et monde entier donnent les mêmes chiffres ; `environmentAt` rend −1,6000 et un air
+nul. La cause de l'écart du buggy n'a pas été cherchée.
+
+Preuves (PC fixe, copie locale) : rouge sur le code d'avant, 10 essais tombés sur 30, puis deux sur la copie d'avant
+(plafond d'envois, région) ; cinq autres vus rouges par neutralisation (astre visé, double pesanteur, zone gardée, refus
+compté, région ignorée). Vert : ciblés du moteur **155 sur 155** (environnement, AxionEngine, sondes, événements, zones,
+volumes, altitude, vol) ; `-PaxionOff` **81 sur 81** ; `build listTemporary` et source set `film` verts, cœur 508, API 10,
+exemple 32 essais JUnit, `@Temporary` 5. Non vu : un vrai client, un autre mod réel posant son vent, un vrai serveur ;
+la passe complète reste à la tâche 11. Non couvert : une valeur d'environnement qu'un mod a posée par l'API et que le
+fichier du serveur d'AxionEngine cache à cet instant est perdue (`D15`).
+
 ### Tâche 8 : événements à conditions et conséquences (28/12)
 
 **L34, ce qui existait réellement** (étape 1, la description du plan corrigée) : l'historique était borné par

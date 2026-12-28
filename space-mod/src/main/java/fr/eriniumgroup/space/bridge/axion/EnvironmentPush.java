@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.bridge.axion;
 
+import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import javax.annotation.Nullable;
 
@@ -75,8 +76,18 @@ public final class EnvironmentPush {
      * @param refused      refusées par AxionEngine
      * @param hidden       cachées aux joueurs, donc pas envoyées
      * @param approximated envoyées sous une forme plus large que la leur
+     * @param waiting      celles qui attendent leur tour ({@code environment.axion.maxChangesPerRefresh})
      */
-    public record Status(int pushed, int overLimit, int refused, int hidden, int approximated) {
-        public static final Status NONE = new Status(0, 0, 0, 0, 0);
+    public record Status(int pushed, int overLimit, int refused, int hidden, int approximated, int waiting) {
+        public static final Status NONE = new Status(0, 0, 0, 0, 0, 0);
+    }
+
+    /**
+     * La pesanteur d'un astre sur un engin en vol.
+     *
+     * @param body         l'astre visé
+     * @param acceleration dans le repère du monde de vol, en m/s²
+     */
+    public record Radial(Id body, Vec3d acceleration) {
     }
 }

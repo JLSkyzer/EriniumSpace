@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.api.zones.Zone;
 import fr.eriniumgroup.space.api.zones.ZoneShape;
 import fr.eriniumgroup.space.api.zones.ZoneShapes;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
@@ -21,7 +22,6 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.environment.AirFit;
-import fr.eriniumgroup.space.core.environment.CellSet;
 import fr.eriniumgroup.space.core.environment.EnvironmentField;
 import fr.eriniumgroup.space.core.fleet.FleetVessel;
 import fr.eriniumgroup.space.core.flight.FlightZone;
@@ -33,11 +33,14 @@ import fr.eriniumgroup.space.server.environment.ZoneLayer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Collectors;
+import java.util.Set;
+import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -45,8 +48,9 @@ import net.minecraft.server.level.ServerLevel;
 /**
  * Ce qu'AxionEngine sait de l'environnement, pour ses engins (M5b) : il ne nous interroge pas, le moteur pousse ce que
  * sa chaîne dit. Trois choses : l'environnement d'un monde entier (sa pesanteur et son air), les zones de conditions
- * propres fixées à ce monde, et, dans un monde de vol, la pesanteur de l'astre qui domine chaque engin. Refait tous les
- * {@code environment.sampleTicks} ; la pesanteur radiale à chaque tick. Fil du serveur.
+ * propres fixées à ce monde, et, dans un monde de vol, la pesanteur de l'astre qui domine chaque engin. Mondes et zones
+ * sont refaits tous les {@code environment.sampleTicks} ; la pesanteur radiale est calculée tous les
+ * {@code environment.axion.radialSampleTicks} et sa force donnée à chaque tick. Fil du serveur.
  */
 final class AxionEnvironments {
     /** L'air d'AxionEngine au sol quand personne n'en dit la température ni la hauteur d'échelle. */
@@ -65,12 +69,25 @@ final class AxionEnvironments {
     private record Geometry(Vec3d centre, Vec3d half, double radius, boolean approximated) {
     }
 
+    /**
+     * Ce qui a été décidé pour un engin : quand, dans quel monde, et vers quel astre avec quelle accélération ;
+     * {@code pull} absent : rien à lui donner.
+     */
+    private record Radial(int computed, Id dimension, @Nullable EnvironmentPush.Radial pull) {
+    }
+
     private final SpaceServer space;
     /** Ce que chaque monde a reçu ; absent : rien, il n'est alors pas touché. */
     private final Map<Id, EnvironmentPush.World> worlds = new HashMap<>();
     /** Les zones données à chaque monde au dernier passage, par identifiant. */
     private final Map<Id, Map<String, EnvironmentPush.Zone>> zones = new HashMap<>();
     private final Map<Id, EnvironmentPush.Status> status = new HashMap<>();
+    /** Les zones d'un monde qui attendent d'être envoyées, la plus ancienne d'abord. */
+    private final Map<Id, Set<String>> waiting = new HashMap<>();
+    private final Map<UUID, Radial> radial = new HashMap<>();
+    private long pullNanos;
+    private long pullTicks;
+    private long pullComputations;
 
     AxionEnvironments(SpaceServer space) {
         this.space = space;
@@ -85,20 +102,33 @@ final class AxionEnvironments {
                 SpaceServer.guard("AxionEngine environment of " + Convert.dimension(level), () -> refresh(level));
             }
         }
-        pull();
+        long before = System.nanoTime();
+        pull(ticks);
+        pullNanos += System.nanoTime() - before;
+        pullTicks++;
+    }
+
+    /** {@return depuis le démarrage : ticks, nanosecondes passées à la pesanteur radiale, pesanteurs calculées} */
+    long[] radialCost() {
+        return new long[] {pullTicks, pullNanos, pullComputations};
+    }
+
+    /** {@return la pesanteur radiale que reçoit cet engin, s'il en reçoit une} */
+    Optional<EnvironmentPush.Radial> radialPull(UUID vessel) {
+        return Optional.ofNullable(radial.get(vessel)).map(Radial::pull);
     }
 
     /** La zone de vol vient d'être posée : son monde reçoit son environnement sans attendre. */
     void flightZone(FlightZone zone) {
         ServerLevel level = Convert.level(space.server(), zone.dimension());
         if (level != null) {
-            give(zone.dimension(), world(level, zone.dimension(), zone));
+            give(zone.dimension(), level, world(level, zone.dimension(), zone), true);
         }
     }
 
     /** Ce monde n'a plus de zone de vol : il reprend ses réglages, et le passage suivant redit le reste. */
     void forget(Id dimension) {
-        give(dimension, EnvironmentPush.World.NOTHING);
+        give(dimension, Convert.level(space.server(), dimension), EnvironmentPush.World.NOTHING, true);
     }
 
     /**
@@ -112,10 +142,12 @@ final class AxionEnvironments {
         Id dimension = Convert.dimension(level);
         zones.remove(dimension);
         status.remove(dimension);
+        waiting.remove(dimension);
         if (AxionBridge.environmentSupported()) {
-            AxionBridge.environmentZones(dimension, List.of(), 0);
+            // Un monde qui se ferme n'a pas d'engin à réveiller : les énumérer referait ce qu'AxionEngine lâche.
+            AxionBridge.environmentZones(null, dimension, List.of(), 0, new LinkedHashSet<>());
         }
-        give(dimension, EnvironmentPush.World.NOTHING);
+        give(dimension, level, EnvironmentPush.World.NOTHING, false);
     }
 
     /** Le serveur s'arrête : rien de ce qui a été donné ne reste pour le suivant. */
@@ -137,21 +169,31 @@ final class AxionEnvironments {
         }
         return Optional.of("AxionEngine: " + here.pushed() + " zones here, " + here.overLimit()
                 + " over environment.axion.maxZones, " + here.refused() + " refused, " + here.hidden() + " hidden, "
-                + here.approximated() + " approximated");
+                + here.approximated() + " approximated, " + here.waiting()
+                + " waiting for environment.axion.maxChangesPerRefresh");
     }
 
     private void refresh(ServerLevel level) {
         Id dimension = Convert.dimension(level);
-        give(dimension, world(level, dimension, space.flights().zone(dimension)));
+        give(dimension, level, world(level, dimension, space.flights().zone(dimension)), true);
         if (AxionBridge.environmentSupported()) {
             zonesOf(level, dimension);
         }
     }
 
-    private void give(Id dimension, EnvironmentPush.World wanted) {
+    private void give(Id dimension, @Nullable ServerLevel level, EnvironmentPush.World wanted, boolean wake) {
+        EnvironmentPush.World before = worlds.getOrDefault(dimension, EnvironmentPush.World.NOTHING);
+        // Un autre mod qui pose son vent remplace du même coup tout ce que l'API avait posé, le nôtre compris.
+        boolean erased = level != null && wanted.equals(before) && !wanted.equals(EnvironmentPush.World.NOTHING)
+                && AxionBridge.environmentSupported() && AxionBridge.environmentErased(level, wanted);
         // Un monde dont on n'a rien à dire et à qui on n'a rien dit n'est pas touché : un autre mod l'a peut-être réglé.
-        if (!wanted.equals(worlds.getOrDefault(dimension, EnvironmentPush.World.NOTHING))) {
-            AxionBridge.environment(dimension, wanted);
+        if (!wanted.equals(before) || erased) {
+            AxionBridge.environment(dimension, level, before, wanted);
+            // AxionEngine ne réveille pas un engin endormi quand la pesanteur change.
+            if (wake && level != null && AxionBridge.environmentSupported()
+                    && (erased || Double.compare(before.gravity(), wanted.gravity()) != 0)) {
+                AxionBridge.wake(level);
+            }
             if (wanted.equals(EnvironmentPush.World.NOTHING)) {
                 worlds.remove(dimension);
             } else {
@@ -221,7 +263,8 @@ final class AxionEnvironments {
                             .world(dimension, surface.arrivalX(), zero + heights[i], surface.arrivalZ())
                             .environment().pressure() / pressure;
                 }
-                scale = Math.round(AirFit.scaleHeight(heights, ratios) * 10) / 10.0;
+                // Un air qui disparaît dès le sol s'arrondirait à zéro, qu'AxionEngine refuse.
+                scale = Math.max(0.1, Math.round(AirFit.scaleHeight(heights, ratios) * 10) / 10.0);
             }
             air = new EnvironmentPush.Air(density(pressure), zero, scale, temperature(ground));
         }
@@ -274,8 +317,10 @@ final class AxionEnvironments {
                 if (Double.isNaN(gravity) && Double.isNaN(density) && Double.isNaN(temperature)) {
                     continue;
                 }
-                // AxionEngine envoie ses zones aux clients : celles cachées aux joueurs ne lui sont pas données.
-                if (!data.getBoolean("visible") && !SpaceConfig.AXION_HIDDEN_ZONES.get()) {
+                // AxionEngine envoie ses zones aux clients : celles cachées aux joueurs ne lui sont pas données. Des
+                // cellules (un volume, une base) ne le sont jamais : il n'en a pas la forme, et leur boîte la montrerait.
+                if (standing.zone().shape().type().equals(ZoneShapes.CELLS)
+                        || !data.getBoolean("visible") && !SpaceConfig.AXION_HIDDEN_ZONES.get()) {
                     hidden++;
                     continue;
                 }
@@ -298,15 +343,16 @@ final class AxionEnvironments {
             now.put(each.zone().id(), old != null && onlyMoved(old, each.zone(), threshold) ? old : each.zone());
         }
         // Comparé à chaque passage à ce qu'AxionEngine porte, même sans rien vouloir : une zone orpheline est retirée.
-        EnvironmentPush.Synced synced = AxionBridge.environmentZones(dimension, List.copyOf(now.values()),
-                SpaceConfig.AXION_ZONE_CHANGES.get());
+        EnvironmentPush.Synced synced = AxionBridge.environmentZones(level, dimension, List.copyOf(now.values()),
+                SpaceConfig.AXION_ZONE_CHANGES.get(),
+                waiting.computeIfAbsent(dimension, ignored -> new LinkedHashSet<>()));
         if (now.isEmpty()) {
             zones.remove(dimension);
         } else {
             zones.put(dimension, now);
         }
         tell(dimension, new EnvironmentPush.Status(synced.pushed(), overLimit, synced.refused(), hidden,
-                (int) wanted.stream().filter(Wanted::approximated).count()));
+                (int) wanted.stream().filter(Wanted::approximated).count(), synced.pending()));
     }
 
     private void tell(Id dimension, EnvironmentPush.Status here) {
@@ -345,8 +391,8 @@ final class AxionEnvironments {
     }
 
     /**
-     * La sphère et la boîte droite sont exactes. Une boîte tournée devient sa boîte droite, un ensemble de cellules la
-     * boîte qui les tient, une forme d'un mod la sphère de son rayon.
+     * La sphère et la boîte droite sont exactes. Une boîte tournée devient sa boîte droite, une forme d'un mod la sphère de
+     * son rayon.
      */
     private static Geometry geometry(ZoneServiceImpl.Standing standing) {
         ZoneShape shape = standing.zone().shape();
@@ -357,9 +403,6 @@ final class AxionEnvironments {
                 return box(centre, standing.orientation(), vector(params.getAsJsonArray("min")),
                         vector(params.getAsJsonArray("max")), false);
             }
-            if (shape.type().equals(ZoneShapes.CELLS)) {
-                return cells(centre, standing.orientation(), shape);
-            }
         } catch (RuntimeException e) {
             // Une forme qui se dit d'un type du moteur sans en avoir les paramètres : sa sphère.
             EriniumSpace.LOGGER.debug("Shape of zone {} read as a sphere", standing.zone().id(), e);
@@ -367,28 +410,6 @@ final class AxionEnvironments {
         double radius = Math.max(0.01, ModCalls.ask("size of zone " + standing.zone().id(), 0.0,
                 shape::boundingRadius));
         return new Geometry(centre, Vec3d.ZERO, radius, !shape.type().equals(ZoneShapes.SPHERE));
-    }
-
-    private static Geometry cells(Vec3d centre, Quat orientation, ZoneShape shape) {
-        JsonArray array = JsonParser.parseString(shape.params()).getAsJsonObject().getAsJsonArray("runs");
-        int[] numbers = new int[array.size()];
-        for (int i = 0; i < numbers.length; i++) {
-            numbers[i] = array.get(i).getAsInt();
-        }
-        CellSet set = CellSet.read(numbers, ZoneShapes.MOST_CELLS);
-        int[] runs = set.runs();
-        int[] low = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE};
-        int[] high = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
-        for (int i = 0; i < runs.length; i += 4) {
-            int[] last = {runs[i] + runs[i + 3] - 1, runs[i + 1], runs[i + 2]};
-            for (int axis = 0; axis < 3; axis++) {
-                low[axis] = Math.min(low[axis], runs[i + axis]);
-                high[axis] = Math.max(high[axis], last[axis]);
-            }
-        }
-        long volume = (long) (high[0] - low[0] + 1) * (high[1] - low[1] + 1) * (high[2] - low[2] + 1);
-        return box(centre, orientation, new Vec3d(low[0] - 0.5, low[1] - 0.5, low[2] - 0.5),
-                new Vec3d(high[0] + 0.5, high[1] + 0.5, high[2] + 0.5), volume != set.size());
     }
 
     private static Geometry box(Vec3d centre, Quat orientation, Vec3d min, Vec3d max, boolean approximated) {
@@ -415,47 +436,98 @@ final class AxionEnvironments {
     // La pesanteur radiale
 
     /** La pesanteur de l'astre qui domine sur chaque engin en vol d'un monde de vol. */
-    private void pull() {
+    private void pull(int ticks) {
         if (!SpaceConfig.AXION_PUSH.get() || !SpaceConfig.AXION_RADIAL_GRAVITY.get()
                 || SpaceConfig.APPLY_GRAVITY.get() == ApplyMode.OFF || !AxionBridge.environmentSupported()) {
+            radial.clear();
             return;
         }
-        List<FleetVessel> flying = space.vessels().flying().stream()
-                .filter(vessel -> vessel.state() instanceof VesselState.Flying state
-                        && space.flights().isZone(state.at().dimension()) && !space.passages().passing(vessel.id()))
-                .collect(Collectors.toList());
-        if (flying.isEmpty()) {
+        Set<UUID> seen = new HashSet<>();
+        // Ce qui a déjà reçu sa force ce tick : deux engins amarrés traînent le même.
+        Set<UUID> pulled = new HashSet<>();
+        for (FleetVessel vessel : space.vessels().flying()) {
+            if (vessel.state() instanceof VesselState.Flying state && space.flights().isZone(state.at().dimension())
+                    && !space.passages().passing(vessel.id())) {
+                SpaceServer.guard("radial gravity of vessel " + vessel.id(),
+                        () -> pull(vessel.id(), state.at().dimension(), ticks, seen, pulled));
+            }
+        }
+        radial.keySet().retainAll(seen);
+    }
+
+    private void pull(UUID vessel, Id dimension, int ticks, Set<UUID> seen, Set<UUID> pulled) {
+        PilotableBody body = space.vessels().pilotable(vessel).orElse(null);
+        // Le moins cher d'abord : un corps qui n'est pas un engin d'AxionEngine, ou que rien ne peut bouger, ne coûte rien.
+        if (body == null || !AxionBridge.pullable(body)) {
             return;
         }
-        double time = space.simulation().clock().time();
-        MotionContext context = space.places().context(time);
-        Universe universe = space.universe().universe();
-        for (FleetVessel vessel : flying) {
-            SpaceServer.guard("radial gravity of vessel " + vessel.id(), () -> pull(vessel, universe, context, time));
+        Radial known = radial.get(vessel);
+        if (known == null || !known.dimension().equals(dimension)
+                || ticks - known.computed() >= SpaceConfig.AXION_RADIAL_SAMPLE_TICKS.get()) {
+            known = new Radial(ticks, dimension, decide(vessel, dimension, body));
+            radial.put(vessel, known);
+        }
+        seen.add(vessel);
+        if (known.pull() != null) {
+            AxionBridge.pull(body, known.pull().acceleration(), pulled);
         }
     }
 
-    private void pull(FleetVessel vessel, Universe universe, MotionContext context, double time) {
-        PilotableBody body = space.vessels().pilotable(vessel.id()).orElse(null);
-        Pose pose = body == null ? null : context.poseOf(Ref.vessel(vessel.id())).orElse(null);
+    /** {@return vers quel astre tirer cet engin et de combien, ou {@code null}} */
+    @Nullable
+    private EnvironmentPush.Radial decide(UUID vessel, Id dimension, PilotableBody body) {
+        pullComputations++;
+        double time = space.simulation().clock().time();
+        MotionContext context = space.places().context(time);
+        Universe universe = space.universe().universe();
+        Pose pose = context.poseOf(Ref.vessel(vessel)).orElse(null);
         Body around = pose == null ? null : universe.dominantBodyAt(pose.position(), time).orElse(null);
-        if (around == null) {
-            return;
+        ServerLevel level = Convert.level(space.server(), dimension);
+        if (around == null || level == null) {
+            return null;
         }
         // Ce que l'astre et les fournisseurs disent en ce point ; les zones et les mondes sont déjà chez AxionEngine.
         Reading here = space.environment().open(pose);
         double gravity = here.environment().gravity();
         if (!here.applies(SpaceConfig.APPLY_GRAVITY.get(), Contribution.GRAVITY) || !(gravity > 0)) {
-            return;
+            return null;
         }
         Vec3d toward = context.poseOf(Ref.body(around.id())).orElseThrow().position().relativeTo(pose.position());
         double distance = toward.length();
-        ServerLevel level = Convert.level(space.server(),
-                ((VesselState.Flying) vessel.state()).at().dimension());
-        if (level == null || !(distance > 0)
-                || AxionBridge.gravityAt(level, body.location().position()) > WEIGHTLESS) {
-            return;
+        Vec3d at = body.location().position();
+        if (!(distance > 0) || said(vessel, dimension, at, pose)
+                || AxionBridge.gravityAt(level, at) > WEIGHTLESS) {
+            return null;
         }
-        AxionBridge.pull(body, toward.scale(gravity / distance));
+        return new EnvironmentPush.Radial(around.id(), toward.scale(gravity / distance));
+    }
+
+    /**
+     * Vrai si une zone de conditions propres ou une région dit la pesanteur en ce point, « 0 » compris : l'astre ne la
+     * contredit pas, qu'AxionEngine l'ait reçue ou non. Les zones de l'engin et de ceux qui lui sont amarrés valent pour
+     * leur intérieur, pas pour leur course.
+     */
+    private boolean said(UUID vessel, Id dimension, Vec3d at, Pose pose) {
+        if (!SpaceConfig.ENVIRONMENT_DISABLED.get().contains(ZoneLayer.ID.toString())) {
+            Set<Ref> own = linked(vessel);
+            for (Zone zone : space.zones().overridesAt(dimension, at, pose.position(), own::contains)) {
+                if (!Double.isNaN(ZoneLayer.said(zone.data()).finite().gravity())) {
+                    return true;
+                }
+            }
+        }
+        return space.environment().regionsSayGravity(dimension, at);
+    }
+
+    /** {@return ce véhicule et ceux qui lui sont attachés, de proche en proche} */
+    private Set<Ref> linked(UUID vessel) {
+        List<UUID> found = new ArrayList<>(List.of(vessel));
+        for (int i = 0; i < found.size(); i++) {
+            space.vessels().pilotable(found.get(i)).ifPresent(body -> body.links().forEach(link -> link.otherVessel()
+                    .filter(other -> !found.contains(other)).ifPresent(found::add)));
+        }
+        Set<Ref> refs = new HashSet<>();
+        found.forEach(one -> refs.add(Ref.vessel(one)));
+        return refs;
     }
 }

@@ -295,6 +295,12 @@ final class AxionBody implements PilotableBody {
         }
     }
 
+    /** {@return ce que cet engin traîne sans être un véhicule du moteur} */
+    List<Assembly> towed() {
+        return assembly.isValid() ? attached().stream().filter(other -> other.isValid() && mark(other).isEmpty())
+                .toList() : List.of();
+    }
+
     /** Les autres engins qu'AxionEngine déplace avec celui-ci : tout ce qui lui est attaché, de proche en proche. */
     private List<Assembly> attached() {
         List<Assembly> found = new ArrayList<>(List.of(assembly));

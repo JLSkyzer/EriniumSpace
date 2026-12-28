@@ -132,6 +132,7 @@ public final class TestDeclarations {
         MachineProtectionGameTests.declare(event);
         CaptureGameTests.declare(event);
         EnvironmentGameTests.declare(event);
+        AxionEnvironmentGameTests.declare(event);
         ZoneGameTests.declare(event);
         VolumeGameTests.declare(event);
         EnvironmentApplyGameTests.declare(event);

@@ -17,6 +17,8 @@ public final class ProviderLayer implements EnvironmentLayer {
     private final int priority;
     private final EnvironmentProvider provider;
     private final Function<Id, ServerLevel> levels;
+    /** Vrai : un monde entier est demandé, et le fournisseur n'en dit que ce qu'il déclare y valoir. */
+    private final boolean whole;
 
     /**
      * Sa priorité est lue ici, une fois ; s'il lève, elle vaut zéro.
@@ -38,6 +40,20 @@ public final class ProviderLayer implements EnvironmentLayer {
             onError.accept(id, error);
         }
         this.priority = wanted;
+        this.whole = false;
+    }
+
+    private ProviderLayer(ProviderLayer from) {
+        this.id = from.id;
+        this.provider = from.provider;
+        this.levels = from.levels;
+        this.priority = from.priority;
+        this.whole = true;
+    }
+
+    /** {@return le même fournisseur, demandé pour un monde entier} */
+    public ProviderLayer wholeWorld() {
+        return new ProviderLayer(this);
     }
 
     @Override
@@ -60,7 +76,7 @@ public final class ProviderLayer implements EnvironmentLayer {
         ServerLevel level = levels.apply(query.dimension().get());
         if (level != null) {
             BlockPos pos = BlockPos.containing(query.x(), query.y(), query.z());
-            Views.write(out, given, provider.apply(level, pos, given));
+            Views.write(out, given, whole ? provider.applyToWorld(level, pos, given) : provider.apply(level, pos, given));
         }
     }
 }

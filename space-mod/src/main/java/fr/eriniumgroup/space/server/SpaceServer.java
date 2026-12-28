@@ -392,6 +392,16 @@ public final class SpaceServer {
         return axionEnvironments.status(level);
     }
 
+    /** {@return ticks, nanosecondes et calculs de la pesanteur radiale depuis le démarrage, pour les essais} */
+    public long[] axionRadialCost() {
+        return axionEnvironments.radialCost();
+    }
+
+    /** {@return la pesanteur radiale que reçoit ce véhicule, pour les essais} */
+    public Optional<fr.eriniumgroup.space.bridge.axion.EnvironmentPush.Radial> axionRadialPull(UUID vessel) {
+        return axionEnvironments.radialPull(vessel);
+    }
+
     /** Comme un redémarrage pour ce qui a été donné à AxionEngine : ce qui est tenu en mémoire est oublié. */
     public void restartAxionEnvironment() {
         axionEnvironments = new AxionEnvironments(this);

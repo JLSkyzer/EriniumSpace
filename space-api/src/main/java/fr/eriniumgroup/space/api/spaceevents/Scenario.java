@@ -8,6 +8,9 @@ import java.util.Objects;
  * Une suite d'événements : chaque étape part, son délai écoulé depuis la fin de la précédente (depuis le démarrage du
  * scénario pour la première), dès que sa condition et celles de son type tiennent. La progression est sauvegardée.
  *
+ * <p>Un départ refusé (condition du type fausse, {@code events.maxActive} atteint, ou annulé par un mod) n'est retenté
+ * qu'après {@code events.scenarioRetrySeconds} ; la condition de l'étape, elle, est relue à chaque passage.
+ *
  * <p>Déclaré par {@code RegisterSpaceEvent.scenario} ou par un data pack
  * ({@code data/<namespace>/eriniumspace/scenarios/<nom>.json}), qui l'emporte à identifiant égal ; démarré par
  * {@link EventService#startScenario} ou {@code /space scenario start}.

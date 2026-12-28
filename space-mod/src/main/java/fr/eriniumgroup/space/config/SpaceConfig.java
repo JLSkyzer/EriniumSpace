@@ -24,6 +24,7 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.IntValue EVENT_MAX_PENDING;
     public static final ForgeConfigSpec.IntValue EVENT_TICK_SECONDS;
     public static final ForgeConfigSpec.IntValue EVENT_RESTART_GRACE;
+    public static final ForgeConfigSpec.IntValue EVENT_SCENARIO_RETRY;
 
     public static final ForgeConfigSpec.IntValue DEFAULT_SPEED;
     public static final ForgeConfigSpec.IntValue MINIMUM_VOYAGE_SECONDS;
@@ -118,6 +119,7 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.BooleanValue AXION_HIDDEN_ZONES;
     public static final ForgeConfigSpec.DoubleValue AXION_DENSITY_PER_KPA;
     public static final ForgeConfigSpec.BooleanValue AXION_RADIAL_GRAVITY;
+    public static final ForgeConfigSpec.IntValue AXION_RADIAL_SAMPLE_TICKS;
     public static final ForgeConfigSpec.IntValue MAX_SUBJECTS_PER_TICK;
     public static final ForgeConfigSpec.IntValue MAX_ENTITIES_PER_TICK;
     public static final ForgeConfigSpec.BooleanValue GRAVITY_FALL_DAMAGE;
@@ -178,6 +180,9 @@ public final class SpaceConfig {
         EVENT_RESTART_GRACE = builder.comment("Real seconds after a start during which the while conditions of the",
                 "events that began before it are not judged, so that players have time to come back.")
                 .defineInRange("restartGraceSeconds", 30, 0, 3600);
+        EVENT_SCENARIO_RETRY = builder.comment("Real seconds a scenario waits before trying again a step that was refused: a",
+                "condition of its event type false, events.maxActive reached, or its start cancelled by a mod.",
+                "0: tried again at every check.").defineInRange("scenarioRetrySeconds", 30, 0, 86_400);
         builder.pop();
 
         builder.push("travel");
@@ -439,6 +444,8 @@ public final class SpaceConfig {
         AXION_RADIAL_GRAVITY = builder.comment("A craft in a flight world is pulled toward the body that dominates it, as",
                 "gravity says (apply.gravity). AxionEngine has no radial gravity: a force is pushed every tick.")
                 .define("radialGravity", true);
+        AXION_RADIAL_SAMPLE_TICKS = builder.comment("Ticks between two computations of the radial gravity of a craft. The force",
+                "itself is given every tick.").defineInRange("radialSampleTicks", 5, 1, 200);
         builder.pop();
         MAX_SUBJECTS_PER_TICK = builder.comment("Most players, vessels and creatures the engine looks at in one tick. More than this many",
                 "are looked at less often than every sampleTicks.").defineInRange("maxSubjectsPerTick", 256, 1, 100_000);
