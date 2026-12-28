@@ -865,3 +865,49 @@ session AxionEngine présente pendant la seconde passe complète (non relevée p
 cadencé) ; PC fixe partagé avec les builds et les films d'un
 autre projet (processeur relevé jusqu'à 94 %, 7,8 à 16,3 Go libres). Configuration AxionEngine : 64/256 chunks sur le
 mini PC (fichier du 24/12), 192/768 sur la copie neuve du PC fixe.
+
+### Relecture indépendante des tâches 2 à 6 et défauts vus en filmant (28/12)
+
+Les douze points de la relecture ont été reproduits par un essai tombé sur son assertion avant correction ; aucun
+n'était faux.
+
+- **1, surcharges** : `Environment.says`, `Builder.leaveUnsaid` et `composition(Map)` ; `EnvironmentOverride.data`
+  n'écrit que le dit.
+- **2, coût** : `core/zones/ZoneGrid` (monde, puis colonnes 16 × 16), index refait par révision, monde filtré avant la
+  pose, pose d'une zone mobile calculée une fois par relevé. Mesure `theCostOfTheEnvironmentAmongAThousandZonesIsWritten`
+  (768 environnements parmi 1 000 zones, `explain` compris pour l'échantillon seul) : avant 699 puis 449 ms
+  (un échantillon 1 185 µs) sur le PC fixe et 1 193 puis 1 051 ms (1 974 µs) sur le mini PC ; après 11 puis 6 ms (2 µs)
+  sur le PC fixe. Une mesure de chaque, charge des machines non relevée.
+- **3, monde fermé** : purge sur `LevelEvent.Unload`.
+- **4, état d'un volume** : toujours réimposé ; la fuite s'écrit par une voie à part (`ZoneServiceImpl.replace`).
+- **5, fuite sans pression dehors** : l'air n'est plus dit dès la fuite.
+- **6, retrait d'un monde** : refusé tant qu'une zone du jeu ou un volume y est fixé ; la reprise des mondes de planète
+  le respecte.
+- **7** : `environment.gravity.maxSpeed` (10). **8** : zone de surcharge envoyée seulement avec `visible`.
+  **9** : entité d'identifiant déjà pris non suivie (un doublon d'un original rangé dans une section cachée, que
+  `getEntity` ne rend pas, n'est pas couvert). **10** : tick du dernier envoi retenu. **11** : liste paginée et
+  résumée. **12** : `environment.radiation.resetOnRespawn` (`false`).
+- **Essais faibles** : le « vide » des volumes est maintenant déclaré (zone à pression 0 et composition vide) et la
+  fuite doit rester dite ; les 2 000 objets du coût sont dispersés. `aClosedWorld…` et `aStaleCopy…` couvrent 3 et 4.
+- **Essais fragiles** : `theSweepNeverExceedsItsBudget` attend un balayage fait avec le réglage et retire ses objets
+  avant d'affirmer ; `anExpiredHoldIsReleased` comptait sa limite en tics sur un serveur qui les enchaîne, pour une
+  échéance en temps réel (il se cadence).
+
+Vus en jeu :
+
+- **HUD « Terra : 0 m »** : le point de vue sur une surface est celui de l'astre. `SkiffReadout` lit
+  `localAltitude()` sur la surface, la distance à la surface ailleurs.
+- **Voile au changement de monde** : voulu (`AtmosphereVeil`, `WorldPassage` cache les écrans de chargement) ; l'à-coup
+  de 0,3 s est attribué à l'échange des mondes, sans mesure de notre part. Rien changé.
+- **Engin dessiné environ 9 blocs au-dessus de sa place à 112 blocs/s** : AxionEngine dessine avec
+  `net.interpolation_delay_ms` (100 ms, soit 11 blocs à cette vitesse, en descendant au-dessus de la place serveur) et
+  ne prédit pas sur une connexion en mémoire. Déduit de leur code, non mesuré ; notre client ne déplace pas l'engin.
+  Rien changé.
+
+**R-649, reprise de la vitesse observée** (`aCraftFliesInChunksNobodyForced`, mini PC) : l'essai enchaîne ses tics en vol
+et se cadence à 20 tics/s seulement tant que l'engin est à l'arrêt. Cinq passes d'un même lancement : à froid,
+« R-649 : … est tenue en (0, 0) … elle allait à 299.3 m/s », deux arrêts d'au plus **239 ms**, reprise à **280 m/s**, 502,9 m
+en 40 tics (1 275 ms) ; les quatre passes suivantes ne sont pas tenues. Vitesse de pointe 299 m/s partout : aucun
+dépassement à la reprise (engin d'essai `two_seats`, sans le contrôleur du skiff). Sans cadence, l'engin restait à 0
+au bout de 120 tics (2 à 3 s réelles) : notre hypothèse, non mesurée, est qu'un serveur qui ne fait jamais de pause
+laisse trop peu de temps aux tâches de chargement des chunks.

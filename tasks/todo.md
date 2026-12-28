@@ -158,7 +158,7 @@ Ré-épinglage d'AxionEngine du 28/12 (détail dans « Écarts à l'exécution �
 - `AltitudeGameTests` exige désormais que le facteur lu retombe à 1 après le retrait de l'échelle (D10).
 - Épingle commitée malgré `aCraftFliesInChunksNobodyForced` en échec hors cadence : l'ancienne épingle échoue pareil
   (3 sur 3 chacune, rejoué seul).
-- [ ] À corriger (hors de cette tâche) : `theSweepNeverExceedsItsBudget` tombe en passe large et laisse 2 000 objets,
+- [x] Corrigé le 28/12 (relecture) : `theSweepNeverExceedsItsBudget` tombe en passe large et laisse 2 000 objets,
   ce qui fige la passe ; attendre un balayage après le réglage et retirer les objets même en cas d'échec.
 - [ ] Non mesuré : les forces du contrôleur du skiff sur un engin tenu devant un chunk (R-649).
 
@@ -179,6 +179,22 @@ Ré-épinglage d'AxionEngine du 28/12 (détail dans « Écarts à l'exécution �
   des astres s'applique alors (Luna 1,62 m/s², Cinder 3,7) ; Luna et Cinder n'ont ni loi ni air déclaré ici (tâche 11).
 - **Ciel de l'exemple** : assombrissement de 1 000 à 6 000 m, astre sous l'horizon de 1 500 à 5 000 m (valeurs de départ,
   non jugées à l'œil).
+
+### Lot 4, relecture des tâches 2 à 6 (28/12)
+
+- **Une surcharge n'impose que ce qui est dit** : `Environment.says(grandeur)` et `Builder.leaveUnsaid` /
+  `composition(Map)` ajoutés à l'API ; `toBuilder()` garde ce qui n'était dit par personne. Conséquence : un volume dont
+  les conditions ne disent pas le rayonnement ne protège plus de celui du dehors (avant : 0 imposé).
+- **Fuite sans pression dite dehors** : pression, température et composition ne sont plus dites dès la fuite (option
+  retenue plutôt que « fuir vers le vide », qui inventait un vide dans un monde de Minecraft).
+- **Retrait d'un monde refusé** (`IN_USE`) tant qu'une zone créée en jeu ou un volume y est fixé, et un monde de planète
+  n'est pas repris dans ce cas : rien n'est effacé en silence. Les zones des data packs ne comptent pas.
+- **Zones de surcharge cachées aux clients** sauf données `"visible": true` (défaut choisi : la forme dit où est une base).
+- **Borne de la correction de pesanteur** : `environment.gravity.maxSpeed` 10 blocs/tick (une vitesse déjà plus grande
+  est laissée) ; **dose après la mort** : `environment.radiation.resetOnRespawn`, `false` par défaut (comportement
+  inchangé) ; un retour de l'End vivant n'est pas une mort.
+- **`/space zone list`** : 10 zones par page ; cellules dites par leur nombre, longues valeurs coupées.
+- **HUD de l'exemple** : altitude sur la surface d'un astre, distance **à la surface** (et non au centre) ailleurs.
 
 ## Décisions prises en l'absence de Killian, 27/12
 
