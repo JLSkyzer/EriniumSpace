@@ -6,20 +6,29 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.environment.CellSet;
+import fr.eriniumgroup.space.core.environment.VolumeScan;
+import java.util.Collection;
 import java.util.Objects;
 import java.util.Set;
+import net.minecraft.core.BlockPos;
 
 /**
- * Les deux formes fournies par le moteur ; un mod en ajoute d'autres en déclarant une {@link ZoneShape.Factory}. Bords
+ * Les formes fournies par le moteur ; un mod en ajoute d'autres en déclarant une {@link ZoneShape.Factory}. Bords
  * compris, en mètres depuis la place de la zone, dans son repère.
  *
- * <p>Paramètres JSON : boîte {@code {"min":[x,y,z],"max":[x,y,z]}}, sphère {@code {"radius":r}}.
+ * <p>Paramètres JSON : boîte {@code {"min":[x,y,z],"max":[x,y,z]}}, sphère {@code {"radius":r}}, blocs
+ * {@code {"runs":[x,y,z,n, ...]}} : {@code n} cellules à partir de {@code x}.
  */
 public final class ZoneShapes {
     /** La boîte alignée sur les axes du repère de la zone. */
     public static final Id BOX = new Id("eriniumspace", "box");
     /** La sphère centrée sur la place de la zone. */
     public static final Id SPHERE = new Id("eriniumspace", "sphere");
+    /** Un ensemble de cellules d'un mètre de côté, centrées à des écarts entiers de la place de la zone. */
+    public static final Id CELLS = new Id("eriniumspace", "cells");
+    /** Au-delà, des paramètres sont refusés sans être lus : le moteur borne chaque zone plus bas, par réglage. */
+    public static final int MOST_CELLS = 1_000_000;
 
     private ZoneShapes() {
     }
@@ -57,6 +66,23 @@ public final class ZoneShapes {
         return new SphereShape(radius);
     }
 
+    /**
+     * {@return l'ensemble de ces cellules} Une cellule est le cube d'un mètre centré à cet écart de la place de la zone :
+     * pour une place au centre d'un bloc, les écarts sont des écarts de blocs.
+     *
+     * @param offsets les écarts, dans n'importe quel ordre
+     * @throws IllegalArgumentException s'il n'y en a aucun, ou plus de {@link #MOST_CELLS}
+     */
+    public static ZoneShape cells(Collection<BlockPos> offsets) {
+        return new CellsShape(CellSet.of(offsets.stream()
+                .map(at -> new VolumeScan.Cell(at.getX(), at.getY(), at.getZ())).toList()));
+    }
+
+    /** {@return la fabrique des ensembles de cellules} */
+    public static ZoneShape.Factory cellSets() {
+        return new Factory(CELLS);
+    }
+
     /** {@return la fabrique des boîtes} */
     public static ZoneShape.Factory boxes() {
         return new Factory(BOX);
@@ -70,6 +96,9 @@ public final class ZoneShapes {
     private record Factory(Id type) implements ZoneShape.Factory {
         @Override
         public ZoneShape read(String params) {
+            if (type.equals(CELLS)) {
+                return new CellsShape(CellSet.read(numbers(object(params, Set.of("runs")).get("runs")), MOST_CELLS));
+            }
             if (type.equals(SPHERE)) {
                 JsonObject object = object(params, Set.of("radius"));
                 return new SphereShape(number(object.get("radius"), "radius"));
@@ -98,12 +127,63 @@ public final class ZoneShapes {
             return element.getAsDouble();
         }
 
+        private static int[] numbers(JsonElement element) {
+            if (element == null || !element.isJsonArray()) {
+                throw new IllegalArgumentException("shape field 'runs' must be a list of whole numbers");
+            }
+            JsonArray array = element.getAsJsonArray();
+            int[] numbers = new int[array.size()];
+            for (int i = 0; i < numbers.length; i++) {
+                double value = number(array.get(i), "runs");
+                if (value != Math.rint(value) || Math.abs(value) > 100_000_000) {
+                    throw new IllegalArgumentException("shape field 'runs' must be a list of whole numbers");
+                }
+                numbers[i] = (int) value;
+            }
+            return numbers;
+        }
+
         private static Vec3d vector(JsonElement element, String name) {
             if (element == null || !element.isJsonArray() || element.getAsJsonArray().size() != 3) {
                 throw new IllegalArgumentException("shape field '" + name + "' must be a list of three numbers");
             }
             JsonArray array = element.getAsJsonArray();
             return new Vec3d(number(array.get(0), name), number(array.get(1), name), number(array.get(2), name));
+        }
+    }
+
+    private record CellsShape(CellSet set) implements ZoneShape {
+        private CellsShape {
+            if (set.size() == 0 || set.size() > MOST_CELLS) {
+                throw new IllegalArgumentException("a set of cells needs 1 to " + MOST_CELLS + " cells: " + set.size());
+            }
+        }
+
+        @Override
+        public Id type() {
+            return CELLS;
+        }
+
+        @Override
+        public String params() {
+            JsonArray runs = new JsonArray();
+            for (int number : set.runs()) {
+                runs.add(number);
+            }
+            JsonObject object = new JsonObject();
+            object.add("runs", runs);
+            return object.toString();
+        }
+
+        @Override
+        public boolean contains(Vec3d offset) {
+            return set.contains((int) Math.floor(offset.x() + 0.5), (int) Math.floor(offset.y() + 0.5),
+                    (int) Math.floor(offset.z() + 0.5));
+        }
+
+        @Override
+        public double boundingRadius() {
+            return set.boundingRadius();
         }
     }
 

@@ -7,7 +7,9 @@ import fr.eriniumgroup.space.api.bodies.ComponentKey;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
+import fr.eriniumgroup.space.api.environment.AirtightRule;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
+import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
 import fr.eriniumgroup.space.api.environment.EnvironmentProvider;
 import fr.eriniumgroup.space.api.generation.SystemGenerator;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
@@ -41,6 +43,7 @@ import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
 import fr.eriniumgroup.space.core.universe.BodyLayers;
 import fr.eriniumgroup.space.core.universe.Motions;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
+import fr.eriniumgroup.space.server.environment.ZoneLayer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -82,6 +85,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<AltitudeLawType> altitudeLaws = new Registry<>("altitude law");
     final Registry<ZoneType> zoneTypes = new Registry<>("zone type");
     final Registry<ZoneShape.Factory> zoneShapes = new Registry<>("zone shape");
+    final Registry<AirtightRule> airtightRules = new Registry<>("airtight rule");
 
     private final Motions motions = new Motions();
 
@@ -100,6 +104,8 @@ public final class Registrations extends RegisterSpaceEvent {
         // Déclarés par le moteur, ils ne le réveillent pas.
         zoneShapes.add(ZoneShapes.BOX, ZoneShapes.boxes(), EriniumSpace.ID);
         zoneShapes.add(ZoneShapes.SPHERE, ZoneShapes.spheres(), EriniumSpace.ID);
+        zoneShapes.add(ZoneShapes.CELLS, ZoneShapes.cellSets(), EriniumSpace.ID);
+        zoneTypes.add(EnvironmentOverride.TYPE, new EnvironmentOverrideType(), EriniumSpace.ID);
         components.add(BodyEnvironment.KEY.id(), BodyEnvironment.KEY, EriniumSpace.ID);
         altitudeLaws.add(BuiltinAltitudeLaws.EXPONENTIAL_FADE, exponentialFade(), EriniumSpace.ID);
     }
@@ -178,7 +184,8 @@ public final class Registrations extends RegisterSpaceEvent {
         return new ArrayList<>(List.of(systems, bodies, motionTypes, components, vesselTypes, destinationTypes,
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, ownershipProviders, clockPolicies, storageBackends, migrations,
-                systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, zoneTypes, zoneShapes));
+                systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, zoneTypes, zoneShapes,
+                airtightRules));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -220,10 +227,15 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void environmentProvider(EnvironmentProvider provider) {
         Id id = provider.id();
-        if (BodyLayer.ID.equals(id) || RegionLayer.ID.equals(id)) {
+        if (BodyLayer.ID.equals(id) || RegionLayer.ID.equals(id) || ZoneLayer.ID.equals(id)) {
             throw new IllegalStateException("environment provider " + id + " is a layer of the engine");
         }
         environmentProviders.add(id, provider, mod());
+    }
+
+    @Override
+    public void airtightRule(AirtightRule rule) {
+        airtightRules.add(rule.id(), rule, mod());
     }
 
     @Override

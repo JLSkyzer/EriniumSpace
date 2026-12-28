@@ -69,7 +69,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 2c | Espace lointain : recentrage symétrique, après sondes | **fait le 28/12** : sondes (un engin qui plongeait pouvait être perdu), marge de 1 500 blocs sur les côtés et en hauteur, hauteur corrigée d'abord et seule, plancher de la dimension de vol à −2032 ; essais ciblés 125 sur 127 (les 2 rejoués seuls, `twoCraftShareACell…` instable aussi sur la base), `@Temporary` 4 ; rien vu sur un vrai client |
 | 3 | `EnvironmentService` et fournisseurs (L07, M01, M04, M05, M06), `/space environment` | **fait le 28/12** : 26 essais en jeu et 1 essai de cœur nouveaux, vus rouges ; ciblés 52 sur 52, `-Palone` 3 sur 3 (PC fixe), `build listTemporary` vert, `@Temporary` 4 ; aucun effet sur les êtres (tâche 6) ; rien vu sur un vrai client |
 | 4 | Zones (L23, M07) : registre, entrées et sorties joueur et engin, data pack | **fait le 28/12** : `ZoneService`, `/space zone`, zones de data pack, `ClientSpace.zones()` (protocole 5) ; `GameTests` ciblés 59 sur 59, `Zone` 17 sur 17 sous `-PaxionOff`, `-Palone` 3 sur 3 (PC fixe), `build listTemporary` vert, `@Temporary` 4 ; recherche linéaire (environ 1 ms pour 1 001 zones) ; rien vu sur un vrai client |
-| 5 | Volumes étanches, fuites, gravité propre d'un volume (M02, M04) | à faire |
+| 5 | Volumes étanches, fuites, gravité propre d'un volume (M02, M04) | **fait le 28/12** : `VolumeService`, `AirtightRule`, `VolumeEvent`, zones `eriniumspace:environment_override` de forme `cells`, couche `eriniumspace:zone`, cinq réglages `environment.volume.*` ; 12 essais de cœur et 16 essais en jeu ; `GameTests` ciblés 66 sur 66, `Zone` et `Volume` 33 sur 33 sous `-PaxionOff`, `-Palone` 3 sur 3 (PC fixe), `build listTemporary` vert, `@Temporary` 4 ; rien vu sur un vrai client |
 | 6 | Application aux êtres et aux objets (gravité, souffle, température, doses) ; relecture indépendante | à faire |
 | 6b | Espace lointain : montée qui s'étire et ciel qui suit l'altitude (loi livrée en tâche 2) | à faire |
 | 6c | Ciel des planètes : visibilité selon la lumière et l'air, astéroïdes, comètes et stations vus du sol, notre étoile et nos lunes (traînée des météorites en tâche 10) | à faire |
@@ -115,6 +115,21 @@ Lot 4, tâche 4 (zones ; détail dans « Écarts à l'exécution » du plan) :
 - Zones de data pack en lecture seule, non comptées.
 - Rien n'est sauvegardé de qui est dedans : après un redémarrage, on entre à nouveau.
 - Une zone autour d'un astre ou d'un véhicule n'empêche pas de le retirer.
+
+Lot 4, tâche 5 (volumes étanches ; détail et raisons dans « Écarts à l'exécution » du plan) :
+
+- Dehors = à ciel ouvert, hors des hauteurs du monde ou chunk non chargé ; au-delà de `maxBlocks`, non étanche. Dans une
+  dimension à plafond (Nether), seule la limite de blocs arrête le balayage.
+- Réparé, un volume retrouve sa pression aussitôt (un mod qui fait payer l'air le libère à `LEAKING`).
+- Une fuite fait tomber pression puis composition et température ; la gravité et le rayonnement du volume restent.
+- `leakPerSecond` 10 kPa/s ; `minRecheckTicks` 10 et `blocksPerTick` 20 000 ajoutés aux deux réglages du plan.
+- Règles d'étanchéité chaînées (identifiant, priorité, `applies`) au lieu d'une règle unique : deux mods coexistent.
+- Un volume ne se déplace pas et ne se reforme pas par `ZoneService` (refusé) ; il se libère.
+- Les volumes ne sont pas envoyés aux clients (leurs blocs peuvent être nombreux).
+- `Volume` est une interface, avec `cells()` en plus des quatre accesseurs du plan ; `pressurize(Owner, …)`,
+  `setEnvironment`, `volumes()` et `leaking()` ajoutés à `VolumeService`.
+- Pas de commande `/space volume` (le plan n'en prévoit pas) : seuls les mods pressurisent.
+- Essais joués sur le PC fixe (copie locale), le mini PC étant pris par une mesure sensible d'une autre session.
 
 ## Décisions prises en l'absence de Killian, 27/12
 

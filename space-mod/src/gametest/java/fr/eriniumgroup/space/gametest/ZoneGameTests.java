@@ -740,7 +740,7 @@ public final class ZoneGameTests {
     // La commande
 
     /** Ce que la commande répond à une source de ce niveau, posée à ce bloc du monde principal. */
-    private static final class Ear implements CommandSource {
+    static final class Ear implements CommandSource {
         private final List<String> said = new ArrayList<>();
         private final MinecraftServer server;
         private final Vec3 at;

@@ -109,6 +109,11 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.DoubleValue STAR_DOSE;
     public static final ForgeConfigSpec.IntValue ZONES_PER_OWNER;
     public static final ForgeConfigSpec.IntValue ZONES_TOTAL;
+    public static final ForgeConfigSpec.IntValue VOLUME_MAX_BLOCKS;
+    public static final ForgeConfigSpec.IntValue VOLUME_RECHECK_SECONDS;
+    public static final ForgeConfigSpec.IntValue VOLUME_MIN_RECHECK_TICKS;
+    public static final ForgeConfigSpec.IntValue VOLUME_BLOCKS_PER_TICK;
+    public static final ForgeConfigSpec.DoubleValue VOLUME_LEAK_PER_SECOND;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -358,7 +363,7 @@ public final class SpaceConfig {
         ENVIRONMENT_SAMPLE_TICKS = builder.comment("Ticks for which the environment of a block is remembered. Changes of regions,",
                 "bodies and these settings are seen at once.").defineInRange("sampleTicks", 10, 1, 1200);
         ENVIRONMENT_DISABLED = builder.comment("Layers that are skipped: identifiers of environment providers, and",
-                "eriniumspace:body or eriniumspace:region for those of the engine.")
+                "eriniumspace:body, eriniumspace:region or eriniumspace:zone for those of the engine.")
                 .defineListAllowEmpty(java.util.List.of("disabledProviders"), java.util.List::of,
                         value -> value instanceof String);
         builder.push("gravity");
@@ -382,6 +387,18 @@ public final class SpaceConfig {
                 .defineInRange("maxPerOwner", 256, 0, 1_000_000);
         ZONES_TOTAL = builder.comment("Most zones made in the game, all owners together, 0 for no limit. Zones of data packs are",
                 "not counted.").defineInRange("maxTotal", 4096, 0, 1_000_000);
+        builder.pop();
+        builder.push("volume");
+        VOLUME_MAX_BLOCKS = builder.comment("Most blocks of air a sealed volume may have: beyond, it is not sealed. Also the most",
+                "cells of a zone of shape eriniumspace:cells.").defineInRange("maxBlocks", 20_000, 1, 1_000_000);
+        VOLUME_RECHECK_SECONDS = builder.comment("A pressurized volume is checked again after this many seconds.")
+                .defineInRange("recheckSeconds", 5, 1, 86_400);
+        VOLUME_MIN_RECHECK_TICKS = builder.comment("A volume where a block was broken or placed is checked again, but no sooner",
+                "than this many ticks after its last check.").defineInRange("minRecheckTicks", 10, 1, 72_000);
+        VOLUME_BLOCKS_PER_TICK = builder.comment("Blocks of volumes checked in one tick. A volume started is finished; the",
+                "others wait for the next ticks.").defineInRange("blocksPerTick", 20_000, 1, 10_000_000);
+        VOLUME_LEAK_PER_SECOND = builder.comment("Kilopascals a leaking volume moves towards the pressure around it, every",
+                "second. 0 keeps its pressure.").defineInRange("leakPerSecond", 10.0, 0.0, 1e12);
         builder.pop();
         builder.pop();
 

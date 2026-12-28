@@ -14,6 +14,8 @@ import net.minecraft.server.level.ServerLevel;
  * {@link #at(Pose)}), la gravité de l'astre qui domine, son air s'il en déclare un, et le vide sinon ;</li>
  * <li>{@code eriniumspace:region}, priorité -500 : ce que disent les types des régions qui couvrent le bloc
  * ({@code RegionType.environment}), la plus intérieure en dernier ;</li>
+ * <li>{@code eriniumspace:zone}, priorité -250 : ce que disent les zones {@link EnvironmentOverride} qui contiennent
+ * le point, la plus petite en dernier ; les volumes étanches de {@link VolumeService} en sont ;</li>
  * <li>les {@link EnvironmentProvider} des mods, par priorité puis identifiant, priorité 0 par défaut.</li>
  * </ol>
  *
@@ -59,7 +61,7 @@ public interface EnvironmentService {
     /**
      * Oublie les réponses gardées. Un mod dont le fournisseur change de réponse (une base qu'on pressurise) l'appelle
      * pour que cela se voie tout de suite, au lieu d'au plus {@code environment.sampleTicks} ticks plus tard. Les
-     * changements de régions, d'astres et de réglages l'oublient d'eux-mêmes.
+     * changements de régions, de zones, d'astres et de réglages l'oublient d'eux-mêmes.
      */
     void invalidate();
 }

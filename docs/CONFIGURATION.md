@@ -334,7 +334,7 @@ component `eriniumspace:environment`, written by a data pack or a mod.
 | Key | Default | Description |
 |---|---|---|
 | `environment.sampleTicks` | `10` | Ticks for which the answer about a block is remembered. Changes of regions, bodies and these settings are seen at once; a mod whose provider changes its answer asks the engine to forget |
-| `environment.disabledProviders` | `[]` | Layers that are skipped: identifiers of environment providers of mods, and `eriniumspace:body` or `eriniumspace:region` for those of the engine. Identifiers of mods that are no longer installed are kept and ignored |
+| `environment.disabledProviders` | `[]` | Layers that are skipped: identifiers of environment providers of mods, and `eriniumspace:body`, `eriniumspace:region` or `eriniumspace:zone` for those of the engine. Identifiers of mods that are no longer installed are kept and ignored |
 | `environment.gravity.altitudeFalloff` | `true` | Gravity falls with the square of the distance to the centre of the body; `false`: the surface gravity at every altitude |
 | `environment.deepSpaceKelvin` | `2.7` | Temperature of a place in space that is in no atmosphere |
 | `environment.thermal.luminosityScale` | `1.0` | Power of a body of luminosity 1, as a share of that of the Sun (3.828e26 W). Only for bodies that declare no `surface_temperature`. A universe with compressed distances lowers it, or declares temperatures: at real power and a few thousand kilometres from a star, derived temperatures are tens of thousands of kelvins |
@@ -350,8 +350,9 @@ In a world that is neither (the Nether, say) the engine says nothing, and every 
 A zone is a shape around a place that does something: a radiation belt, a nebula, a debris field. The engine says who is
 inside; the zone's type, declared by a mod (`RegisterSpaceEvent.zoneType`), says what happens (`onEnter`, `onLeave`,
 `onTick`, and `ZoneEnterEvent`/`ZoneLeaveEvent` on the Forge bus). Shapes are `eriniumspace:box`
-(`{"min":[x,y,z],"max":[x,y,z]}`), `eriniumspace:sphere` (`{"radius":r}`) and those of mods, in metres from the place of
-the zone, turned with it.
+(`{"min":[x,y,z],"max":[x,y,z]}`), `eriniumspace:sphere` (`{"radius":r}`), `eriniumspace:cells` (unit cubes,
+`{"runs":[x,y,z,n, ...]}`: `n` cells from `x`, at most `environment.volume.maxBlocks` for a zone made in the game) and
+those of mods, in metres from the place of the zone, turned with it.
 
 A zone is anchored to something of the universe (a body, a vehicle, a region) or to a Minecraft world
 (`eriniumspace:level`, key: the dimension; offsets are then blocks). A block on a surface is at the centre of its body for
@@ -382,6 +383,48 @@ data packs and mods.
 |---|---|---|
 | `environment.zones.maxPerOwner` | `256` | Zones one owner may have among those made in the game, `0` for no limit |
 | `environment.zones.maxTotal` | `4096` | Zones made in the game, all owners together, `0` for no limit; zones of data packs are not counted |
+
+### Zones with their own environment
+
+The engine's zone type `eriniumspace:environment_override` gives the points inside it their own values, after the body
+and the regions and before the providers of mods (layer `eriniumspace:zone`). Its data: `gravity` (m/s²), `pressure`
+(kPa), `temperature` (K), `radiation` (Sv/h), `composition` (`{"ns:gas": share}`) and `values`
+(`{"ns:quantity": number}`). What is absent is not said, and impossible values are ignored. Where several overlap, the
+smallest has the last word. Artificial gravity is a zone of this type with `gravity` only; direction is not oriented yet.
+
+```json
+{"format": 1, "type": "eriniumspace:environment_override",
+ "anchor": {"around": {"kind": "eriniumspace:level", "key": "minecraft:overworld"},
+            "motion": {"type": "eriniumspace:fixed", "params": {"x": 0.5, "y": 64.5, "z": 0.5}}},
+ "shape": {"type": "eriniumspace:sphere", "params": {"radius": 8}},
+ "data": {"gravity": 1.6}}
+```
+
+## Sealed volumes
+
+A mod pressurizes a room with `SpaceService.volumes().pressurize(level, inside, environment)`: the engine walks the
+blocks from `inside` through the faces that let air through, and refuses the room if the air can get to the open sky, out
+of the world, into a chunk that is not loaded, or is more than `environment.volume.maxBlocks` blocks. A face holds the
+air when it is full (a closed door does on the side it covers, an open door does not); mods add their own rules
+(`RegisterSpaceEvent.airtightRule`). The room is a zone of the type above, saved with the others, its shape the blocks of
+air found.
+
+It is checked again every `environment.volume.recheckSeconds`, and shortly after a block is broken or placed in or
+around it. A piston, an explosion, a liquid or a door are only seen at the next check. Holed or too big, it keeps its
+blocks and its gravity, but its pressure moves towards the pressure around it, `environment.volume.leakPerSecond` kPa a
+second; once there, its composition and temperature are gone too. Repaired, it has its values back at once; a mod that
+wants the air to be paid for releases the volume on `VolumeEvent` `LEAKING` and pressurizes again. A room that grows or
+shrinks while staying sealed changes shape; a part cut off from the block the volume was pressurized from is left out.
+A volume whose chunks are not loaded keeps its state: nothing is ever loaded for it. A volume follows its blocks: it
+cannot be moved or reshaped as a plain zone (`/space zone move` refuses it), only released.
+
+| Key | Default | Description |
+|---|---|---|
+| `environment.volume.maxBlocks` | `20000` | Most blocks of air a sealed volume may have, and most cells of an `eriniumspace:cells` zone made in the game |
+| `environment.volume.recheckSeconds` | `5` | A volume is checked again after this many seconds |
+| `environment.volume.minRecheckTicks` | `10` | A volume where a block was broken or placed is not checked again sooner than this |
+| `environment.volume.blocksPerTick` | `20000` | Blocks of volumes checked in one tick; a volume started is finished, the others wait |
+| `environment.volume.leakPerSecond` | `10.0` | Kilopascals a leaking volume moves towards the pressure around it every second; `0` keeps its pressure |
 
 ## Permissions with Erinium Rank Renewed
 

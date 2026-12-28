@@ -394,6 +394,15 @@ Celles des lots 1 à 3 restent : ni contenu ni interface dans le moteur ; tout r
   200 tics à l'échelle 20, 884,3 m en 60 tics à l'échelle 1, sonde de la tâche 2c). Cause non établie : mise en vitesse,
   mod ou AxionEngine.
 
+**Laissés par la tâche 4 (28/12), à traiter avec les mesures :**
+
+- **mesurer la recherche de zones à 4 096 zones et avec beaucoup de joueurs** : elle est linéaire (un index spatial si
+  nécessaire) ; depuis la tâche 5, la couche `eriniumspace:zone` de l'environnement la parcourt aussi ;
+- **jouer en jeu `/space zone create|move|remove`**.
+
+**Laissé par la tâche 5 (28/12) :** mesurer le coût d'un balayage de `environment.volume.maxBlocks` blocs (un volume se
+balaie d'un seul coup) et d'un grand nombre de volumes recontrôlés ; rien n'est mesuré.
+
 - [ ] **Step 1: essais de l'exemple** (API publique seule) : `lunaHasLowGravityForThePlayer` (chute plus lente que sur Home, mesurée) ; `homeHasABreathableAirAndLunaHasNone` ; `theRadiationBeltAccumulatesDoseAndTheSuitProtects` ; `theHabitatHoldsAirAndLeaksWhenBroken` ; `theNebulaSlowsTheSkiff` (le skiff de l'exemple lit `view.environment()` : **vérifie le contrat de la tâche 7**) ; `theSolarStormRaisesTheRadiationOnlyWhenItsConditionHolds` ; `aMeteorShowerDigsACraterOnCinder` ; `theExampleStillWorksWithoutAxionEngine` (`-PaxionOff`).
 - [ ] **Step 2: passe complète** (lanceur, `-Machine minipc`, aucune autre session ne lance ; **une seule fois, en fin de lot**) : `.\gradlew.bat build listTemporary --rerun-tasks` (**5 `@Temporary`** attendus, dont `RadialGravity`) ; GameTests du moteur avec AxionEngine ; avec `-PaxionOff` ; avec `-Palone` ; GameTests de l'exemple avec et sans AxionEngine. Lire chaque ligne `All N required tests passed`. Tout essai tombé hors périmètre se rejoue seul sur la base avant d'être imputé au lot. Un essai instable : `-Prepeat=20`, dit avec la cause (leçon : pas de relance jusqu'au vert).
 - [ ] **Step 3: mesures** (`-Sensible`, une valeur chacune, **pas un objectif**) consignées dans « Écarts à l'exécution » : une requête de la chaîne (ns) à 1, 5 et 20 fournisseurs ; 1 000 zones en requête linéaire ; échantillonnage de 100 joueurs ; balayage de 512 et 2 000 entités non vivantes ; parcours de volume de 1 000 et 20 000 blocs ; pose de 64 zones chez AxionEngine ; pose d'un cratère (ms par tic) ; coût de la chaîne d'événements ; **valider ou corriger chaque valeur par défaut du tableau des réglages et le dire**.
@@ -685,3 +694,34 @@ en jeu vus rouges (14 sur une assertion, 2 sur une erreur : la coquille, et un e
 `space-core:test` et `space-api:test` verts ; `build listTemporary` vert, 4 `@Temporary` ; `GameTests` `Zone`, `Service`,
 `Sync` et `Environment` 59 sur 59 ; `Zone` 17 sur 17 sous `-PaxionOff` ; `-Palone` 3 sur 3. Pas de passe complète
 (tâche 11) ; rien vu sur un vrai client.
+
+### Tâche 5 : volumes étanches, fuites, gravité d'un volume (28/12, PC fixe)
+
+- **Ce qu'est le dehors.** Le balayage est géométrique : un bloc à ciel ouvert (carte des hauteurs `WORLD_SURFACE`), hors
+  des hauteurs du monde ou dans un chunk non chargé est une fuite ; au-delà de `maxBlocks` aussi. La pression du lieu
+  ne sert qu'à dire vers quoi celle du volume tombe. Dans une dimension à plafond, seule la limite arrête le balayage.
+- **Règles d'étanchéité chaînées.** `AirtightRule` a un identifiant, une priorité et `applies` : la première qui juge un
+  bloc décide, sinon (ou si elle lève) la face pleine. Une règle unique aurait fait se marcher dessus deux mods.
+- **Noms.** Au cœur, `core.environment.{VolumeScan, AirtightRule, CellSet}` (grille abstraite). `Volume` est une interface,
+  avec `cells()` en plus. L'identifiant et le format de la zone intégrée sont publics (`api.environment.EnvironmentOverride`),
+  la forme `cells` aussi (`ZoneShapes.cells`, paramètres en suites `{"runs":[x,y,z,n,…]}`, au plus `maxBlocks` pour une
+  zone créée en jeu, plafond dur d'un million).
+- **Couche** `eriniumspace:zone` à -250, entre les régions et les mods ; coupable par `disabledProviders`.
+- **Un volume suit ses blocs** : `ZoneService.move` et `setShape` le refusent (`NOT_ALLOWED`), `setData` garde son état.
+  Il est sauvegardé avec les zones (l'état est dans les données), donc un lot abandonné et un redémarrage sont ceux des
+  zones ; seuls les horaires de recontrôle sont en mémoire.
+- **Fuite et réparation** : la pression va vers celle du dehors à `leakPerSecond` (10 kPa/s) ; composition et température
+  tiennent tant qu'il reste un écart ; gravité et rayonnement restent. Réparé, tout revient aussitôt.
+- **Coût borné** : deux réglages ajoutés aux deux du plan, `minRecheckTicks` (10, contre les casses et poses répétées) et
+  `blocksPerTick` (20 000, partagé entre volumes ; un volume commencé est fini). Rien n'est chargé ; un volume dont un
+  chunk manque garde son état.
+- **Limites** : piston, explosion, fluide et porte vus au recontrôle suivant ; une partie de pièce coupée du bloc de
+  départ sort du volume ; les volumes ne sont pas envoyés aux clients ; pas de commande pour pressuriser (mods seulement) ;
+  la gravité n'a pas de direction.
+
+Vérification (PC fixe, copie locale) : 12 essais de cœur vus rouges sur leurs assertions ; 16 essais en jeu, 15 vus
+rouges sur la coquille (`aClientCannotPressurize` passait déjà : les refus venaient des permissions des commandes et du
+service de zones) ; le refus du fil hors serveur et celui de déplacer un volume, ajoutés ensuite, vus rouges. Verts :
+`Volume` 48 sur 48 avec `-Prepeat=3` ; `Zone`, `Environment`, `Service`, `Volume` 66 sur 66 ; `Zone` et `Volume`
+33 sur 33 sous `-PaxionOff` ; `-Palone` 3 sur 3 ; `space-core:test` 484, `space-api:test` 7 ; `build listTemporary`
+vert, 4 `@Temporary`. Pas de passe complète (tâche 11) ; rien vu sur un vrai client.

@@ -112,6 +112,9 @@ public interface SpaceService {
     /** {@return les conditions en tout point : gravité, air, température, rayonnement, grandeurs des mods} */
     EnvironmentService environment();
 
+    /** {@return les volumes étanches : des pièces avec leurs propres conditions} */
+    fr.eriniumgroup.space.api.environment.VolumeService volumes();
+
     /** {@return les zones : des volumes avec un effet, et qui est dedans} */
     fr.eriniumgroup.space.api.zones.ZoneService zones();
 

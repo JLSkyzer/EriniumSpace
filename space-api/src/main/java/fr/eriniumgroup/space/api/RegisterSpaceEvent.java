@@ -4,6 +4,7 @@ import fr.eriniumgroup.space.api.bodies.ComponentKey;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
+import fr.eriniumgroup.space.api.environment.AirtightRule;
 import fr.eriniumgroup.space.api.environment.EnvironmentProvider;
 import fr.eriniumgroup.space.api.generation.SystemGenerator;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
@@ -217,6 +218,13 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
     public abstract void environmentProvider(EnvironmentProvider provider);
 
     /**
+     * Déclare une règle d'étanchéité : quelles faces de quels blocs retiennent l'air d'un volume.
+     *
+     * @param rule la règle
+     */
+    public abstract void airtightRule(AirtightRule rule);
+
+    /**
      * Déclare une loi d'altitude, que les astres nomment dans le champ {@code altitude} de leur
      * {@code BodyEnvironment}.
      *
@@ -232,8 +240,8 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
     public abstract void zoneType(ZoneType type);
 
     /**
-     * Déclare une sorte de forme de zone. {@code eriniumspace:box} et {@code eriniumspace:sphere} sont celles du moteur
-     * ({@code ZoneShapes}).
+     * Déclare une sorte de forme de zone. {@code eriniumspace:box}, {@code eriniumspace:sphere} et
+     * {@code eriniumspace:cells} sont celles du moteur ({@code ZoneShapes}).
      *
      * @param factory la fabrique
      */

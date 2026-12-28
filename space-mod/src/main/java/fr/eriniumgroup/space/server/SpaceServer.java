@@ -103,6 +103,7 @@ public final class SpaceServer {
     private final Surfaces surfaces;
     private final EnvironmentServiceImpl environment;
     private ZoneServiceImpl zones;
+    private VolumeServiceImpl volumes;
     private long levelsNanos;
     private long levelsCalls;
     private int ticks;
@@ -162,6 +163,7 @@ public final class SpaceServer {
         this.surfaces = new Surfaces(this);
         this.environment = new EnvironmentServiceImpl(this);
         this.zones = new ZoneServiceImpl(this);
+        this.volumes = new VolumeServiceImpl(this);
     }
 
     /** Les mondes des surfaces d'astres : leur état, leur création à la demande, leur déchargement au repos. */
@@ -367,6 +369,7 @@ public final class SpaceServer {
     /** Comme un redémarrage pour les zones : relues de la sauvegarde, personne n'est encore dedans. */
     public void restartZones() {
         zones = new ZoneServiceImpl(this);
+        volumes = new VolumeServiceImpl(this);
     }
 
     /** Un relevé des occupants sans attendre son tick, pour les essais. */
@@ -377,6 +380,15 @@ public final class SpaceServer {
     /** Ce qui ne va pas avec les zones sauvegardées, pour les essais et {@code /space check}. */
     public java.util.List<String> zoneProblems() {
         return zones.problems();
+    }
+
+    VolumeServiceImpl volumes() {
+        return volumes;
+    }
+
+    /** Combien de fois les contrôles ont balayé ce volume depuis le démarrage, pour les essais. */
+    public long volumeScans(java.util.UUID volume) {
+        return volumes.scans(volume);
     }
 
     EnvironmentServiceImpl environment() {
@@ -546,6 +558,7 @@ public final class SpaceServer {
             guard("region confinement", regions::recall);
         }
         guard("cell erasing", regions::erase);
+        guard("volumes", volumes::tick);
         if (ticks % SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get() == 0) {
             guard("zones", zones::sample);
         }
@@ -698,6 +711,22 @@ public final class SpaceServer {
             }
             return new SpaceSimulation.Settings(SpaceConfig.BACKUPS_KEPT.get(), SpaceConfig.MAX_CLOCK_RATE.get(),
                     policy == null ? SpaceSimulation.CatchUp.ELAPSED : policy::catchUp);
+        }
+
+        /** Un bloc cassé, par qui que ce soit : un volume autour est à revoir, au tick suivant. */
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+        public void volumeBroke(net.minecraftforge.event.level.BlockEvent.BreakEvent event) {
+            if (current != null && event.getLevel() instanceof ServerLevel level) {
+                guard("volume change", () -> current.volumes.changed(level, event.getPos()));
+            }
+        }
+
+        /** Un bloc posé, par qui que ce soit : de même. */
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+        public void volumePlaced(net.minecraftforge.event.level.BlockEvent.EntityPlaceEvent event) {
+            if (current != null && event.getLevel() instanceof ServerLevel level) {
+                guard("volume change", () -> current.volumes.changed(level, event.getPos()));
+            }
         }
 
         /** Un joueur casse un bloc : la surface où il le casse n'est plus à l'état où le moteur l'a faite. */

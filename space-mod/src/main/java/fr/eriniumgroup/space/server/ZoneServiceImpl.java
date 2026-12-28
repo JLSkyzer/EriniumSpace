@@ -1,11 +1,13 @@
 package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.zones.SubjectKind;
 import fr.eriniumgroup.space.api.zones.Zone;
 import fr.eriniumgroup.space.api.zones.ZoneService;
 import fr.eriniumgroup.space.api.zones.ZoneShape;
+import fr.eriniumgroup.space.api.zones.ZoneShapes;
 import fr.eriniumgroup.space.api.zones.ZoneType;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
@@ -14,6 +16,7 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.environment.CellSet;
 import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.motion.Anchor;
@@ -51,6 +54,8 @@ final class ZoneServiceImpl implements ZoneService {
     private final ZoneRegistry registry;
     private final ZoneTracker tracker = new ZoneTracker();
     private ZoneDataPacks.Read packs;
+    /** Augmente à chaque rechargement des data packs, comme la révision du registre pour les zones sauvegardées. */
+    private long reloads;
     /** La forme lue et la loi de chaque enregistrement, refaites quand il change. */
     private final Map<UUID, Entry> entries = new HashMap<>();
 
@@ -114,6 +119,7 @@ final class ZoneServiceImpl implements ZoneService {
     void dataReloaded() {
         packs = ZoneDataPacks.read(Definitions.zones());
         entries.clear();
+        reloads++;
     }
 
     List<String> problems() {
@@ -145,6 +151,56 @@ final class ZoneServiceImpl implements ZoneService {
         return add(java.util.Objects.requireNonNull(owner, "owner"), type, at, shape, data);
     }
 
+    /** Change à chaque changement d'une zone, rechargement et lot abandonné compris. */
+    long revision() {
+        return registry.revision() + reloads;
+    }
+
+    /** Les enregistrements des zones sauvegardées, sans ceux des data packs. */
+    Collection<ZoneRecord> stored() {
+        return registry.all();
+    }
+
+    /** La forme et les données d'une zone sauvegardée, écrites d'un coup. */
+    Zone replace(UUID id, ZoneShape shape, CompoundTag data) {
+        ZoneRecord record = game(id);
+        ZoneShape.Factory factory = factory(shape);
+        ZoneType kind = type(record.type());
+        Blob replaced = Convert.refusing(() -> record.data().replacedBy(Convert.bytes(data), kind.dataVersion()));
+        return snapshot(registry.update(record.withShape(factory.type(), shape.params(), factory.version())
+                .withData(replaced)));
+    }
+
+    /** Les zones de conditions propres qui contiennent ce bloc, de la plus petite à la plus grande. */
+    List<Zone> overrides(ServerLevel level, BlockPos pos) {
+        if (noOverride()) {
+            return List.of();
+        }
+        MotionContext context = context();
+        Place place = new Place(Convert.dimension(level), new Vec3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5),
+                spaceAt(level, pos, context));
+        return containing(located(context, ZoneServiceImpl::override), place).stream().<Zone>map(Function.identity())
+                .toList();
+    }
+
+    /** Les mêmes en un point de l'espace. */
+    List<Zone> overrides(SpacePos position) {
+        if (noOverride()) {
+            return List.of();
+        }
+        return containing(located(context(), ZoneServiceImpl::override), new Place(null, null, position)).stream()
+                .<Zone>map(Function.identity()).toList();
+    }
+
+    private static boolean override(ZoneRecord record) {
+        return record.type().equals(EnvironmentOverride.TYPE);
+    }
+
+    /** Vrai quand aucune zone ne dit de conditions : la plupart des mondes, et rien à calculer. */
+    private boolean noOverride() {
+        return records().stream().noneMatch(ZoneServiceImpl::override);
+    }
+
     private Zone add(@Nullable Owner owner, Id type, Anchor at, ZoneShape shape, CompoundTag data) {
         onServerThread();
         ZoneType kind = type(type);
@@ -160,13 +216,13 @@ final class ZoneServiceImpl implements ZoneService {
     @Override
     public Zone move(UUID id, Anchor at) {
         onServerThread();
-        return snapshot(registry.update(game(id).withAnchor(checked(at))));
+        return snapshot(registry.update(plain(id).withAnchor(checked(at))));
     }
 
     @Override
     public Zone setShape(UUID id, ZoneShape shape) {
         onServerThread();
-        ZoneRecord record = game(id);
+        ZoneRecord record = plain(id);
         ZoneShape.Factory factory = factory(shape);
         return snapshot(registry.update(record.withShape(factory.type(), shape.params(), factory.version())));
     }
@@ -176,7 +232,8 @@ final class ZoneServiceImpl implements ZoneService {
         onServerThread();
         ZoneRecord record = game(id);
         ZoneType kind = type(record.type());
-        Blob replaced = Convert.refusing(() -> record.data().replacedBy(Convert.bytes(data), kind.dataVersion()));
+        CompoundTag given = VolumeServiceImpl.keepingState(record, data);
+        Blob replaced = Convert.refusing(() -> record.data().replacedBy(Convert.bytes(given), kind.dataVersion()));
         return snapshot(registry.update(record.withData(replaced)));
     }
 
@@ -187,6 +244,16 @@ final class ZoneServiceImpl implements ZoneService {
         registry.remove(id);
         entries.remove(id);
         tracker.removed(id);
+    }
+
+    /** La zone, si elle se déplace et se reforme : un volume suit ses blocs, ses cellules partent de sa place. */
+    private ZoneRecord plain(UUID id) {
+        ZoneRecord record = game(id);
+        if (VolumeServiceImpl.isVolume(record)) {
+            throw Convert.refused(Refused.Reason.NOT_ALLOWED,
+                    "zone " + id + " is a pressurized volume, which follows its blocks: release it instead");
+        }
+        return record;
     }
 
     private ZoneRecord game(UUID id) {
@@ -209,7 +276,20 @@ final class ZoneServiceImpl implements ZoneService {
         ZoneShape.Factory factory = types.zoneShapes.get(shape.type())
                 .orElseThrow(() -> new IllegalArgumentException("unknown zone shape " + shape.type()));
         factory.read(shape.params());
+        if (factory.type().equals(ZoneShapes.CELLS)) {
+            int most = SpaceConfig.VOLUME_MAX_BLOCKS.get();
+            Convert.refusing(() -> bounded(shape.params(), most));
+        }
         return factory;
+    }
+
+    /** Une zone faite de cellules n'en a pas plus qu'un volume. */
+    private static CellSet bounded(String params, int most) {
+        try {
+            return CellSet.read(VolumeServiceImpl.runs(params), most);
+        } catch (IllegalArgumentException e) {
+            throw new Refused(Refused.Reason.LIMIT_REACHED, "a zone has at most " + most + " cells");
+        }
     }
 
     private Anchor checked(Anchor anchor) {

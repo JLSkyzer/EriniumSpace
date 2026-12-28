@@ -9,7 +9,7 @@ import java.util.Set;
 /**
  * Ce qu'une couche de l'environnement a dit d'un point, tel que le donne {@link EnvironmentService#explain}. Immuable.
  *
- * @param source  la couche : {@code eriniumspace:body}, {@code eriniumspace:region}, ou un {@link EnvironmentProvider}
+ * @param source  la couche : {@code eriniumspace:body}, {@code eriniumspace:region}, {@code eriniumspace:zone}, ou un {@link EnvironmentProvider}
  * @param after   les conditions après elle
  * @param changed les grandeurs qu'elle a dites : {@link #GRAVITY} et les autres constantes d'ici, et les identifiants
  *                des grandeurs propres aux mods

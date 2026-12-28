@@ -4,6 +4,7 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.environment.EnvironmentService;
+import fr.eriniumgroup.space.api.zones.Zone;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Universe;
@@ -18,6 +19,7 @@ import fr.eriniumgroup.space.server.environment.EnvironmentCache;
 import fr.eriniumgroup.space.server.environment.ProviderLayer;
 import fr.eriniumgroup.space.server.environment.RegionLayer;
 import fr.eriniumgroup.space.server.environment.Views;
+import fr.eriniumgroup.space.server.environment.ZoneLayer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -36,8 +38,8 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     }
 
     /** Ce dont dépendent les réponses gardées. */
-    private record Stamp(Universe universe, long regions, List<?> disabled, boolean falloff, double deepSpace,
-            double luminosity, double dose) {
+    private record Stamp(Universe universe, long regions, ZoneServiceImpl zones, long zoneRevision, List<?> disabled,
+            boolean falloff, double deepSpace, double luminosity, double dose, double leak) {
     }
 
     /** Un fournisseur peut regarder à côté, pas sans fin : au-delà, sa demande est refusée. */
@@ -57,6 +59,8 @@ final class EnvironmentServiceImpl implements EnvironmentService {
                 this::level, declared.altitudeLaws::get, this::report));
         layers.add(new RegionLayer(this::level, (level, pos) -> space.regions().allAt(level, pos),
                 declared.regionTypes::get, this::report));
+        layers.add(new ZoneLayer(this::zones, () -> space.server().overworld().getGameTime(),
+                SpaceConfig.VOLUME_LEAK_PER_SECOND::get));
         declared.environmentProviders.all().forEach(provider -> layers.add(new ProviderLayer(provider.id(), provider,
                 this::level, this::report)));
         this.chain = new EnvironmentChain(layers,
@@ -103,9 +107,11 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     private Answer answer(ServerLevel level, BlockPos pos) {
         onServerThread();
         Id dimension = Convert.dimension(level);
-        Stamp stamp = new Stamp(space.universe().universe(), space.regions().revision(),
-                List.copyOf(SpaceConfig.ENVIRONMENT_DISABLED.get()), SpaceConfig.GRAVITY_FALLOFF.get(),
-                SpaceConfig.DEEP_SPACE_KELVIN.get(), SpaceConfig.LUMINOSITY_SCALE.get(), SpaceConfig.STAR_DOSE.get());
+        Stamp stamp = new Stamp(space.universe().universe(), space.regions().revision(), space.zones(),
+                space.zones().revision(), List.copyOf(SpaceConfig.ENVIRONMENT_DISABLED.get()),
+                SpaceConfig.GRAVITY_FALLOFF.get(), SpaceConfig.DEEP_SPACE_KELVIN.get(),
+                SpaceConfig.LUMINOSITY_SCALE.get(), SpaceConfig.STAR_DOSE.get(),
+                SpaceConfig.VOLUME_LEAK_PER_SECOND.get());
         return cache.get(dimension, pos, space.server().getTickCount(), SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get(),
                 stamp, () -> sample(new EnvironmentQuery(Optional.of(dimension), pos.getX(), pos.getY(), pos.getZ(),
                         inSpace(level, pos), (long) space.simulation().clock().time())));
@@ -167,6 +173,15 @@ final class EnvironmentServiceImpl implements EnvironmentService {
         }
         after.valueKeys().stream().filter(key -> !before.value(key).equals(after.value(key))).forEach(changed::add);
         return changed;
+    }
+
+    /** Les zones de conditions propres du point : d'un bloc d'un monde, ou d'un point de l'espace. */
+    private List<Zone> zones(EnvironmentQuery query) {
+        ServerLevel level = query.dimension().map(this::level).orElse(null);
+        if (level != null) {
+            return space.zones().overrides(level, BlockPos.containing(query.x(), query.y(), query.z()));
+        }
+        return query.pose().map(pose -> space.zones().overrides(pose.position())).orElseGet(List::of);
     }
 
     private ServerLevel level(Id dimension) {
