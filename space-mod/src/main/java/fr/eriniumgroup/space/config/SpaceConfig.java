@@ -106,6 +106,13 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.EnumValue<ApplyMode> APPLY_BREATHING;
     public static final ForgeConfigSpec.EnumValue<ApplyMode> APPLY_TEMPERATURE;
     public static final ForgeConfigSpec.EnumValue<ApplyMode> APPLY_RADIATION;
+    public static final ForgeConfigSpec.BooleanValue AXION_PUSH;
+    public static final ForgeConfigSpec.IntValue AXION_MAX_ZONES;
+    public static final ForgeConfigSpec.DoubleValue AXION_MOVE_THRESHOLD;
+    public static final ForgeConfigSpec.IntValue AXION_ZONE_CHANGES;
+    public static final ForgeConfigSpec.BooleanValue AXION_HIDDEN_ZONES;
+    public static final ForgeConfigSpec.DoubleValue AXION_DENSITY_PER_KPA;
+    public static final ForgeConfigSpec.BooleanValue AXION_RADIAL_GRAVITY;
     public static final ForgeConfigSpec.IntValue MAX_SUBJECTS_PER_TICK;
     public static final ForgeConfigSpec.IntValue MAX_ENTITIES_PER_TICK;
     public static final ForgeConfigSpec.BooleanValue GRAVITY_FALL_DAMAGE;
@@ -394,6 +401,27 @@ public final class SpaceConfig {
         APPLY_BREATHING = builder.defineEnum("breathing", ApplyMode.AUTO);
         APPLY_TEMPERATURE = builder.defineEnum("temperature", ApplyMode.AUTO);
         APPLY_RADIATION = builder.defineEnum("radiation", ApplyMode.AUTO);
+        builder.pop();
+        builder.comment("What AxionEngine is told about the environment, for its craft.").push("axion");
+        AXION_PUSH = builder.comment("Gravity and air of the worlds and the environment zones are given to AxionEngine.",
+                "false: flight worlds keep no gravity and no air, every other world keeps AxionEngine's settings.")
+                .define("push", true);
+        AXION_MAX_ZONES = builder.comment("Most environment zones given to AxionEngine in one world, the closest to a craft",
+                "first. AxionEngine takes 64 per world, the zones of other mods included.")
+                .defineInRange("maxZones", 48, 0, 4096);
+        AXION_MOVE_THRESHOLD = builder.comment("A zone that moved less than this many blocks is not sent again.")
+                .defineInRange("moveThreshold", 1.0, 0.0, 1000.0);
+        AXION_ZONE_CHANGES = builder.comment("Most zones sent in one refresh of a world (every environment.sampleTicks).",
+                "The rest waits for the next one. Not measured: a starting value.")
+                .defineInRange("maxChangesPerRefresh", 16, 1, 4096);
+        AXION_HIDDEN_ZONES = builder.comment("Also give AxionEngine the zones hidden from players (data 'visible' not true).",
+                "AxionEngine sends the zones it has to clients: their place and gravity can then be read by a modified",
+                "client.").define("hiddenZones", false);
+        AXION_DENSITY_PER_KPA = builder.comment("Air density (kg/m3) of one kilopascal. Default: 1.225 kg/m3 at 101.325 kPa.")
+                .defineInRange("densityPerKpa", 1.225 / 101.325, 0.0, 100.0);
+        AXION_RADIAL_GRAVITY = builder.comment("A craft in a flight world is pulled toward the body that dominates it, as",
+                "gravity says (apply.gravity). AxionEngine has no radial gravity: a force is pushed every tick.")
+                .define("radialGravity", true);
         builder.pop();
         MAX_SUBJECTS_PER_TICK = builder.comment("Most players, vessels and creatures the engine looks at in one tick. More than this many",
                 "are looked at less often than every sampleTicks.").defineInRange("maxSubjectsPerTick", 256, 1, 100_000);

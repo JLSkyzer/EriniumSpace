@@ -66,6 +66,11 @@ final class AxionBody implements PilotableBody {
         this.relocate = relocate;
     }
 
+    /** {@return l'engin d'AxionEngine de ce corps} */
+    Assembly assembly() {
+        return assembly;
+    }
+
     /** Marque l'engin comme celui de ce véhicule. Faux si AxionEngine n'a plus de place pour ces données. */
     static boolean mark(Assembly assembly, UUID vessel) {
         return assembly.customData().put(MARK, vessel.toString().getBytes(StandardCharsets.UTF_8));

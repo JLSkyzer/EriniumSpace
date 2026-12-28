@@ -13,6 +13,7 @@ import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
@@ -220,6 +221,35 @@ final class ZoneServiceImpl implements ZoneService {
             return List.of();
         }
         return inSpace(position, ZoneServiceImpl::override);
+    }
+
+    /** Une zone de conditions propres fixée à un monde, à sa place de cet instant, en blocs. */
+    record Standing(Zone zone, Vec3d centre, Quat orientation) {
+    }
+
+    /**
+     * Les zones de conditions propres fixées à ce monde : celles qui suivent un véhicule ou un point de l'espace n'y
+     * sont pas.
+     */
+    List<Standing> overridesIn(Id dimension) {
+        if (!index().overrides()) {
+            return List.of();
+        }
+        MotionContext context = context();
+        List<Standing> found = new ArrayList<>();
+        for (ZoneRecord record : records()) {
+            Ref around = record.anchor().around();
+            if (!override(record) || !around.kind().equals(Ref.LEVEL) || !dimension.equals(parse(around.key()))) {
+                continue;
+            }
+            Entry entry = entry(record);
+            Pose pose = entry.law() == null || entry.problem() != null ? null : pose(record, entry, context);
+            if (pose != null) {
+                found.add(new Standing(new ZoneSnapshot(record, entry.anchor(), entry.shape()),
+                        pose.position().relativeTo(SpacePos.origin(dimension)), pose.orientation()));
+            }
+        }
+        return found;
     }
 
     private static boolean override(ZoneRecord record) {

@@ -249,3 +249,4 @@ Format : [date] | ce qui a mal tourné | cause | règle.
   la chose visée était sous l'horizon à l'heure choisie (près de l'étoile, la comète ne se voit pas à minuit) | un plan
   qui vise un astre calcule d'abord l'heure où il est levé, écrit sa hauteur au journal, et les images se regardent
   avant de croire les légendes.
+- [28/12] | Tâche 7 du lot 4 : l'essai de gravité radiale lisait 4,9 m/s gagnés au lieu de 11 puis « no body » | l'engin d'essai volait à 1,2 rayon du centre : sous `travel.entryFactor` il passe à la surface pendant la mesure | un essai d'engin en vol près d'un astre se pose au-dessus de rayon × `travel.entryFactor`, et vérifie à la fin qu'il est toujours dans son monde de vol

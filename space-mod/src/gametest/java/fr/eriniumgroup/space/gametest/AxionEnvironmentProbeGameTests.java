@@ -420,16 +420,16 @@ public final class AxionEnvironmentProbeGameTests {
     }
 
     /** Un engin d'exemple libre, un observateur près de lui et les chunks tenus autour. */
-    private static final class Craft {
+    static final class Craft {
         private final GameTestHelper helper;
         private final ServerLevel level;
         private final Vec3 at;
         private final int ahead;
         private final List<ChunkPos> forced = new ArrayList<>();
-        private Assembly assembly;
+        Assembly assembly;
         private ServerPlayer player;
 
-        private Craft(GameTestHelper helper, ServerLevel level, Vec3 at, int ahead) {
+        Craft(GameTestHelper helper, ServerLevel level, Vec3 at, int ahead) {
             this.helper = helper;
             this.level = level;
             this.at = at;
@@ -445,11 +445,11 @@ public final class AxionEnvironmentProbeGameTests {
             }
         }
 
-        private void loaded() {
+        void loaded() {
             helper.assertTrue(level.isPositionEntityTicking(BlockPos.containing(at)), "chunk not loaded yet");
         }
 
-        private void spawn() {
+        void spawn() {
             player = TestPlayers.connected(helper);
             player.setGameMode(GameType.CREATIVE);
             player.getAbilities().flying = true;
@@ -457,12 +457,12 @@ public final class AxionEnvironmentProbeGameTests {
             assembly = AxionApi.get().assemblies().spawn(level, BUGGY, at, new Quaternionf());
         }
 
-        private void ready() {
+        void ready() {
             helper.assertTrue(assembly.isValid() && !assembly.seats().isEmpty() && assembly.massProperties().isPresent(),
                     "craft not simulated yet");
         }
 
-        private void close() {
+        void close() {
             if (assembly != null && assembly.isValid()) {
                 assembly.remove();
             }

@@ -89,7 +89,8 @@ public final class ZoneLayer implements EnvironmentLayer {
         return said;
     }
 
-    private static EnvironmentField said(CompoundTag data) {
+    /** {@return ce que disent les données d'une zone de conditions propres} */
+    public static EnvironmentField said(CompoundTag data) {
         EnvironmentField said = new EnvironmentField();
         if (data.contains("gravity", Tag.TAG_ANY_NUMERIC)) {
             said.gravity(data.getDouble("gravity"));

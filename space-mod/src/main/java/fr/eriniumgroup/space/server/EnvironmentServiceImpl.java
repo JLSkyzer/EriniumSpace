@@ -55,6 +55,8 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     private Universe declaredFor;
     private boolean bodiesDeclare;
     private final EnvironmentChain chain;
+    /** La même sans les zones ni les régions : ce qui vaut pour un monde entier. */
+    private final EnvironmentChain wide;
     private final EnvironmentCache<Answer> cache = new EnvironmentCache<>();
     private final Map<Id, Integer> reports = new HashMap<>();
     private final Altitudes altitudes;
@@ -72,7 +74,13 @@ final class EnvironmentServiceImpl implements EnvironmentService {
                 SpaceConfig.VOLUME_LEAK_PER_SECOND::get));
         declared.environmentProviders.all().forEach(provider -> layers.add(new ProviderLayer(provider.id(), provider,
                 this::level, this::report)));
-        this.chain = new EnvironmentChain(layers,
+        this.chain = chain(layers);
+        this.wide = chain(layers.stream()
+                .filter(layer -> !(layer instanceof RegionLayer) && !(layer instanceof ZoneLayer)).toList());
+    }
+
+    private EnvironmentChain chain(List<EnvironmentLayer> layers) {
+        return new EnvironmentChain(layers,
                 id -> SpaceConfig.ENVIRONMENT_DISABLED.get().contains(id.toString()), this::report);
     }
 
@@ -104,6 +112,26 @@ final class EnvironmentServiceImpl implements EnvironmentService {
 
     Reading reading(Pose pose) {
         Answer answer = answer(pose);
+        return Reading.of(answer.environment(), answer.contributions(), bodiesDeclare());
+    }
+
+    /**
+     * Les conditions d'un point d'un monde sans les zones ni les régions, sans garder la réponse : ce qu'un monde entier
+     * reçoit.
+     */
+    Reading world(Id dimension, double x, double y, double z) {
+        return outside(new EnvironmentQuery(Optional.of(dimension), x, y, z, Optional.empty(),
+                (long) space.simulation().clock().time()));
+    }
+
+    /** Les mêmes en un point de l'espace. */
+    Reading open(Pose pose) {
+        return outside(new EnvironmentQuery(Optional.empty(), 0, 0, 0, Optional.of(pose),
+                (long) space.simulation().clock().time()));
+    }
+
+    private Reading outside(EnvironmentQuery query) {
+        Answer answer = sample(wide, query);
         return Reading.of(answer.environment(), answer.contributions(), bodiesDeclare());
     }
 
@@ -161,14 +189,14 @@ final class EnvironmentServiceImpl implements EnvironmentService {
                 SpaceConfig.LUMINOSITY_SCALE.get(), SpaceConfig.STAR_DOSE.get(),
                 SpaceConfig.VOLUME_LEAK_PER_SECOND.get());
         return cache.get(dimension, pos, space.server().getTickCount(), SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get(),
-                stamp, () -> sample(new EnvironmentQuery(Optional.of(dimension), pos.getX(), pos.getY(), pos.getZ(),
+                stamp, () -> sample(chain, new EnvironmentQuery(Optional.of(dimension), pos.getX(), pos.getY(), pos.getZ(),
                         inSpace(level, pos), (long) space.simulation().clock().time())));
     }
 
     /** Sans cache : un point de l'espace ne se redemande pas au même endroit. */
     private Answer answer(Pose pose) {
         onServerThread();
-        return sample(new EnvironmentQuery(Optional.empty(), 0, 0, 0, Optional.of(pose),
+        return sample(chain, new EnvironmentQuery(Optional.empty(), 0, 0, 0, Optional.of(pose),
                 (long) space.simulation().clock().time()));
     }
 
@@ -182,14 +210,14 @@ final class EnvironmentServiceImpl implements EnvironmentService {
         return anchored.or(() -> space.flights().poseAt(dimension, pos));
     }
 
-    private Answer sample(EnvironmentQuery query) {
+    private Answer sample(EnvironmentChain layers, EnvironmentQuery query) {
         if (depth >= DEEPEST) {
             throw new IllegalStateException("the environment was asked from inside its own layers too deep");
         }
         depth++;
         try {
             List<Contribution> said = new ArrayList<>();
-            EnvironmentField field = chain.sample(query, (layer, before, after) -> {
+            EnvironmentField field = layers.sample(query, (layer, before, after) -> {
                 Set<Id> changed = changed(before, after);
                 if (!changed.isEmpty()) {
                     said.add(new Contribution(layer, Views.resolved(after), changed));

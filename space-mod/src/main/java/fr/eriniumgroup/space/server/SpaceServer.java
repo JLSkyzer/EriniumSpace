@@ -116,6 +116,7 @@ public final class SpaceServer {
     private double averageTickMillis;
     private Flights flights;
     private final Stretches stretches;
+    private AxionEnvironments axionEnvironments;
     private Passages passages;
     private final GroundWatch ground = new GroundWatch(this);
     private long flightNanos;
@@ -154,6 +155,8 @@ public final class SpaceServer {
         this.visibility = new Visibility(this);
         this.requests = new ClientRequests(this);
         this.passages = new Passages(this);
+        // Avant les vols : un monde de vol reçoit son environnement dès que sa zone est posée.
+        this.axionEnvironments = new AxionEnvironments(this);
         this.flights = new Flights(this);
         this.stretches = new Stretches(this);
         // Avant les mondes : une prise relue y est reposée dès que son monde s'ouvre.
@@ -368,6 +371,20 @@ public final class SpaceServer {
     /** Repart de zéro pour les véhicules en vol, comme après un redémarrage : ce qui est tenu en mémoire est oublié. */
     public void restartFlights() {
         flights = new Flights(this);
+    }
+
+    AxionEnvironments axionEnvironments() {
+        return axionEnvironments;
+    }
+
+    /** Ce qu'AxionEngine porte des zones d'environnement de ce monde, pour les essais. */
+    public fr.eriniumgroup.space.bridge.axion.EnvironmentPush.Status axionEnvironment(ServerLevel level) {
+        return axionEnvironments.status(level);
+    }
+
+    /** Comme un redémarrage pour ce qui a été donné à AxionEngine : ce qui est tenu en mémoire est oublié. */
+    public void restartAxionEnvironment() {
+        axionEnvironments = new AxionEnvironments(this);
     }
 
     /** Le temps moyen d'un tick des véhicules en vol, sur la dernière seconde. */
@@ -608,6 +625,8 @@ public final class SpaceServer {
         flightNanos += System.nanoTime() - before;
         // Après les vols et les passages : un engin qui vient de quitter la surface la perd dans le même tick.
         guard("altitude stretch", stretches::tick);
+        // Après les vols : la pesanteur d'un astre suit la place que le tick vient de donner à chaque engin.
+        guard("AxionEngine environment", () -> axionEnvironments.tick(ticks));
         guard("vessel seats", vessels::tickSeats);
         if (ticks % 5 == 0) {
             guard("region confinement", regions::recall);
@@ -886,6 +905,7 @@ public final class SpaceServer {
                 current.dimensions.shutdown();
                 guard("environment effects", current.effects::stop);
                 guard("altitude stretch", current.stretches::clear);
+                guard("AxionEngine environment", current.axionEnvironments::stop);
                 guard("vessel bodies", current.vessels::tickBodies);
                 guard("viewpoints", () -> current.server.getPlayerList().getPlayers()
                         .forEach(current.viewpoints::remember));
@@ -1033,6 +1053,7 @@ public final class SpaceServer {
         public void unloaded(LevelEvent.Unload event) {
             if (current != null && event.getLevel() instanceof ServerLevel level) {
                 guard("environment effects", () -> current.effects.unloaded(level));
+                guard("AxionEngine environment", () -> current.axionEnvironments.unloaded(level));
             }
         }
 

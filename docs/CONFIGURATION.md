@@ -418,6 +418,49 @@ Client settings, in `eriniumspace-client.toml`:
 | `environment.client.sky.worldFloor` | `0.25` | How much of the planets and moons stays visible at noon under a full atmosphere, from 0 to 1. The engine draws no sky: it gives this to the mod that does |
 | `environment.client.sky.objectFloor` | `0.0` | The same for stars, asteroids, comets and stations |
 
+### What AxionEngine is told, for its craft
+
+AxionEngine does not ask the engine: the engine pushes what its chain says, every `environment.sampleTicks`.
+
+- **Whole worlds**: a gravity, pointing down, and an air. A flight world takes what is said at its middle; with nothing
+  said it keeps no gravity, no wind and no air. A surface takes the gravity of its body at its ground, and its air. Any
+  other world takes what is said at `(0, sea level, 0)`. Regions and zones are not part of it. A world nobody says
+  anything about is not touched. Two surfaces sharing a world are pushed only if they agree. Air is given only where a
+  pressure was said (a body carrying `eriniumspace:environment`, a mod's provider); gravity and temperature follow
+  `environment.apply.gravity` and `environment.apply.temperature`.
+- **The air of a surface is an approximation.** AxionEngine knows one exponential of the block height, which cannot
+  follow an altitude law: the engine picks the one whose largest miss is the smallest, from the ground to the exit of the
+  surface. With the law of the example (`near` 50, `far` 150, `scale` 20, an 8,500 m atmosphere), measured: a scale
+  height of 794 blocks, off by at most 0.13 kg/m³ (10.7 % of the air at the ground):
+
+  | Blocks above altitude zero | 0 | 50 | 100 | 150 | 200 | 300 | 437 |
+  |---|---|---|---|---|---|---|---|
+  | The law (kg/m³) | 1.225 | 1.218 | 1.201 | 1.130 | 1.005 | 0.794 | 0.575 |
+  | Given to AxionEngine | 1.225 | 1.150 | 1.080 | 1.014 | 0.952 | 0.840 | 0.707 |
+
+- **The gravity of a surface** is that of its ground: it does not fall with altitude for craft.
+- **Zones**: the `eriniumspace:environment_override` zones fixed to a world (anchor on the world) that say a gravity, a
+  pressure or a temperature become AxionEngine zones (`eriniumspace:zone/<id>`; zones of other mods are never touched).
+  Spheres and upright boxes are exact; a turned box becomes its upright box, cells the box that holds them, a shape of a
+  mod the sphere of its radius. Zones attached to a craft (they would pull on its own hull) or to a point of space are
+  not given, and a leaking room gives no air. `/space environment` says what was left out in that world.
+- **Radial gravity**: in a flight world, a craft is pulled toward the body that dominates it, by what that body (and the
+  providers of mods) say where it is. AxionEngine has no radial gravity: a force is pushed every tick, a provisional
+  measure. A vehicle controller still reads a zero gravity there.
+- Players are not moved by any of this: the engine applies the environment to them itself. The server file of
+  AxionEngine wins over what the engine pushes. Without AxionEngine, or with one that has no environment zones, craft
+  keep what it gives them.
+
+| Key | Default | Description |
+|---|---|---|
+| `environment.axion.push` | `true` | `false`: nothing of the environment is given; flight worlds keep no gravity and no air |
+| `environment.axion.maxZones` | `48` | Most zones given in one world, the closest to a craft first. AxionEngine takes 64 per world, those of other mods included; the ones it refuses are counted |
+| `environment.axion.moveThreshold` | `1.0` | A zone that moved less than this many blocks is not sent again |
+| `environment.axion.maxChangesPerRefresh` | `16` | Most zones sent in one refresh of a world; the rest waits for the next one (starting value, not measured) |
+| `environment.axion.hiddenZones` | `false` | Zones hidden from players (data `visible` not `true`) are not given: AxionEngine sends its zones to clients, where a modified client could read their place and gravity |
+| `environment.axion.densityPerKpa` | `0.01209` | Air density (kg/m³) of one kilopascal: 1.225 kg/m³ at 101.325 kPa |
+| `environment.axion.radialGravity` | `true` | The pull toward the dominating body in flight worlds |
+
 The example mod has one client setting of its own, in `eriniumspace_example-client.toml`:
 
 | Key | Default | Description |

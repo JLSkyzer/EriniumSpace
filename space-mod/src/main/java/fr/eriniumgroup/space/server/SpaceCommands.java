@@ -427,6 +427,7 @@ public final class SpaceCommands {
         all.addAll(here.valueKeys());
         reply(context, "environment at " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + ": "
                 + said(here, all));
+        space.axionEnvironments().describe(level).ifPresent(line -> reply(context, line));
         return layers.size();
     }
 

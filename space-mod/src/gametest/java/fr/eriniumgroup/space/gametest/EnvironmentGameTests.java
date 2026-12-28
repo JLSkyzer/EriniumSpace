@@ -75,9 +75,9 @@ public final class EnvironmentGameTests {
     private static final double UP = Math.pow(RADIUS / (RADIUS + HIGH_UP), 2);
 
     /** Ce que les fournisseurs d'essai répondent ; {@code null} : rien. */
-    private static UnaryOperator<Environment> low;
+    static UnaryOperator<Environment> low;
     private static UnaryOperator<Environment> high;
-    private static UnaryOperator<Environment> inSpace;
+    static UnaryOperator<Environment> inSpace;
 
     static void declare(RegisterSpaceEvent event) {
         event.environmentProvider(provider(LOW, 0));

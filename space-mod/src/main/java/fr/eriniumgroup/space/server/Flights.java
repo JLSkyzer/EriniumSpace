@@ -151,6 +151,12 @@ final class Flights {
         return zones.containsKey(dimension);
     }
 
+    /** {@return la zone de vol de ce monde, ou {@code null}} */
+    @Nullable
+    FlightZone zone(Id dimension) {
+        return zones.get(dimension);
+    }
+
     Optional<FlightZone> zoneOf(Id system) {
         refresh();
         return zones.values().stream().filter(zone -> zone.system().equals(system)).findFirst();
@@ -245,7 +251,10 @@ final class Flights {
         }
         for (Id dimension : List.copyOf(applied.keySet())) {
             if (!zones.containsKey(dimension)) {
-                SpaceServer.guard("flight zone " + dimension, () -> AxionBridge.clearZone(dimension));
+                SpaceServer.guard("flight zone " + dimension, () -> {
+                    AxionBridge.clearZone(dimension);
+                    space.axionEnvironments().forget(dimension);
+                });
                 applied.remove(dimension);
             }
         }
@@ -253,6 +262,7 @@ final class Flights {
             if (!zone.equals(applied.get(dimension))) {
                 SpaceServer.guard("flight zone " + dimension, () -> {
                     AxionBridge.zone(dimension, zone.scale(), zone.near(), zone.far());
+                    space.axionEnvironments().flightZone(zone);
                     applied.put(dimension, zone);
                 });
             }

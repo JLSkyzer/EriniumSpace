@@ -12,11 +12,14 @@ import dev.axion.api.content.ContentProvider;
 import dev.axion.api.content.ContentQuery;
 import dev.axion.api.physics.PhysicsService;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiConsumer;
@@ -30,6 +33,8 @@ public final class AxionBridge {
     private static Boolean compatible;
     private static Boolean stretches;
     private static boolean listingRefused;
+    private static Boolean environmentCompatible;
+    private static volatile boolean withoutEnvironment;
 
     private AxionBridge() {
     }
@@ -174,6 +179,73 @@ public final class AxionBridge {
     /** Rend une dimension à ses réglages. À n'appeler que si {@link #ready}. */
     public static void clearZone(Id dimension) {
         AxionZones.clear(dimension);
+    }
+
+    /**
+     * Vrai si l'AxionEngine qui tourne porte les zones d'environnement (M5b en forme poussée). Sans elles, rien de
+     * l'environnement ne lui est donné et ses engins gardent ses réglages.
+     */
+    public static boolean environmentSupported() {
+        return !withoutEnvironment && ready() && environmentCompatible();
+    }
+
+    private static synchronized boolean environmentCompatible() {
+        if (environmentCompatible == null) {
+            try {
+                environmentCompatible = has(PhysicsService.class, "environmentZones")
+                        && has(PhysicsService.class, "environmentAt") && has(Assembly.class, "applyForce")
+                        && has(Assembly.class, "massProperties");
+            } catch (LinkageError e) {
+                environmentCompatible = false;
+            }
+            if (!environmentCompatible) {
+                EriniumSpace.LOGGER.warn("The installed AxionEngine has no environment zones: its craft keep its own "
+                        + "gravity and air until it is updated");
+            }
+        }
+        return environmentCompatible;
+    }
+
+    /** Donne à un monde entier cet environnement. À n'appeler que si {@link #ready}. */
+    public static void environment(Id dimension, EnvironmentPush.World world) {
+        EnvironmentBridge.world(dimension, world);
+    }
+
+    /**
+     * Fait porter à ce monde ces zones du moteur, et elles seules. À n'appeler que si {@link #environmentSupported}.
+     *
+     * @param most les poses faites au plus cette fois
+     */
+    public static EnvironmentPush.Synced environmentZones(Id dimension, List<EnvironmentPush.Zone> zones, int most) {
+        return EnvironmentBridge.zones(dimension, zones, most);
+    }
+
+    /** {@return où sont les engins d'AxionEngine de ce monde} À n'appeler que si {@link #environmentSupported}. */
+    public static List<Vec3d> craft(ServerLevel level) {
+        return EnvironmentBridge.craft(level);
+    }
+
+    /** {@return la pesanteur qu'AxionEngine applique en ce point} À n'appeler que si {@link #environmentSupported}. */
+    public static double gravityAt(ServerLevel level, Vec3d at) {
+        return EnvironmentBridge.gravityAt(level, at);
+    }
+
+    /**
+     * Donne à l'engin de ce corps, pour ce tick, une accélération dans le repère du monde. Faux si le corps n'est pas un
+     * engin d'AxionEngine, ou s'il ne bouge pas. À n'appeler que si {@link #environmentSupported}.
+     */
+    public static boolean pull(PilotableBody body, Vec3d acceleration) {
+        return body instanceof AxionBody axion && RadialGravity.pull(axion.assembly(), acceleration);
+    }
+
+    /**
+     * Pour les essais : un AxionEngine sans zones d'environnement.
+     *
+     * @return de quoi revenir à celui qui tourne
+     */
+    public static Runnable withoutEnvironmentForTests() {
+        withoutEnvironment = true;
+        return () -> withoutEnvironment = false;
     }
 
     /** Dit ce qui est arrivé aux engins depuis le dernier appel. Fil du serveur. */

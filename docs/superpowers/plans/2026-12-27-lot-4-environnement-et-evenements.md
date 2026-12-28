@@ -941,3 +941,47 @@ Vu sur un vrai client (captures du scénario `ciel`, pas un film) : Hélios à l
 dans la lueur du couchant ; Luna pâle le jour ; comète absente le jour, visible la nuit ; étoiles la nuit. Sur Luna :
 ciel noir, Hélios, étoiles, et Terra avec son halo et son croissant quand elle est levée. Depuis ce repère équatorial
 Terra reste souvent sous l'horizon et bouge peu (hauteurs lues : −25°, −24°, −19°, +7°).
+
+### Tâche 7 : fournisseur d'environnement pour AxionEngine (28/12, mini PC plein : PC fixe depuis une copie locale)
+
+Fait : `EnvironmentPush` (valeurs poussées), `EnvironmentBridge` et `RadialGravity` dans `bridge/axion`,
+`server/AxionEnvironments` (ce qui est calculé et quand), `AirFit` dans le cœur, section `environment.axion.*`
+(`push`, `maxZones` 48, `moveThreshold` 1, `maxChangesPerRefresh` 16, `hiddenZones` faux, `densityPerKpa`,
+`radialGravity`). `AxionZones` n'appelle plus `setEnvironment`.
+
+Écarts au plan :
+
+- **`EnvironmentBridge.sync(ServerLevel)` est coupé en deux** : le calcul vit dans `server/AxionEnvironments` (il lit la
+  chaîne, les zones, l'univers), le paquet `bridge/axion` ne reçoit que des nombres. Le plan supposait la carte d'un seul
+  tenant.
+- **Les surfaces sont poussées aussi** (gravité au sol, air approché), pas seulement les mondes de vol : sans cela un
+  engin posé sur la Lune pesait comme sur Terre. Un monde dont personne ne dit rien n'est pas touché ; deux surfaces d'un
+  même monde qui ne s'accordent pas n'y font rien pousser.
+- **Seules les zones fixées à un monde** partent : celles d'un engin tireraient sur sa propre coque (`D13`). Les régions
+  ne sont pas poussées (elles n'entrent pas dans la chaîne « monde »).
+- **Zones cachées aux joueurs non poussées par défaut** (`hiddenZones`) : AxionEngine envoie ses zones aux clients.
+- **Priorité AxionEngine = −(étendue × 16)**, pas la priorité du fournisseur : les zones du moteur ont toutes la même
+  couche, et la plus petite s'applique en dernier, comme dans la chaîne.
+- Essais en plus de la liste : `aSurfaceWorldGetsTheGravityAndTheAirOfItsBody`, `theWorldsFollowTheSettings`,
+  `theClosestZonesToACraftAreKept`. `theTemporaryIsListed` n'est pas un essai en jeu (`@Temporary` n'est pas lisible à
+  l'exécution) : c'est `gradlew listTemporary` qui le prouve.
+- **La gravité radiale** n'est posée que sur un engin dont le point ne porte aucune pesanteur poussée (> 0,01) : jamais
+  de double compte.
+
+Mesuré :
+
+- **Air** (loi de l'exemple, 0 à 437 blocs au-dessus du zéro) : hauteur d'échelle poussée **794,3 blocs**, écart
+  maximal **0,131 kg/m³**, soit 10,7 % de la densité au sol (table dans `docs/CONFIGURATION.md`). Pas mieux avec une
+  seule exponentielle qui part de la densité du sol (`D12`).
+- Zone sphère à 1,6 m/s² : un engin libre tombe à **1,44 m/s²** (10 % sous ; la sonde P5 lisait 5 %).
+- Radiale à 3 000 m au-dessus de Terra (5,80 m/s² attendus) : **11,00 m/s** gagnés en 2 s (95 %), 11,81 m parcourus
+  pour 12,77 (92,5 %, comme la sonde P7).
+
+Défaut de l'essai trouvé au premier vert : l'engin d'essai volait à 12 000 m du centre de Terra, sous
+`travel.entryFactor` (1,2 rayon) : il passait à la surface pendant la mesure. Porté à 13 000 m.
+
+Preuves : rouge contre une coquille (17 sur 18 ; `withoutAxionEngine…` est verte dès la coquille) ; vert
+`AxionEnvironmentGameTests` 18 sur 18 ; `-PaxionOff` 18 sur 18 ; `build listTemporary` vert, **`@Temporary` 5** ;
+le source set `film` de l'exemple compile.
+Régression ciblée : moteur 223 sur 223 (vol, passages, amarrage, corps AxionEngine, environnement, altitude, zones,
+volumes, surfaces, ciel, sondes), exemple entier 35 sur 35.

@@ -14,6 +14,11 @@ import net.minecraft.server.level.ServerLevel;
  * valeurs changées, ne dit rien des autres. Une valeur impossible (pas un nombre, pression négative) est ignorée, et un
  * fournisseur qui lève est ignoré pour ce point et noté une fois dans le journal. Il peut demander les conditions
  * d'un autre bloc ; des demandes emboîtées les unes dans les autres sont refusées au-delà de la huitième.
+ *
+ * <p>Avec AxionEngine, il est aussi demandé pour un monde entier, tous les {@code environment.sampleTicks} : en un point
+ * (le milieu d'un monde de vol, l'arrivée d'une surface à plusieurs hauteurs, sinon {@code (0, niveau de la mer, 0)}),
+ * et en la place de chaque engin en vol. Ce point peut être dans un chunk qui n'est pas chargé : il ne doit pas en
+ * charger un pour répondre.
  */
 public interface EnvironmentProvider {
 

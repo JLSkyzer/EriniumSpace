@@ -963,6 +963,12 @@ What the engine cannot do, as opposed to what it has not been asked to do yet. E
 - An entity of another mod that falls by its own code keeps the gravity of Earth, unless its mod reads
   `EnvironmentService.at`. Living things follow through `forge:entity_gravity`.
 - Fake players are neither weighed nor suffocated.
+- Craft of AxionEngine get the environment pushed, in the forms AxionEngine has (`docs/CONFIGURATION.md`, "What
+  AxionEngine is told"): one gravity and one exponential of air per world, at most 64 zones, fixed in the world. They do
+  not feel regions, nor zones attached to a craft or to space; near a planet, a flight world has no air for them; and
+  only zones visible to players reach them, unless `environment.axion.hiddenZones`.
+- A craft in a flight world near a body is pulled by it, but its vehicle controller reads a zero gravity: the skiff of
+  the example does not hover there: released, it falls toward the planet, and braking it still sinks slowly.
 
 **Protection.**
 - Whatever places or breaks blocks without a Forge event (a direct `setBlock` of another mod), and transport by capabilities

@@ -59,7 +59,7 @@ sont rendus par ce mod, le moteur n'en fabrique pas et le documente.
 
 ## Lot 4 : environnement et événements (`docs/superpowers/plans/2026-12-27-lot-4-environnement-et-evenements.md`)
 
-Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fournisseur d'environnement prêt pour AxionEngine = M5b). Aucune tâche commencée. Le lot ajoute **un** `@Temporary` (gravité radiale, CAP-66) : compte 4 → 5.
+Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fournisseur d'environnement prêt pour AxionEngine = M5b). Le lot ajoute **un** `@Temporary` (gravité radiale, CAP-66) : compte 4 → 5.
 
 | Tâche | Contenu | État |
 |---|---|---|
@@ -73,7 +73,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 6 | Application aux êtres et aux objets (gravité, souffle, température, doses) ; relecture indépendante | **codée le 28/12** : gravité (créatures et objets), chute, souffle, froid, chaleur, vide, radiation et doses, protections et règles de mods, son du vide (client) ; 27 essais `EnvironmentApplyGameTests` (25 vus rouges ; l'essai de coût n'a pas d'assertion, celui de la flèche plantée n'est tombé que sur un code intermédiaire) et 1 essai `-Palone` (vert dès la coquille : le moteur y dort) ; verts 27 sur 27 (PC fixe), ciblés voisins 115 sur 115 (mini PC), `-PaxionOff` 26 sur 26 et `-Palone` 4 sur 4 (PC fixe), cœur 485, API 7, `build listTemporary` vert, `@Temporary` 4 ; **relecture indépendante à faire avant la tâche 7** ; rien vu sur un vrai client |
 | 6b | Espace lointain : montée qui s'étire et ciel qui suit l'altitude (loi livrée en tâche 2) | **codée le 28/12** : échelle verticale par engin (`Stretches`), altitude au client (`localAltitude`), ciel et courbure dans l'exemple, Terra déclare sa loi ; `AltitudeGameTests` 11 sur 11, `-PaxionOff` 11 sur 11, exemple 32 sur 32, `build listTemporary` vert, `@Temporary` 4 ; **relecture avec la tâche 7** ; rien vu sur un vrai client |
 | 6c | Ciel des planètes : visibilité selon la lumière et l'air, astéroïdes, comètes et stations vus du sol, notre étoile et nos lunes (traînée des météorites en tâche 10) | **faite le 28/12** : loi `eriniumspace:daylight`, `ClientSpace.localSky()`, ciel des sols de l'exemple ; `build listTemporary` vert, moteur ciblé 47 sur 47, exemple 35 sur 35, `@Temporary` 4 ; vu sur captures d'un vrai client (jour, nuit, Luna) ; **relecture avec la tâche 7** |
-| 7 | Fournisseur d'environnement pour AxionEngine (M5b) : pont poussé, zones, gravité radiale `@Temporary` ; relecture indépendante | à faire |
+| 7 | Fournisseur d'environnement pour AxionEngine (M5b) : pont poussé, zones, gravité radiale `@Temporary` ; relecture indépendante | **codée le 28/12** : mondes, surfaces et zones poussés, gravité radiale provisoire, `environment.axion.*` ; `AxionEnvironmentGameTests` 18 sur 18 (17 vus rouges), `-PaxionOff` 18 sur 18, `build listTemporary` vert, `@Temporary` **5** ; air approché à 10,7 % près de la densité au sol ; **relecture indépendante à faire** ; rien vu sur un vrai client |
 | 8 | Événements à conditions, conséquences, enchaînements, scénarios, rattrapage par type (L24, L34, M20) | à faire |
 | 9 | Météo spatiale et planétaire (M20, M05, M06) | à faire |
 | 10 | Météorites (M19) ; relecture indépendante | à faire |
@@ -206,6 +206,18 @@ Ré-épinglage d'AxionEngine du 28/12 (détail dans « Écarts à l'exécution �
 - **L'exemple remplace le ciel de `minecraft:overworld`** (Terra), rend celui du jeu hors d'un astre connu ; réglage
   `sky.replaceSunAndMoon` (`true`) pour le garder.
 - Sans `BodyEnvironment`, `localSky()` est vide : tout est visible (Luna et Cinder aujourd'hui, tâche 11).
+
+### Lot 4, tâche 7 (environnement donné à AxionEngine)
+
+- **Zones cachées aux joueurs non données à AxionEngine** par défaut (`environment.axion.hiddenZones`) : il les envoie
+  aux clients.
+- **Surfaces poussées aussi**, avec la pesanteur du sol ; deux surfaces d'un même monde qui diffèrent : rien.
+- **Air d'une surface** : une seule exponentielle qui part de la densité du sol, choisie pour que son plus grand écart
+  soit le plus petit (hauteur d'échelle 794 blocs pour la loi de l'exemple).
+- **Zones accrochées à un engin ou à l'espace non données** (elles tireraient sur leur propre coque) : demande `D13`.
+- **Gravité radiale** activée par défaut (`environment.axion.radialGravity`), comme le plan. **À savoir** : dans un
+  monde de vol le skiff de l'exemple n'est plus en vol stationnaire près d'un astre, il tombe doucement vers lui
+  (son contrôleur lit une gravité nulle).
 
 ## Décisions prises en l'absence de Killian, 27/12
 
@@ -415,6 +427,16 @@ Vu sur captures (client réel) : voir « Écarts à l'exécution » du plan. **N
 - La pluie, le voile d'altitude de la montée par-dessus ce ciel, sous l'eau, dans la lave, sous la cécité.
 - Une station dans le ciel d'un sol ; Cinder ; le Nether et l'End (inchangés, non essayés).
 - Avec des shaders ou Sodium/Embeddium ; un autre mod qui remplace `minecraft:overworld`.
+
+## Lot 4, tâche 7 : à voir à la main (28/12)
+
+Rien n'a été vu sur un vrai client. **Non vu** :
+
+- Le skiff en vol près d'un astre avec la gravité radiale : dérive, freinage, sensation, arrivée à la surface.
+- Les zones d'environnement reçues par un client (AxionEngine les lui envoie) et ce qu'il en montre.
+- Le vol d'un engin sur une surface avec l'air approché (traînée, portance, hélices) ; la Lune et sa pesanteur.
+- Le coût : un passage toutes les 10 tics lit 33 hauteurs par surface chargée et toutes les zones de chaque monde ; non
+  mesuré avec 1 000 zones.
 
 ## Reste à vérifier
 
