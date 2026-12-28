@@ -20,6 +20,8 @@ import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.spaceevents.Scenario;
+import fr.eriniumgroup.space.api.spaceevents.ScenarioProgress;
 import fr.eriniumgroup.space.core.events.SpaceEventImpl;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
@@ -44,6 +46,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.ToIntBiFunction;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.CompoundTagArgument;
@@ -136,6 +139,18 @@ public final class SpaceCommands {
                                     return builder.buildFuture();
                                 })
                                 .executes(context -> run(context, SpaceCommands::startEvent)))))
+                .then(Commands.literal("scenario").requires(Permissions.command("event", 0))
+                        .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::scenarios)))
+                        .then(Commands.literal("start").then(Commands.argument("id", ResourceLocationArgument.id())
+                                .suggests((context, builder) -> {
+                                    Stream.concat(Definitions.scenarios().keySet().stream(),
+                                            EriniumSpace.registrations().scenarios.all().stream().map(Scenario::id))
+                                            .map(Id::toString).distinct().forEach(builder::suggest);
+                                    return builder.buildFuture();
+                                })
+                                .executes(context -> run(context, SpaceCommands::startScenario))))
+                        .then(Commands.literal("stop").then(Commands.argument("id", ResourceLocationArgument.id())
+                                .executes(context -> run(context, SpaceCommands::stopScenario)))))
                 .then(Commands.literal("time").executes(context -> run(context, SpaceCommands::time))
                         .then(Commands.literal("rate").requires(Permissions.command("time", 0))
                                 .then(Commands.argument("rate", DoubleArgumentType.doubleArg(0))
@@ -514,8 +529,9 @@ public final class SpaceCommands {
             reply(context, event.type() + ", " + left + ", " + where);
         }
         int past = space.events().finished();
-        context.getSource().sendSuccess(
-                () -> Component.literal(active.size() + " active, " + past + " in history"), false);
+        int waiting = space.events().pendingChains();
+        context.getSource().sendSuccess(() -> Component.literal(active.size() + " active, " + past + " in history, "
+                + waiting + " chained waiting"), false);
         return active.size();
     }
 
@@ -533,6 +549,40 @@ public final class SpaceCommands {
             return 0;
         }
         context.getSource().sendSuccess(() -> Component.literal("Started " + id), true);
+        return 1;
+    }
+
+    private static int scenarios(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        Collection<ScenarioProgress> running = space.events().scenarios();
+        for (ScenarioProgress progress : running) {
+            String where = progress.steps() == 0 ? "suspended, nothing declares it"
+                    : "step " + (progress.step() + 1) + " of " + progress.steps()
+                            + (progress.event().isPresent() ? ", running" : ", waiting");
+            reply(context, progress.scenario() + ", " + where);
+        }
+        context.getSource().sendSuccess(() -> Component.literal(running.size() + " scenario(s)"), false);
+        return running.size();
+    }
+
+    private static int startScenario(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        ResourceLocation id = ResourceLocationArgument.getId(context, "id");
+        try {
+            space.events().startScenario(new Id(id.getNamespace(), id.getPath()));
+        } catch (SpaceRefusedException | IllegalArgumentException e) {
+            context.getSource().sendFailure(Component.literal("Refused: " + e.getMessage()));
+            return 0;
+        }
+        context.getSource().sendSuccess(() -> Component.literal("Started scenario " + id), true);
+        return 1;
+    }
+
+    private static int stopScenario(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        ResourceLocation id = ResourceLocationArgument.getId(context, "id");
+        if (!space.events().stopScenario(new Id(id.getNamespace(), id.getPath()))) {
+            context.getSource().sendFailure(Component.literal("Scenario " + id + " is not running"));
+            return 0;
+        }
+        context.getSource().sendSuccess(() -> Component.literal("Stopped scenario " + id), true);
         return 1;
     }
 

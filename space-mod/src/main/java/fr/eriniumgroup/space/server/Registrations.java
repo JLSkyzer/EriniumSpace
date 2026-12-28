@@ -19,6 +19,7 @@ import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.MachineOwners;
 import fr.eriniumgroup.space.api.surfaces.SurfaceProvider;
 import fr.eriniumgroup.space.api.regions.RegionType;
+import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.api.storage.TableMigration;
@@ -80,6 +81,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<RegionType> regionTypes = new Registry<>("region type");
     final Registry<MachineOwners> machineOwners = new Registry<>("machine owner resolver");
     final Registry<SpaceEventType> eventTypes = new Registry<>("event type");
+    final Registry<Scenario> scenarios = new Registry<>("scenario");
     final Registry<OwnershipProvider> ownershipProviders = new Registry<>("ownership provider");
     final Registry<ClockPolicy> clockPolicies = new Registry<>("clock policy");
     final Registry<StorageBackendFactory> storageBackends = new Registry<>("storage backend");
@@ -207,7 +209,7 @@ public final class Registrations extends RegisterSpaceEvent {
     private List<Registry<?>> registries() {
         return new ArrayList<>(List.of(systems, bodies, motionTypes, components, vesselTypes, destinationTypes,
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
-                regionTypes, machineOwners, eventTypes, ownershipProviders, clockPolicies, storageBackends, migrations,
+                regionTypes, machineOwners, eventTypes, scenarios, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
                 airtightRules, environmentRules, environmentProtections, breathableGases));
     }
@@ -236,6 +238,11 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void body(Body body) {
         bodies.add(body.id(), body, mod());
+    }
+
+    @Override
+    public void scenario(Scenario scenario) {
+        scenarios.add(scenario.id(), scenario, mod());
     }
 
     @Override

@@ -14,6 +14,7 @@ import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.MachineOwners;
 import fr.eriniumgroup.space.api.surfaces.SurfaceProvider;
 import fr.eriniumgroup.space.api.regions.RegionType;
+import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.api.storage.TableMigration;
@@ -165,6 +166,14 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param type le type
      */
     public abstract void eventType(SpaceEventType type);
+
+    /**
+     * Déclare un scénario : une suite d'événements démarrée par {@code EventService.startScenario}. Un data pack de même
+     * identifiant l'emporte.
+     *
+     * @param scenario le scénario
+     */
+    public abstract void scenario(Scenario scenario);
 
     /**
      * Déclare une sorte de propriétaire : faction, ville, entreprise.

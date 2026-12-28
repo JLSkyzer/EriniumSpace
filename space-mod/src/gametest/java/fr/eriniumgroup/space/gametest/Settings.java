@@ -41,7 +41,9 @@ public final class Settings {
             SpaceConfig.ALTITUDE_CLEARANCE_FAR, SpaceConfig.ALTITUDE_TOLERANCE,
             SpaceConfig.GRAVITY_MAX_SPEED, SpaceConfig.RADIATION_RESET_ON_RESPAWN, SpaceConfig.AXION_PUSH,
             SpaceConfig.AXION_MAX_ZONES, SpaceConfig.AXION_MOVE_THRESHOLD, SpaceConfig.AXION_ZONE_CHANGES,
-            SpaceConfig.AXION_HIDDEN_ZONES, SpaceConfig.AXION_DENSITY_PER_KPA, SpaceConfig.AXION_RADIAL_GRAVITY);
+            SpaceConfig.AXION_HIDDEN_ZONES, SpaceConfig.AXION_DENSITY_PER_KPA, SpaceConfig.AXION_RADIAL_GRAVITY,
+            SpaceConfig.EVENT_CATCH_UP, SpaceConfig.EVENT_MAX_ACTIVE, SpaceConfig.EVENT_MAX_CHAIN_DEPTH,
+            SpaceConfig.EVENT_RESTART_GRACE);
     private static final Map<ForgeConfigSpec.ConfigValue<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean listening;
 

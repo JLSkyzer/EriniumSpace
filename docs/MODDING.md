@@ -118,12 +118,81 @@ events.end(shower.id());
 - `place` and `data` say where a new event happens and what it carries. Use only the `Random` of the context, so that
   events caught up after a server was stopped match the ones it would have produced live. `catchUp()` tells such an
   event apart.
-- `SpaceEventStartEvent` (cancelable) and `SpaceEventEndEvent` are posted on the Forge bus. An occurrence that began
-  and ended while the server was stopped goes straight to the history, without either.
+- `SpaceEventStartEvent` (cancelable) and `SpaceEventEndEvent` (with its `EndReason`) are posted on the Forge bus. An
+  occurrence that began and ended while the server was stopped goes straight to the history, without either.
+- `startedAt()` and `endedAt()` give the real dates of an event that began or ended in front of the server.
 - An event whose mod is missing keeps its data and still ends on time.
 - `/space event start mymod:meteor_shower` triggers one.
 
 The engine shows and announces nothing about a mod's events.
+
+### Conditions and consequences
+
+```java
+public final class MeteorShower implements SpaceEventType {
+    public List<EventCondition> conditions() {       // to start
+        return List.of(EventConditions.playersOnline(1),
+                EventConditions.not(EventConditions.inDimension(new Id("minecraft", "the_nether"))));
+    }
+
+    public List<EventCondition> whileConditions() {  // to keep running
+        return List.of(EventConditions.notWhileActive(new Id("mymod", "solar_storm")));
+    }
+
+    public void onTick(EventContext context, SpaceEvent event) {
+        // every events.tickSeconds while it runs: spawn the meteors, hurt, whatever the mod wants
+    }
+
+    public List<EventChain> onEnd(EventContext context, SpaceEvent event, EndReason reason) {
+        return reason == EndReason.EXPIRED ? List.of(new EventChain(new Id("mymod", "debris"), 600)) : List.of();
+    }
+    // id(), interval(), duration()...
+}
+```
+
+- `canStart` and `conditions()` are judged once the event's place and data are prepared, before
+  `SpaceEventStartEvent`. A false one: the event does not happen. A request throws `SpaceRefusedException`
+  (`CONDITION`), a spontaneous occurrence is dropped and the next period tries again, a scheduled one is dropped.
+  `EventService.skippedByCondition(type)` counts them since the server started.
+- `request(type).ignoreConditions()` skips the conditions of the type, not `events.maxActive`.
+- `EventCondition` is a one-method interface: write your own. A condition that throws is false, even under `not`.
+  `EventConditions` offers `allOf`, `anyOf`, `not`, `playersOnline`, `bodyExists`, `afterEvent`, `notWhileActive`,
+  `inDimension` and `environmentAt` (the environment at the event's place).
+- A `while` condition that turns false ends the event (`CONDITION`); an `onTick` that throws ends it (`ERROR`).
+- `onEnd` returns the events that follow. The condition of an `EventChain` is judged when the first one ends; what
+  waits is saved as a type and a time, never as code, and the conditions of the next type are judged when its time
+  comes. A chained event whose mod is missing waits for it. Chains stop at `events.maxChainDepth`.
+
+### Scenarios
+
+A scenario is a list of steps. Each one starts `delay` universe seconds after the previous step's event ended (after
+the scenario was started, for the first), as soon as its condition and those of its type hold; until then the
+scenario waits. Progress is saved. One run per scenario at a time.
+
+```java
+event.scenario(new Scenario(new Id("mymod", "invasion"), List.of(
+        new Scenario.Step(new Id("mymod", "alert"), 0),
+        new Scenario.Step(new Id("mymod", "meteor_shower"), 600, EventConditions.playersOnline(1)))));
+```
+
+Start it with `EventService.startScenario(id)` or `/space scenario start <id>`; nothing starts a scenario on its own.
+
+A data pack can write one, `data/<namespace>/eriniumspace/scenarios/<name>.json` (id `<namespace>:<name>`, wins over
+a scenario of the same id declared in code):
+
+```json
+{
+  "format": 1,
+  "steps": [
+    { "type": "mymod:alert" },
+    { "type": "mymod:meteor_shower", "delay": 600,
+      "condition": { "all_of": [ { "players_online": 1 }, { "not_while_active": "mymod:solar_storm" } ] } }
+  ]
+}
+```
+
+Conditions of a data pack: `players_online` (number), `body_exists`, `in_dimension`, `not_while_active` (ids),
+`after_event` (`{"type": ..., "seconds": ...}`), `all_of`, `any_of` (lists) and `not`.
 
 ### Changing a type from a data pack
 
@@ -136,6 +205,7 @@ The engine shows and announces nothing about a mod's events.
 | `enabled` | no | `false`: it no longer happens on its own. A mod or `/space event start` can still ask for one |
 | `interval` | no | Universe seconds between two occurrences, `0` for none |
 | `duration` | no | Universe seconds an event of this type lasts |
+| `catch_up` | no | After a long stop, occurrences of this type recreated, the current one included; default `events.catchUp` |
 
 Two files for the same type: the first by id is used and the other reported.
 

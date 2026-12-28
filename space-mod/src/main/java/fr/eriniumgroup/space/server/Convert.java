@@ -126,6 +126,7 @@ final class Convert {
             case IN_USE -> SpaceRefusedException.IN_USE;
             case NEWER_DATA -> SpaceRefusedException.NEWER_DATA;
             case WRECKED -> SpaceRefusedException.WRECKED;
+            case CONDITION -> SpaceRefusedException.CONDITION;
         };
         return new SpaceRefusedException(id, message);
     }

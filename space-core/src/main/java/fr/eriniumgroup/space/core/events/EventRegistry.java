@@ -8,6 +8,7 @@ import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -19,8 +20,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Random;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 import java.util.function.ToIntFunction;
 
 /**
@@ -32,7 +35,9 @@ import java.util.function.ToIntFunction;
 public final class EventRegistry {
     private static final String TABLE = "events";
     private static final String CURSORS = "event_cursors";
-    private static final int FORMAT = 2;
+    private static final int FORMAT = 3;
+    /** Sans rang d'enchaînement ni dates réelles. */
+    private static final int FIRST_DATED = 2;
 
     /** Ce qu'un type prépare pour une occurrence. */
     public record Prepared(Anchor anchor, Blob data) {
@@ -54,6 +59,16 @@ public final class EventRegistry {
          * @return vide pour sauter cette occurrence
          */
         Optional<Prepared> prepare(double start, Random random, boolean catchUp);
+
+        /** Occurrences reconstituées au retour d'une absence pour ce type ; zéro ou moins : la limite du registre. */
+        default int caughtUp() {
+            return 0;
+        }
+    }
+
+    /** Pourquoi un événement en cours s'est terminé. */
+    public enum EndReason {
+        EXPIRED, STOPPED, CONDITION, ERROR
     }
 
     /** Qui est prévenu. */
@@ -62,6 +77,10 @@ public final class EventRegistry {
         boolean starting(SpaceEventImpl event);
 
         void ended(SpaceEventImpl event);
+
+        default void ended(SpaceEventImpl event, EndReason reason) {
+            ended(event);
+        }
     }
 
     private final Records store;
@@ -69,6 +88,9 @@ public final class EventRegistry {
     private final int historyKept;
     private final int caughtUp;
     private final ToIntFunction<Id> lawVersion;
+    private final LongSupplier millis;
+    /** Par type, l'heure d'univers de la dernière fin : l'historique, borné, l'oublie. */
+    private final Rows<Double> lastEnds;
     private final Map<UUID, SpaceEventImpl> events = new LinkedHashMap<>();
     private final List<String> problems = new ArrayList<>();
 
@@ -79,6 +101,25 @@ public final class EventRegistry {
      * @param lawVersion  la version actuelle d'une loi de mouvement, négative si elle est inconnue
      */
     public EventRegistry(Records store, long worldSeed, int historyKept, int caughtUp, ToIntFunction<Id> lawVersion) {
+        this(store, worldSeed, historyKept, caughtUp, lawVersion, System::currentTimeMillis);
+    }
+
+    /** @param millis la date réelle, en millisecondes depuis 1970 */
+    public EventRegistry(Records store, long worldSeed, int historyKept, int caughtUp, ToIntFunction<Id> lawVersion,
+            LongSupplier millis) {
+        this.millis = Objects.requireNonNull(millis, "millis");
+        this.lastEnds = new Rows<>(store, "event_last", 1, new Rows.Codec<>() {
+            @Override
+            public void write(DataOutputStream out, Double time) throws IOException {
+                out.writeDouble(time);
+            }
+
+            @Override
+            public Double read(String key, DataInputStream in) throws IOException {
+                return in.readDouble();
+            }
+        });
+        this.problems.addAll(lastEnds.problems());
         this.store = store;
         this.worldSeed = worldSeed;
         this.historyKept = Math.max(0, historyKept);
@@ -98,6 +139,12 @@ public final class EventRegistry {
 
     public List<String> problems() {
         return List.copyOf(problems);
+    }
+
+    /** {@return l'heure d'univers de la dernière fin d'un événement de ce type} */
+    public OptionalDouble lastEnd(Id type) {
+        Optional<Double> last = lastEnds.get(type.toString());
+        return last.isPresent() ? OptionalDouble.of(last.get()) : OptionalDouble.empty();
     }
 
     public Optional<SpaceEventImpl> get(UUID id) {
@@ -154,6 +201,11 @@ public final class EventRegistry {
 
     /** {@return vrai si un événement en cours ou programmé a été arrêté} Un programmé disparaît sans bruit. */
     public boolean end(UUID id, double now, Listener listener) {
+        return end(id, now, listener, EndReason.STOPPED);
+    }
+
+    /** Comme {@link #end(UUID, double, Listener)}, en disant pourquoi à l'auditeur. */
+    public boolean end(UUID id, double now, Listener listener, EndReason reason) {
         SpaceEventImpl event = events.get(id);
         if (event == null || event.state() == SpaceEventImpl.State.ENDED) {
             return false;
@@ -161,7 +213,7 @@ public final class EventRegistry {
         if (event.state() == SpaceEventImpl.State.SCHEDULED) {
             remove(id);
         } else {
-            finish(event.endedAt(Math.max(event.start(), Math.min(now, event.end()))), listener);
+            finish(event.endedAt(Math.max(event.start(), Math.min(now, event.end()))), listener, reason);
             trimHistory();
         }
         return true;
@@ -203,7 +255,8 @@ public final class EventRegistry {
         ByteBuffer read = saved.filter(bytes -> bytes.length == 2 * Long.BYTES).map(ByteBuffer::wrap).orElse(null);
         // Une autre période donne d'autres rangs : on repart du rang courant.
         long last = read != null && read.getDouble() == interval ? Math.min(read.getLong(), due) : due;
-        for (long rank = Math.max(last + 1, due - caughtUp + 1); rank <= due; rank++) {
+        int kept = source.caughtUp() > 0 ? source.caughtUp() : caughtUp;
+        for (long rank = Math.max(last + 1, due - kept + 1); rank <= due; rank++) {
             create(source, interval, rank, liveSince);
         }
         byte[] next = ByteBuffer.allocate(2 * Long.BYTES).putDouble(interval).putLong(due).array();
@@ -234,7 +287,9 @@ public final class EventRegistry {
         }
         if (event.state() == SpaceEventImpl.State.SCHEDULED && event.start() <= now) {
             if (event.end() <= liveSince) {
+                // Arrivé sans le moteur : il n'a pas de date réelle.
                 put(event.withState(SpaceEventImpl.State.ENDED));
+                mark(event);
                 return;
             }
             boolean accepted = listener.starting(event);
@@ -246,16 +301,24 @@ public final class EventRegistry {
                 remove(id);
                 return;
             }
-            event = put(event.withState(SpaceEventImpl.State.ACTIVE));
+            event = put(event.startedOn(millis.getAsLong()));
         }
         if (event.state() == SpaceEventImpl.State.ACTIVE && event.end() <= now) {
-            finish(event.withState(SpaceEventImpl.State.ENDED), listener);
+            finish(event.withState(SpaceEventImpl.State.ENDED), listener, EndReason.EXPIRED);
         }
     }
 
-    private void finish(SpaceEventImpl ended, Listener listener) {
-        put(ended);
-        listener.ended(ended);
+    private void finish(SpaceEventImpl closed, Listener listener, EndReason reason) {
+        SpaceEventImpl ended = put(closed.endedOn(millis.getAsLong()));
+        mark(ended);
+        listener.ended(ended, reason);
+    }
+
+    private void mark(SpaceEventImpl ended) {
+        String type = ended.type().toString();
+        if (Double.isFinite(ended.end()) && lastEnds.get(type).map(last -> last < ended.end()).orElse(true)) {
+            lastEnds.put(type, ended.end());
+        }
     }
 
     private void trimHistory() {
@@ -307,12 +370,16 @@ public final class EventRegistry {
                 Wire.anchor(out, event.anchor(), lawVersion);
             }
             Wire.data(out, event.data());
+            out.writeInt(event.depth());
+            out.writeBoolean(event.unconditional());
+            out.writeLong(event.startedMillis());
+            out.writeLong(event.endedMillis());
         });
     }
 
     private static SpaceEventImpl decode(UUID id, DataInputStream in) throws IOException {
         int format = in.readInt();
-        if (format != FORMAT) {
+        if (format != FORMAT && format != FIRST_DATED) {
             throw new IOException("unknown event format " + format);
         }
         Id type = Wire.id(in);
@@ -320,6 +387,11 @@ public final class EventRegistry {
         double end = in.readDouble();
         SpaceEventImpl.State state = SpaceEventImpl.State.values()[in.readByte()];
         Anchor anchor = in.readBoolean() ? Wire.anchor(in) : null;
-        return new SpaceEventImpl(id, type, start, end, anchor, Wire.data(in), state);
+        SpaceEventImpl event = new SpaceEventImpl(id, type, start, end, anchor, Wire.data(in), state);
+        if (format == FIRST_DATED) {
+            return event;
+        }
+        return new SpaceEventImpl(id, type, start, end, anchor, event.data(), state, in.readInt(), in.readBoolean(),
+                in.readLong(), in.readLong());
     }
 }

@@ -124,6 +124,7 @@ public final class TestDeclarations {
         event.eventType(EventGameTests.type(EventGameTests.STORM, 0));
         event.eventType(EventGameTests.type(EventGameTests.PULSE, 40));
         event.eventType(EventGameTests.type(EventGameTests.QUIET, 40));
+        EventConditionGameTests.declare(event);
         event.regionType(RegionGameTests.type(RegionGameTests.PLAIN));
         event.regionType(RegionGameTests.type(RegionGameTests.BROKEN));
         event.regionType(RegionGameTests.type(RegionGameTests.CLOSED));

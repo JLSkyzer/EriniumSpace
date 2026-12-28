@@ -4,27 +4,39 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.event.SpaceEventEndEvent;
 import fr.eriniumgroup.space.api.event.SpaceEventStartEvent;
+import fr.eriniumgroup.space.api.spaceevents.EndReason;
+import fr.eriniumgroup.space.api.spaceevents.EventChain;
+import fr.eriniumgroup.space.api.spaceevents.EventConditions;
 import fr.eriniumgroup.space.api.spaceevents.EventContext;
 import fr.eriniumgroup.space.api.spaceevents.EventRequest;
 import fr.eriniumgroup.space.api.spaceevents.EventService;
+import fr.eriniumgroup.space.api.spaceevents.Scenario;
+import fr.eriniumgroup.space.api.spaceevents.ScenarioProgress;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEvent;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.events.ChainQueue;
 import fr.eriniumgroup.space.core.events.EventOverride;
 import fr.eriniumgroup.space.core.events.EventRegistry;
+import fr.eriniumgroup.space.core.events.ScenarioRuns;
 import fr.eriniumgroup.space.core.events.SpaceEventImpl;
 import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.MotionType;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Random;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 
@@ -34,21 +46,38 @@ import net.minecraft.server.MinecraftServer;
  *
  * <p>La période et la durée viennent du type, remplacées par ce qu'en dit un data pack. Un événement dont le type est
  * absent est gardé, et finit à son heure.
+ *
+ * <p>Avant de commencer, il passe la limite {@code events.maxActive} puis les conditions de son type ; pendant qu'il
+ * dure, ses conditions de durée et son {@code onTick} ; à sa fin, les enchaînements de son {@code onEnd}, gardés dans
+ * {@link ChainQueue}. Les scénarios avancent d'après {@link ScenarioRuns}. Rien de tout cela ne sauvegarde de code.
  */
 final class EventServiceImpl implements EventService, EventRegistry.Listener {
     private final SpaceServer space;
     private final Registrations types = EriniumSpace.registrations();
     private final EventRegistry registry;
+    private final ChainQueue chains;
+    private final ScenarioRuns runs;
     /** L'heure d'univers au démarrage : ce qui est antérieur s'est passé sans le moteur. */
     private final double liveSince;
+    private final int startedTick;
+    private int hookedTick = Integer.MIN_VALUE / 2;
+    private final Map<Id, Long> skipped = new HashMap<>();
+    /** Pourquoi le dernier départ de chaque événement ajouté à l'instant a été refusé. */
+    private final Map<UUID, Refused.Reason> refusals = new HashMap<>();
+    /** Des départs demandés les uns dans les autres : une fin qui relance aussitôt ne boucle pas. */
+    private int nesting;
 
     EventServiceImpl(SpaceServer space) {
         this.space = space;
         this.liveSince = space.simulation().clock().time();
+        this.startedTick = space.server().getTickCount();
         this.registry = new EventRegistry(space.simulation().store(), space.simulation().worldSeed(),
                 SpaceConfig.EVENT_HISTORY.get(), SpaceConfig.EVENT_CATCH_UP.get(),
                 law -> types.motions().type(law).map(MotionType::version).orElse(-1));
-        registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
+        this.chains = new ChainQueue(space.simulation().store());
+        this.runs = new ScenarioRuns(space.simulation().store());
+        Stream.of(registry.problems(), chains.problems(), runs.problems()).flatMap(List::stream)
+                .forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
         registry.all().forEach(this::upgrade);
     }
 
@@ -89,9 +118,161 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
         return Optional.ofNullable(Definitions.eventOverrides().get(type));
     }
 
-    /** Fait arriver ce qui est dû, commencer et finir ce dont l'heure est venue. */
+    /**
+     * Fait arriver ce qui est dû, commencer et finir ce dont l'heure est venue ; puis les conséquences des événements en
+     * cours, les enchaînements et les scénarios.
+     */
     void tick() {
+        refusals.clear();
         registry.advance(types.eventTypes.all().stream().map(Source::new).toList(), now(), liveSince, this);
+        int tick = space.server().getTickCount();
+        if (tick - hookedTick >= SpaceConfig.EVENT_TICK_SECONDS.get() * 20) {
+            hookedTick = tick;
+            hooks();
+        }
+        followChains();
+        advanceScenarios();
+    }
+
+    /** Les conditions de durée et les conséquences de chaque événement en cours. */
+    private void hooks() {
+        for (SpaceEventImpl listed : registry.active()) {
+            // Ce qu'un événement précédent a fait peut avoir terminé celui-ci.
+            SpaceEventImpl event = registry.get(listed.id())
+                    .filter(e -> e.state() == SpaceEventImpl.State.ACTIVE).orElse(null);
+            SpaceEventType type = event == null ? null : types.eventTypes.get(event.type()).orElse(null);
+            if (type == null) {
+                continue;
+            }
+            EventContext context = hookContext(event, now());
+            // Commencé avant ce démarrage : ses conditions attendent que les joueurs aient pu revenir.
+            boolean judged = event.start() > liveSince
+                    || space.server().getTickCount() - startedTick >= SpaceConfig.EVENT_RESTART_GRACE.get() * 20;
+            if (judged && !ModCalls.allows("whileConditions of " + type.id(), () -> EventConditions
+                    .holds(type.whileConditions(), context, failed("a while condition of " + type.id())))) {
+                registry.end(event.id(), now(), this, EventRegistry.EndReason.CONDITION);
+                continue;
+            }
+            try {
+                type.onTick(context, view(event));
+            } catch (RuntimeException e) {
+                EriniumSpace.LOGGER.error("onTick of space event type {} failed, the event is ended", type.id(), e);
+                registry.end(event.id(), now(), this, EventRegistry.EndReason.ERROR);
+            }
+        }
+    }
+
+    private static Consumer<RuntimeException> failed(String what) {
+        return e -> EriniumSpace.LOGGER.error("{} failed, taken as false", what, e);
+    }
+
+    private boolean full() {
+        int max = SpaceConfig.EVENT_MAX_ACTIVE.get();
+        return max > 0 && registry.active().size() >= max;
+    }
+
+    /** Les enchaînements dont l'heure est venue ; celui dont le type manque, ou qui n'a pas de place, attend. */
+    private void followChains() {
+        for (ChainQueue.Link link : chains.due(now())) {
+            SpaceEventType type = types.eventTypes.get(link.type()).orElse(null);
+            if (type == null) {
+                continue;
+            }
+            if (full()) {
+                break;
+            }
+            // Retiré d'abord : un événement instantané se termine dans l'ajout et peut en attendre un autre.
+            chains.remove(link.id());
+            try {
+                Draft draft = new Draft(type, link.depth());
+                draft.prepare();
+                draft.add();
+            } catch (RuntimeException e) {
+                EriniumSpace.LOGGER.error("Chained space event {} could not be started and is dropped", link.type(), e);
+            }
+        }
+    }
+
+    private Optional<Scenario> scenario(Id id) {
+        Scenario declared = Definitions.scenarios().get(id);
+        return declared != null ? Optional.of(declared) : types.scenarios.get(id);
+    }
+
+    private void advanceScenarios() {
+        for (ScenarioRuns.Run run : runs.all()) {
+            try {
+                scenario(run.scenario()).ifPresent(scenario -> advance(scenario, run.scenario()));
+            } catch (RuntimeException e) {
+                EriniumSpace.LOGGER.error("Scenario {} failed", run.scenario(), e);
+            }
+        }
+    }
+
+    /**
+     * Fait avancer un scénario tant qu'il peut : un événement instantané laisse partir l'étape suivante dans le même
+     * tour, au plus autant de fois qu'il y a d'étapes.
+     */
+    private void advance(Scenario scenario, Id id) {
+        for (int turn = 0; turn <= scenario.steps().size(); turn++) {
+            ScenarioRuns.Run run = runs.get(id).orElse(null);
+            if (run == null) {
+                return;
+            }
+            if (run.event() != null) {
+                SpaceEventImpl current = registry.get(run.event()).orElse(null);
+                if (current != null && current.state() != SpaceEventImpl.State.ENDED) {
+                    return;
+                }
+                next(scenario, run.step() + 1);
+                continue;
+            }
+            if (run.step() >= scenario.steps().size()) {
+                runs.remove(id);
+                return;
+            }
+            if (run.readyAt() > now() || full()) {
+                return;
+            }
+            start(scenario.steps().get(run.step()), run);
+            if (runs.get(id).map(after -> after.event() == null).orElse(true)) {
+                return;
+            }
+        }
+    }
+
+    private void next(Scenario scenario, int step) {
+        if (step >= scenario.steps().size()) {
+            runs.remove(scenario.id());
+        } else {
+            runs.put(new ScenarioRuns.Run(scenario.id(), step, now() + scenario.steps().get(step).delaySeconds(),
+                    null));
+        }
+    }
+
+    /** L'événement d'une étape, si son type est là et si les conditions de l'étape et du type tiennent. */
+    private void start(Scenario.Step step, ScenarioRuns.Run run) {
+        SpaceEventType type = types.eventTypes.get(step.type()).orElse(null);
+        if (type == null) {
+            return;
+        }
+        Draft draft = new Draft(type, 0);
+        draft.prepare();
+        EventContext context = context(draft.start, new Random(draft.id.getLeastSignificantBits()), false,
+                draft.anchor);
+        if (!EventConditions.holds(List.of(step.condition()), context,
+                failed("the condition of a step of scenario " + run.scenario()))) {
+            return;
+        }
+        // Noté avant l'ajout : un événement instantané se termine pendant celui-ci.
+        runs.put(new ScenarioRuns.Run(run.scenario(), run.step(), run.readyAt(), draft.id));
+        // Vide sans refus : terminé aussitôt et déjà sorti de l'historique ({@code events.history} à zéro).
+        if (draft.add().isEmpty() && refusals.containsKey(draft.id)) {
+            runs.put(run);
+        }
+    }
+
+    int pendingChains() {
+        return chains.all().size();
     }
 
     /** Les événements en cours, tels qu'ils sont gardés. */
@@ -132,9 +313,15 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
         }
 
         @Override
+        public int caughtUp() {
+            Optional<EventOverride> override = override(type.id());
+            return override.filter(o -> o.catchUp().isPresent()).map(o -> o.catchUp().getAsInt()).orElse(0);
+        }
+
+        @Override
         public Optional<EventRegistry.Prepared> prepare(double start, Random random, boolean catchUp) {
             try {
-                EventContext context = context(start, random, catchUp);
+                EventContext context = context(start, random, catchUp, null);
                 Anchor anchor = type.place(context).map(EventServiceImpl.this::checked).orElse(null);
                 return Optional.of(new EventRegistry.Prepared(anchor,
                         new Blob(type.dataVersion(), Convert.bytes(type.data(context)))));
@@ -151,7 +338,13 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
                 .orElseGet(() -> ModCalls.ask("duration of " + type.id(), Double.NaN, type::duration));
     }
 
-    private EventContext context(double start, Random random, boolean catchUp) {
+    /** Ce que reçoivent les conditions et les conséquences d'un événement gardé. */
+    private EventContext hookContext(SpaceEventImpl event, double time) {
+        return context(time, new Random(event.id().getLeastSignificantBits() ^ Double.doubleToLongBits(time)),
+                event.start() < liveSince, event.anchor());
+    }
+
+    private EventContext context(double start, Random random, boolean catchUp, Anchor anchor) {
         Universe universe = space.universe().universe();
         return new EventContext() {
             @Override
@@ -178,6 +371,11 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
             public boolean catchUp() {
                 return catchUp;
             }
+
+            @Override
+            public Optional<Anchor> anchor() {
+                return Optional.ofNullable(anchor);
+            }
         };
     }
 
@@ -190,21 +388,75 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
 
     @Override
     public boolean starting(SpaceEventImpl event) {
+        if (full()) {
+            EriniumSpace.LOGGER.warn("Space event {} not started: events.maxActive is reached", event.type());
+            return refused(event, Refused.Reason.LIMIT_REACHED);
+        }
+        SpaceEventType type = types.eventTypes.get(event.type()).orElse(null);
+        if (type != null && !event.unconditional() && !allowed(type, event)) {
+            skipped.merge(event.type(), 1L, Long::sum);
+            return refused(event, Refused.Reason.CONDITION);
+        }
         try {
             if (!ModCalls.accepted(new SpaceEventStartEvent(view(event)))) {
-                return false;
+                return refused(event, Refused.Reason.CANCELLED);
             }
         } catch (SpaceRefusedException e) {
             EriniumSpace.LOGGER.warn("Space event {} refused: {}", event.type(), e.getMessage());
-            return false;
+            return refused(event, Refused.Reason.CANCELLED);
         }
         return true;
     }
 
+    private boolean refused(SpaceEventImpl event, Refused.Reason reason) {
+        refusals.put(event.id(), reason);
+        return false;
+    }
+
+    /** {@code canStart} puis les conditions du type ; ce qui lève refuse. */
+    private boolean allowed(SpaceEventType type, SpaceEventImpl event) {
+        EventContext context = hookContext(event, event.start());
+        return ModCalls.allows("canStart of " + type.id(), () -> type.canStart(context))
+                && ModCalls.allows("conditions of " + type.id(), () -> EventConditions.holds(type.conditions(),
+                        context, failed("a condition of " + type.id())));
+    }
+
     @Override
     public void ended(SpaceEventImpl event) {
+        ended(event, EventRegistry.EndReason.EXPIRED);
+    }
+
+    @Override
+    public void ended(SpaceEventImpl event, EventRegistry.EndReason reason) {
+        EndReason why = EndReason.valueOf(reason.name());
         SpaceServer.guard("space event end listeners",
-                () -> ModCalls.accepted(new SpaceEventEndEvent(view(event))));
+                () -> ModCalls.accepted(new SpaceEventEndEvent(view(event), why)));
+        SpaceEventType type = types.eventTypes.get(event.type()).orElse(null);
+        if (type != null) {
+            SpaceServer.guard("onEnd of " + type.id(), () -> follow(type, event, why));
+        }
+    }
+
+    /** Met en attente ce que la fin de cet événement entraîne. */
+    private void follow(SpaceEventType type, SpaceEventImpl event, EndReason reason) {
+        EventContext context = hookContext(event, now());
+        List<EventChain> links = type.onEnd(context, view(event), reason);
+        int depth = event.depth() + 1;
+        for (EventChain link : links == null ? List.<EventChain>of() : links) {
+            if (link == null || !EventConditions.holds(List.of(link.condition()), context,
+                    failed("the condition of a chain of " + type.id()))) {
+                continue;
+            }
+            if (depth > SpaceConfig.EVENT_MAX_CHAIN_DEPTH.get()) {
+                EriniumSpace.LOGGER.warn("Chain of space events stopped after {}: events.maxChainDepth is reached",
+                        type.id());
+                return;
+            }
+            if (!chains.add(link.type(), now() + link.delaySeconds(), depth, SpaceConfig.EVENT_MAX_PENDING.get())) {
+                EriniumSpace.LOGGER.warn("Chained space event {} dropped: events.maxPending is reached", link.type());
+                return;
+            }
+        }
     }
 
     // Services
@@ -223,6 +475,7 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
         private CompoundTag data;
         private Double duration;
         private Double start;
+        private boolean unconditional;
         private boolean used;
 
         Request(SpaceEventType type) {
@@ -260,28 +513,132 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
         }
 
         @Override
+        public EventRequest ignoreConditions() {
+            unconditional = true;
+            return this;
+        }
+
+        @Override
         public SpaceEvent start() {
             onServerThread();
             if (used) {
                 throw new IllegalStateException("an event request is used once");
             }
             used = true;
-            double now = now();
-            double at = start == null ? now : start;
-            UUID id = UUID.randomUUID();
-            EventContext context = context(at, new Random(id.getLeastSignificantBits()), false);
-            Anchor where = anchor != null ? checked(anchor)
-                    : type.place(context).map(EventServiceImpl.this::checked).orElse(null);
-            CompoundTag content = data != null ? data : type.data(context);
-            double length = duration != null ? duration : EventServiceImpl.duration(type);
-            if (!(length >= 0)) {
+            Draft draft = new Draft(type, 0);
+            if (start != null) {
+                draft.start = start;
+            }
+            draft.anchor = anchor != null ? checked(anchor) : null;
+            draft.data = data;
+            draft.duration = duration;
+            draft.unconditional = unconditional;
+            draft.prepare();
+            if (nesting > SpaceConfig.EVENT_MAX_CHAIN_DEPTH.get()) {
+                throw Convert.refused(Refused.Reason.LIMIT_REACHED, "space events started from the end of each other "
+                        + "more than events.maxChainDepth times");
+            }
+            nesting++;
+            try {
+                return view(draft.add().orElseThrow(() -> {
+                    Refused.Reason reason = refusals.getOrDefault(draft.id, Refused.Reason.CANCELLED);
+                    return Convert.refused(reason, "the start of " + type.id() + " was refused: " + switch (reason) {
+                        case CONDITION -> "a condition of the type is false";
+                        case LIMIT_REACHED -> "events.maxActive is reached";
+                        default -> "cancelled by a mod";
+                    });
+                }));
+            } finally {
+                nesting--;
+            }
+        }
+    }
+
+    /** Un événement à ajouter : ce qu'on n'a pas dit vient du type. */
+    private final class Draft {
+        private final SpaceEventType type;
+        private final int depth;
+        private final UUID id = UUID.randomUUID();
+        private double start = now();
+        private Anchor anchor;
+        private CompoundTag data;
+        private Double duration;
+        private boolean unconditional;
+
+        Draft(SpaceEventType type, int depth) {
+            this.type = type;
+            this.depth = depth;
+        }
+
+        void prepare() {
+            Random random = new Random(id.getLeastSignificantBits());
+            if (anchor == null) {
+                anchor = type.place(context(start, random, false, null)).map(EventServiceImpl.this::checked)
+                        .orElse(null);
+            }
+            if (data == null) {
+                data = type.data(context(start, random, false, anchor));
+            }
+            if (duration == null) {
+                duration = EventServiceImpl.duration(type);
+            }
+            if (!(duration >= 0)) {
                 throw new IllegalArgumentException("space event type " + type.id() + " has no usable duration");
             }
-            SpaceEventImpl event = new SpaceEventImpl(id, type.id(), at, at + length, where,
-                    new Blob(type.dataVersion(), Convert.bytes(content)), SpaceEventImpl.State.SCHEDULED);
-            return view(registry.add(event, now, EventServiceImpl.this).orElseThrow(() -> Convert
-                    .refused(Refused.Reason.CANCELLED, "the start of " + type.id() + " was cancelled by a mod")));
         }
+
+        /** {@return l'événement ajouté, vide s'il a été refusé ou retiré aussitôt} */
+        Optional<SpaceEventImpl> add() {
+            SpaceEventImpl event = new SpaceEventImpl(id, type.id(), start, start + duration, anchor,
+                    new Blob(type.dataVersion(), Convert.bytes(data)), SpaceEventImpl.State.SCHEDULED)
+                    .linked(depth, unconditional);
+            return registry.add(event, now(), EventServiceImpl.this);
+        }
+    }
+
+    @Override
+    public OptionalDouble lastEnd(Id type) {
+        onServerThread();
+        return registry.lastEnd(Objects.requireNonNull(type, "type"));
+    }
+
+    @Override
+    public long skippedByCondition(Id type) {
+        onServerThread();
+        return skipped.getOrDefault(Objects.requireNonNull(type, "type"), 0L);
+    }
+
+    @Override
+    public ScenarioProgress startScenario(Id id) {
+        onServerThread();
+        Scenario scenario = scenario(Objects.requireNonNull(id, "scenario"))
+                .orElseThrow(() -> new IllegalArgumentException("unknown scenario " + id));
+        if (runs.get(id).isPresent()) {
+            throw Convert.refused(Refused.Reason.IN_USE, "scenario " + id + " is already running");
+        }
+        ScenarioRuns.Run run = new ScenarioRuns.Run(id, 0, now() + scenario.steps().get(0).delaySeconds(), null);
+        if (!runs.put(run)) {
+            throw Convert.refused(Refused.Reason.NEWER_DATA, "the saved progress of scenario " + id + " is unreadable");
+        }
+        return progress(run);
+    }
+
+    @Override
+    public boolean stopScenario(Id id) {
+        onServerThread();
+        return runs.remove(Objects.requireNonNull(id, "scenario"));
+    }
+
+    @Override
+    public Collection<ScenarioProgress> scenarios() {
+        onServerThread();
+        return runs.all().stream().map(this::progress).toList();
+    }
+
+    private ScenarioProgress progress(ScenarioRuns.Run run) {
+        return new ScenarioProgress(run.scenario(), run.step(),
+                scenario(run.scenario()).map(scenario -> scenario.steps().size()).orElse(0),
+                Optional.ofNullable(run.event()));
     }
 
     @Override

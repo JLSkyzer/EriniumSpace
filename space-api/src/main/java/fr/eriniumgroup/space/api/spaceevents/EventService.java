@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.api.spaceevents;
 import fr.eriniumgroup.space.core.Id;
 import java.util.Collection;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 
@@ -57,4 +58,38 @@ public interface EventService {
      * @throws IllegalArgumentException s'il n'est ni l'un ni l'autre
      */
     SpaceEvent setData(UUID id, CompoundTag data);
+
+    /**
+     * {@return l'heure d'univers de la dernière fin d'un événement de ce type, vide si aucun ne s'est terminé} Gardée
+     * même quand l'historique l'a oublié.
+     *
+     * @param type le type
+     */
+    OptionalDouble lastEnd(Id type);
+
+    /**
+     * {@return combien d'événements de ce type une condition a empêché de commencer depuis le démarrage}
+     *
+     * @param type le type
+     */
+    long skippedByCondition(Id type);
+
+    /**
+     * {@return le scénario démarré, à sa première étape}
+     *
+     * @param scenario son identifiant
+     * @throws IllegalArgumentException si aucun mod ni data pack ne le déclare
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException s'il est déjà en cours ({@code IN_USE})
+     */
+    ScenarioProgress startScenario(Id scenario);
+
+    /**
+     * {@return {@code true} si un scénario en cours a été arrêté} L'événement de son étape continue.
+     *
+     * @param scenario son identifiant
+     */
+    boolean stopScenario(Id scenario);
+
+    /** {@return les scénarios en cours} */
+    Collection<ScenarioProgress> scenarios();
 }

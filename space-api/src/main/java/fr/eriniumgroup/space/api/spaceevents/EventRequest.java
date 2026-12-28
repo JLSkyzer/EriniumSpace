@@ -37,9 +37,17 @@ public interface EventRequest {
     EventRequest startAt(double time);
 
     /**
+     * {@return cette demande, qui ne tient pas compte des conditions du type} La limite
+     * {@code events.maxActive} s'applique quand même.
+     */
+    EventRequest ignoreConditions();
+
+    /**
      * {@return l'événement, en cours ou programmé}
      *
-     * @throws fr.eriniumgroup.space.api.SpaceRefusedException si un mod annule un départ immédiat
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException pour un départ immédiat, si un mod l'annule, si une
+     *         condition du type est fausse ({@code CONDITION}) ou si trop d'événements sont en cours
+     *         ({@code LIMIT_REACHED}). Un départ programmé qui n'est pas possible à son heure est abandonné.
      */
     SpaceEvent start();
 }

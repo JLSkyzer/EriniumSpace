@@ -19,6 +19,11 @@ public final class SpaceConfig {
 
     public static final ForgeConfigSpec.IntValue EVENT_HISTORY;
     public static final ForgeConfigSpec.IntValue EVENT_CATCH_UP;
+    public static final ForgeConfigSpec.IntValue EVENT_MAX_ACTIVE;
+    public static final ForgeConfigSpec.IntValue EVENT_MAX_CHAIN_DEPTH;
+    public static final ForgeConfigSpec.IntValue EVENT_MAX_PENDING;
+    public static final ForgeConfigSpec.IntValue EVENT_TICK_SECONDS;
+    public static final ForgeConfigSpec.IntValue EVENT_RESTART_GRACE;
 
     public static final ForgeConfigSpec.IntValue DEFAULT_SPEED;
     public static final ForgeConfigSpec.IntValue MINIMUM_VOYAGE_SECONDS;
@@ -160,7 +165,19 @@ public final class SpaceConfig {
         builder.push("events");
         EVENT_HISTORY = builder.comment("Ended space events kept.").defineInRange("history", 200, 0, 100_000);
         EVENT_CATCH_UP = builder.comment("After a long stop, occurrences recreated per event type, "
-                + "the current one included.").defineInRange("catchUp", 20, 1, 10_000);
+                + "the current one included. A data pack may set its own for a type (catch_up).")
+                .defineInRange("catchUp", 20, 1, 10_000);
+        EVENT_MAX_ACTIVE = builder.comment("Space events running at once, 0 for no limit.")
+                .defineInRange("maxActive", 16, 0, 100_000);
+        EVENT_MAX_CHAIN_DEPTH = builder.comment("How many events one chain may bring after the first.")
+                .defineInRange("maxChainDepth", 8, 0, 1000);
+        EVENT_MAX_PENDING = builder.comment("Chained events waiting for their time.")
+                .defineInRange("maxPending", 256, 1, 100_000);
+        EVENT_TICK_SECONDS = builder.comment("Real seconds between two checks of the running events: their while",
+                "conditions and their onTick.").defineInRange("tickSeconds", 1, 1, 3600);
+        EVENT_RESTART_GRACE = builder.comment("Real seconds after a start during which the while conditions of the",
+                "events that began before it are not judged, so that players have time to come back.")
+                .defineInRange("restartGraceSeconds", 30, 0, 3600);
         builder.pop();
 
         builder.push("travel");

@@ -30,6 +30,9 @@ public class SpaceRefusedException extends RuntimeException {
     /** Le véhicule est une épave : il faut la réparer d'abord. */
     public static final Id WRECKED = new Id("eriniumspace", "wrecked");
 
+    /** Une condition du type d'événement est fausse. */
+    public static final Id CONDITION = new Id("eriniumspace", "condition");
+
     private static final long serialVersionUID = 1L;
 
     private final transient Id reason;

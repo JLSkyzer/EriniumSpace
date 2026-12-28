@@ -56,7 +56,7 @@ class EventRegistryTest {
         }
     }
 
-    private static final class Storms implements EventRegistry.Source {
+    private static class Storms implements EventRegistry.Source {
         double interval = 1000;
         double duration = 100;
         final List<Boolean> caughtUp = new ArrayList<>();
@@ -293,12 +293,13 @@ class EventRegistryTest {
                 Id.parse("test:b"), "{\"format\":1,\"type\":\"a:c\",\"interval\":60,\"duration\":5}",
                 Id.parse("test:c"), "{\"format\":1,\"type\":\"a:b\"}",
                 Id.parse("test:d"), "{\"format\":1,\"type\":\"a:d\",\"intervall\":60}",
-                Id.parse("test:e"), "{\"format\":1,\"type\":\"a:e\",\"enabled\":\"no\"}"));
+                Id.parse("test:e"), "{\"format\":1,\"type\":\"a:e\",\"enabled\":\"no\"}",
+                Id.parse("test:f"), "{\"format\":1,\"type\":\"a:f\",\"catch_up\":0}"));
         assertEquals(List.of(
                 new EventOverride(Id.parse("a:b"), false, OptionalDouble.empty(), OptionalDouble.empty()),
                 new EventOverride(Id.parse("a:c"), true, OptionalDouble.of(60), OptionalDouble.of(5))),
                 loaded.items());
-        assertEquals(3, loaded.problems().size(), loaded.problems().toString());
+        assertEquals(4, loaded.problems().size(), loaded.problems().toString());
         assertTrue(loaded.problems().stream().anyMatch(p -> p.contains("intervall")));
     }
 
@@ -322,5 +323,152 @@ class EventRegistryTest {
         assertTrue(registry.get(made.id()).isEmpty(), "the event created in the batch is still there");
         assertEquals(List.of(running), registry.active());
         assertTrue(registry.history().isEmpty());
+    }
+
+    /** Le format 2, écrit à la main : sans rang d'enchaînement ni dates réelles. */
+    @Test
+    void anEventSavedInTheSecondFormatIsStillRead() throws IOException {
+        RecordStore store = RecordStore.open(dir);
+        UUID id = UUID.randomUUID();
+        store.commit(new Transaction().put(new Key("events", id.toString().substring(0, 1), id.toString()),
+                fr.eriniumgroup.space.core.internal.Wire.bytes(out -> {
+                    out.writeInt(2);
+                    fr.eriniumgroup.space.core.internal.Wire.id(out, STORM);
+                    out.writeDouble(10);
+                    out.writeDouble(20);
+                    out.writeByte(ENDED.ordinal());
+                    out.writeBoolean(false);
+                    fr.eriniumgroup.space.core.internal.Wire.data(out, Blob.EMPTY);
+                })));
+        EventRegistry events = new EventRegistry(store, 7, 200, 20, law -> 0);
+        assertTrue(events.problems().isEmpty(), events.problems().toString());
+        SpaceEventImpl read = events.get(id).orElseThrow();
+        assertEquals(new SpaceEventImpl(id, STORM, 10, 20, null, Blob.EMPTY, ENDED), read);
+    }
+
+    @Test
+    void depthAndRealDatesSurviveAReopening() throws IOException {
+        RecordStore store = RecordStore.open(dir);
+        long[] date = {1000};
+        EventRegistry events = new EventRegistry(store, 7, 200, 20, law -> 0, () -> date[0]);
+        SpaceEventImpl asked = new SpaceEventImpl(UUID.randomUUID(), STORM, 0, 500, SOMEWHERE, Blob.EMPTY, SCHEDULED)
+                .linked(3, true);
+        SpaceEventImpl running = events.add(asked, 10, heard).orElseThrow();
+        assertEquals(1000, running.startedMillis());
+        assertEquals(0, running.endedMillis());
+        date[0] = 5000;
+        events.end(running.id(), 20, heard);
+        SpaceEventImpl read = new EventRegistry(store, 7, 200, 20, law -> 0).get(running.id()).orElseThrow();
+        assertEquals(3, read.depth());
+        assertTrue(read.unconditional());
+        assertEquals(1000, read.startedMillis());
+        assertEquals(5000, read.endedMillis());
+    }
+
+    @Test
+    void theLastEndOutlivesTheHistory() throws IOException {
+        RecordStore store = RecordStore.open(dir);
+        EventRegistry events = new EventRegistry(store, 7, 0, 20, law -> 0);
+        assertTrue(events.lastEnd(STORM).isEmpty());
+        SpaceEventImpl running = events.add(new SpaceEventImpl(UUID.randomUUID(), STORM, 0, 500, SOMEWHERE,
+                Blob.EMPTY, SCHEDULED), 10, heard).orElseThrow();
+        events.end(running.id(), 40, heard);
+        assertTrue(events.history().isEmpty());
+        assertEquals(40, new EventRegistry(store, 7, 0, 20, law -> 0).lastEnd(STORM).orElseThrow());
+    }
+
+    @Test
+    void aTypeMayCatchUpItsOwnNumberOfOccurrences() throws IOException {
+        Storms two = new Storms() {
+            @Override
+            public int caughtUp() {
+                return 2;
+            }
+        };
+        two.duration = 1;
+        RecordStore store = RecordStore.open(dir);
+        EventRegistry events = new EventRegistry(store, 7, 200, 20, law -> 0);
+        events.advance(List.of(two), 100, 100, heard);
+        events.advance(List.of(two), 50_000, 50_000, heard);
+        assertEquals(2, events.history().size() + events.active().size());
+    }
+
+    @Test
+    void aLongStopStartsAtMostTheCurrentOccurrence() throws IOException {
+        storms.duration = 100;
+        EventRegistry events = new EventRegistry(RecordStore.open(dir), 7, 200, 20, law -> 0);
+        events.advance(List.of(storms), 100, 100, heard);
+        events.advance(List.of(storms), 50_050, 50_050, heard);
+        assertEquals(20, events.history().size() + events.active().size());
+        assertEquals(List.of("start SCHEDULED"), heard.calls);
+    }
+
+    @Test
+    void theReasonOfAnEndIsSaid() throws IOException {
+        List<EventRegistry.EndReason> reasons = new ArrayList<>();
+        EventRegistry.Listener listener = new EventRegistry.Listener() {
+            @Override
+            public boolean starting(SpaceEventImpl event) {
+                return true;
+            }
+
+            @Override
+            public void ended(SpaceEventImpl event) {
+            }
+
+            @Override
+            public void ended(SpaceEventImpl event, EventRegistry.EndReason reason) {
+                reasons.add(reason);
+            }
+        };
+        EventRegistry events = new EventRegistry(RecordStore.open(dir), 7, 200, 20, law -> 0);
+        for (EventRegistry.EndReason reason : EventRegistry.EndReason.values()) {
+            if (reason != EventRegistry.EndReason.EXPIRED) {
+                UUID id = events.add(new SpaceEventImpl(UUID.randomUUID(), STORM, 0, 500, SOMEWHERE, Blob.EMPTY,
+                        SCHEDULED), 10, listener).orElseThrow().id();
+                events.end(id, 20, listener, reason);
+            }
+        }
+        events.add(new SpaceEventImpl(UUID.randomUUID(), STORM, 0, 5, SOMEWHERE, Blob.EMPTY, SCHEDULED), 10, listener);
+        assertEquals(List.of(EventRegistry.EndReason.STOPPED, EventRegistry.EndReason.CONDITION,
+                EventRegistry.EndReason.ERROR, EventRegistry.EndReason.EXPIRED), reasons);
+    }
+
+    @Test
+    void chainedEventsAreBoundedSavedAndRestoredOnAbandon() throws IOException {
+        fr.eriniumgroup.space.core.storage.CachedStore store = new fr.eriniumgroup.space.core.storage.CachedStore(
+                fr.eriniumgroup.space.core.storage.RecordBackend.open(dir), Runnable::run);
+        ChainQueue chains = new ChainQueue(store);
+        ScenarioRuns runs = new ScenarioRuns(store);
+        assertTrue(chains.add(STORM, 50, 1, 2));
+        assertTrue(chains.add(STORM, 10, 2, 2));
+        assertFalse(chains.add(STORM, 10, 2, 2), "the queue is full");
+        assertEquals(List.of(10.0), chains.due(20).stream().map(ChainQueue.Link::due).toList());
+        ScenarioRuns.Run run = new ScenarioRuns.Run(Id.parse("test:tale"), 1, 30, UUID.randomUUID());
+        assertTrue(runs.put(run));
+
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            chains.remove(chains.due(20).get(0).id());
+            runs.remove(run.scenario());
+            throw new IllegalStateException("not paid");
+        }));
+        assertEquals(2, chains.all().size());
+        assertEquals(run, runs.get(run.scenario()).orElseThrow());
+
+        ChainQueue again = new ChainQueue(store);
+        assertEquals(2, again.all().size());
+        assertEquals(List.of(run), new ScenarioRuns(store).all());
+    }
+
+    @Test
+    void aNewerScenarioProgressIsReportedAndNeverOverwritten() throws IOException {
+        RecordStore store = RecordStore.open(dir);
+        Key key = new Key("event_scenarios", "all", "test:tale");
+        byte[] newer = {0, 0, 0, 9, 1};
+        store.commit(new Transaction().put(key, newer));
+        ScenarioRuns runs = new ScenarioRuns(store);
+        assertEquals(1, runs.problems().size());
+        assertFalse(runs.put(new ScenarioRuns.Run(Id.parse("test:tale"), 0, 0, null)));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(newer, store.get(key).orElseThrow());
     }
 }

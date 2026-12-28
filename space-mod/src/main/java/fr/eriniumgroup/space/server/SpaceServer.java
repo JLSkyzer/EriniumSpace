@@ -91,7 +91,7 @@ public final class SpaceServer {
     private final VesselServiceImpl vessels;
     private final Atmospheres atmospheres;
     private final RegionServiceImpl regions;
-    private final EventServiceImpl events;
+    private EventServiceImpl events;
     private final RegionMirrors mirrors;
     private final Viewpoints viewpoints;
     private final Visibility visibility;
@@ -316,6 +316,16 @@ public final class SpaceServer {
 
     EventServiceImpl events() {
         return events;
+    }
+
+    /** Comme un redémarrage pour les événements : relus de la sauvegarde, avec leurs enchaînements et scénarios. */
+    public void restartEvents() {
+        events = new EventServiceImpl(this);
+    }
+
+    /** Les enchaînements en attente, pour les essais. */
+    public int pendingEventChains() {
+        return events.pendingChains();
     }
 
     ObjectServiceImpl objects() {

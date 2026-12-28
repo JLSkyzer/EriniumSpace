@@ -15,7 +15,12 @@ only matter once it is awake.
 | `storage.backupIntervalMinutes` | `30` | Real minutes between automatic backups, `0` to disable them. Only the built-in `files` backend is backed up by the engine |
 | `storage.backupsKept` | `6` | Backups kept |
 | `events.history` | `200` | Ended space events kept |
-| `events.catchUp` | `20` | After a long stop, occurrences recreated per event type, the current one included |
+| `events.catchUp` | `20` | After a long stop, occurrences recreated per event type, the current one included. A data pack may set another number for one type (`catch_up`) |
+| `events.maxActive` | `16` | Space events running at once, `0` for no limit. Past it, a request is refused (`LIMIT_REACHED`), an occurrence is dropped, a chained event or a scenario step waits |
+| `events.maxChainDepth` | `8` | How many events one chain may bring after the first |
+| `events.maxPending` | `256` | Chained events waiting for their time; past it, further ones are dropped and logged |
+| `events.tickSeconds` | `1` | Real seconds between two checks of the running events: their while conditions and their `onTick` |
+| `events.restartGraceSeconds` | `30` | Real seconds after a start during which the while conditions of the events that began before it are not judged, so that players have time to come back |
 | `travel.defaultSpeed` | `8000` | Metres per universe second of a voyage, when nothing else decides |
 | `travel.minimumSeconds` | `30` | Duration of the shortest voyage, in universe seconds |
 | `vessels.reseatSeconds` | `15` | Seconds a player who was seated has to be seated again after rejoining, before leaving the crew (a cancelable `VesselLeaveEvent`); `0` keeps them aboard for ever |

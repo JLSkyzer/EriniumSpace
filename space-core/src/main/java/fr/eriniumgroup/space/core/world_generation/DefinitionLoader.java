@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BiFunction;
@@ -142,7 +143,8 @@ public final class DefinitionLoader {
         }
     }
 
-    private static final Set<String> EVENT_FIELDS = Set.of("format", "type", "enabled", "interval", "duration");
+    private static final Set<String> EVENT_FIELDS = Set.of("format", "type", "enabled", "interval", "duration",
+            "catch_up");
 
     /** Les réglages des types d'événements ; deux fichiers pour un même type : le premier par identifiant sert. */
     public static Loaded<EventOverride> loadEvents(Map<Id, String> jsonById) {
@@ -152,12 +154,24 @@ public final class DefinitionLoader {
             Id type = fields.id("type");
             EventOverride override = new EventOverride(type, !fields.has("enabled") || fields.bool("enabled"),
                     fields.has("interval") ? OptionalDouble.of(fields.atLeastZero("interval")) : OptionalDouble.empty(),
-                    fields.has("duration") ? OptionalDouble.of(fields.atLeastZero("duration")) : OptionalDouble.empty());
+                    fields.has("duration") ? OptionalDouble.of(fields.atLeastZero("duration")) : OptionalDouble.empty(),
+                    catchUp(fields));
             if (!seen.add(type)) {
                 throw new IllegalArgumentException("another file already sets the event type " + type);
             }
             return override;
         });
+    }
+
+    private static OptionalInt catchUp(Fields fields) {
+        if (!fields.has("catch_up")) {
+            return OptionalInt.empty();
+        }
+        int count = fields.whole("catch_up");
+        if (count < 1) {
+            throw new IllegalArgumentException("field 'catch_up' must be at least 1");
+        }
+        return OptionalInt.of(count);
     }
 
     private static <T> Loaded<T> load(Map<Id, String> jsonById, BiFunction<Id, Fields, T> reader) {

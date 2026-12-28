@@ -4,6 +4,7 @@ import fr.eriniumgroup.space.api.spaceevents.SpaceEvent;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.events.SpaceEventImpl;
 import fr.eriniumgroup.space.core.motion.Anchor;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
@@ -33,6 +34,20 @@ record SpaceEventView(SpaceEventImpl record) implements SpaceEvent {
     @Override
     public double end() {
         return record.end();
+    }
+
+    @Override
+    public Optional<Instant> startedAt() {
+        return date(record.startedMillis());
+    }
+
+    @Override
+    public Optional<Instant> endedAt() {
+        return date(record.endedMillis());
+    }
+
+    private static Optional<Instant> date(long millis) {
+        return millis == 0 ? Optional.empty() : Optional.of(Instant.ofEpochMilli(millis));
     }
 
     @Override

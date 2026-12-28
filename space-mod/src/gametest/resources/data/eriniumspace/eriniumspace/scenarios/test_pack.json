@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "steps": [
+    {
+      "type": "eriniumspace:test_step_a",
+      "condition": { "all_of": [ { "players_online": 0 }, { "not_while_active": "eriniumspace:test_step_a" } ] }
+    },
+    { "type": "eriniumspace:test_step_b", "delay": 0 }
+  ]
+}
