@@ -410,11 +410,19 @@ of it is saved with the entity. Fake players (the machines of other mods) are no
 | `environment.radiation.maxDose` | `1000.0` | A dose grows no further |
 | `environment.radiation.resetOnRespawn` | `false` | A dose survives death; `true` sets it back to zero when a player comes back from death |
 
-One client setting, in `eriniumspace-client.toml`:
+Client settings, in `eriniumspace-client.toml`:
 
 | Key | Default | Description |
 |---|---|---|
 | `environment.client.vacuumSound` | `false` | In a vacuum, the sounds of the world are not heard (music, records and the interface are). The server then sends this client the pressure around it when it changes (5 bytes), and nothing otherwise |
+| `environment.client.sky.worldFloor` | `0.25` | How much of the planets and moons stays visible at noon under a full atmosphere, from 0 to 1. The engine draws no sky: it gives this to the mod that does |
+| `environment.client.sky.objectFloor` | `0.0` | The same for stars, asteroids, comets and stations |
+
+The example mod has one client setting of its own, in `eriniumspace_example-client.toml`:
+
+| Key | Default | Description |
+|---|---|---|
+| `sky.replaceSunAndMoon` | `true` | On the ground of a body, the sun and the moon of the game are replaced by the star and the moons of the universe. `false`: the sky of the game is kept, the neighbouring bodies are drawn over it |
 
 ## Zones
 

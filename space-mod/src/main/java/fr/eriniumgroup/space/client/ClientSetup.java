@@ -17,6 +17,7 @@ final class ClientSetup {
 
     @SubscribeEvent
     static void setup(FMLClientSetupEvent event) {
+        ClientView.INSTANCE.observe(ClientEvents::observe);
         SpaceClientApi.install(() -> ClientView.INSTANCE.received() ? Optional.of(ClientView.INSTANCE) : Optional.empty());
         event.enqueueWork(() -> ModLoader.get().postEvent(PassageVeils.INSTANCE));
     }

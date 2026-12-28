@@ -134,6 +134,7 @@ public final class TestDeclarations {
         ZoneGameTests.declare(event);
         VolumeGameTests.declare(event);
         EnvironmentApplyGameTests.declare(event);
+        SkyGameTests.declare(event);
         event.levelClock(LevelLawGameTests.clock());
         event.levelClock(LevelLawGameTests.brokenClock());
         event.levelWeather(LevelLawGameTests.weather());

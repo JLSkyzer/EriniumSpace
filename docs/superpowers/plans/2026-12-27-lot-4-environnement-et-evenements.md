@@ -911,3 +911,33 @@ en 40 tics (1 275 ms) ; les quatre passes suivantes ne sont pas tenues. Vitesse 
 dépassement à la reprise (engin d'essai `two_seats`, sans le contrôleur du skiff). Sans cadence, l'engin restait à 0
 au bout de 120 tics (2 à 3 s réelles) : notre hypothèse, non mesurée, est qu'un serveur qui ne fait jamais de pause
 laisse trop peu de temps aux tâches de chargement des chunks.
+
+### Tâche 6c : ciel des planètes (28/12, PC fixe depuis une copie locale, mini PC plein)
+
+Fait : loi `eriniumspace:daylight` dans le cœur (`SkyVisibility`, `SkyVisibilityType`, `BuiltinSkyVisibility`),
+`BodyEnvironment.sky` (version 2 du composant), `RegisterSpaceEvent.skyVisibility`, `ClientSpace.localSky()` →
+`LocalSky`, réglages client `environment.client.sky.worldFloor` (0,25) et `objectFloor` (0). Exemple : `SurfaceSky`
+(ciel des surfaces sans le soleil ni la lune du jeu), `SkyFrame`, réglage `sky.replaceSunAndMoon`, astéroïdes, comètes
+et stations dans le ciel des sols, scénario de film `ciel`.
+
+Écarts :
+
+- **Pluie pondérée par l'air** : `× (1 − pluie·air)`. La formule du plan cachait le ciel d'un monde sans air sous la
+  pluie, contre `noAirIsAlwaysFullyVisible`.
+- **La loi est nommée par l'astre** (champ `sky` du composant), comme la loi d'altitude.
+- **Le ciel d'un sol tourne avec l'heure du monde**, plus avec `rotationPeriod` autour de Z (ancien dessin) : l'étoile
+  est là où le jeu met son soleil, pour un observateur à l'équateur.
+- **L'exemple enregistre `minecraft:overworld`** (Terra est l'Overworld) et rend le ciel du jeu ailleurs.
+
+Sonde demandée : sur un jour entier, la lumière de l'Overworld suit `getTimeOfDay`
+(`theLightOfAWorldFollowsTheTimeThatPlacesTheDrawnSun`) ; un joueur sur la Lune reçoit l'heure de la Lune.
+
+Preuves : rouge contre coquilles (cœur 8 sur 8, API 1, `SkyFrameTest` 2 sur 3, `SkyGameTests` du moteur 2 sur 2,
+sonde de lumière) ; les deux essais verts contre la coquille neutralisés (miroir refusé ; joueur laissé dans
+l'Overworld : « sent 12037, the moon is at 23 »). Vert : `build listTemporary` (`@Temporary` 4), moteur `Sky`,
+`Altitude`, `Sync`, `Environment` 47 sur 47, exemple entier 35 sur 35.
+
+Vu sur un vrai client (captures du scénario `ciel`, pas un film) : Hélios à la place du soleil du jeu, le matin et
+dans la lueur du couchant ; Luna pâle le jour ; comète absente le jour, visible la nuit ; étoiles la nuit. Sur Luna :
+ciel noir, Hélios, étoiles, et Terra avec son halo et son croissant quand elle est levée. Depuis ce repère équatorial
+Terra reste souvent sous l'horizon et bouge peu (hauteurs lues : −25°, −24°, −19°, +7°).

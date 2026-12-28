@@ -72,7 +72,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 5 | Volumes étanches, fuites, gravité propre d'un volume (M02, M04) | **fait le 28/12** : `VolumeService`, `AirtightRule`, `VolumeEvent`, zones `eriniumspace:environment_override` de forme `cells`, couche `eriniumspace:zone`, cinq réglages `environment.volume.*` ; 12 essais de cœur et 16 essais en jeu ; `GameTests` ciblés 66 sur 66, `Zone` et `Volume` 33 sur 33 sous `-PaxionOff`, `-Palone` 3 sur 3 (PC fixe), `build listTemporary` vert, `@Temporary` 4 ; rien vu sur un vrai client |
 | 6 | Application aux êtres et aux objets (gravité, souffle, température, doses) ; relecture indépendante | **codée le 28/12** : gravité (créatures et objets), chute, souffle, froid, chaleur, vide, radiation et doses, protections et règles de mods, son du vide (client) ; 27 essais `EnvironmentApplyGameTests` (25 vus rouges ; l'essai de coût n'a pas d'assertion, celui de la flèche plantée n'est tombé que sur un code intermédiaire) et 1 essai `-Palone` (vert dès la coquille : le moteur y dort) ; verts 27 sur 27 (PC fixe), ciblés voisins 115 sur 115 (mini PC), `-PaxionOff` 26 sur 26 et `-Palone` 4 sur 4 (PC fixe), cœur 485, API 7, `build listTemporary` vert, `@Temporary` 4 ; **relecture indépendante à faire avant la tâche 7** ; rien vu sur un vrai client |
 | 6b | Espace lointain : montée qui s'étire et ciel qui suit l'altitude (loi livrée en tâche 2) | **codée le 28/12** : échelle verticale par engin (`Stretches`), altitude au client (`localAltitude`), ciel et courbure dans l'exemple, Terra déclare sa loi ; `AltitudeGameTests` 11 sur 11, `-PaxionOff` 11 sur 11, exemple 32 sur 32, `build listTemporary` vert, `@Temporary` 4 ; **relecture avec la tâche 7** ; rien vu sur un vrai client |
-| 6c | Ciel des planètes : visibilité selon la lumière et l'air, astéroïdes, comètes et stations vus du sol, notre étoile et nos lunes (traînée des météorites en tâche 10) | à faire |
+| 6c | Ciel des planètes : visibilité selon la lumière et l'air, astéroïdes, comètes et stations vus du sol, notre étoile et nos lunes (traînée des météorites en tâche 10) | **faite le 28/12** : loi `eriniumspace:daylight`, `ClientSpace.localSky()`, ciel des sols de l'exemple ; `build listTemporary` vert, moteur ciblé 47 sur 47, exemple 35 sur 35, `@Temporary` 4 ; vu sur captures d'un vrai client (jour, nuit, Luna) ; **relecture avec la tâche 7** |
 | 7 | Fournisseur d'environnement pour AxionEngine (M5b) : pont poussé, zones, gravité radiale `@Temporary` ; relecture indépendante | à faire |
 | 8 | Événements à conditions, conséquences, enchaînements, scénarios, rattrapage par type (L24, L34, M20) | à faire |
 | 9 | Météo spatiale et planétaire (M20, M05, M06) | à faire |
@@ -195,6 +195,17 @@ Ré-épinglage d'AxionEngine du 28/12 (détail dans « Écarts à l'exécution �
   inchangé) ; un retour de l'End vivant n'est pas une mort.
 - **`/space zone list`** : 10 zones par page ; cellules dites par leur nombre, longues valeurs coupées.
 - **HUD de l'exemple** : altitude sur la surface d'un astre, distance **à la surface** (et non au centre) ailleurs.
+
+### Lot 4, tâche 6c (ciel des planètes)
+
+- **La loi de visibilité est nommée par l'astre** (champ `sky` de `eriniumspace:environment`, comme la loi d'altitude) ;
+  la loi du moteur est `eriniumspace:daylight`. Planchers en réglage client : 0,25 (planètes et lunes), 0 (le reste).
+- **La pluie ne cache que ce que l'air porte** (`1 − pluie·air`) : un monde sans air reste à 1.
+- **Le ciel des sols tourne avec l'heure du monde** (étoile à la place du soleil du jeu, observateur à l'équateur) : la
+  lumière, les phases et les places s'accordent. Pas de jour propre par planète au-delà de l'horloge de son monde.
+- **L'exemple remplace le ciel de `minecraft:overworld`** (Terra), rend celui du jeu hors d'un astre connu ; réglage
+  `sky.replaceSunAndMoon` (`true`) pour le garder.
+- Sans `BodyEnvironment`, `localSky()` est vide : tout est visible (Luna et Cinder aujourd'hui, tâche 11).
 
 ## Décisions prises en l'absence de Killian, 27/12
 
@@ -394,6 +405,16 @@ Rien de ce qui suit n'est joué par un essai : aucun vrai client.
   (la chute de la sonde arrive plus vite : 122 m/s contre 47 m/s sans la loi, depuis 110 blocs).
 - La pesanteur de Luna (1,62 m/s²) désormais appliquée dans l'exemple : marche, saut, pose du skiff.
 - Avec des shaders ou Sodium/Embeddium : le ciel de l'exemple n'a été essayé avec aucun.
+
+## Lot 4, tâche 6c : à voir à la main (28/12)
+
+Vu sur captures (client réel) : voir « Écarts à l'exécution » du plan. **Non vu** :
+
+- Les couleurs et les tailles : halo d'Hélios (anneaux verdâtres sur fond noir), Luna petite et terne de nuit (un point
+  d'environ 1° de large, que les nuages du jeu assombrissent), planètes pâles de jour. Valeurs de départ, non jugées.
+- La pluie, le voile d'altitude de la montée par-dessus ce ciel, sous l'eau, dans la lave, sous la cécité.
+- Une station dans le ciel d'un sol ; Cinder ; le Nether et l'End (inchangés, non essayés).
+- Avec des shaders ou Sodium/Embeddium ; un autre mod qui remplace `minecraft:overworld`.
 
 ## Reste à vérifier
 

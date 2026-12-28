@@ -107,4 +107,13 @@ public interface ClientSpace {
     default Optional<LocalAltitude> localAltitude() {
         return Optional.empty();
     }
+
+    /**
+     * {@return ce qu'on voit du ciel là où est le joueur, à cet instant : présent aux mêmes conditions que
+     * {@link #localAltitude()}, vide ailleurs, et par défaut} Vide, la visibilité vaut 1 partout. À lire à chaque image :
+     * le jour, la hauteur et la pluie changent sans que {@link #listen} le dise.
+     */
+    default Optional<LocalSky> localSky() {
+        return Optional.empty();
+    }
 }

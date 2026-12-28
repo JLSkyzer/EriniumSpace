@@ -17,7 +17,7 @@ final class BodyEnvironmentJson {
 
     static BodyEnvironment read(JsonElement json) {
         JsonObject root = object(json, "the environment", Set.of("atmosphere", "albedo", "greenhouse",
-                "background_radiation", "magnetic_shield", "altitude", "zero_y"));
+                "background_radiation", "magnetic_shield", "altitude", "zero_y", "sky"));
         BodyEnvironment.Builder builder = BodyEnvironment.builder()
                 .albedo(number(root, "albedo", 0))
                 .greenhouse(number(root, "greenhouse", 0))
@@ -27,10 +27,13 @@ final class BodyEnvironmentJson {
             builder.atmosphere(atmosphere(root.get("atmosphere")));
         }
         if (root.has("altitude")) {
-            builder.altitude(law(root.get("altitude")));
+            builder.altitude(law(root.get("altitude"), "altitude"));
         }
         if (root.has("zero_y")) {
             builder.zeroY(required(root, "zero_y"));
+        }
+        if (root.has("sky")) {
+            builder.sky(law(root.get("sky"), "sky"));
         }
         return builder.build();
     }
@@ -50,11 +53,11 @@ final class BodyEnvironmentJson {
                 number(air, "surface_temperature", Double.NaN));
     }
 
-    private static LawRef law(JsonElement json) {
-        JsonObject law = object(json, "altitude", Set.of("law", "params"));
+    private static LawRef law(JsonElement json, String what) {
+        JsonObject law = object(json, what, Set.of("law", "params"));
         JsonElement id = law.get("law");
         if (id == null || !id.isJsonPrimitive() || !id.getAsJsonPrimitive().isString()) {
-            throw new IllegalArgumentException("altitude needs a 'law' identifier");
+            throw new IllegalArgumentException(what + " needs a 'law' identifier");
         }
         JsonElement params = law.has("params") ? law.get("params") : new JsonObject();
         return new LawRef(Id.parse(id.getAsString()), object(params, "params", null).toString());
@@ -112,14 +115,17 @@ final class BodyEnvironmentJson {
         addUnlessZero(root, "greenhouse", value.greenhouse());
         addUnlessZero(root, "background_radiation", value.backgroundRadiation());
         addUnlessZero(root, "magnetic_shield", value.magneticShield());
-        value.altitude().ifPresent(law -> {
-            JsonObject altitude = new JsonObject();
-            altitude.addProperty("law", law.id().toString());
-            altitude.add("params", JsonParser.parseString(law.paramsJson()));
-            root.add("altitude", altitude);
-        });
+        value.altitude().ifPresent(law -> root.add("altitude", written(law)));
         value.zeroY().ifPresent(y -> root.addProperty("zero_y", y));
+        value.sky().ifPresent(law -> root.add("sky", written(law)));
         return root;
+    }
+
+    private static JsonObject written(LawRef law) {
+        JsonObject written = new JsonObject();
+        written.addProperty("law", law.id().toString());
+        written.add("params", JsonParser.parseString(law.paramsJson()));
+        return written;
     }
 
     private static void addUnlessZero(JsonObject object, String name, double value) {

@@ -1,17 +1,15 @@
 package fr.eriniumgroup.space.example.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import fr.eriniumgroup.space.api.client.SpaceClientApi;
-import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.example.EriniumSpaceExample;
 import fr.eriniumgroup.space.example.common.Ids;
-import java.util.Optional;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.DimensionSpecialEffects;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
@@ -57,20 +55,6 @@ final class ExampleEffects extends DimensionSpecialEffects {
         return true;
     }
 
-    /** Le ciel d'un astre sans air : celui du jeu, sans les nuages ni la lueur du couchant, qui sont de l'air. */
-    private static final class Airless extends DimensionSpecialEffects.OverworldEffects {
-        @Override
-        public float[] getSunriseColor(float timeOfDay, float partialTick) {
-            return null;
-        }
-
-        @Override
-        public boolean renderClouds(ClientLevel level, int ticks, float partialTick, PoseStack pose, double x,
-                double y, double z, Matrix4f projection) {
-            return true;
-        }
-    }
-
     /** À la déconnexion, ce qui vient du serveur quitté est oublié. */
     @Mod.EventBusSubscriber(modid = EriniumSpaceExample.ID, value = Dist.CLIENT)
     static final class Leaving {
@@ -80,25 +64,22 @@ final class ExampleEffects extends DimensionSpecialEffects {
         }
     }
 
-    /** Les astres voisins dans le ciel des astres posables, et ce ciel qui suit l'altitude. */
+    /**
+     * Les astres voisins dans le ciel des astres posables, et ce ciel qui suit l'altitude, pour les mondes dont
+     * {@link SurfaceSky} n'a pas dessiné le ciel entier.
+     */
     @Mod.EventBusSubscriber(modid = EriniumSpaceExample.ID, value = Dist.CLIENT)
     static final class Neighbours {
         @SubscribeEvent
         static void afterSky(RenderLevelStageEvent event) {
             ClientLevel level = Minecraft.getInstance().level;
             if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_SKY || level == null
-                    || level.dimension() == Ids.SPACE_LEVEL) {
+                    || level.dimension() == Ids.SPACE_LEVEL
+                    || level.effects() instanceof SurfaceSky sky && sky.takeDrawn()) {
                 return;
             }
-            ResourceLocation dimension = level.dimension().location();
-            Optional<AltitudeSky.View> high = AltitudeSky.at(event.getCamera().getPosition().y);
-            high.ifPresent(view -> ExampleSky.renderAltitude(event.getPoseStack(), event.getProjectionMatrix(), view,
-                    level.getTimeOfDay(event.getPartialTick()) * Math.PI * 2));
-            SpaceClientApi.get().flatMap(space -> space.universe()
-                    .bodyByDimension(new Id(dimension.getNamespace(), dimension.getPath())))
-                    .ifPresent(body -> ExampleSky.renderNeighbours(event.getPoseStack(), event.getProjectionMatrix(),
-                            body));
-            high.ifPresent(view -> ExampleSky.renderGround(event.getPoseStack(), view));
+            SurfaceSky.draw(level, event.getPartialTick(), event.getPoseStack(), event.getProjectionMatrix(),
+                    event.getCamera().getPosition().y, false);
         }
 
         /** La brume suit : elle noircit avec le ciel, puis prend la couleur de l'astre vu d'en haut. */
@@ -141,7 +122,10 @@ final class ExampleEffects extends DimensionSpecialEffects {
         @SubscribeEvent
         static void register(RegisterDimensionSpecialEffectsEvent event) {
             event.register(Ids.SPACE_LEVEL.location(), new ExampleEffects());
-            event.register(ResourceLocation.fromNamespaceAndPath(EriniumSpaceExample.ID, "airless"), new Airless());
+            event.register(ResourceLocation.fromNamespaceAndPath(EriniumSpaceExample.ID, "airless"),
+                    new SurfaceSky(false));
+            // Terra et les astres à surface « overworld » : hors d'un astre connu, ce ciel est celui du jeu.
+            event.register(BuiltinDimensionTypes.OVERWORLD_EFFECTS, new SurfaceSky(true));
         }
     }
 }

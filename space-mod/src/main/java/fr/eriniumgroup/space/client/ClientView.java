@@ -5,6 +5,7 @@ import fr.eriniumgroup.space.api.client.ClientSpace;
 import fr.eriniumgroup.space.api.client.DestinationsReply;
 import fr.eriniumgroup.space.api.client.EventView;
 import fr.eriniumgroup.space.api.client.LocalAltitude;
+import fr.eriniumgroup.space.api.client.LocalSky;
 import fr.eriniumgroup.space.api.client.MapEntry;
 import fr.eriniumgroup.space.api.client.ObjectView;
 import fr.eriniumgroup.space.api.client.RegionView;
@@ -12,6 +13,7 @@ import fr.eriniumgroup.space.api.client.TravelReply;
 import fr.eriniumgroup.space.api.client.UniverseChangedEvent;
 import fr.eriniumgroup.space.api.client.VesselView;
 import fr.eriniumgroup.space.api.client.ZoneView;
+import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.zones.ZoneShape;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
@@ -19,10 +21,13 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.LawRef;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.environment.BuiltinSkyVisibility;
+import fr.eriniumgroup.space.core.environment.SkyVisibility;
 import fr.eriniumgroup.space.core.flight.FlightMath;
 import fr.eriniumgroup.space.core.fleet.FleetVessel;
 import fr.eriniumgroup.space.core.fleet.Flight;
@@ -46,10 +51,12 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
@@ -60,6 +67,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.DoubleSupplier;
+import java.util.function.Supplier;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraftforge.common.MinecraftForge;
 
@@ -96,6 +104,8 @@ public final class ClientView implements ClientSpace {
                     EriniumSpace.LOGGER.error("The altitude of {} is ignored: it failed; said once", who, error);
                 }
             });
+    private Supplier<Optional<Observation>> observer = Optional::empty;
+    private final Map<LawRef, SkyVisibility> skyLaws = new HashMap<>();
     private double viewpointAt;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private final Map<Integer, BiConsumer<ViewData.ReplyData, Throwable>> waiting = new LinkedHashMap<>();
@@ -270,6 +280,63 @@ public final class ClientView implements ClientSpace {
         }
         return universe.body(ground.body()).flatMap(body -> altitudes.read(body).map(environment ->
                 new LocalAltitude(body.id(), ground.zeroY(), altitudes.law(environment.altitude()))));
+    }
+
+    /**
+     * Ce que ce client voit de son monde à cet instant, que seul le code réservé au client sait lire.
+     *
+     * @param y           le Y du joueur
+     * @param timeOfDay   la part de jour écoulée depuis midi, celle que suivent le soleil et la lumière
+     * @param rain        la force de la pluie, de 0 à 1
+     * @param worldFloor  le réglage des planètes et des lunes
+     * @param objectFloor le réglage du reste
+     */
+    public record Observation(double y, double timeOfDay, double rain, double worldFloor, double objectFloor) {
+    }
+
+    /** Branche ce que le client observe ; les essais du serveur branchent le leur. */
+    public void observe(Supplier<Optional<Observation>> now) {
+        observer = Objects.requireNonNull(now, "observer");
+    }
+
+    @Override
+    public Optional<LocalSky> localSky() {
+        if (ground == null) {
+            return Optional.empty();
+        }
+        Body body = universe.body(ground.body()).orElse(null);
+        BodyEnvironment environment = body == null ? null : altitudes.read(body).orElse(null);
+        Observation seen = environment == null ? null : observer.get().orElse(null);
+        if (seen == null) {
+            return Optional.empty();
+        }
+        double altitude = new LocalAltitude(body.id(), ground.zeroY(), altitudes.law(environment.altitude()))
+                .metres(seen.y());
+        return Optional.of(new LocalSky(body.id(), BuiltinSkyVisibility.elevation(seen.timeOfDay()),
+                environment.atmosphere().pressureAt(altitude), seen.rain(), skyLaw(environment.sky()),
+                seen.worldFloor(), seen.objectFloor()));
+    }
+
+    /** La loi nommée ; celle du moteur quand aucune ne l'est, ou quand elle manque ou ne se construit pas. */
+    private SkyVisibility skyLaw(Optional<LawRef> reference) {
+        if (reference.isEmpty()) {
+            return BuiltinSkyVisibility.standard();
+        }
+        if (skyLaws.size() >= 1024) {
+            skyLaws.clear();
+        }
+        return skyLaws.computeIfAbsent(reference.get(), named -> {
+            try {
+                return Objects.requireNonNull(EriniumSpace.registrations().findSkyLaw(named.id())
+                        .orElseThrow(() -> new IllegalStateException("no mod declares the sky law " + named.id()))
+                        .create(named.paramsJson()), "no law");
+            } catch (RuntimeException | LinkageError error) {
+                if (brokenLaws.add(named.id())) {
+                    EriniumSpace.LOGGER.error("The sky of {} is ignored: it failed; said once", named.id(), error);
+                }
+                return BuiltinSkyVisibility.standard();
+            }
+        });
     }
 
     private void clearContents() {

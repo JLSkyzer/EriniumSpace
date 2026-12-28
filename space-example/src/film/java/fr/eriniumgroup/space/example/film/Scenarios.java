@@ -9,6 +9,8 @@ import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.example.EriniumSpaceExample;
+import fr.eriniumgroup.space.example.common.SkyFrame;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.example.common.Ids;
@@ -31,6 +33,7 @@ final class Scenarios {
     static List<Shot> named(String name) {
         return switch (name) {
             case "sky" -> sky();
+            case "ciel" -> ciel();
             case "voyage" -> voyage();
             case "exploration" -> exploration();
             case "transit", "transit-mesure" -> transit();
@@ -271,6 +274,104 @@ final class Scenarios {
 
     /** Où le joueur se tenait sur la planète engendrée, pour y revenir après le déchargement du monde. */
     private static Vec3 onPlanet;
+
+    // Le ciel des planètes (lot 4, tâche 6c) : de jour et de nuit, avec et sans air.
+
+    /** Vers un point de l'univers vu du sol d'un astre, tel que le ciel de l'exemple le dessine à cette heure. */
+    private static Supplier<Vec3> fromGround(String ground, Supplier<SpacePos> thing) {
+        return () -> {
+            ClientSpace space = space();
+            SpacePos here = bodyAt(ground);
+            SpacePos star = bodyAt("sun");
+            Vec3d local = SkyFrame.of(star.relativeTo(here), Minecraft.getInstance().level.getTimeOfDay(1.0f))
+                    .local(thing.get().relativeTo(here));
+            return new Vec3(local.x(), local.y(), local.z()).normalize();
+        };
+    }
+
+    private static SpacePos bodyAt(String body) {
+        ClientSpace space = space();
+        return space.universe().poseOf(Ref.body(Ids.id(body)), space.time()).orElseThrow().position();
+    }
+
+    private static SpacePos cometAt() {
+        ClientSpace space = space();
+        return space.events().stream().filter(event -> event.type().equals(Ids.COMET))
+                .flatMap(event -> event.anchor().stream())
+                .flatMap(anchor -> space.poseOf(anchor, space.time()).stream())
+                .map(Pose::position).findFirst().orElse(bodyAt("sun"));
+    }
+
+    /** Écrit au journal ce que le client dit du ciel à cet instant : de quoi lire les images. */
+    private static Runnable tellSky(String when) {
+        return () -> EriniumSpaceExample.LOGGER.info("[film] sky {}: time of day {}, {}", when,
+                Minecraft.getInstance().level.getTimeOfDay(1.0f), space().localSky().map(sky -> "star "
+                        + Math.round(Math.toDegrees(sky.starElevation())) + "°, worlds " + sky.worldVisibility()
+                        + ", objects " + sky.objectVisibility()).orElse("no local sky"));
+    }
+
+    /**
+     * Met l'heure de la nuit où cette chose est la plus haute dans le ciel de ce sol, et l'écrit au journal : certaines,
+     * près de l'étoile, ne se lèvent jamais la nuit.
+     */
+    private static Runnable nightShowing(String ground, Supplier<SpacePos> thing) {
+        return () -> {
+            Minecraft mc = Minecraft.getInstance();
+            SpacePos here = bodyAt(ground);
+            SpacePos star = bodyAt("sun");
+            long best = 18_000;
+            double height = -2;
+            // De 13 500 à 22 500 : l'étoile à plus de 12° sous l'horizon.
+            for (long time = 13_500; time <= 22_500; time += 500) {
+                double up = SkyFrame.of(star.relativeTo(here), mc.level.dimensionType().timeOfDay(time))
+                        .local(thing.get().relativeTo(here)).y()
+                        / thing.get().relativeTo(here).length();
+                if (up > height) {
+                    height = up;
+                    best = time;
+                }
+            }
+            EriniumSpaceExample.LOGGER.info("[film] night time {}, height {}°", best,
+                    Math.round(Math.toDegrees(Math.asin(height))));
+            say("time set " + best).run();
+        };
+    }
+
+    /** Écrit au journal la hauteur d'un astre vu du sol d'un autre. */
+    private static Runnable tellHeight(String ground, String body) {
+        return () -> EriniumSpaceExample.LOGGER.info("[film] {} seen from {}: height {}°", body, ground,
+                Math.round(Math.toDegrees(Math.asin(fromGround(ground, () -> bodyAt(body)).get().y))));
+    }
+
+    private static List<Shot> ciel() {
+        Supplier<Vec3> sun = fromGround("home", () -> bodyAt("sun"));
+        Supplier<Vec3> luna = fromGround("home", () -> bodyAt("moon"));
+        Supplier<Vec3> terra = fromGround("moon", () -> bodyAt("home"));
+        Supplier<Vec3> north = look(0.2, 0.45, -1);
+        List<Shot> shots = new java.util.ArrayList<>(flat(
+                setup("gamerule sendCommandFeedback false"),
+                setup("gamerule doDaylightCycle false"),
+                setup("gamerule doWeatherCycle false"),
+                setup("weather clear"),
+                new Shot("time set 1000", 4, 2, sun, "Terra, le matin : Hélios à la place du soleil du jeu"),
+                act(tellSky("terra day"), 1.5, 2, luna, "Terra, le jour : Luna pâle dans le ciel"),
+                new Shot("space event start eriniumspace_example:comet", 3, 2,
+                        fromGround("home", Scenarios::cometAt), "Terra, le jour : la comète ne se voit pas"),
+                act(nightShowing("home", Scenarios::cometAt), 3, 2, fromGround("home", Scenarios::cometAt),
+                        "Terra, la nuit : la comète"),
+                act(nightShowing("home", () -> bodyAt("moon")), 3, 2, luna, "Terra, la nuit : Luna et les étoiles"),
+                act(tellSky("terra night"), 0.5, 2, north, "Terra, la nuit"),
+                new Shot("time set 12500", 3, 2, sun, "Terra, le couchant"),
+                go("eriniumspace_example:moon"),
+                act(tellSky("luna"), 4, 2, fromGround("moon", () -> bodyAt("sun")), "Luna, sans air : Hélios")));
+        // Quatre quarts de la journée lunaire (40 minutes, passées à 60 fois la vitesse) : Terra est levée à l'un d'eux.
+        for (int quarter = 0; quarter < 4; quarter++) {
+            shots.add(act(tellHeight("moon", "home"), 1.5, 2, terra, "Luna, quart " + (quarter + 1) + " : vers Terra, qui n'est pas toujours levée"));
+            shots.add(new Shot("space time rate 60", 10, 0, null, ""));
+            shots.add(new Shot("space time rate 1", 2, 0, null, ""));
+        }
+        return shots;
+    }
 
     private static Runnable say(String command) {
         return () -> Minecraft.getInstance().player.connection.sendCommand(command);

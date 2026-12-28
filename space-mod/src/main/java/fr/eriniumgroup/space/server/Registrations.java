@@ -32,6 +32,9 @@ import fr.eriniumgroup.space.core.bodies.LawRef;
 import fr.eriniumgroup.space.core.environment.AltitudeLaw;
 import fr.eriniumgroup.space.core.environment.AltitudeLawType;
 import fr.eriniumgroup.space.core.environment.BuiltinAltitudeLaws;
+import fr.eriniumgroup.space.core.environment.BuiltinSkyVisibility;
+import fr.eriniumgroup.space.core.environment.SkyVisibility;
+import fr.eriniumgroup.space.core.environment.SkyVisibilityType;
 import fr.eriniumgroup.space.server.environment.BodyLayer;
 import fr.eriniumgroup.space.server.environment.RegionLayer;
 import fr.eriniumgroup.space.api.zones.ZoneShape;
@@ -85,6 +88,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<SurfaceProvider> surfaceProviders = new Registry<>("surface provider");
     final Registry<EnvironmentProvider> environmentProviders = new Registry<>("environment provider");
     final Registry<AltitudeLawType> altitudeLaws = new Registry<>("altitude law");
+    final Registry<SkyVisibilityType> skyLaws = new Registry<>("sky visibility law");
     final Registry<ZoneType> zoneTypes = new Registry<>("zone type");
     final Registry<ZoneShape.Factory> zoneShapes = new Registry<>("zone shape");
     final Registry<AirtightRule> airtightRules = new Registry<>("airtight rule");
@@ -113,6 +117,21 @@ public final class Registrations extends RegisterSpaceEvent {
         zoneTypes.add(EnvironmentOverride.TYPE, new EnvironmentOverrideType(), EriniumSpace.ID);
         components.add(BodyEnvironment.KEY.id(), BodyEnvironment.KEY, EriniumSpace.ID);
         altitudeLaws.add(BuiltinAltitudeLaws.EXPONENTIAL_FADE, exponentialFade(), EriniumSpace.ID);
+        skyLaws.add(BuiltinSkyVisibility.DAYLIGHT, daylight(), EriniumSpace.ID);
+    }
+
+    private static SkyVisibilityType daylight() {
+        return new SkyVisibilityType() {
+            @Override
+            public Id id() {
+                return BuiltinSkyVisibility.DAYLIGHT;
+            }
+
+            @Override
+            public SkyVisibility create(String paramsJson) {
+                return BuiltinSkyVisibility.of(new LawRef(id(), paramsJson)).orElseThrow();
+            }
+        };
     }
 
     private static AltitudeLawType exponentialFade() {
@@ -189,7 +208,7 @@ public final class Registrations extends RegisterSpaceEvent {
         return new ArrayList<>(List.of(systems, bodies, motionTypes, components, vesselTypes, destinationTypes,
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, ownershipProviders, clockPolicies, storageBackends, migrations,
-                systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, zoneTypes, zoneShapes,
+                systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
                 airtightRules, environmentRules, environmentProtections, breathableGases));
     }
 
@@ -264,6 +283,11 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void altitudeLaw(AltitudeLawType law) {
         altitudeLaws.add(law.id(), law, mod());
+    }
+
+    @Override
+    public void skyVisibility(SkyVisibilityType law) {
+        skyLaws.add(law.id(), law, mod());
     }
 
     @Override
@@ -370,5 +394,10 @@ public final class Registrations extends RegisterSpaceEvent {
     /** {@return la loi d'altitude déclarée sous cet identifiant} Le client s'en sert comme le serveur. */
     public java.util.Optional<AltitudeLawType> findAltitudeLaw(Id id) {
         return altitudeLaws.get(id);
+    }
+
+    /** {@return la loi de visibilité du ciel déclarée sous cet identifiant} Seul le client s'en sert. */
+    public java.util.Optional<SkyVisibilityType> findSkyLaw(Id id) {
+        return skyLaws.get(id);
     }
 }

@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.client;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.config.SpaceClientConfig;
 import fr.eriniumgroup.space.network.SpaceNetwork;
+import java.util.Optional;
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
@@ -29,6 +30,18 @@ public final class ClientEvents {
                 SpaceNetwork.sendListen(wanted);
             }
         }
+    }
+
+    /** Ce que le client voit de son monde, pour {@code ClientSpace.localSky()}. */
+    static Optional<ClientView.Observation> observe() {
+        Minecraft client = Minecraft.getInstance();
+        if (client.level == null || client.player == null) {
+            return Optional.empty();
+        }
+        float partial = client.getFrameTime();
+        return Optional.of(new ClientView.Observation(client.player.getPosition(partial).y,
+                client.level.getTimeOfDay(partial), client.level.getRainLevel(partial),
+                SpaceClientConfig.SKY_WORLD_FLOOR.get(), SpaceClientConfig.SKY_OBJECT_FLOOR.get()));
     }
 
     @SubscribeEvent

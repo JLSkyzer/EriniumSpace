@@ -28,6 +28,7 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.environment.AltitudeLawType;
+import fr.eriniumgroup.space.core.environment.SkyVisibilityType;
 import fr.eriniumgroup.space.core.motion.MotionType;
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.fml.event.IModBusEvent;
@@ -233,6 +234,14 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param law la loi
      */
     public abstract void altitudeLaw(AltitudeLawType law);
+
+    /**
+     * Déclare une loi de visibilité du ciel, que les astres nomment dans le champ {@code sky} de leur
+     * {@code BodyEnvironment}. {@code eriniumspace:daylight} est celle du moteur.
+     *
+     * @param law la loi
+     */
+    public abstract void skyVisibility(SkyVisibilityType law);
 
     /**
      * Déclare un type de zone.

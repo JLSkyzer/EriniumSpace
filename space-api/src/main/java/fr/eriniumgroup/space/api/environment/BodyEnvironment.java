@@ -25,7 +25,7 @@ import java.util.OptionalDouble;
  *                    "composition": {"mymod:oxygen": 0.21}, "surface_temperature": 288},
  *     "albedo": 0.3, "greenhouse": 33, "background_radiation": 0.0000001, "magnetic_shield": 0.9,
  *     "altitude": {"law": "eriniumspace:exponential_fade", "params": {"near": 50, "far": 150, "scale": 20}},
- *     "zero_y": 63}}
+ *     "zero_y": 63, "sky": {"law": "eriniumspace:daylight", "params": {"night_degrees": -12}}}}
  * }</pre>
  *
  * @param atmosphere          the air; {@link AtmosphereProfile#NONE} for none
@@ -36,9 +36,13 @@ import java.util.OptionalDouble;
  * @param altitude            the law that turns the height in its world into an altitude; empty: the altitude is the
  *                            height
  * @param zeroY               the Y of its world at altitude zero; empty: the sea level of the world
+ * @param sky                 the law of what can be seen of the sky from its ground
+ *                            ({@code fr.eriniumgroup.space.core.environment.SkyVisibility}); empty: the engine's,
+ *                            {@code eriniumspace:daylight}
  */
 public record BodyEnvironment(AtmosphereProfile atmosphere, double albedo, double greenhouse,
-        double backgroundRadiation, double magneticShield, Optional<LawRef> altitude, OptionalDouble zeroY) {
+        double backgroundRadiation, double magneticShield, Optional<LawRef> altitude, OptionalDouble zeroY,
+        Optional<LawRef> sky) {
 
     /** Reads and writes the form shown above. Stricter than a record codec: a bad value is an error, never ignored. */
     public static final Codec<BodyEnvironment> CODEC = Codec.PASSTHROUGH.comapFlatMap(dynamic -> {
@@ -51,11 +55,11 @@ public record BodyEnvironment(AtmosphereProfile atmosphere, double albedo, doubl
     }, value -> new Dynamic<>(JsonOps.INSTANCE, BodyEnvironmentJson.write(value)));
 
     /**
-     * The key of the component. Version 1; a data pack that writes no version is read as version 0, which has the same
-     * shape.
+     * The key of the component. Version 2, which added {@code sky}; the older versions, and a data pack that writes no
+     * version (read as 0), have the same shape without it.
      */
     public static final ComponentKey<BodyEnvironment> KEY = new ComponentKey<>(new Id("eriniumspace", "environment"),
-            CODEC, 1, (json, fromVersion) -> json);
+            CODEC, 2, (json, fromVersion) -> json);
 
     /**
      * Checks the values.
@@ -67,12 +71,14 @@ public record BodyEnvironment(AtmosphereProfile atmosphere, double albedo, doubl
      * @param magneticShield      the share of outside radiation it stops
      * @param altitude            its altitude law
      * @param zeroY               the Y at altitude zero
+     * @param sky                 its sky visibility law
      * @throws IllegalArgumentException if a value is impossible
      */
     public BodyEnvironment {
         Objects.requireNonNull(atmosphere, "atmosphere");
         Objects.requireNonNull(altitude, "altitude");
         Objects.requireNonNull(zeroY, "zeroY");
+        Objects.requireNonNull(sky, "sky");
         require(albedo >= 0 && albedo <= 1, "albedo must be between 0 and 1", albedo);
         require(greenhouse >= 0 && Double.isFinite(greenhouse), "greenhouse must not be negative", greenhouse);
         require(backgroundRadiation >= 0 && Double.isFinite(backgroundRadiation),
@@ -99,6 +105,7 @@ public record BodyEnvironment(AtmosphereProfile atmosphere, double albedo, doubl
                 .backgroundRadiation(backgroundRadiation).magneticShield(magneticShield);
         altitude.ifPresent(builder::altitude);
         zeroY.ifPresent(builder::zeroY);
+        sky.ifPresent(builder::sky);
         return builder;
     }
 
@@ -111,6 +118,7 @@ public record BodyEnvironment(AtmosphereProfile atmosphere, double albedo, doubl
         private double magneticShield;
         private LawRef altitude;
         private OptionalDouble zeroY = OptionalDouble.empty();
+        private LawRef sky;
 
         private Builder() {
         }
@@ -186,13 +194,23 @@ public record BodyEnvironment(AtmosphereProfile atmosphere, double albedo, doubl
         }
 
         /**
+         * {@return this builder}
+         *
+         * @param value the law of what can be seen of its sky
+         */
+        public Builder sky(LawRef value) {
+            sky = Objects.requireNonNull(value, "sky");
+            return this;
+        }
+
+        /**
          * {@return the values}
          *
          * @throws IllegalArgumentException if a value is impossible
          */
         public BodyEnvironment build() {
             return new BodyEnvironment(atmosphere, albedo, greenhouse, backgroundRadiation, magneticShield,
-                    Optional.ofNullable(altitude), zeroY);
+                    Optional.ofNullable(altitude), zeroY, Optional.ofNullable(sky));
         }
     }
 }

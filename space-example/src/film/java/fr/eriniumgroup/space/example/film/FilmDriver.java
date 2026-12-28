@@ -101,8 +101,8 @@ public final class FilmDriver {
                     || mc.getSingleplayerServer() != null && mc.getSingleplayerServer().isReady();
             if (mc.level != null && mc.player != null && ready && mc.screen == null) {
                 if (elapsed(shotStart) > 6) {
-                    // Hors du film du ciel, on garde l'interface : les messages font partie de ce qu'on montre.
-                    mc.options.hideGui = SCENARIO.equals("sky");
+                    // Hors des films du ciel, on garde l'interface : les messages font partie de ce qu'on montre.
+                    mc.options.hideGui = SCENARIO.equals("sky") || SCENARIO.equals("ciel");
                     phase = Phase.FILMING;
                     next(mc);
                 }

@@ -245,3 +245,7 @@ Format : [date] | ce qui a mal tourné | cause | règle.
 - [28/12] | `anExpiredHoldIsReleased` tombait en passe complète (« still there 2227 ms after being asked for 2500 ms ») | sa limite est comptée en tics (1 500) et le serveur d'essais les enchaîne sans pause, alors que l'échéance d'une prise est en temps réel | un essai qui attend une échéance ou un travail en temps réel (échéance, disque, terrain d'AxionEngine) se cadence pendant l'attente (`Chunks.pace`) ; ne jamais comparer une durée réelle à une limite en tics
 - [28/12] | Tâches 2 à 6 du lot 4 : douze défauts trouvés à la relecture, tous réels, aucun essai ne les voyait (valeurs non dites écrites à 0, monde fermé gardé, copie périmée qui remet une fuite à zéro) | les essais posaient toujours toutes les grandeurs, lisaient juste après avoir écrit et empilaient leurs objets au même endroit | pour toute donnée partielle, un essai avec **une seule** grandeur dite ; pour tout état réécrit par l'appelant, un essai avec une copie périmée ; une mesure de coût disperse ses sujets
 
+- [28/12] | Première capture du ciel des planètes : deux plans légendés « la comète » et « Terra » filmaient le sol |
+  la chose visée était sous l'horizon à l'heure choisie (près de l'étoile, la comète ne se voit pas à minuit) | un plan
+  qui vise un astre calcule d'abord l'heure où il est levé, écrit sa hauteur au journal, et les images se regardent
+  avant de croire les légendes.

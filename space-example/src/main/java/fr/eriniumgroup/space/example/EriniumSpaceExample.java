@@ -27,6 +27,7 @@ public final class EriniumSpaceExample {
 
     public EriniumSpaceExample(FMLJavaModLoadingContext context) {
         context.registerConfig(ModConfig.Type.SERVER, ExampleConfig.SPEC);
+        context.registerConfig(ModConfig.Type.CLIENT, ExampleClientConfig.SPEC);
         ExampleContent.register(context.getModEventBus());
         context.getModEventBus().addListener(Declarations::register);
         ExampleNetwork.register();

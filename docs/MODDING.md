@@ -212,6 +212,34 @@ on the server and on the client). Everything that speaks of altitude follows it:
 Declaring the component on one body also turns on, in `AUTO` mode, the effects of what every body says (see
 `docs/CONFIGURATION.md`): a body with a law but no `atmosphere` is a vacuum.
 
+## The sky seen from the ground
+
+The engine draws no sky. It says how much of it can be seen: on the client, `ClientSpace.localSky()` gives, where the
+player is on the surface of a body that declares `eriniumspace:environment`, the height of the star above the horizon,
+the air pressure at the player's height, the rain, and two numbers from 0 to 1 to draw with: `worldVisibility()` for
+planets and moons, `objectVisibility()` for everything else (client settings `environment.client.sky.*`). Empty
+elsewhere: draw everything.
+
+The numbers come from a law, the engine's `eriniumspace:daylight` unless the body names another one:
+
+```json
+"sky": { "law": "eriniumspace:daylight", "params": { "night_degrees": -12, "day_degrees": 6, "reference_pressure": 101.325 } }
+```
+
+The air hides what it lights: under `reference_pressure` kPa at noon only the floor remains, at night (the star
+`night_degrees` under the horizon or lower) and without air everything is visible, and rain hides the sky as far as
+there is air. A law of your own is declared with `RegisterSpaceEvent.skyVisibility` (a `SkyVisibilityType`, called on
+the client): `visibility(starElevation, pressureKpa, rain, floor)`. A law that throws hides nothing.
+
+What the example does with it (`client/SurfaceSky`), and what a mod replacing the sun of a world has to know:
+
+- The light of a world follows `Level.getTimeOfDay`. Draw the star from that number, where the game draws its sun, or
+  the light and the picture will disagree. The example turns the whole sky of a surface with it. A day of its own for
+  each planet is only what the world's clock gives (see "The day, the weather and the seed of a world").
+- `DimensionSpecialEffects` are registered by name, for every world using that name: the example registers
+  `minecraft:overworld` and gives the sky of the game back where it knows no body. Another mod registering the same
+  name, or a shader pack, can take the sky over.
+
 ## Vehicle bodies and crews (Java)
 
 A `VesselType` names the AxionEngine definition of its body (`definition`), or a mod gives the body itself with a
