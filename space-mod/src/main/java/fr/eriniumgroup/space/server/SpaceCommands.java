@@ -83,7 +83,9 @@ public final class SpaceCommands {
                 .then(Commands.literal("environment")
                         .executes(context -> run(context, (command, space) -> environment(command, space,
                                 BlockPos.containing(command.getSource().getPosition()))))
+                        // Sonder un autre bloc dirait l'air d'une base ennemie : réservé comme le reste.
                         .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                                .requires(Permissions.command("environment", 0))
                                 .executes(context -> run(context, (command, space) -> environment(command, space,
                                         BlockPosArgument.getBlockPos(command, "pos"))))))
                 .then(Commands.literal("event").requires(Permissions.command("event", 0))

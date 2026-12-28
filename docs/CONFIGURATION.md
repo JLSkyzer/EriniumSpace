@@ -326,7 +326,9 @@ the same dimension keeps its values, and the engine follows the scale each craft
 ## Environment
 
 Gravity, air, temperature and radiation at any block or point of space (`SpaceService.environment()`,
-`/space environment [pos]`, open to everyone). The engine gives no body any value: a body says what it is like with the
+`/space environment [pos]`). Anyone may ask about where they stand; naming another block (`pos`) takes
+`permissions.operator_level` or the Rank key `eriniumspace.command.environment`, because it would tell a player the air
+of a base they cannot see. The engine gives no body any value: a body says what it is like with the
 component `eriniumspace:environment`, written by a data pack or a mod.
 
 | Key | Default | Description |
@@ -352,4 +354,4 @@ Erinium Rank Renewed is optional. When it is there, these keys are declared:
 | `eriniumspace.admin` | boolean | Counts as operator |
 | `eriniumspace.vessel.max` | integer | Vehicles this player may own; `-1` (default) keeps `limits.vesselsPerOwner`, `0` forbids |
 | `eriniumspace.region.max` | integer | Regions this player may own; `-1` (default) keeps `limits.regionsPerOwner`, `0` forbids |
-| `eriniumspace.command.<name>` | boolean | Use one administration command: `event`, `time`, `stats`, `check`, `backup` |
+| `eriniumspace.command.<name>` | boolean | Use one administration command: `event`, `time`, `stats`, `check`, `backup`, `dock`, `undock`, `links`, `energy`, `environment` (`/space environment <pos>`) |

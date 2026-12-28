@@ -98,8 +98,9 @@ rien n'est publié) :
 - Dans l'espace, le vide est dit ; sur une surface sans données, seule la gravité ; ailleurs, rien (lu comme zéro). La
   tâche 6 n'appliquera que ce qui est dit.
 - Une loi de rayonnement et de température réglable : `luminosityScale` 1, `starDoseAtOneMetre` 0.
-- `/space environment [pos]` ouvert à tous, comme le dit le plan (« niveau 0 ») : un joueur peut donc interroger un bloc
-  lointain, dont l'air d'une base. À restreindre si ce n'est pas voulu.
+- `/space environment` sans argument reste ouvert à tous ; avec `[pos]`, il demande désormais le niveau opérateur
+  (`permissions.operator_level`, 2 par défaut, ou la clé Rank `eriniumspace.command.environment`) : sans cela un joueur
+  sondait l'air d'une base ennemie. Décidé avant la tâche 4 (option recommandée), à relire.
 - `EnvironmentExposureEvent` reporté à la tâche 6.
 - `invalidate()` et `explain(Pose)` ajoutés à l'API ; demandes emboîtées d'un fournisseur limitées à 8.
 - Essais joués sur le PC fixe, le mini PC étant pris par une mesure sensible d'une autre session.

@@ -682,43 +682,82 @@ public final class EnvironmentGameTests {
 
     // La commande
 
+    /** Ce que la commande répond à une source de ce niveau de permission, posée au niveau de la mer de Terra. */
+    private static final class Ear implements CommandSource {
+        private final List<String> said = new ArrayList<>();
+        private final MinecraftServer server;
+        private final Vec3 at;
+
+        Ear(World world) {
+            this.server = world.helper().getLevel().getServer();
+            this.at = Vec3.atCenterOf(world.above(0));
+        }
+
+        String ask(int permission, String command) {
+            said.clear();
+            server.getCommands().performPrefixedCommand(new CommandSourceStack(this, at, Vec2.ZERO, server.overworld(),
+                    permission, "environment", Component.literal("environment"), server, null), command);
+            return String.join("\n", said);
+        }
+
+        @Override
+        public void sendSystemMessage(Component message) {
+            said.add(message.getString());
+        }
+
+        @Override
+        public boolean acceptsSuccess() {
+            return true;
+        }
+
+        @Override
+        public boolean acceptsFailure() {
+            return true;
+        }
+
+        @Override
+        public boolean shouldInformAdmins() {
+            return false;
+        }
+    }
+
+    /** Un bloc choisi, haut au-dessus de l'origine : la gravité qui y reste s'écrit 8.11. */
+    private static String elsewhere(World world) {
+        return "space environment 0 " + (world.level().getSeaLevel() + HIGH_UP) + " 0";
+    }
+
     @GameTest(template = "empty")
     public static void theCommandPrintsTheLayers(GameTestHelper helper) {
         World world = World.of(helper);
-        MinecraftServer server = helper.getLevel().getServer();
-        List<String> said = new ArrayList<>();
-        CommandSource ear = new CommandSource() {
-            @Override
-            public void sendSystemMessage(Component message) {
-                said.add(message.getString());
-            }
-
-            @Override
-            public boolean acceptsSuccess() {
-                return true;
-            }
-
-            @Override
-            public boolean acceptsFailure() {
-                return true;
-            }
-
-            @Override
-            public boolean shouldInformAdmins() {
-                return false;
-            }
-        };
-        // Sans aucune permission : la commande est de niveau 0.
-        CommandSourceStack source = new CommandSourceStack(ear, Vec3.atCenterOf(world.above(0)), Vec2.ZERO,
-                server.overworld(), 0, "environment", Component.literal("environment"), server, null);
-        server.getCommands().performPrefixedCommand(source, "space environment");
-        String here = String.join("\n", said);
+        Ear ear = new Ear(world);
+        // Sans aucune permission : chacun peut demander où il est.
+        String here = ear.ask(0, "space environment");
         helper.assertTrue(here.contains("eriniumspace:body") && here.contains("9.81"), "printed: " + here);
-        said.clear();
-        server.getCommands().performPrefixedCommand(source,
-                "space environment 0 " + (world.level().getSeaLevel() + HIGH_UP) + " 0");
-        String there = String.join("\n", said);
+        String there = ear.ask(2, elsewhere(world));
         helper.assertTrue(there.contains("8.11"), "printed: " + there);
         helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void anotherPlaceIsForOperatorsOnly(GameTestHelper helper) {
+        World world = World.of(helper);
+        Ear ear = new Ear(world);
+        for (int permission : new int[] {0, 1}) {
+            String there = ear.ask(permission, elsewhere(world));
+            helper.assertTrue(!there.contains("8.11") && !there.contains("eriniumspace:body"),
+                    "a source of level " + permission + " sounded another place: " + there);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "environmentOperator")
+    public static void theLevelForAnotherPlaceFollowsTheOperatorLevel(GameTestHelper helper) {
+        World world = World.of(helper);
+        Ear ear = new Ear(world);
+        Settings.hold(SpaceConfig.OPERATOR_LEVEL, 0);
+        world.onceSet(() -> {
+            String there = ear.ask(0, elsewhere(world));
+            helper.assertTrue(there.contains("8.11"), "operator_level 0 does not open it: " + there);
+        });
     }
 }
