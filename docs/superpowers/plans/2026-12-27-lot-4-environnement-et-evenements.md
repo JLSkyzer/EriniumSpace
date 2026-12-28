@@ -1153,3 +1153,39 @@ corrigés (engin sans joueur à côté, pas d'avance du bloc affiché, état att
 `build :space-api:javadoc listTemporary` vert, cœur 529, API 10, exemple 32, `@Temporary` 5. Non vu rouge :
 `nothingFallsWithoutDeclaration`. Rien sur un vrai client (ni la traînée, dessinée à la tâche 11) ; aucune charge à
 plusieurs météorites mesurée ; relecture indépendante (step 7) à faire.
+
+### Relecture indépendante des tâches 8, 9 et 10 (28/12, mini PC)
+
+Relu : `fb29d5f`, `02f8ca2`, `df82720`. Chaque défaut retenu a été vu rouge sur le code relu (assertion), corrigé, puis vu
+vert.
+
+- **Annuler une météorite depuis un écouteur ne l'arrêtait pas** (grave) : dans `MeteorImpactEvent`, le cratère était quand
+  même posé ; sur un engin, l'impulsion était quand même donnée ; la fin était annoncée et comptée deux fois, et le bloc
+  affiché d'une météorite non consommée pouvait rester. Elle ne finit plus qu'une fois, et l'état est relu après chaque appel
+  à du code de mod (loi de vol, loi de cratère, les deux événements, l'impulsion).
+- **Le premier choc coûtait surtout une écriture forcée** (moyen) : la prise de chunks d'une construction était écrite et
+  forcée sur le disque pendant le tick, à chaque pose et à chaque cratère (8,0 ms en moyenne, 10,8 au pire, 85 à froid). Le
+  lot 3 ne forçait déjà plus son relâchement ; la prise ne l'est plus non plus : un arrêt entre-temps laisse au pire un billet
+  sans entrée, que le validateur de Forge retire. Après : 0,07 ms ; tic du choc 6,3 puis 4,9 ms (`-PaxionOff` 8,6 et 6,1),
+  contre 22 à 26 ms à chaud à la tâche 10. La comparaison du premier choc n'est pas à charge égale (essai seul avant, au
+  milieu de 126 après).
+- **Cratères en attente** (faible) : leur nombre n'est borné par aucun réglage et tous se retentaient dans le même tick (11
+  dans l'essai), chacun en retriant son plan. Un seul par tick ; au-delà de 20 en attente, chacun revient moins souvent.
+- **Monde fermé gardé en mémoire** (faible) : les 64 météorites finies consultables retenaient leur `ServerLevel`. Lâché dès
+  que plus rien n'en a besoin.
+- **`catch_up` d'un data pack sans borne haute** (moyen) : un grand nombre figeait le démarrage à préparer les occurrences.
+  Même borne que le réglage, 10 000.
+- **Étape de scénario qui lève** (faible) : type ou condition en panne étaient retentés, avec leur trace, à chaque tour des
+  événements. Ils attendent `events.scenarioRetrySeconds`, comme une étape refusée.
+- **`PlacementGameTests.anAssemblyInTheWayRefuses`** : essai instable, pas un défaut. Il soumettait après 5 ticks dans des
+  chunks qu'il n'attendait pas (la cible lointaine n'était même pas forcée) ; `UNREACHABLE` est la réponse voulue tant que
+  les entités d'un chunk ne sont pas là. Il les force et les attend.
+
+Laissé : un cratère de mod plus grand que `structures.maxVolume` est trié avant d'être refusé ; une région créée pendant
+qu'un cratère se pose ne l'arrête pas ; `boost` accepte un corps qui n'est pas une étoile.
+
+Ajouts pour les essais : `CachedStore.hasPending()`, `SpaceServer.meteorRetriesInOneTick()` et `meteorsHolding(level)`.
+
+Preuves : rouge, 5 essais de jeu sur 8 ciblés et 1 JUnit ; vert, `build listTemporary` (`@Temporary` 5), 126 essais de jeu sur
+126 (`Meteor`, `Placement`, `Capture`, `ChunkHold`, `EventCondition`, `Event`, `SpaceWeather`, `Service`), `-PaxionOff`
+`MeteorGameTests` 19 sur 19. Non rejoué : `-Palone`, l'exemple, la passe complète (tâche 11).

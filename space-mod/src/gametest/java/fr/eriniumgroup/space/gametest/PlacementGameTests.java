@@ -73,6 +73,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
@@ -2015,7 +2016,15 @@ public final class PlacementGameTests {
         Id id = plan("craft");
         Assembly[] craft = new Assembly[1];
         String[] before = new String[1];
+        // La zone visée plus loin est hors des chunks de l'essai, et les entités d'un chunk arrivent après ses blocs : tant
+        // qu'elles n'étaient pas là, le refus attendu pour l'engin était rendu « injoignable ».
+        BlockPos far = at.offset(-40, 0, 0);
+        List<BlockPos> zones = List.of(at, far, far.offset(8, 0, 0));
+        List<ChunkPos> forced = zones.stream().map(ChunkPos::new).distinct()
+                .filter(chunk -> level.setChunkForced(chunk.x, chunk.z, true)).toList();
+        Chunks.Await await = new Chunks.Await(helper);
         helper.startSequence()
+                .thenWaitUntil(guard(() -> await.until(level, zones)))
                 .thenExecute(guard(() -> {
                     vanilla(helper, id, 2, 1, 1, List.of("minecraft:stone"), new int[][] {{0, 0, 0, 0}});
                     before[0] = left(helper);
@@ -2041,6 +2050,30 @@ public final class PlacementGameTests {
                     clearPlace.cancel();
                     craft[0].remove();
                     structures(helper).delete(id);
+                    forced.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
+                }))
+                .thenSucceed();
+    }
+
+    /** Commencer une construction ne force rien sur le disque pendant le tick : sa prise de chunks attend le vidage. */
+    @GameTest(template = "empty", batch = "placement_start_cost", timeoutTicks = 400)
+    public static void aJobStartForcesNothingToDisk(GameTestHelper helper) {
+        Settings.reset();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 29);
+        Id id = plan("start_cost");
+        Chunks.Await await = new Chunks.Await(helper);
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> await.until(level, List.of(at))))
+                .thenExecute(guard(() -> {
+                    vanilla(helper, id, 2, 1, 1, List.of("minecraft:stone"), new int[][] {{0, 0, 0, 0}});
+                    var store = fr.eriniumgroup.space.server.SpaceServer.get().simulation().store();
+                    store.flush();
+                    StructureJob<StructureResult> job = structures(helper).place(id).at(OVERWORLD, at).submit();
+                    boolean waiting = store.hasPending();
+                    job.cancel();
+                    structures(helper).delete(id);
+                    helper.assertTrue(waiting, "the start of the job was forced to disk on the server thread");
                 }))
                 .thenSucceed();
     }

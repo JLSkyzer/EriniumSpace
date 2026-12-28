@@ -269,6 +269,11 @@ public final class CachedStore implements Records {
         }
     }
 
+    /** {@return si des écritures attendent encore le support : rien ne les a encore forcées jusqu'à lui} */
+    public synchronized boolean hasPending() {
+        return !pending.isEmpty();
+    }
+
     /** Demande un vidage au fil d'écriture ; un échec y est signalé, et les données attendent le suivant. */
     public void flushLater() {
         if (scheduled.compareAndSet(false, true)) {

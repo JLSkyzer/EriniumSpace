@@ -379,6 +379,16 @@ public final class SpaceServer {
         meteors.resetMeasures();
     }
 
+    /** {@return le plus de cratères en attente retentés dans un même tick depuis la remise à zéro} (essais) */
+    public int meteorRetriesInOneTick() {
+        return meteors.mostRetries();
+    }
+
+    /** {@return combien de météorites du moteur retiennent encore ce monde en mémoire} (essais) */
+    public int meteorsHolding(net.minecraft.server.level.ServerLevel level) {
+        return meteors.holding(level);
+    }
+
     /** Le registre des chunks tenus : de quoi écrire une prise à la main, comme un arrêt brutal la laisserait. */
     public fr.eriniumgroup.space.core.holds.HoldLedger chunkLedger() {
         return holds.ledger();

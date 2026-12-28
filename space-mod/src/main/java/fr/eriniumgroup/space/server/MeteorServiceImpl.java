@@ -33,6 +33,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import net.minecraft.commands.arguments.ParticleArgument;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
@@ -68,6 +69,8 @@ final class MeteorServiceImpl implements MeteorService {
     private final Set<Id> broken = new HashSet<>();
     private long tickNanos;
     private long maxTickNanos;
+    /** Le plus de cratères en attente retentés dans un même tick, depuis la dernière remise à zéro (essais). */
+    private int mostRetries;
 
     MeteorServiceImpl(SpaceServer space) {
         this.space = space;
@@ -271,11 +274,17 @@ final class MeteorServiceImpl implements MeteorService {
                 flight.end(Meteor.State.ABANDONED);
             }
         }
-        for (MeteorFlight flight : List.copyOf(waiting)) {
-            if (flight.retryDue(RETRY_TICKS)) {
+        // Un seul cratère en attente par tick : rien ne borne leur nombre, et chacun retrie tout son plan. Ceux qu'on retente
+        // repassent en queue : au-delà de RETRY_TICKS en attente, chacun revient simplement moins souvent.
+        int retries = 0;
+        for (MeteorFlight flight : waiting) {
+            if (flight.retryDue()) {
+                retries++;
                 SpaceServer.guard("meteor crater", () -> place(flight));
+                break;
             }
         }
+        mostRetries = Math.max(mostRetries, retries);
         tickNanos = System.nanoTime() - start;
         maxTickNanos = Math.max(maxTickNanos, tickNanos);
     }
@@ -321,6 +330,11 @@ final class MeteorServiceImpl implements MeteorService {
                 return;
             }
         }
+        // Annulée pendant la soumission (un écouteur de la construction) : plus rien à attendre.
+        if (flight.wanted() == null) {
+            waiting.remove(flight);
+            return;
+        }
         if (later == null) {
             // Il ne reste rien à écrire.
             flight.placed(null);
@@ -328,7 +342,9 @@ final class MeteorServiceImpl implements MeteorService {
         } else if (flight.expired(SpaceConfig.METEOR_CRATER_RETRY_SECONDS.get() * 20L)) {
             flight.failed(later);
             waiting.remove(flight);
-        } else if (!waiting.contains(flight)) {
+        } else {
+            flight.retryIn(RETRY_TICKS);
+            waiting.remove(flight);
             waiting.add(flight);
         }
     }
@@ -399,6 +415,17 @@ final class MeteorServiceImpl implements MeteorService {
 
     void resetMeasures() {
         maxTickNanos = 0;
+        mostRetries = 0;
+    }
+
+    int mostRetries() {
+        return mostRetries;
+    }
+
+    /** {@return combien de météorites, en vol, en attente ou gardées finies, retiennent encore ce monde} */
+    int holding(ServerLevel level) {
+        return (int) Stream.of(flights.values(), ended.values(), waiting).flatMap(Collection::stream).distinct()
+                .filter(flight -> flight.level() == level).count();
     }
 
     void onServerThread() {

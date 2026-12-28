@@ -11,6 +11,7 @@ import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
 import fr.eriniumgroup.space.api.meteors.Meteor;
 import fr.eriniumgroup.space.api.meteors.MeteorCrater;
+import fr.eriniumgroup.space.api.meteors.MeteorEndEvent;
 import fr.eriniumgroup.space.api.meteors.MeteorImpactEvent;
 import fr.eriniumgroup.space.api.meteors.MeteorService;
 import fr.eriniumgroup.space.api.meteors.MeteorSpec;
@@ -101,6 +102,12 @@ public final class MeteorGameTests {
     private static final Set<UUID> CANCELLED_IMPACTS = new HashSet<>();
     private static final Map<UUID, MeteorImpactEvent> IMPACTS = new HashMap<>();
     private static final Map<UUID, MeteorVehicleHitEvent> HITS = new HashMap<>();
+    /** Les météorites qu'un écouteur annule au choc, ou en touchant un engin ; et les fins annoncées de chacune. */
+    private static final Set<UUID> CANCEL_ON_IMPACT = new HashSet<>();
+    private static final Set<UUID> CANCEL_ON_HIT = new HashSet<>();
+    /** Parmi ces dernières, celles que l'écouteur laisse ensuite continuer leur vol. */
+    private static final Set<UUID> NOT_CONSUMED = new HashSet<>();
+    private static final Map<UUID, Integer> ENDS = new HashMap<>();
     private static boolean listening;
     /** Où la tempête d'essai lance sa météorite ; {@code null} : nulle part. */
     private static Vec3d stormEntry;
@@ -160,9 +167,20 @@ public final class MeteorGameTests {
             if (CANCELLED_IMPACTS.contains(id)) {
                 event.setCanceled(true);
             }
+            if (CANCEL_ON_IMPACT.contains(id)) {
+                event.impact().meteor().cancel();
+            }
         });
-        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, MeteorVehicleHitEvent.class,
-                event -> HITS.put(event.meteor().id(), event));
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, MeteorVehicleHitEvent.class, event -> {
+            UUID id = event.meteor().id();
+            HITS.put(id, event);
+            if (CANCEL_ON_HIT.contains(id)) {
+                event.setConsumed(!NOT_CONSUMED.contains(id));
+                event.meteor().cancel();
+            }
+        });
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, MeteorEndEvent.class,
+                event -> ENDS.merge(event.meteor().id(), 1, Integer::sum));
     }
 
     /** Une place à soi : ses chunks, sa dalle, et de quoi tout défaire. */
@@ -653,6 +671,101 @@ public final class MeteorGameTests {
                 .thenSucceed();
     }
 
+    /** Un mod qui annule la météorite depuis un écouteur, au choc ou sur un engin : elle ne fait plus rien, une fois. */
+    @GameTest(template = "empty", batch = "meteorCancelledInside", timeoutTicks = 900)
+    public static void aListenerCancellingTheMeteorStopsEverything(GameTestHelper helper) {
+        Area area = new Area(helper, 15);
+        UUID[] vessel = new UUID[1];
+        Meteor[] meteor = new Meteor[3];
+        long[] before = new long[2];
+        ready(helper, area)
+                .thenExecute(step(area, () -> {
+                    Id home = new Id(EriniumSpace.ID, "home");
+                    vessel[0] = area.space.vessels().request(TestDrone.TYPE).at(Destination.orbit(home)).create().id();
+                    area.space.vessels().land(vessel[0], home, fr.eriniumgroup.space.core.bodies.Surface.MAIN,
+                            new WorldPos(OVERWORLD, new Vec3d(area.x + 0.5, FLOOR, area.z + 0.5), Quat.IDENTITY));
+                }))
+                .thenWaitUntil(until(() -> helper.assertTrue(area.space.vessels().bodyOf(vessel[0]).isPresent(),
+                        "no body yet")))
+                .thenExecute(step(area, () -> {
+                    before[0] = area.meteors.count(Meteor.State.CANCELLED);
+                    before[1] = area.meteors.count(Meteor.State.IMPACTED);
+                    // Une au sol, loin de l'engin ; deux sur l'engin, l'une arrêtée par lui, l'autre qu'il laisserait passer.
+                    meteor[0] = area.spawn(meteor(area.at(-12, 30, 0), new Vec3d(0, -60, 0), 2000));
+                    meteor[1] = area.spawn(meteor(area.at(0.5, 20, 0.5), new Vec3d(0, -40, 0), 200).trajectory(STRAIGHT));
+                    meteor[2] = area.spawn(meteor(area.at(0.5, 24, 0.5), new Vec3d(0, -40, 0), 200).trajectory(STRAIGHT)
+                            .block("minecraft:magma_block"));
+                    CANCEL_ON_IMPACT.add(meteor[0].id());
+                    CANCEL_ON_HIT.add(meteor[1].id());
+                    CANCEL_ON_HIT.add(meteor[2].id());
+                    NOT_CONSUMED.add(meteor[2].id());
+                }))
+                .thenIdle(40)
+                .thenExecute(step(area, () -> {
+                    TestDrone drone = TestDrone.CRAFTS.get(vessel[0]);
+                    helper.assertTrue(IMPACTS.containsKey(meteor[0].id()) && HITS.containsKey(meteor[1].id())
+                            && HITS.containsKey(meteor[2].id()), "the listeners were not reached");
+                    for (Meteor each : meteor) {
+                        helper.assertTrue(each.state() == Meteor.State.CANCELLED, "it ended " + each.state());
+                        helper.assertTrue(ENDS.get(each.id()) == 1, ENDS.get(each.id()) + " ends said");
+                        helper.assertTrue(each.craterJob().isEmpty(), "a crater job for a cancelled meteor");
+                    }
+                    helper.assertTrue(area.meteors.count(Meteor.State.CANCELLED) == before[0] + 3
+                            && area.meteors.count(Meteor.State.IMPACTED) == before[1], "counted "
+                                    + (area.meteors.count(Meteor.State.CANCELLED) - before[0]) + " cancelled, "
+                                    + (area.meteors.count(Meteor.State.IMPACTED) - before[1]) + " impacted");
+                    helper.assertTrue(drone.impulses.isEmpty(), "a cancelled meteor pushed the vessel: " + drone.impulses);
+                    helper.assertTrue(area.dug() == 0 && area.count(Blocks.STONE, FLOOR, FLOOR + 40) == 0,
+                            "a cancelled meteor changed the world: " + area.dug());
+                    helper.assertTrue(shown(area).isEmpty(), "a block of a cancelled meteor is still shown");
+                    area.space.vessels().remove(vessel[0]);
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    /** Beaucoup de cratères qui attendent la même place : un seul est retenté par tick. */
+    @GameTest(template = "empty", batch = "meteorWaiting", timeoutTicks = 900)
+    public static void waitingCratersAreRetriedOneAtATime(GameTestHelper helper) {
+        Area area = new Area(helper, 16);
+        Meteor[] meteor = new Meteor[12];
+        ready(helper, area)
+                .thenExecute(step(area, () -> {
+                    Settings.hold(SpaceConfig.METEOR_CRATER_BLOCKS_PER_TICK, 1);
+                    Settings.hold(SpaceConfig.METEOR_MAX_ACTIVE, 32);
+                    Settings.hold(SpaceConfig.METEOR_MAX_PER_AREA, 32);
+                }))
+                .thenIdle(3)
+                .thenExecute(step(area, () -> {
+                    for (int i = 0; i < meteor.length; i++) {
+                        meteor[i] = area.spawn(meteor(area.at(0, 30, 0), new Vec3d(0, -60, 0), 2000));
+                    }
+                }))
+                .thenWaitUntil(until(() -> {
+                    for (Meteor each : meteor) {
+                        landed(helper, each);
+                    }
+                }))
+                .thenExecute(step(area, () -> {
+                    long waiting = java.util.Arrays.stream(meteor).filter(each -> each.craterJob().isEmpty()
+                            && each.craterFailure().isEmpty()).count();
+                    helper.assertTrue(waiting >= 10, waiting + " craters wait for the place");
+                    SpaceServer.get().resetMeteorMeasures();
+                }))
+                .thenIdle(60)
+                .thenExecute(step(area, () -> {
+                    int most = SpaceServer.get().meteorRetriesInOneTick();
+                    helper.assertTrue(most == 1, most + " waiting craters retried in one tick");
+                    area.meteors.clear();
+                    java.util.Arrays.stream(meteor).forEach(each -> each.craterJob().ifPresent(StructureJob::cancel));
+                }))
+                .thenWaitUntil(until(() -> helper.assertTrue(java.util.Arrays.stream(meteor)
+                        .flatMap(each -> each.craterJob().stream())
+                        .allMatch(job -> job.state() == StructureJob.State.CANCELLED), "a crater job is still running")))
+                .thenExecute(step(area, area::close))
+                .thenSucceed();
+    }
+
     // Les bornes
 
     @GameTest(template = "empty", batch = "meteorUnloaded", timeoutTicks = 900)
@@ -783,6 +896,10 @@ public final class MeteorGameTests {
                     helper.assertTrue(meteor[0].state() == Meteor.State.CANCELLED, "it is " + meteor[0].state());
                     helper.assertTrue(space.meteors().active().isEmpty(), "still in flight");
                     helper.assertTrue(space.meteors().count(Meteor.State.CANCELLED) == before[0] + 1, "not counted");
+                    // Gardée consultable, elle ne garde pas le monde fermé en mémoire.
+                    helper.assertTrue(space.meteors().get(meteor[0].id()).isPresent(), "forgotten at once");
+                    int holding = SpaceServer.get().meteorsHolding(world[0].join());
+                    helper.assertTrue(holding == 0, holding + " meteors still hold the closed world");
                     space.dimensions().remove(key);
                 })
                 .thenIdle(3)

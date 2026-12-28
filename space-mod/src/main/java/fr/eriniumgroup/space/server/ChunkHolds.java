@@ -42,9 +42,10 @@ import net.minecraftforge.common.world.ForgeChunkManager;
  */
 final class ChunkHolds implements ChunkHoldService {
     /**
-     * Les prises dont la raison commence ainsi sont celles des travaux de constructions du moteur : leur relâchement n'est pas
-     * forcé jusqu'au disque (le registre s'écrit au prochain vidage), car un arrêt entre-temps les laisse tenues et le démarrage
-     * suivant les relâche ({@code StructureServiceImpl}). Les prises des autres ne changent pas.
+     * Les prises dont la raison commence ainsi sont celles des travaux de constructions du moteur : ni la prise ni son
+     * relâchement ne sont forcés jusqu'au disque (le registre s'écrit au prochain vidage). Un arrêt entre-temps laisse soit une
+     * entrée, que le démarrage suivant relâche ({@code StructureServiceImpl}), soit un billet sans entrée, que
+     * {@link #validate} retire. Les prises des autres ne changent pas.
      */
     private static final String TRANSIENT = fr.eriniumgroup.space.server.structures.StructureServiceImpl.HOLD_PREFIX;
 
@@ -466,8 +467,10 @@ final class ChunkHolds implements ChunkHoldService {
             double expiresAt = lifetime == Double.POSITIVE_INFINITY ? lifetime : now() + lifetime;
             HoldRecord hold = new HoldRecord(UUID.randomUUID(), owner, dimension, minX, minZ, maxX, maxZ, ticking,
                     expiresAt, reason);
-            // Le registre d'abord, sur le disque ; les billets suivent, au tick, une fois le lot acquis.
-            Convert.refusing(() -> store.batch(true, () -> {
+            // Le registre d'abord, les billets au tick, une fois le lot acquis. Il est sur le disque avant eux, sauf pour un
+            // travail de constructions (voir TRANSIENT) : cette écriture forcée, mesurée à 8 ms en moyenne sur le fil du
+            // serveur, était payée à chaque pose et à chaque cratère.
+            Convert.refusing(() -> store.batch(!reason.startsWith(TRANSIENT), () -> {
                 ledger.add(hold, SpaceConfig.HOLD_MAX_PER_OWNER.get(), SpaceConfig.HOLD_MAX_TOTAL.get());
                 store.afterCommit(() -> laying.put(hold.id(), new Job(hold)));
                 return hold;

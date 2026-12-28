@@ -195,7 +195,7 @@ public final class SpaceConfig {
         EVENT_HISTORY = builder.comment("Ended space events kept.").defineInRange("history", 200, 0, 100_000);
         EVENT_CATCH_UP = builder.comment("After a long stop, occurrences recreated per event type, "
                 + "the current one included. A data pack may set its own for a type (catch_up).")
-                .defineInRange("catchUp", 20, 1, 10_000);
+                .defineInRange("catchUp", 20, 1, fr.eriniumgroup.space.core.events.EventOverride.MOST_CAUGHT_UP);
         EVENT_MAX_ACTIVE = builder.comment("Space events running at once, 0 for no limit.")
                 .defineInRange("maxActive", 16, 0, 100_000);
         EVENT_MAX_CHAIN_DEPTH = builder.comment("How many events one chain may bring after the first.")

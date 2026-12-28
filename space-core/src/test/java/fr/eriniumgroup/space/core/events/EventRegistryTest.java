@@ -304,6 +304,17 @@ class EventRegistryTest {
     }
 
     @Test
+    void aDataPackCannotAskForAnEndlessCatchUp() {
+        DefinitionLoader.Loaded<EventOverride> loaded = DefinitionLoader.loadEvents(Map.of(
+                Id.parse("test:most"), "{\"format\":1,\"type\":\"a:b\",\"catch_up\":10000}",
+                Id.parse("test:over"), "{\"format\":1,\"type\":\"a:c\",\"catch_up\":2000000000}"));
+        assertEquals(1, loaded.items().size(), loaded.items().toString());
+        assertEquals(Id.parse("a:b"), loaded.items().get(0).type());
+        assertTrue(loaded.problems().size() == 1 && loaded.problems().get(0).contains("catch_up"),
+                loaded.problems().toString());
+    }
+
+    @Test
     void anAbandonedBatchLeavesTheEventsAsTheyWere() throws IOException {
         fr.eriniumgroup.space.core.storage.CachedStore store = new fr.eriniumgroup.space.core.storage.CachedStore(
                 fr.eriniumgroup.space.core.storage.RecordBackend.open(dir), Runnable::run);

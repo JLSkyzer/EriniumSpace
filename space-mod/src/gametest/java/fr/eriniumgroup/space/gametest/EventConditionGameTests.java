@@ -64,6 +64,8 @@ public final class EventConditionGameTests {
         boolean endThrows;
         boolean canThrows;
         boolean restarts;
+        boolean placeThrows;
+        int places;
         List<EventChain> chains = List.of();
         final List<UUID> ticked = new ArrayList<>();
         final List<EndReason> ends = new ArrayList<>();
@@ -82,6 +84,8 @@ public final class EventConditionGameTests {
             endThrows = false;
             canThrows = false;
             restarts = false;
+            placeThrows = false;
+            places = 0;
             chains = List.of();
             ticked.clear();
             ends.clear();
@@ -105,6 +109,10 @@ public final class EventConditionGameTests {
 
         @Override
         public Optional<Anchor> place(EventContext context) {
+            places++;
+            if (placeThrows) {
+                throw new IllegalStateException("place broken on purpose");
+            }
             return Optional.of(new Anchor(Ref.body(Id.parse("eriniumspace:home")), Motion.still()));
         }
 
@@ -165,12 +173,18 @@ public final class EventConditionGameTests {
     private static final Id SCENARIO = new Id(EriniumSpace.ID, "test_scenario");
     private static final Id PACK = new Id(EriniumSpace.ID, "test_pack");
     private static boolean secondStepAllowed = true;
+    private static final Id BROKEN_SCENARIO = new Id(EriniumSpace.ID, "test_broken_scenario");
+    private static int brokenConditionTries;
 
     static void declare(RegisterSpaceEvent event) {
         Stream.of(WAIT, SPARSE, HELD, FIRST, SECOND, LOOP, RECURSE, BROKEN, CATCH, PLENTY, ORPHAN, AFTER, STEP_A,
                 STEP_B).forEach(event::eventType);
         event.scenario(new Scenario(SCENARIO, List.of(new Scenario.Step(STEP_A.id, 0),
                 new Scenario.Step(STEP_B.id, 50, context -> secondStepAllowed))));
+        event.scenario(new Scenario(BROKEN_SCENARIO, List.of(new Scenario.Step(STEP_B.id, 0, context -> {
+            brokenConditionTries++;
+            throw new IllegalStateException("step condition broken on purpose");
+        }))));
     }
 
     private static SpaceService space(GameTestHelper helper) {
@@ -572,6 +586,34 @@ public final class EventConditionGameTests {
                     helper.assertTrue(tried[0] == 1 && tried[1] == 1 && cancelled[0] >= 2 && cancelled[0] <= 4,
                             "in ten seconds a refused step was tried " + tried[0] + " times, a cancelled one " + tried[1]
                                     + " times; with a wait of 2 s, " + cancelled[0] + " times in five seconds");
+                })
+                .thenSucceed();
+    }
+
+    /** Une étape dont le type ou la condition lève n'est pas retentée (ni signalée) à chaque tour des événements. */
+    @GameTest(template = "empty", batch = "eventbrokenstep", timeoutTicks = 600)
+    public static void aScenarioStepThatThrowsWaitsBeforeItsNextTry(GameTestHelper helper) {
+        Settings.reset();
+        EventService events = events(helper);
+        STEP_A.reset();
+        STEP_B.reset();
+        events.stopScenario(SCENARIO);
+        events.stopScenario(BROKEN_SCENARIO);
+        STEP_A.placeThrows = true;
+        brokenConditionTries = 0;
+        events.startScenario(SCENARIO);
+        events.startScenario(BROKEN_SCENARIO);
+        helper.startSequence()
+                .thenIdle(105)
+                .thenExecute(() -> {
+                    int places = STEP_A.places;
+                    int conditions = brokenConditionTries;
+                    events.stopScenario(SCENARIO);
+                    events.stopScenario(BROKEN_SCENARIO);
+                    STEP_A.reset();
+                    STEP_B.reset();
+                    helper.assertTrue(places == 1 && conditions == 1, "in five seconds a throwing type was tried "
+                            + places + " times, a throwing condition " + conditions + " times");
                 })
                 .thenSucceed();
     }

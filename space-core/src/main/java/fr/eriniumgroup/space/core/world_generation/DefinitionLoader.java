@@ -168,8 +168,8 @@ public final class DefinitionLoader {
             return OptionalInt.empty();
         }
         int count = fields.whole("catch_up");
-        if (count < 1) {
-            throw new IllegalArgumentException("field 'catch_up' must be at least 1");
+        if (count < 1 || count > EventOverride.MOST_CAUGHT_UP) {
+            throw new IllegalArgumentException("field 'catch_up' must be from 1 to " + EventOverride.MOST_CAUGHT_UP);
         }
         return OptionalInt.of(count);
     }

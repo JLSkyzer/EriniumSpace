@@ -15,6 +15,9 @@ import java.util.OptionalInt;
 public record EventOverride(Id type, boolean enabled, OptionalDouble interval, OptionalDouble duration,
         OptionalInt catchUp) {
 
+    /** Le plus d'occurrences qu'on reconstitue pour un type : au-delà, le démarrage se figerait à les préparer. */
+    public static final int MOST_CAUGHT_UP = 10_000;
+
     public EventOverride(Id type, boolean enabled, OptionalDouble interval, OptionalDouble duration) {
         this(type, enabled, interval, duration, OptionalInt.empty());
     }

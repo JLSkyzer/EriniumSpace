@@ -63,7 +63,9 @@ final class MeteorFlight implements Meteor {
     private static final double HALF_BLOCK = 0.49;
 
     private final MeteorServiceImpl service;
-    private final ServerLevel level;
+    /** Lâché quand plus rien n'en aura besoin : une météorite gardée consultable ne retient pas son monde. */
+    @Nullable
+    private ServerLevel level;
     private final Id dimension;
     private final UUID id = UUID.randomUUID();
     private final MeteorSpec spec;
@@ -75,6 +77,8 @@ final class MeteorFlight implements Meteor {
     private Vec3d velocity;
     private double mass;
     private State state = State.ENTERING;
+    /** Vrai dès que son vol est fini : un écouteur ou une loi peut l'annuler au milieu d'un pas. */
+    private boolean over;
     private long age;
     @Nullable
     private FallingBlockEntity shown;
@@ -85,6 +89,7 @@ final class MeteorFlight implements Meteor {
     @Nullable
     private MeteorCrater wanted;
     private long waitingSince;
+    private long retryAt;
     private int refused;
     @Nullable
     private StructureJob<StructureResult> job;
@@ -178,7 +183,7 @@ final class MeteorFlight implements Meteor {
     }
 
     private boolean flying() {
-        return state == State.ENTERING || state == State.FALLING;
+        return !over && (state == State.ENTERING || state == State.FALLING);
     }
 
     // Le cratère, pour le service
@@ -199,15 +204,28 @@ final class MeteorFlight implements Meteor {
     void placed(@Nullable StructureJob<StructureResult> started) {
         job = started;
         wanted = null;
+        release();
     }
 
     void failed(String why) {
         failure = why;
         wanted = null;
+        release();
     }
 
-    boolean retryDue(int every) {
-        return (level.getServer().getTickCount() - waitingSince) % every == 0;
+    private void release() {
+        if (over && wanted == null) {
+            level = null;
+        }
+    }
+
+    /** Le cratère reste en attente : pas avant ce délai, en ticks. */
+    void retryIn(int ticks) {
+        retryAt = level.getServer().getTickCount() + ticks;
+    }
+
+    boolean retryDue() {
+        return level.getServer().getTickCount() >= retryAt;
     }
 
     boolean expired(long ticks) {
@@ -237,6 +255,10 @@ final class MeteorFlight implements Meteor {
         double density = pressure * SpaceConfig.METEOR_DENSITY_PER_KPA.get();
         MeteorStep step = service.step(new MeteorMoment(level, id, spec, position, velocity, mass, environment, gravity,
                 density, SECONDS, age - 1));
+        // Une loi (ou une couche d'environnement) peut l'avoir annulée en répondant.
+        if (over) {
+            return;
+        }
         if (step == null || !step.position().isFinite() || !step.velocity().isFinite() || Double.isNaN(step.mass())) {
             end(State.ABANDONED);
             return;
@@ -349,12 +371,20 @@ final class MeteorFlight implements Meteor {
             struck.add(entry.getKey());
             Vec3d impulse = velocity.scale(mass * SpaceConfig.METEOR_IMPULSE_EFFICIENCY.get());
             MeteorVehicleHitEvent event = new MeteorVehicleHitEvent(this, level, entry.getKey(), body, closest, impulse);
-            if (!MeteorServiceImpl.accepted(event)) {
+            boolean accepted = MeteorServiceImpl.accepted(event);
+            // Annulée par un écouteur : elle ne pousse plus rien et ne vole plus.
+            if (over) {
+                return true;
+            }
+            if (!accepted) {
                 continue;
             }
             if (body instanceof PilotableBody pilotable && event.impulse().isFinite()) {
                 ModCalls.tell("impulse on vessel " + entry.getKey(),
                         () -> pilotable.applyImpulse(event.impulse(), closest));
+            }
+            if (over) {
+                return true;
             }
             if (event.consumed()) {
                 position = closest;
@@ -387,11 +417,18 @@ final class MeteorFlight implements Meteor {
         MeteorImpact impact = new MeteorImpact(level, this, at, position, velocity, mass, energy,
                 hardness < 0 ? 1.0e9 : hardness);
         Optional<MeteorCrater> crater = service.crater(impact);
+        if (over) {
+            return;
+        }
         int proposed = crater.map(c -> CraterPlan.filter(service.space(), level, c).refused()).orElse(0);
         refused = proposed;
         MeteorImpactEvent event = new MeteorImpactEvent(impact, crater, proposed);
         if (!MeteorServiceImpl.accepted(event)) {
             end(State.CANCELLED);
+            return;
+        }
+        // Un écouteur a pu l'annuler lui-même, sans annuler l'événement.
+        if (over) {
             return;
         }
         wanted = event.crater().orElse(null);
@@ -403,14 +440,20 @@ final class MeteorFlight implements Meteor {
         end(State.IMPACTED);
     }
 
-    /** La fin du vol : le bloc affiché s'en va, les joueurs le savent, les mods aussi. */
+    /** La fin du vol, une seule fois : le bloc affiché s'en va, les joueurs le savent, les mods aussi. */
     void end(State last) {
+        if (over) {
+            return;
+        }
+        over = true;
         state = last;
         discard();
         told.values().forEach(player -> send(player, MeteorCodec.gone(id)));
         told.clear();
         service.ended(this, last);
-        SpaceServer.guard("meteor listeners", () -> MinecraftForge.EVENT_BUS.post(new MeteorEndEvent(this, level)));
+        MeteorEndEvent event = new MeteorEndEvent(this, level);
+        SpaceServer.guard("meteor listeners", () -> MinecraftForge.EVENT_BUS.post(event));
+        release();
     }
 
     // Ce qu'on en voit

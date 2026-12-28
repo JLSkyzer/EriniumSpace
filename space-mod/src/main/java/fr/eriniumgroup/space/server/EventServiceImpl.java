@@ -245,6 +245,11 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
         }
     }
 
+    /** Cette étape ne sera retentée qu'après {@code events.scenarioRetrySeconds}. */
+    private void postpone(ScenarioRuns.Run run) {
+        refusedSteps.put(run.scenario(), new Refusal(run.step(), space.server().getTickCount()));
+    }
+
     /** Vrai tant que le refus de cette étape est trop récent pour la retenter ({@code events.scenarioRetrySeconds}). */
     private boolean waits(ScenarioRuns.Run run) {
         Refusal refusal = refusedSteps.get(run.scenario());
@@ -268,11 +273,19 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
             return;
         }
         Draft draft = new Draft(type, 0);
-        draft.prepare();
+        try {
+            draft.prepare();
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("Scenario {}: the event {} could not be prepared, tried again later", run.scenario(),
+                    type.id(), e);
+            postpone(run);
+            return;
+        }
         EventContext context = context(draft.start, new Random(draft.id.getLeastSignificantBits()), false,
                 draft.anchor);
-        if (!EventConditions.holds(List.of(step.condition()), context,
-                failed("the condition of a step of scenario " + run.scenario()))) {
+        Consumer<RuntimeException> broken = failed("the condition of a step of scenario " + run.scenario())
+                .andThen(e -> postpone(run));
+        if (!EventConditions.holds(List.of(step.condition()), context, broken)) {
             return;
         }
         // Noté avant l'ajout : un événement instantané se termine pendant celui-ci.
@@ -280,7 +293,7 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
         // Vide sans refus : terminé aussitôt et déjà sorti de l'historique ({@code events.history} à zéro).
         if (draft.add().isEmpty() && refusals.containsKey(draft.id)) {
             runs.put(run);
-            refusedSteps.put(run.scenario(), new Refusal(run.step(), space.server().getTickCount()));
+            postpone(run);
         } else {
             refusedSteps.remove(run.scenario());
         }
