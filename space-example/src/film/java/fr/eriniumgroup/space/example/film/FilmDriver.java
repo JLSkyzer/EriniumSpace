@@ -137,6 +137,7 @@ public final class FilmDriver {
         EriniumSpaceExample.LOGGER.info("[film] shot {}: {}", current, shot.caption());
         film.pause();
         recording = false;
+        mc.options.keyJump.setDown(false);
         if (shot.command() != null) {
             mc.player.connection.sendCommand(shot.command());
         }
@@ -163,7 +164,12 @@ public final class FilmDriver {
             fromYaw = mc.player.getYRot();
             fromPitch = mc.player.getXRot();
         }
-        mc.player.getAbilities().flying = false;
+        if (shot.speed() > 0) {
+            mc.player.getAbilities().flying = false;
+        }
+        if (shot.each() != null) {
+            shot.each().accept(time);
+        }
         if (elapsed(lastReport) >= 10) {
             lastReport = System.nanoTime();
             EriniumSpaceExample.LOGGER.info("[film] shot {} t={}s in {} at {} {} {} (camera {}, {} frames)", current,
@@ -186,8 +192,8 @@ public final class FilmDriver {
             mc.player.xRotO = 12;
         }
         // « -mesure » : mêmes gestes sans prise d'images, qui fausserait les durées mesurées.
-        if (!SCENARIO.endsWith("-mesure")) {
-            film.capture(shot.caption(), shot.speed());
+        if (!SCENARIO.endsWith("-mesure") && shot.speed() > 0) {
+            film.capture(shot.caption(), shot.readout() == null ? "" : shot.readout().get(), shot.speed());
         }
         if (shot.until() != null && time > 0.2 && shot.until().getAsBoolean()) {
             next(mc);

@@ -26,6 +26,7 @@ import fr.eriniumgroup.space.example.ExampleClientConfig;
 import fr.eriniumgroup.space.example.common.AsteroidField;
 import fr.eriniumgroup.space.example.common.Ids;
 import fr.eriniumgroup.space.example.common.Looks;
+import fr.eriniumgroup.space.example.common.Motes;
 import fr.eriniumgroup.space.example.common.SkyFrame;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -297,8 +298,8 @@ final class ExampleSky {
                     Vec3d offset = mote.plus(here.scale(-1));
                     double distance = offset.length();
                     if (distance > 4 && distance < range) {
-                        float lit = (float) (0.75 * (1 - distance / range));
-                        speck(matrix, offset.scale(1 / distance), Math.min(0.004, 0.08 / distance), lit, lit, lit);
+                        float lit = (float) Motes.light(distance, range);
+                        speck(matrix, offset.scale(1 / distance), Motes.angle(distance), lit, lit, lit);
                     }
                 }
             }

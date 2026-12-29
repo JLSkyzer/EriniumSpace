@@ -13,6 +13,7 @@ public final class ExampleConfig {
     public static final ForgeConfigSpec.DoubleValue STATION_GRAVITY;
     public static final ForgeConfigSpec.DoubleValue STORM_SIEVERTS_PER_HOUR;
     public static final ForgeConfigSpec.IntValue SHOWER_METEORS;
+    public static final ForgeConfigSpec.DoubleValue RADIATION_WARNING_FLOOR;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -36,6 +37,9 @@ public final class ExampleConfig {
                 .defineInRange("stormSievertsPerHour", 1.8, 0, 1e6);
         SHOWER_METEORS = builder.comment("Meteors of one meteor shower, dropped near a player on Luna or Cinder.")
                 .defineInRange("showerMeteors", 5, 0, 100);
+        RADIATION_WARNING_FLOOR = builder.comment("Under this radiation, in sieverts per hour, a player is not warned:",
+                "the background of an airless moon would otherwise keep saying \"Radiation! Dose 0.0 mSv\".")
+                .defineInRange("radiationWarningSievertsPerHour", 0.001, 0, 1e6);
         SPEC = builder.build();
     }
 

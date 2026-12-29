@@ -40,15 +40,16 @@ final class Scenarios {
             case "serveur" -> server();
             case "skiff" -> skiff();
             case "mondes", "mondes-mesure" -> mondes();
+            case "environnement" -> Environnement.shots();
             default -> throw new IllegalArgumentException("unknown film scenario " + name);
         };
     }
 
-    private static ClientSpace space() {
+    static ClientSpace space() {
         return SpaceClientApi.get().orElseThrow(() -> new IllegalStateException("no space client"));
     }
 
-    private static Vec3 from(SpacePos at) {
+    static Vec3 from(SpacePos at) {
         SpacePos observer = space().viewpoint().map(Pose::position)
                 .orElseThrow(() -> new IllegalStateException("no viewpoint"));
         Vec3d offset = at.relativeTo(observer);
@@ -64,7 +65,7 @@ final class Scenarios {
         };
     }
 
-    private static Supplier<Vec3> look(double x, double y, double z) {
+    static Supplier<Vec3> look(double x, double y, double z) {
         Vec3 direction = new Vec3(x, y, z).normalize();
         return () -> direction;
     }
@@ -100,11 +101,11 @@ final class Scenarios {
         };
     }
 
-    private static Shot setup(String command) {
+    static Shot setup(String command) {
         return new Shot(command, 0.4, 0, null, "");
     }
 
-    private static Shot act(Runnable action, double settle, double seconds, Supplier<Vec3> look, String caption) {
+    static Shot act(Runnable action, double settle, double seconds, Supplier<Vec3> look, String caption) {
         return new Shot(null, action, settle, seconds, look, caption);
     }
 
@@ -396,14 +397,14 @@ final class Scenarios {
      * Le joueur passe dans ce monde : {@code spreadplayers} reste dans le monde où l'on est (Minecraft 1.20.1), c'est
      * {@code tp} dans un {@code execute in} qui change de monde ; on monte haut, puis on se pose sur le sol.
      */
-    private static List<Shot> go(String dimension) {
+    static List<Shot> go(String dimension) {
         return List.of(
                 new Shot("execute in " + dimension + " run tp @s 0 200 0", 1.5, 0, null, ""),
                 new Shot("execute in " + dimension + " run spreadplayers 0 0 1 8 false @s", 1.5, 0, null, ""));
     }
 
     /** Des plans et des listes de plans, mis bout à bout. */
-    private static List<Shot> flat(Object... items) {
+    static List<Shot> flat(Object... items) {
         List<Shot> all = new java.util.ArrayList<>();
         for (Object item : items) {
             if (item instanceof Shot shot) {
@@ -496,7 +497,7 @@ final class Scenarios {
     /** Hauteur du joueur au départ, retenue par le plan du pas de tir. */
     private static double groundY;
 
-    private static String dimension() {
+    static String dimension() {
         return Minecraft.getInstance().level.dimension().location().getPath();
     }
 

@@ -36,9 +36,10 @@ final class Film {
     /**
      * À appeler à la fin de chaque image rendue tant qu'on filme.
      *
+     * @param readout relevé en haut à gauche, une ligne par {@code \n} ; vide pour aucun
      * @param speed accélération : la vidéo avance de {@code speed} secondes réelles par seconde filmée
      */
-    void capture(String caption, double speed) {
+    void capture(String caption, String readout, double speed) {
         long now = System.nanoTime();
         if (last < 0) {
             last = now;
@@ -60,7 +61,7 @@ final class Film {
         // Une image en retard est répétée : la vidéo garde la durée réelle.
         int first = frames;
         frames = due;
-        writers.execute(() -> write(pixels, width, height, caption, first, due));
+        writers.execute(() -> write(pixels, width, height, caption, readout, first, due));
     }
 
     /** Suspend la prise d'images ; la reprise ne comble pas le trou. */
@@ -73,7 +74,7 @@ final class Film {
         last = System.nanoTime();
     }
 
-    private void write(int[] pixels, int width, int height, String caption, int from, int to) {
+    private void write(int[] pixels, int width, int height, String caption, String readout, int from, int to) {
         BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         image.setRGB(0, 0, width, height, pixels, 0, width);
         if (!caption.isEmpty()) {
@@ -90,6 +91,9 @@ final class Film {
             g.drawString(caption, x, y);
             g.dispose();
         }
+        if (!readout.isEmpty()) {
+            panel(image, readout.split("\n"), height);
+        }
         try {
             for (int i = from; i < to; i++) {
                 ImageIO.write(image, "png", new File(folder, String.format("f%05d.png", i)));
@@ -97,6 +101,27 @@ final class Film {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** Le relevé, en haut à gauche : ce que le serveur mesure, pour qui ne lit pas le jeu. */
+    private static void panel(BufferedImage image, String[] lines, int height) {
+        Graphics2D g = image.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, height / 34));
+        int step = g.getFontMetrics().getHeight();
+        int width = 0;
+        for (String line : lines) {
+            width = Math.max(width, g.getFontMetrics().stringWidth(line));
+        }
+        int x = height / 40;
+        int y = height / 40;
+        g.setColor(new Color(0, 0, 0, 170));
+        g.fillRoundRect(x, y, width + 28, step * lines.length + 14, 14, 14);
+        g.setColor(new Color(255, 224, 130));
+        for (int i = 0; i < lines.length; i++) {
+            g.drawString(lines[i], x + 14, y + 7 + g.getFontMetrics().getAscent() + i * step);
+        }
+        g.dispose();
     }
 
     int frames() {

@@ -72,7 +72,8 @@ public final class Hazards {
 
     /**
      * Avertit le joueur exposé, au plus toutes les cinq secondes par danger, et l'engourdit par le froid. Il ne blesse
-     * personne : l'étouffement, seul dégât, est celui de Minecraft.
+     * personne : l'étouffement, seul dégât, est celui de Minecraft. Un rayonnement infime ne s'annonce pas (réglage
+     * {@code radiationWarningSievertsPerHour}).
      */
     public static EnvironmentRule warnings() {
         Id id = new Id(EriniumSpaceExample.ID, "warnings");
@@ -86,7 +87,8 @@ public final class Hazards {
             @Override
             public void apply(Subject subject, Environment here, Exposure exposure) {
                 ServerPlayer player = subject.player().orElse(null);
-                if (player == null || !(exposure.value() > 0)) {
+                if (player == null || !Warnings.worthTelling(exposure.hazard(), exposure.value(),
+                        ExampleConfig.RADIATION_WARNING_FLOOR.get())) {
                     return;
                 }
                 if (exposure.hazard() == Hazard.COLD) {
