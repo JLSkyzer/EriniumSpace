@@ -656,8 +656,10 @@ public final class LevelLawGameTests {
             check(helper, command(server, "space dimension info eriniumspace:test_sky") == 1, "info failed");
             check(helper, command(server, "space dimension info eriniumspace:nowhere") == 0, "an unknown world has info");
             check(helper, command(server, "space dimension list") >= 2, "list shows too few worlds");
-            check(helper, command(server, "space dimension weather minecraft:overworld eriniumspace:fixed_weather") == 0,
-                    "the Overworld took a weather");
+            check(helper, command(server, "space dimension weather minecraft:overworld eriniumspace:fixed_weather") == 1,
+                    "the Overworld did not take a weather");
+            check(helper, command(server, "space dimension weather minecraft:overworld clear") == 1,
+                    "the Overworld kept its weather");
             check(helper, command(server, "space dimension clock eriniumspace:test_sky eriniumspace:nothing") == 0,
                     "an undeclared clock was taken");
             check(helper, command(server, "space dimension clock eriniumspace:test_sky clear") == 1, "clear failed");
