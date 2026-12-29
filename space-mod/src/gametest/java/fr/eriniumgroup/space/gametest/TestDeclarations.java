@@ -216,6 +216,8 @@ public final class TestDeclarations {
         event.levelWeather(LevelLawGameTests.weather());
         event.levelWeather(LevelLawGameTests.brokenWeather());
         event.systemGenerator(ProceduralGameTests.generator());
+        event.systemGenerator(ProceduralGameTests.moons());
+        event.systemGenerator(ProceduralGameTests.comets());
     }
 
     /** Le contenu d'AxionEngine propre aux essais : une definition à deux sièges. */

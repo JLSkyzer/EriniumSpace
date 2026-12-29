@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.api.generation;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.GalacticPos;
 import fr.eriniumgroup.space.core.generation.GalaxyCell;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
@@ -10,8 +11,8 @@ import java.util.concurrent.CompletableFuture;
  * L'univers procédural d'un serveur. Fil du serveur.
  *
  * <p>La galaxie est une grille de cellules de {@code procedural.cellLightYears} années-lumière. Une cellule
- * <b>réalisée</b> a été engendrée par le générateur que {@code procedural.generator} nomme : ses systèmes et ses astres
- * sont dans l'univers, sous la couche la plus basse (ce que le code, un data pack ou le jeu déclare avec le même
+ * <b>réalisée</b> a été engendrée par un ou plusieurs générateurs : leurs systèmes et leurs astres sont dans l'univers,
+ * sous la couche la plus basse (ce que le code, un data pack ou le jeu déclare avec le même
  * identifiant les masque). Les astres ne sont <b>pas sauvegardés</b>, seulement la liste des cellules réalisées :
  * au redémarrage la graine les refait à l'identique.
  *
@@ -35,21 +36,50 @@ public interface ProceduralService {
      *
      * <p>Sont sautées, sans erreur : une cellule dont un écouteur annule {@code ProceduralRealizeEvent} ; une cellule dont le
      * générateur a levé (réessayée au prochain démarrage seulement) ; toute cellule au-delà de
-     * {@code procedural.maxCells}. Sans générateur nommé par {@code procedural.generator}, rien ne se passe et le futur vaut
-     * zéro.
+     * {@code procedural.maxCells}. Servent ici les générateurs de {@link #generators()} ; sans aucun, rien ne se passe et le
+     * futur vaut zéro. Une cellule faite par un générateur qui ne sert plus n'est pas refaite.
      *
      * @param around      le centre
      * @param radiusCells le rayon en cellules, de 0 (la cellule du centre) à 50
      * @return le nombre de cellules réalisées par cette demande (zéro si tout l'était déjà) ; ne se {@code join()} jamais
      *         sur le fil du serveur
      * @throws IllegalArgumentException si le rayon n'est pas dans l'intervalle, ou la position est hors de la grille
-     * @throws fr.eriniumgroup.space.api.SpaceRefusedException par le futur, si le réglage nomme un générateur que
-     *         personne ne déclare ({@code UNREACHABLE}) : le mod est absent
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException par le futur, si aucun des générateurs demandés n'est déclaré
+     *         ({@code UNREACHABLE}) : le mod est absent
      */
     CompletableFuture<Integer> realize(GalacticPos around, int radiusCells);
 
     /** {@return les cellules réalisées, par indices croissants ; une copie} */
     Set<GalaxyCell> realized();
+
+    /**
+     * Réalise les cellules autour d'une position avec ce générateur-là, qu'un réglage le nomme ou non, et même là où
+     * d'autres ont déjà engendré quelque chose. Une cellule qu'il a déjà faite n'est pas refaite. Ce qui est fait ainsi
+     * n'empêche pas les générateurs de {@link #generators()} de remplir la cellule. Pour le reste, comme
+     * {@link #realize(GalacticPos, int)}.
+     *
+     * @param generator   le générateur
+     * @param around      le centre
+     * @param radiusCells le rayon en cellules, de 0 à 50
+     * @return le nombre de cellules que ce générateur a réalisées par cette demande
+     * @throws IllegalArgumentException si le rayon n'est pas dans l'intervalle, ou la position est hors de la grille
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException par le futur, si personne ne déclare ce générateur
+     *         ({@code UNREACHABLE})
+     */
+    CompletableFuture<Integer> realize(Id generator, GalacticPos around, int radiusCells);
+
+    /**
+     * {@return les cellules que ce générateur a réalisées, par indices croissants ; une copie}
+     *
+     * @param generator le générateur
+     */
+    Set<GalaxyCell> realized(Id generator);
+
+    /**
+     * {@return les générateurs déclarés qui servent aux nouvelles cellules : ceux que {@code procedural.generator} nomme,
+     * dans son ordre, puis les {@link SystemGenerator#automatic()}, moins ceux de {@code procedural.excludedGenerators}}
+     */
+    List<Id> generators();
 
     /**
      * {@return vrai si cet astre n'existe que parce qu'un générateur l'engendre : aucun data pack, mod, ni changement en jeu

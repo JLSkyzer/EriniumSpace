@@ -68,7 +68,9 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 
 **Univers**
 12. Un seul générateur procédural à la fois. `S\Procedural.java:196`. Plusieurs, avec identifiant. M
+    - **Levé (29/12).** `procedural.generator` est une liste, `SystemGenerator.automatic()` sert sans réglage (écarté par `procedural.excludedGenerators`), `ProceduralService.realize(générateur, …)`, `realized(générateur)`, `generators()`, racine d'identifiants par générateur (`idRoot()`).
 13. Règle de l'« astre dominant » non remplaçable. `C\universe\Universes.java:287`. M
+    - **Levé (29/12).** Composant `eriniumspace:dominance` (priorité, avant la taille de la sphère) et `RegisterSpaceEvent.dominanceRule`, appliquées après, côté serveur et client.
 14. Pas d'axe incliné ; rotation et gravité négatives refusées ; rien ne tourne autour d'un véhicule ; la loi du ciel ne reçoit que 4 nombres. `C\bodies\Body.java:275,284`, `C\motion\Motion.java:19`, `C\environment\SkyVisibility.java:21`. P à M
 15. Ni régler ni faire sauter l'heure de l'univers. `A\SpaceService.java:44`. P
 16. Une loi de jour ou de météo changée dans un data pack est ignorée pour un monde qui en a déjà une. `S\Levels.java:145,154`. P

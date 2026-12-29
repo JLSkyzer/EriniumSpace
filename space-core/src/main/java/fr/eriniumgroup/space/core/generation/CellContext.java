@@ -8,13 +8,18 @@ import java.util.SplittableRandom;
 /** Le contexte que {@link GenerationContext#of} construit. */
 final class CellContext implements GenerationContext {
     private final String namespace;
+    private final String root;
     private final GalaxyGrid grid;
     private final GalaxyCell cell;
     private final long seed;
     private final SplittableRandom random;
 
-    CellContext(String namespace, long universeSeed, GalaxyGrid grid, GalaxyCell cell) {
+    CellContext(String namespace, String root, long universeSeed, GalaxyGrid grid, GalaxyCell cell) {
         this.namespace = Objects.requireNonNull(namespace, "namespace");
+        this.root = Objects.requireNonNull(root, "root");
+        if (root.isEmpty()) {
+            throw new IllegalArgumentException("an identifier root cannot be empty");
+        }
         this.grid = Objects.requireNonNull(grid, "grid");
         this.cell = Objects.requireNonNull(cell, "cell");
         this.seed = CellSeed.of(universeSeed, cell);
@@ -50,6 +55,6 @@ final class CellContext implements GenerationContext {
 
     @Override
     public Id id(String local) {
-        return new Id(namespace, "gen/" + cell.key() + "/" + Objects.requireNonNull(local, "local"));
+        return new Id(namespace, root + "/" + cell.key() + "/" + Objects.requireNonNull(local, "local"));
     }
 }

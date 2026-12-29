@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.core.universe;
 
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.DominanceRule;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -22,6 +23,7 @@ import java.util.TreeSet;
 public final class BodyLayers {
     private final Layer<Body> bodies;
     private final Layer<StarSystem> systems;
+    private List<DominanceRule> dominance = List.of();
 
     public BodyLayers() {
         bodies = new Layer<>();
@@ -31,6 +33,7 @@ public final class BodyLayers {
     private BodyLayers(BodyLayers other) {
         bodies = new Layer<>(other.bodies);
         systems = new Layer<>(other.systems);
+        dominance = other.dominance;
     }
 
     /** Une copie indépendante, pour revenir en arrière. */
@@ -58,8 +61,13 @@ public final class BodyLayers {
         bodies.data(dataBodies, Body::id);
     }
 
+    /** Les règles de domination des mods, pour les univers construits ensuite, et ceux des copies. */
+    public void dominance(Collection<DominanceRule> rules) {
+        dominance = List.copyOf(rules);
+    }
+
     public Universes.Built build(Motions motions) {
-        return Universes.of(systems.effective(), bodies.effective(), motions);
+        return Universes.of(systems.effective(), bodies.effective(), motions, dominance);
     }
 
     /** Les quatre couches d'une sorte de chose. */

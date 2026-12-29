@@ -41,8 +41,9 @@ import javax.annotation.Nullable;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * L'univers procédural (M21) : les cellules de la galaxie que le générateur choisi par {@code procedural.generator} a
- * engendrées, et leur place dans la couche la plus basse de l'univers.
+ * L'univers procédural (M21) : les cellules de la galaxie que des générateurs ont engendrées, et leur place dans la
+ * couche la plus basse de l'univers. Plusieurs servent ensemble (ceux que {@code procedural.generator} nomme et ceux qui
+ * servent d'eux-mêmes), et un mod peut réaliser des cellules avec celui qu'il nomme.
  *
  * <p><b>Ce qui est sauvegardé</b> : la liste des cellules réalisées, avec le générateur et sa version
  * ({@link RealizedCells}), et le côté des cellules (changer {@code procedural.cellLightYears} après coup déplacerait
@@ -59,34 +60,48 @@ final class Procedural implements ProceduralService {
     /** Ticks entre deux regards sur ce qu'il faut réaliser autour des joueurs et sur ce dont on se sert. */
     private static final int WATCH_TICKS = 20;
 
-    /** Une demande : ses cellules restantes, et combien elle en a réalisées. */
+    /** Une demande : ses générateurs, ses cellules restantes, et celles où quelque chose s'est fait. */
     private static final class Request {
-        final Id generator;
+        /** Ceux qui travaillent, dans l'ordre. */
+        final List<Id> generators;
+        /** Demandée en nommant un générateur : voir {@link #wantedIn}. */
+        final boolean named;
+        /** Ceux qui servent de eux-mêmes au moment de la demande, les absents compris. */
+        final Set<Id> serving;
         final ArrayDeque<GalaxyCell> pending;
         final CompletableFuture<Integer> future;
-        int realized;
+        final Set<GalaxyCell> realized = new HashSet<>();
 
-        Request(Id generator, List<GalaxyCell> cells, @Nullable CompletableFuture<Integer> future) {
-            this.generator = generator;
+        Request(List<Id> generators, boolean named, Set<Id> serving, List<GalaxyCell> cells,
+                @Nullable CompletableFuture<Integer> future) {
+            this.generators = generators;
+            this.named = named;
+            this.serving = serving;
             this.pending = new ArrayDeque<>(cells);
             this.future = future;
         }
+    }
+
+    /** Un générateur dans une cellule. */
+    private record Work(GalaxyCell cell, Id generator) {
     }
 
     private final SpaceServer space;
     private final long seed;
     private final GalaxyGrid grid;
     private final RealizedCells cells;
-    /** Ce que chaque cellule réalisée donne en ce moment : vide pour une cellule dont le générateur est absent ou a levé. */
-    private final Map<GalaxyCell, List<Generated>> made = new TreeMap<>();
-    /** Les cellules dont le générateur a levé ce démarrage : pas redemandées avant le prochain. */
-    private final Set<GalaxyCell> failed = new HashSet<>();
-    /** Les cellules qu'un écouteur a refusées ce démarrage. */
-    private final Set<GalaxyCell> declined = new HashSet<>();
+    /** Ce que chaque générateur donne en ce moment dans chaque cellule ; rien pour un générateur absent ou qui a levé. */
+    private final Map<GalaxyCell, TreeMap<Id, List<Generated>>> made = new TreeMap<>();
+    /** Ce qui a levé ce démarrage : pas redemandé avant le prochain. */
+    private final Set<Work> failed = new HashSet<>();
+    /** Ce qu'un écouteur a refusé ce démarrage. */
+    private final Set<Work> declined = new HashSet<>();
     private final ArrayDeque<Request> queue = new ArrayDeque<>();
     /** Les cellules en attente dans la file, avec leur nombre de demandes : on n'en redemande pas. */
     private final Map<GalaxyCell, Integer> waiting = new HashMap<>();
     private final Throttle limitLog = new Throttle(60_000);
+    private final Throttle settingLog = new Throttle(60_000);
+    private final Throttle duplicateLog = new Throttle(60_000);
     private boolean dirty;
     private int skippedForLimit;
 
@@ -144,22 +159,49 @@ final class Procedural implements ProceduralService {
     public CompletableFuture<Integer> realize(GalacticPos around, int radiusCells) {
         Objects.requireNonNull(around, "around");
         List<GalaxyCell> wanted = grid.around(around, radiusCells);
-        Optional<Id> chosen = chosen();
-        if (chosen.isEmpty()) {
+        Set<Id> serving = serving();
+        if (serving.isEmpty()) {
             return CompletableFuture.completedFuture(0);
         }
-        if (generator(chosen.get()).isEmpty()) {
+        List<Id> present = present(serving);
+        if (present.isEmpty()) {
             return CompletableFuture.failedFuture(new SpaceRefusedException(SpaceRefusedException.UNREACHABLE,
-                    "procedural.generator names " + chosen.get() + ", which no mod declares; is its mod missing?"));
+                    "procedural.generator names " + serving + ", which no mod declares; is its mod missing?"));
         }
         CompletableFuture<Integer> future = new CompletableFuture<>();
-        enqueue(new Request(chosen.get(), wanted, future));
+        enqueue(new Request(present, false, serving, wanted, future));
         return future;
     }
 
     @Override
     public Set<GalaxyCell> realized() {
         return cells.all().stream().map(RealizedCells.Entry::cell).collect(java.util.stream.Collectors.toCollection(TreeSet::new));
+    }
+
+    @Override
+    public CompletableFuture<Integer> realize(Id generator, GalacticPos around, int radiusCells) {
+        Objects.requireNonNull(generator, "generator");
+        Objects.requireNonNull(around, "around");
+        List<GalaxyCell> wanted = grid.around(around, radiusCells);
+        if (generator(generator).isEmpty()) {
+            return CompletableFuture.failedFuture(new SpaceRefusedException(SpaceRefusedException.UNREACHABLE,
+                    "no mod declares the system generator " + generator));
+        }
+        CompletableFuture<Integer> future = new CompletableFuture<>();
+        enqueue(new Request(List.of(generator), true, Set.of(), wanted, future));
+        return future;
+    }
+
+    @Override
+    public Set<GalaxyCell> realized(Id generator) {
+        Objects.requireNonNull(generator, "generator");
+        return cells.all().stream().filter(entry -> entry.generator().equals(generator)).map(RealizedCells.Entry::cell)
+                .collect(java.util.stream.Collectors.toCollection(TreeSet::new));
+    }
+
+    @Override
+    public List<Id> generators() {
+        return present(serving());
     }
 
     @Override
@@ -176,7 +218,10 @@ final class Procedural implements ProceduralService {
 
     /** Le côté d'une cellule, son générateur et son état, pour {@code /space procedural}. */
     String describe() {
-        return "seed " + seed + ", cells of " + grid.cellLightYears() + " ly, generator " + chosen().map(Id::toString).orElse("none")
+        Set<Id> serving = serving();
+        return "seed " + seed + ", cells of " + grid.cellLightYears() + " ly, generator "
+                + (serving.isEmpty() ? "none" : serving.stream().map(Id::toString)
+                        .collect(java.util.stream.Collectors.joining(",")))
                 + ", " + cells.size() + " cell(s) realized (" + made.size() + " alive, " + failed.size() + " failed), "
                 + queued() + " waiting";
     }
@@ -186,26 +231,72 @@ final class Procedural implements ProceduralService {
         return waiting.values().stream().mapToInt(Integer::intValue).sum();
     }
 
-    /** Les cellules dont le générateur a levé depuis le démarrage. */
+    /** Les cellules où un générateur a levé depuis le démarrage. */
     Set<GalaxyCell> failedCells() {
-        return Set.copyOf(failed);
+        return failed.stream().map(Work::cell).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     // Réalisation
 
-    private Optional<Id> chosen() {
-        String name = SpaceConfig.PROCEDURAL_GENERATOR.get();
-        if (name.isEmpty()) {
-            return Optional.empty();
-        }
-        try {
-            return Optional.of(Id.parse(name));
-        } catch (IllegalArgumentException e) {
-            if (limitLog.pass(System.currentTimeMillis())) {
-                EriniumSpace.LOGGER.error("Space procedural: procedural.generator '{}' is not an identifier", name);
+    /**
+     * Ceux qui servent aux nouvelles cellules : ceux que {@code procedural.generator} nomme, puis ceux qui disent servir
+     * d'eux-mêmes, moins ceux que {@code procedural.excludedGenerators} écarte. Certains peuvent n'être déclarés par
+     * personne.
+     */
+    private Set<Id> serving() {
+        Set<Id> serving = new LinkedHashSet<>(named(SpaceConfig.PROCEDURAL_GENERATOR.get()));
+        for (SystemGenerator generator : EriniumSpace.registrations().systemGenerators.all()) {
+            try {
+                if (generator.automatic()) {
+                    serving.add(generator.id());
+                }
+            } catch (RuntimeException e) {
+                if (settingLog.pass(System.currentTimeMillis())) {
+                    EriniumSpace.LOGGER.error("Space procedural: the generator {} failed", generator.id(), e);
+                }
             }
-            return Optional.empty();
         }
+        serving.removeAll(named(SpaceConfig.PROCEDURAL_EXCLUDED_GENERATORS.get()));
+        return serving;
+    }
+
+    /** Les identifiants d'une liste séparée par des virgules ; ce qui n'en est pas un est dit et ignoré. */
+    private List<Id> named(String list) {
+        List<Id> ids = new ArrayList<>();
+        for (String part : list.split(",")) {
+            String name = part.strip();
+            if (name.isEmpty()) {
+                continue;
+            }
+            try {
+                ids.add(Id.parse(name));
+            } catch (IllegalArgumentException e) {
+                if (settingLog.pass(System.currentTimeMillis())) {
+                    EriniumSpace.LOGGER.error("Space procedural: '{}' in the generator settings is not an identifier", name);
+                }
+            }
+        }
+        return ids;
+    }
+
+    private static List<Id> present(Set<Id> serving) {
+        return serving.stream().filter(id -> generator(id).isPresent()).toList();
+    }
+
+    /**
+     * Les générateurs de cette demande qui ont encore quelque chose à faire dans cette cellule. Un générateur n'y repasse
+     * jamais. Un générateur qui sert de lui-même n'y ajoute rien si la cellule a été faite par un autre qui ne sert plus :
+     * changer le réglage ne refait pas les cellules. Ce qu'un mod a fait en nommant un générateur ne gêne personne.
+     */
+    private List<Id> wantedIn(GalaxyCell cell, List<Id> generators, boolean named, Set<Id> serving) {
+        List<RealizedCells.Entry> done = cells.at(cell);
+        if (!named && done.stream().anyMatch(entry -> !entry.named() && !serving.contains(entry.generator()))) {
+            return List.of();
+        }
+        return generators.stream()
+                .filter(id -> done.stream().noneMatch(entry -> entry.generator().equals(id))
+                        && !failed.contains(new Work(cell, id)) && !declined.contains(new Work(cell, id)))
+                .toList();
     }
 
     private static Optional<SystemGenerator> generator(Id id) {
@@ -244,7 +335,7 @@ final class Procedural implements ProceduralService {
         }
         for (Request request : done) {
             if (request.future != null) {
-                request.future.complete(request.realized);
+                request.future.complete(request.realized.size());
             }
         }
     }
@@ -269,10 +360,11 @@ final class Procedural implements ProceduralService {
                 continue;
             }
             unwait(cell);
-            if (cells.contains(cell) || failed.contains(cell) || declined.contains(cell)) {
+            List<Id> todo = wantedIn(cell, request.generators, request.named, request.serving);
+            if (todo.isEmpty()) {
                 continue;
             }
-            if (max > 0 && cells.size() >= max) {
+            if (max > 0 && !cells.contains(cell) && cells.size() >= max) {
                 skippedForLimit++;
                 if (limitLog.pass(System.currentTimeMillis())) {
                     EriniumSpace.LOGGER.warn("Space procedural: {} cell(s) not realized, the universe already has {} "
@@ -287,8 +379,13 @@ final class Procedural implements ProceduralService {
                 break;
             }
             budget--;
-            if (realizeCell(cell, request.generator)) {
-                request.realized++;
+            if (realizeCell(cell, todo.get(0), request.named)) {
+                request.realized.add(cell);
+            }
+            if (todo.size() > 1) {
+                // Le suivant de la même cellule, au prochain tour de boucle : il compte dans le budget.
+                request.pending.addFirst(cell);
+                waiting.merge(cell, 1, Integer::sum);
             }
         }
         while (!queue.isEmpty() && queue.peekFirst().pending.isEmpty()) {
@@ -300,29 +397,29 @@ final class Procedural implements ProceduralService {
         waiting.computeIfPresent(cell, (key, count) -> count <= 1 ? null : count - 1);
     }
 
-    private boolean realizeCell(GalaxyCell cell, Id generatorId) {
+    private boolean realizeCell(GalaxyCell cell, Id generatorId, boolean named) {
         SystemGenerator generator = generator(generatorId).orElse(null);
         if (generator == null) {
             return false;
         }
         if (!ModCalls.accepted(new ProceduralRealizeEvent(cell, generatorId))) {
-            declined.add(cell);
+            declined.add(new Work(cell, generatorId));
             return false;
         }
         List<Generated> out = generate(generator, cell);
         if (out == null) {
-            failed.add(cell);
+            failed.add(new Work(cell, generatorId));
             return false;
         }
         try {
             keepCellSize();
-            cells.add(new RealizedCells.Entry(cell, generatorId, generator.dataVersion()),
+            cells.add(new RealizedCells.Entry(cell, generatorId, generator.dataVersion(), named),
                     SpaceConfig.PROCEDURAL_MAX_CELLS.get());
         } catch (Refused limit) {
             EriniumSpace.LOGGER.warn("Space procedural: {}", limit.getMessage());
             return false;
         }
-        made.put(cell, out);
+        made.computeIfAbsent(cell, key -> new TreeMap<>()).put(generatorId, out);
         dirty = true;
         return true;
     }
@@ -331,7 +428,8 @@ final class Procedural implements ProceduralService {
     @Nullable
     private List<Generated> generate(SystemGenerator generator, GalaxyCell cell) {
         try {
-            List<Generated> out = generator.generate(GenerationContext.of(generator.id().namespace(), seed, grid, cell));
+            List<Generated> out = generator.generate(GenerationContext.of(generator.id().namespace(), generator.idRoot(),
+                    seed, grid, cell));
             return List.copyOf(Objects.requireNonNull(out, "the generator returned null"));
         } catch (RuntimeException e) {
             EriniumSpace.LOGGER.error("Space procedural: the generator {} failed on cell {}, it is skipped",
@@ -355,14 +453,14 @@ final class Procedural implements ProceduralService {
             }
             List<Generated> out = generate(generator, entry.cell());
             if (out == null) {
-                failed.add(entry.cell());
+                failed.add(new Work(entry.cell(), entry.generator()));
             } else {
-                made.put(entry.cell(), out);
+                made.computeIfAbsent(entry.cell(), key -> new TreeMap<>()).put(entry.generator(), out);
             }
         }
         if (absent > 0) {
-            EriniumSpace.LOGGER.warn("Space procedural: {} realized cell(s) belong to a generator no mod declares now; "
-                    + "they are kept and their bodies come back with the mod", absent);
+            EriniumSpace.LOGGER.warn("Space procedural: {} record(s) of realized cells belong to a generator no mod declares "
+                    + "now; they are kept and their bodies come back with the mod", absent);
         }
         if (changed > 0) {
             EriniumSpace.LOGGER.info("Space procedural: {} cell(s) were made by an older version of their generator; bodies "
@@ -377,11 +475,29 @@ final class Procedural implements ProceduralService {
     private void publish() {
         List<StarSystem> systems = new ArrayList<>();
         List<Body> bodies = new ArrayList<>();
-        made.values().forEach(list -> list.forEach(generated -> {
+        Set<Id> seenSystems = new HashSet<>();
+        Set<Id> seenBodies = new HashSet<>();
+        made.values().forEach(byGenerator -> byGenerator.forEach((generator, list) -> list.forEach(generated -> {
+            if (!seenSystems.add(generated.system().id())) {
+                duplicate(generator, generated.system().id());
+            }
             systems.add(generated.system());
-            bodies.addAll(generated.bodies());
-        }));
+            for (Body body : generated.bodies()) {
+                if (!seenBodies.add(body.id())) {
+                    duplicate(generator, body.id());
+                }
+                bodies.add(body);
+            }
+        })));
         space.universe().procedural(systems, bodies);
+    }
+
+    /** Deux générateurs qui nomment pareil : le premier reste. */
+    private void duplicate(Id generator, Id id) {
+        if (duplicateLog.pass(System.currentTimeMillis())) {
+            EriniumSpace.LOGGER.warn("Space procedural: the generator {} makes {}, which already exists; the first one is kept "
+                    + "(give the generator its own idRoot)", generator, id);
+        }
     }
 
     // Autour des joueurs, et ce dont on se sert
@@ -410,8 +526,12 @@ final class Procedural implements ProceduralService {
     /** {@code procedural.autoRadius} cellules autour du système de chaque joueur et de chaque destination d'un véhicule. */
     private void autoRealize() {
         int radius = SpaceConfig.PROCEDURAL_AUTO_RADIUS.get();
-        Optional<Id> chosen = chosen();
-        if (radius <= 0 || chosen.isEmpty() || generator(chosen.get()).isEmpty()) {
+        if (radius <= 0) {
+            return;
+        }
+        Set<Id> serving = serving();
+        List<Id> present = present(serving);
+        if (present.isEmpty()) {
             return;
         }
         Universe universe = space.universe().universe();
@@ -426,10 +546,9 @@ final class Procedural implements ProceduralService {
         for (Id system : systems) {
             universe.system(system).ifPresent(found -> wanted.addAll(grid.around(found.position(), radius)));
         }
-        wanted.removeIf(cell -> cells.contains(cell) || failed.contains(cell) || declined.contains(cell)
-                || waiting.containsKey(cell));
+        wanted.removeIf(cell -> waiting.containsKey(cell) || wantedIn(cell, present, false, serving).isEmpty());
         if (!wanted.isEmpty()) {
-            enqueue(new Request(chosen.get(), List.copyOf(wanted), null));
+            enqueue(new Request(present, false, serving, List.copyOf(wanted), null));
         }
     }
 

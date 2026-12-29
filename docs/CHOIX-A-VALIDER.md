@@ -19,3 +19,6 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 10 | Un mod qui range lui-même les vaisseaux d'une zone de vol n'est plus tenu aux règles de distance du moteur (seules les places impossibles sont ignorées) | garder les mêmes vérifications pour lui aussi |
 | 11 | Un corps d'engin qui ne dure pas n'emmène son équipage en trajet que si le mod le demande ; sinon il est retiré au départ, comme avant | l'emmener pour tout le monde |
 | 12 | Quand plusieurs mods proposent un corps pour le même véhicule, le rang le plus haut gagne ; à rang égal les mods passent avant le moteur (AxionEngine, rang 0) | laisser le moteur passer d'abord à rang égal |
+| 13 | Plusieurs inventeurs d'étoiles (générateurs) peuvent remplir la même case de la galaxie, chacun avec ses étoiles ; un mod peut même en mettre un en route sans réglage, et on peut l'écarter | un seul à la fois, choisi par le serveur |
+| 14 | Ajouter un générateur à une partie (en gardant les anciens) remplit aussi les cases déjà explorées ; en remplacer un par un autre laisse les cases faites telles quelles | ne remplir que les cases jamais explorées |
+| 15 | Quand deux zones d'influence d'astres se recouvrent, le rang donné à l'astre passe avant la taille de la zone | la plus petite zone gagne toujours, sauf règle écrite par un mod |

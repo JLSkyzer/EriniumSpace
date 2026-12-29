@@ -255,7 +255,8 @@ public final class ClientView implements ClientSpace {
         DefinitionLoader.Loaded<fr.eriniumgroup.space.core.bodies.StarSystem> systems =
                 loader.loadSystems(systemText);
         DefinitionLoader.Loaded<Body> bodies = loader.loadBodies(bodyText);
-        universe = Universes.of(systems.items(), bodies.items(), EriniumSpace.registrations().motions()).universe();
+        universe = Universes.of(systems.items(), bodies.items(), EriniumSpace.registrations().motions(),
+                EriniumSpace.registrations().allDominanceRules()).universe();
     }
 
     private float pressure = Float.NaN;

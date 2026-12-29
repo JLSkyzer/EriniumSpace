@@ -97,6 +97,55 @@ class RealizedCellsTest {
     }
 
     @Test
+    void severalGeneratorsKeepTheirOwnRecordOfACell() throws IOException {
+        RecordStore store = RecordStore.open(dir);
+        RealizedCells cells = new RealizedCells(store);
+        Id other = Id.parse("other:moons");
+        cells.add(entry(A, 1), 0);
+        cells.add(new RealizedCells.Entry(A, other, 2, true), 0);
+        cells.add(entry(B, 1), 0);
+        assertEquals(2, cells.size(), "cells are counted, not records");
+        assertEquals(3, cells.all().size());
+
+        RecordStore again = RecordStore.open(dir);
+        RealizedCells reopened = new RealizedCells(again);
+        assertEquals(List.of(), reopened.problems());
+        assertEquals(List.of(new RealizedCells.Entry(A, other, 2, true), entry(A, 1)), reopened.at(A));
+        assertEquals(entry(A, 1), reopened.get(A, GENERATOR).orElseThrow());
+        assertTrue(reopened.get(B, other).isEmpty());
+        // Le premier enregistrement d'une cellule garde le nom d'avant : un monde à un seul générateur ne change pas.
+        assertTrue(again.get(new Key("procedural", "cells", "0_0_0")).isPresent());
+        assertTrue(again.get(new Key("procedural", "cells", "0_0_0@other:moons")).isPresent());
+        // Refait, un enregistrement reste à sa place.
+        reopened.add(new RealizedCells.Entry(A, other, 3, true), 0);
+        reopened.add(entry(A, 4), 0);
+        assertEquals(List.of(new RealizedCells.Entry(A, other, 3, true), entry(A, 4)),
+                new RealizedCells(RecordStore.open(dir)).at(A));
+    }
+
+    @Test
+    void anAbandonedBatchForgetsTheSecondGeneratorOfACell() throws IOException {
+        CachedStore store = new CachedStore(RecordBackend.open(dir), Runnable::run);
+        RealizedCells cells = new RealizedCells(store);
+        cells.add(entry(A, 1), 0);
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            cells.add(new RealizedCells.Entry(A, Id.parse("other:moons"), 1, true), 0);
+            throw new IllegalStateException("not paid");
+        }));
+        assertEquals(List.of(entry(A, 1)), cells.at(A));
+    }
+
+    @Test
+    void theLimitCountsCellsNotGenerators() throws IOException {
+        RealizedCells cells = new RealizedCells(RecordStore.open(dir));
+        cells.add(entry(A, 1), 1);
+        cells.add(new RealizedCells.Entry(A, Id.parse("other:moons"), 1), 1);
+        assertEquals(1, cells.size());
+        assertEquals(2, cells.at(A).size());
+        assertThrows(Refused.class, () -> cells.add(entry(B, 1), 1));
+    }
+
+    @Test
     void aFormatFromALaterEngineIsReportedIgnoredAndLeftAlone() throws IOException {
         RecordStore store = RecordStore.open(dir);
         new RealizedCells(store).add(entry(A, 1), 0);

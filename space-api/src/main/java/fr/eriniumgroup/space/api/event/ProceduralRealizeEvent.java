@@ -10,7 +10,7 @@ import net.minecraftforge.eventbus.api.Event;
  * Une cellule de la galaxie va être engendrée par {@code ProceduralService.realize} (ou par le moteur autour des joueurs,
  * {@code procedural.autoRadius}). Publié sur le fil du serveur, avant que le générateur ne soit appelé : l'annuler saute
  * la cellule, qui n'est pas retenue et ne sera redemandée qu'après un redémarrage. Un écouteur qui lève saute aussi la
- * cellule. Il n'est publié qu'une fois par cellule et par démarrage.
+ * cellule. Il est publié une fois par cellule, par générateur et par démarrage : annuler ne saute que ce générateur-là.
  */
 @Cancelable
 public class ProceduralRealizeEvent extends Event {

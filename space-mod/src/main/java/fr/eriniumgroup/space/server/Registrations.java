@@ -52,7 +52,9 @@ import fr.eriniumgroup.space.core.weather.BuiltinSolarLaws;
 import fr.eriniumgroup.space.api.zones.ZoneShape;
 import fr.eriniumgroup.space.api.zones.ZoneShapes;
 import fr.eriniumgroup.space.api.zones.ZoneType;
+import fr.eriniumgroup.space.api.bodies.Dominances;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.DominanceRule;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.motion.MotionType;
 import fr.eriniumgroup.space.core.registration.Registry;
@@ -103,6 +105,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<TableMigration> migrations = new Registry<>("table migration");
     final Registry<SystemGenerator> systemGenerators = new Registry<>("system generator");
     final Registry<SurfaceProvider> surfaceProviders = new Registry<>("surface provider");
+    final Registry<DominanceRule> dominanceRules = new Registry<>("dominance rule");
     final Registry<EnvironmentProvider> environmentProviders = new Registry<>("environment provider");
     final Registry<AltitudeLawType> altitudeLaws = new Registry<>("altitude law");
     final Registry<SkyVisibilityType> skyLaws = new Registry<>("sky visibility law");
@@ -128,7 +131,7 @@ public final class Registrations extends RegisterSpaceEvent {
         storageBackends.add(FILES, (server, directory) -> {
             throw new IllegalStateException("the files backend is opened by the engine");
         }, EriniumSpace.ID);
-        motions.onFailure((type, error) -> EriniumSpace.LOGGER.error("Motion {} failed", type, error));
+        motions.onFailure((type, error) -> EriniumSpace.LOGGER.error("Motion or dominance rule {} failed", type, error));
         engineTypes();
         BuiltinLaws.clocks().forEach(clock -> levelClocks.add(clock.id(), clock, EriniumSpace.ID));
         BuiltinLaws.weathers().forEach(weather -> levelWeathers.add(weather.id(), weather, EriniumSpace.ID));
@@ -145,6 +148,7 @@ public final class Registrations extends RegisterSpaceEvent {
         components.add(BodyEnvironment.KEY.id(), BodyEnvironment.KEY, EriniumSpace.ID);
         components.add(AtmosphereEntry.KEY.id(), AtmosphereEntry.KEY, EriniumSpace.ID);
         components.add(LowOrbits.KEY.id(), LowOrbits.KEY, EriniumSpace.ID);
+        components.add(Dominances.KEY.id(), Dominances.KEY, EriniumSpace.ID);
         altitudeLaws.add(BuiltinAltitudeLaws.EXPONENTIAL_FADE, exponentialFade(), EriniumSpace.ID);
         skyLaws.add(BuiltinSkyVisibility.DAYLIGHT, daylight(), EriniumSpace.ID);
     }
@@ -239,7 +243,8 @@ public final class Registrations extends RegisterSpaceEvent {
                 regionTypes, machineOwners, eventTypes, scenarios, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
                 airtightRules, environmentRules, environmentProtections, breathableGases, solarLaws, meteorTrajectories,
-                meteorCraters, radialGravityRules, atmosphereDragRules, flightZones, cellSpaces, flightArrangements, bodyDecorators));
+                meteorCraters, radialGravityRules, atmosphereDragRules, flightZones, cellSpaces, flightArrangements, bodyDecorators,
+                dominanceRules));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -247,6 +252,7 @@ public final class Registrations extends RegisterSpaceEvent {
         BodyLayers layers = new BodyLayers();
         systems.all().forEach(system -> layers.systems().declare(system.id(), system));
         bodies.all().forEach(body -> layers.bodies().declare(body.id(), body));
+        layers.dominance(dominanceRules.all());
         return layers;
     }
 
@@ -462,6 +468,16 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void systemGenerator(SystemGenerator generator) {
         systemGenerators.add(generator.id(), generator, mod());
+    }
+
+    @Override
+    public void dominanceRule(DominanceRule rule) {
+        dominanceRules.add(rule.id(), rule, mod());
+    }
+
+    /** {@return les règles de domination des mods} Le client s'en sert comme le serveur. */
+    public java.util.Collection<DominanceRule> allDominanceRules() {
+        return dominanceRules.all();
     }
 
     @Override

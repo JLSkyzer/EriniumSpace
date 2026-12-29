@@ -2,6 +2,8 @@ package fr.eriniumgroup.space.core.universe;
 
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.Dominance;
+import fr.eriniumgroup.space.core.bodies.DominanceRule;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.bodies.Universe;
@@ -9,6 +11,7 @@ import fr.eriniumgroup.space.core.coordinates.GalacticPos;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.internal.Throttle;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.MotionContext;
 import fr.eriniumgroup.space.core.motion.Ref;
@@ -16,15 +19,18 @@ import fr.eriniumgroup.space.core.vessels.Destination;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 /**
@@ -55,6 +61,14 @@ public final class Universes {
      * position.
      */
     public static Built of(Collection<StarSystem> systems, Collection<Body> bodies, Motions motions) {
+        return of(systems, bodies, motions, List.of());
+    }
+
+    /**
+     * Le même, avec les règles de domination des mods, appliquées de la plus petite priorité à la plus grande.
+     */
+    public static Built of(Collection<StarSystem> systems, Collection<Body> bodies, Motions motions,
+            Collection<DominanceRule> rules) {
         List<Problem> problems = new ArrayList<>();
         Map<Id, StarSystem> knownSystems = new TreeMap<>();
         knownSystems.put(StarSystem.DEFAULT, StarSystem.builder(StarSystem.DEFAULT).build());
@@ -89,7 +103,7 @@ public final class Universes {
         dropOrphans(known, problems);
 
         // Les boucles entre mouvements ne se voient qu'en calculant : on calcule chaque astre une fois.
-        Snapshot draft = new Snapshot(knownSystems, known, laws, motions);
+        Snapshot draft = new Snapshot(knownSystems, known, laws, motions, List.of());
         Set<Id> looping = new LinkedHashSet<>();
         for (Id id : known.keySet()) {
             Context context = new Context(draft, 0, looping);
@@ -102,7 +116,24 @@ public final class Universes {
         dropOrphans(known, problems);
 
         dropOverlappingSurfaces(known, problems);
-        return new Built(new Snapshot(knownSystems, known, laws, motions), List.copyOf(problems));
+        return new Built(new Snapshot(knownSystems, known, laws, motions, ordered(rules, motions)),
+                List.copyOf(problems));
+    }
+
+    /** Les règles par priorité puis identifiant ; celle qui lève en le disant est écartée. */
+    private static List<DominanceRule> ordered(Collection<DominanceRule> rules, Motions motions) {
+        record Placed(DominanceRule rule, int priority, Id id) {
+        }
+        List<Placed> placed = new ArrayList<>();
+        for (DominanceRule rule : rules) {
+            try {
+                placed.add(new Placed(rule, rule.priority(), Objects.requireNonNull(rule.id(), "id")));
+            } catch (RuntimeException e) {
+                motions.report(new Id("eriniumspace", "dominance"), e);
+            }
+        }
+        placed.sort(Comparator.comparingInt(Placed::priority).thenComparing(Placed::id));
+        return placed.stream().map(Placed::rule).toList();
     }
 
     /** Ce qui diffère d'un instantané à l'autre, astres et systèmes désignés par leur référence. */
@@ -220,9 +251,22 @@ public final class Universes {
         private final Map<Id, List<Body>> byDimension;
         private final Map<Id, Function<MotionContext, Pose>> laws;
         private final Motions motions;
+        private final List<DominanceRule> rules;
+        /** Le rang des astres qui en écrivent un ; les autres ont zéro. */
+        private final Map<Id, Integer> ranks;
+        /** Une règle en panne est appelée à chaque tick : elle ne remplit pas le journal. */
+        private final Map<Id, Throttle> ruleFailures = new ConcurrentHashMap<>();
 
         Snapshot(Map<Id, StarSystem> systems, Map<Id, Body> bodies, Map<Id, Function<MotionContext, Pose>> laws,
-                Motions motions) {
+                Motions motions, List<DominanceRule> rules) {
+            this.rules = rules;
+            Map<Id, Integer> written = new HashMap<>();
+            bodies.values().forEach(body -> {
+                if (body.component(Dominance.COMPONENT).isPresent()) {
+                    written.put(body.id(), Dominance.of(body).priority());
+                }
+            });
+            this.ranks = Map.copyOf(written);
             this.systems = Collections.unmodifiableMap(new TreeMap<>(systems));
             this.bodies = Collections.unmodifiableMap(new TreeMap<>(bodies));
             Map<Id, List<Body>> index = new HashMap<>();
@@ -286,18 +330,50 @@ public final class Universes {
         @Override
         public Optional<Body> dominantBodyAt(SpacePos at, double time) {
             Body best = null;
+            int rank = 0;
             for (Body body : bodies.values()) {
                 double reach = body.sphereOfInfluence();
-                if (reach <= 0 || !body.system().equals(at.system())
-                        || (best != null && reach >= best.sphereOfInfluence())) {
+                if (reach <= 0 || !body.system().equals(at.system())) {
+                    continue;
+                }
+                int its = ranks.getOrDefault(body.id(), 0);
+                // Le plus grand rang, puis la plus petite sphère : on ne calcule la place que de ce qui gagnerait.
+                if (best != null && (its < rank || its == rank && reach >= best.sphereOfInfluence())) {
                     continue;
                 }
                 Optional<Pose> pose = poseOf(Ref.body(body.id()), time);
                 if (pose.isPresent() && pose.get().position().distanceTo(at) <= reach) {
                     best = body;
+                    rank = its;
                 }
             }
-            return Optional.ofNullable(best);
+            Optional<Body> answer = Optional.ofNullable(best);
+            for (DominanceRule rule : rules) {
+                answer = asked(rule, at, time, answer);
+            }
+            return answer;
+        }
+
+        /** La réponse d'une règle ; la précédente si elle lève ou désigne un astre qui n'est pas ici. */
+        private Optional<Body> asked(DominanceRule rule, SpacePos at, double time, Optional<Body> current) {
+            try {
+                Optional<Body> said = Objects.requireNonNull(rule.apply(this, at, time, current), "answer");
+                if (said.isEmpty()) {
+                    return said;
+                }
+                Body known = bodies.get(said.get().id());
+                if (known == null || !known.system().equals(at.system())) {
+                    throw new IllegalStateException("the rule names " + said.get().id()
+                            + ", which is not a body of system " + at.system());
+                }
+                return Optional.of(known);
+            } catch (RuntimeException e) {
+                Id id = rule.id();
+                if (ruleFailures.computeIfAbsent(id, key -> new Throttle(60_000)).pass(System.currentTimeMillis())) {
+                    motions.report(id, e);
+                }
+                return current;
+            }
         }
 
         @Override

@@ -25,7 +25,7 @@ so a typo is reported instead of ignored.
 | `system` | no | Id of its star system; `eriniumspace:default` by default |
 | `motion` | no | `{ "type": id, "params": {…}, "version": n }`; without it the body does not move |
 | `gravity` | no | Surface gravity in m/s², `0` for none |
-| `sphere_of_influence` | no | Radius in metres within which it dominates |
+| `sphere_of_influence` | no | Radius in metres within which it dominates (see *Which body dominates a place*) |
 | `rotation_period` | no | Length of its day in seconds |
 | `luminosity` | no | Light it gives, an ordinary star being `1`; `0` for none |
 | `surfaces` | no | List of landable surfaces, see below |
@@ -63,6 +63,21 @@ A motion type that no loaded mod declares is kept, and the body simply has no po
 A `surface` needs a dimension that exists (`data/<namespace>/dimension/…`); see `moon` and `cinder`.
 Minecraft only creates a data pack dimension when the world is loaded with the pack, so restart the server after
 adding one.
+
+### Which body dominates a place
+
+The **dominant body** of a place (`SpaceService.dominantBodyAt`: its atmosphere, its gravity, its sky) is, among the bodies
+of its star system whose sphere of influence holds it, the one of **highest priority**, and at equal priority the one of the
+smallest sphere. The priority is the component `eriniumspace:dominance`, 0 without it:
+
+```json
+"components": { "eriniumspace:dominance": { "priority": 1 } }
+```
+
+A mod that needs another law declares a `DominanceRule` (`RegisterSpaceEvent.dominanceRule`). The rules run after the
+above, lowest `priority()` first (ties by id); each gets the answer so far and returns it or another body of the same
+system, or nothing. A rule is a pure function of the universe it is given, asked on the server and on the clients: it must
+not call `dominantBodyAt`. A rule that throws is skipped (logged).
 
 Bodies can also be added, changed and removed while the game runs, with `SpaceApi.require(server).bodies()`; the
 change is kept with the world. The example does it with `/space moonlet add <name>`.
@@ -1209,8 +1224,10 @@ a vessel without a craft and that nothing throws.
 ## A procedural universe
 
 The galaxy is cut into **cells** (cubes of `procedural.cellLightYears`). A `SystemGenerator` that your mod declares
-(`RegisterSpaceEvent.systemGenerator`) makes the systems and bodies of a cell, and the setting `procedural.generator` names
-the one that serves. Nothing else is needed: with no generator chosen, nothing happens.
+(`RegisterSpaceEvent.systemGenerator`) makes systems and bodies of a cell. It **serves** new cells if the setting
+`procedural.generator` names it (a list, separated by commas) or if it says `automatic()`; every serving generator adds its
+own systems to each cell. `procedural.excludedGenerators` switches one off. With none serving, nothing happens. Your mod can
+also realize cells with a generator it names, serving or not: `space.procedural().realize(generator, position, radius)`.
 
 ```java
 public final class Stars implements SystemGenerator {
@@ -1227,6 +1244,10 @@ public final class Stars implements SystemGenerator {
 }
 ```
 
+**Identifiers.** `context.id(name)` gives `<namespace of the generator>:<idRoot()>/<cell>/<name>`, `gen` unless the
+generator overrides `idRoot()`. Two generators of one mod that serve together must give different roots; on two identical
+ids only the first is kept (logged). Never change a root afterwards.
+
 **A generator is a pure function.** The same cell gives the same systems on every machine, in any order. It reads neither
 the clock nor the world, and draws random numbers only from `context.random()`. That is what lets the engine **not save**
 the bodies: the seed of the universe and the list of realized cells are enough to make them again at every start. A
@@ -1235,8 +1256,10 @@ generator that throws loses that one cell (logged, the game goes on).
 **Realizing cells.** The engine realizes `procedural.autoRadius` cells around each player's system and each destination of
 a vehicle, and your mod can ask for more: `space.procedural().realize(position, radius)` returns a future of the number of
 cells newly made. Work is spread: at most `procedural.cellsPerTick` cells per tick, and **one** `UniverseChangedEvent` (one
-universe rebuild) per tick that made any. A listener of `ProceduralRealizeEvent` may cancel a cell (it is not retried until
-the next start).
+universe rebuild) per tick that made any. `cellsPerTick` and `maxCells` count generations of a cell and cells: a cell with
+three generators takes three turns but counts once against `maxCells`. A listener of `ProceduralRealizeEvent` (published once
+per cell and generator) may cancel it (not retried until the next start). A cell made by a generator that no longer serves is
+not made again by the engine.
 
 **Generated bodies are the lowest layer**: procedural, then code, then data pack, then what is changed during play. A data
 pack or `BodyService.put` that uses the same id wins over the generator.

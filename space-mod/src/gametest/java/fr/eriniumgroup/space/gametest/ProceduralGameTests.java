@@ -48,6 +48,11 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class ProceduralGameTests {
     static final Id STARS = new Id(EriniumSpace.ID, "test_stars");
+    /** Un second générateur, qui ne sert que si on le nomme. */
+    static final Id MOONS = new Id(EriniumSpace.ID, "test_moons");
+    /** Un générateur qui sert de lui-même, le temps d'un essai. */
+    static final Id COMETS = new Id(EriniumSpace.ID, "test_comets");
+    static volatile boolean cometsServe;
     private static final Id GHOST = new Id("gone", "stars");
     /** Ajouté au rayon des planètes : changer cette valeur, c'est publier une nouvelle version du générateur. */
     static volatile int salt;
@@ -89,6 +94,56 @@ public final class ProceduralGameTests {
                 return List.of(new Generated(system, List.of(sun, planet)));
             }
         };
+    }
+
+    /** Un système d'un seul astre, sous sa propre racine d'identifiants. */
+    private static SystemGenerator single(Id id, String root, java.util.function.BooleanSupplier automatic) {
+        return new SystemGenerator() {
+            @Override
+            public Id id() {
+                return id;
+            }
+
+            @Override
+            public int dataVersion() {
+                return 1;
+            }
+
+            @Override
+            public boolean automatic() {
+                return automatic.getAsBoolean();
+            }
+
+            @Override
+            public String idRoot() {
+                return root;
+            }
+
+            @Override
+            public List<Generated> generate(GenerationContext context) {
+                GalacticPos origin = context.origin();
+                StarSystem system = StarSystem.builder(context.id("system")).position(new GalacticPos(
+                        origin.x() + 1, origin.y() + 1, origin.z() + 1)).build();
+                Body rock = Body.builder(context.id("rock")).system(system.id()).radius(1000).build();
+                return List.of(new Generated(system, List.of(rock)));
+            }
+        };
+    }
+
+    static SystemGenerator moons() {
+        return single(MOONS, "moons", () -> false);
+    }
+
+    static SystemGenerator comets() {
+        return single(COMETS, "comets", () -> cometsServe);
+    }
+
+    private static Id rock(String root, GalaxyCell cell) {
+        return new Id(EriniumSpace.ID, root + "/" + cell.key() + "/rock");
+    }
+
+    private static boolean has(GameTestHelper helper, Id body) {
+        return service(helper).universe().body(body).isPresent();
     }
 
     // Aides
@@ -156,6 +211,7 @@ public final class ProceduralGameTests {
     private static void finish() {
         THROWING.clear();
         salt = 0;
+        cometsServe = false;
         Settings.reset();
     }
 
@@ -394,6 +450,104 @@ public final class ProceduralGameTests {
                     check(count(made[0]) == 0, "something was made without a generator");
                     check(procedural(helper).realized().size() == before[0], "cells appeared");
                     check(service(helper).universe().bodies().size() == before[1], "bodies appeared");
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "procedural_several", timeoutTicks = 300)
+    public static void severalGeneratorsServeTogether(GameTestHelper helper) {
+        GalaxyCell cell = new GalaxyCell(5800, 0, 0);
+        CompletableFuture<Integer>[] made = newFuture();
+        start(helper, 1)
+                .thenExecute(guard(() -> Settings.hold(SpaceConfig.PROCEDURAL_GENERATOR, STARS + ", " + MOONS)))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> {
+                    check(procedural(helper).generators().equals(List.of(STARS, MOONS)),
+                            "serving generators: " + procedural(helper).generators());
+                    made[0] = procedural(helper).realize(centre(helper, cell), 0);
+                }))
+                .thenWaitUntil(guard(() -> done(made[0], "the realization")))
+                .thenExecute(guard(() -> {
+                    check(count(made[0]) == 1, "one cell was filled, " + count(made[0]) + " counted");
+                    check(has(helper, planet(cell)), "the stars of the first generator are missing");
+                    check(has(helper, rock("moons", cell)), "the moons of the second generator are missing");
+                    check(procedural(helper).realized(STARS).contains(cell), "the first is not recorded");
+                    check(procedural(helper).realized(MOONS).contains(cell), "the second is not recorded");
+                    SpaceServer.get().restartProcedural();
+                    check(has(helper, planet(cell)) && has(helper, rock("moons", cell)), "a restart lost one");
+                    finish();
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "procedural_named", timeoutTicks = 300)
+    public static void aModRealizesWithTheGeneratorItNames(GameTestHelper helper) {
+        GalaxyCell cell = new GalaxyCell(5810, 0, 0);
+        CompletableFuture<Integer>[] made = newFuture();
+        // Aucun réglage : le mod n'a besoin de rien pour se servir de son générateur.
+        start(helper, 4)
+                .thenExecute(guard(() -> Settings.hold(SpaceConfig.PROCEDURAL_GENERATOR, "")))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> made[0] = procedural(helper).realize(MOONS, centre(helper, cell), 0)))
+                .thenWaitUntil(guard(() -> done(made[0], "the realization")))
+                .thenExecute(guard(() -> {
+                    check(count(made[0]) == 1, "the named generator made " + count(made[0]) + " cell(s)");
+                    check(has(helper, rock("moons", cell)), "its bodies are missing");
+                    check(!has(helper, planet(cell)), "another generator ran");
+                    made[0] = procedural(helper).realize(MOONS, centre(helper, cell), 0);
+                }))
+                .thenWaitUntil(guard(() -> done(made[0], "the second request")))
+                .thenExecute(guard(() -> {
+                    check(count(made[0]) == 0, "the same cell was made twice");
+                    // Ce qu'un mod a fait à la main n'empêche pas le générateur du réglage de remplir la cellule.
+                    Settings.hold(SpaceConfig.PROCEDURAL_GENERATOR, STARS.toString());
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> made[0] = procedural(helper).realize(centre(helper, cell), 0)))
+                .thenWaitUntil(guard(() -> done(made[0], "the automatic request")))
+                .thenExecute(guard(() -> {
+                    check(count(made[0]) == 1, "the setting's generator skipped a cell a mod had used");
+                    check(has(helper, planet(cell)) && has(helper, rock("moons", cell)), "one of the two is missing");
+                    CompletableFuture<Integer> absent = procedural(helper).realize(GHOST, centre(helper, cell), 0);
+                    check(absent.isCompletedExceptionally(), "an absent generator was accepted by name");
+                    finish();
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "procedural_automatic", timeoutTicks = 300)
+    public static void aGeneratorCanServeWithoutTheSettingAndBeExcluded(GameTestHelper helper) {
+        GalaxyCell served = new GalaxyCell(5820, 0, 0);
+        GalaxyCell excluded = new GalaxyCell(5821, 0, 0);
+        CompletableFuture<Integer>[] made = newFuture();
+        start(helper, 4)
+                .thenExecute(guard(() -> Settings.hold(SpaceConfig.PROCEDURAL_GENERATOR, "")))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> {
+                    cometsServe = true;
+                    check(procedural(helper).generators().equals(List.of(COMETS)),
+                            "serving generators: " + procedural(helper).generators());
+                    made[0] = procedural(helper).realize(centre(helper, served), 0);
+                }))
+                .thenWaitUntil(guard(() -> done(made[0], "the realization")))
+                .thenExecute(guard(() -> {
+                    check(count(made[0]) == 1 && has(helper, rock("comets", served)), "the automatic one did not serve");
+                    Settings.hold(SpaceConfig.PROCEDURAL_EXCLUDED_GENERATORS, COMETS.toString());
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
+                .thenIdle(2)
+                .thenExecute(guard(() -> {
+                    check(procedural(helper).generators().isEmpty(), "an excluded generator still serves");
+                    made[0] = procedural(helper).realize(centre(helper, excluded), 0);
+                }))
+                .thenIdle(5)
+                .thenExecute(guard(() -> {
+                    check(count(made[0]) == 0 && !has(helper, rock("comets", excluded)), "it made a cell all the same");
+                    finish();
                 }))
                 .thenSucceed();
     }

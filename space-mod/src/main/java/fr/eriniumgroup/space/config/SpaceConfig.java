@@ -97,8 +97,10 @@ public final class SpaceConfig {
 
     /** Vide : au hasard à la création du monde. */
     public static final ForgeConfigSpec.ConfigValue<String> UNIVERSE_SEED;
-    /** Vide : aucun générateur, l'univers procédural dort. */
+    /** Les générateurs nommés, séparés par des virgules ; vide : seuls ceux qui servent d'eux-mêmes. */
     public static final ForgeConfigSpec.ConfigValue<String> PROCEDURAL_GENERATOR;
+    /** Les générateurs écartés. */
+    public static final ForgeConfigSpec.ConfigValue<String> PROCEDURAL_EXCLUDED_GENERATORS;
     public static final ForgeConfigSpec.DoubleValue PROCEDURAL_CELL_LIGHT_YEARS;
     /** 0 : le moteur ne réalise rien tout seul. */
     public static final ForgeConfigSpec.IntValue PROCEDURAL_AUTO_RADIUS;
@@ -428,9 +430,12 @@ public final class SpaceConfig {
         builder.pop();
 
         builder.push("procedural");
-        PROCEDURAL_GENERATOR = builder.comment("Identifier of the system generator that makes new cells of the galaxy (declared by",
-                "a mod). Empty: no generator, nothing is generated. Naming a generator no mod declares keeps the cells already",
-                "made and generates nothing new until the mod is back.").define("generator", "");
+        PROCEDURAL_GENERATOR = builder.comment("Identifiers of the system generators that make new cells of the galaxy (declared by",
+                "mods), separated by commas: each adds its systems to the cell. A mod's generator may also serve by itself.",
+                "Empty: only those; with none, nothing is generated. Naming a generator no mod declares keeps the cells already",
+                "made; it generates nothing until the mod is back.").define("generator", "");
+        PROCEDURAL_EXCLUDED_GENERATORS = builder.comment("Generators that must not make new cells, separated by commas: the way",
+                "to switch off a generator that serves by itself.").define("excludedGenerators", "");
         PROCEDURAL_CELL_LIGHT_YEARS = builder.comment("Side of a cell of the galaxy grid, in light years. The value of the first day is",
                 "kept for a world that has cells: changing it later would move every cell.")
                 .defineInRange("cellLightYears", 20.0, 0.001, 1e9);

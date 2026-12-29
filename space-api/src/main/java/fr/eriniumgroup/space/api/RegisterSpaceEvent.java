@@ -33,6 +33,7 @@ import fr.eriniumgroup.space.api.zones.ZoneShape;
 import fr.eriniumgroup.space.api.zones.ZoneType;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.DominanceRule;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.environment.AltitudeLawType;
 import fr.eriniumgroup.space.core.environment.SkyVisibilityType;
@@ -269,12 +270,20 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
     public abstract void storageBackend(Id id, StorageBackendFactory factory);
 
     /**
-     * Déclare un générateur de systèmes pour l'univers procédural. Il ne sert que si le réglage
-     * {@code procedural.generator} porte son identifiant.
+     * Déclare un générateur de systèmes pour l'univers procédural. Il sert si le réglage {@code procedural.generator} le
+     * nomme, s'il se dit {@link SystemGenerator#automatic()}, ou quand un mod le nomme à {@code ProceduralService.realize}.
      *
      * @param generator le générateur
      */
     public abstract void systemGenerator(SystemGenerator generator);
+
+    /**
+     * Ajoute une règle à celle qui dit quel astre domine un point : voir {@link DominanceRule}. À déclarer sur le serveur et
+     * sur le client.
+     *
+     * @param rule la règle
+     */
+    public abstract void dominanceRule(DominanceRule rule);
 
     /**
      * Déclare un fournisseur de surface : ce qui fabrique le monde d'une surface d'astre à la place du modèle de data pack.
