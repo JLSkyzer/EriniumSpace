@@ -61,12 +61,9 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
    - **Levé (29/12)** : composant `eriniumspace:low_orbit` par astre (rayon, période, excentricité, plan, phase) ; sans lui, les valeurs d'avant.
 9. Le type d'un véhicule ne change jamais, ses états sont une liste fermée, un véhicule amarré ne se pose pas seul. `C\vessels\VesselState.java:19`, `S\VesselServiceImpl.java:690`. P à G
    - **Levé en partie (29/12)** : `VesselService.retype`. Restent : deux véhicules amarrés ne se posent pas ensemble (les désamarrer, les poser, les réamarrer ; travail chez nous, pas une limite de Minecraft) ; la liste des états (`VesselState`) reste fermée, un mod garde les siens dans `data()`.
-   - **Levé en partie (29/12)** : `VesselService.retype`. Restent : deux véhicules amarrés ne se posent pas ensemble (les désamarrer, les poser, les réamarrer ; travail chez nous, pas une limite de Minecraft) ; la liste des états (`VesselState`) reste fermée, un mod garde les siens dans `data()`.
 10. Un corps de véhicule d'un mod qui ne « dure » pas n'emporte pas son équipage en trajet. MODDING.md:633. M
    - **Levé (29/12)** : `VesselBodyProvider.travelsWithCrew()` (faux par défaut).
-   - **Levé (29/12)** : `VesselBodyProvider.travelsWithCrew()` (faux par défaut).
 11. Le corps AxionEngine du moteur ne peut pas être complété ; détection du sol en dur ; deux fournisseurs sans priorité. `M\bridge\axion\AxionBody.java:52-54`. M
-   - **Levé (29/12)** : `VesselBodyProvider.priority()`, `RegisterSpaceEvent.pilotableBodyDecorator` et `ForwardingPilotableBody`, sur tout corps, celui d'AxionEngine compris.
    - **Levé (29/12)** : `VesselBodyProvider.priority()`, `RegisterSpaceEvent.pilotableBodyDecorator` et `ForwardingPilotableBody`, sur tout corps, celui d'AxionEngine compris.
 
 **Univers**
