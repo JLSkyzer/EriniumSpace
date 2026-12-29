@@ -591,4 +591,8 @@ Rien n'a été vu sur un vrai client. **Non vu** :
 - [x] A29 à A33 (« Zones, météorites, événements ») levées le 29/12 ; états et preuves : `docs/AUDIT-LIMITES-2026-12-29.md`.
   Choix 29 à 37 dans `docs/CHOIX-A-VALIDER.md`. Non fait, hors audit : voir un piston ou une explosion dans un volume étanche
   sans que le mod le demande (événements de Forge).
+- [x] Passes du 30/12 après A33 (mini PC) : moteur avec AxionEngine 622/622, `-PaxionOff` 622/622, `-Palone` 6/6, exemple
+  43/43, `build listTemporary` vert (5 `@Temporary`). Une passe précédente avec AxionEngine a vu tomber une fois la sonde
+  `FlightReachProbeGameTests.aSlantedPlungeIsNeverLostAtScaleOne` (engin pas remonté), verte 5/5 rejouée seule et dans la
+  passe suivante : à surveiller.
 - [ ] Les autres lignes du groupe A de l'audit (A34 et suite).
