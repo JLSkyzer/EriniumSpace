@@ -588,4 +588,7 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   contrôleur restent chez AxionEngine (D11, D13).
 - [x] Passes du 29/12 après A28 (mini PC) : moteur avec AxionEngine 605/605, `-PaxionOff` 605/605, `-Palone` 6/6,
   exemple 43/43, `build listTemporary` vert (5 `@Temporary`) après correction de deux oublis de javadoc.
-- [ ] Les autres lignes du groupe A de l'audit (A29 et suite).
+- [x] A29 à A33 (« Zones, météorites, événements ») levées le 29/12 ; états et preuves : `docs/AUDIT-LIMITES-2026-12-29.md`.
+  Choix 29 à 37 dans `docs/CHOIX-A-VALIDER.md`. Non fait, hors audit : voir un piston ou une explosion dans un volume étanche
+  sans que le mod le demande (événements de Forge).
+- [ ] Les autres lignes du groupe A de l'audit (A34 et suite).

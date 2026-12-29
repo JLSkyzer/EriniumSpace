@@ -331,7 +331,10 @@ public final class EnvironmentProbeGameTests {
                         landing[i] = new BlockPos(column, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column, z), z);
                         // Relief naturel : un sol de pierre sous chaque lieu d'arrivée et une colonne vide au-dessus, pour que le
                         // témoin vanille se pose toujours au même endroit et que rien ne gêne la chute.
-                        level.setBlock(landing[i].below(), Blocks.STONE.defaultBlockState(), 3);
+                        // Sur toute la profondeur que sand() regarde : le relief tiré au sort peut avoir son propre sable.
+                        for (int dy = 1; dy <= 3; dy++) {
+                            level.setBlock(landing[i].below(dy), Blocks.STONE.defaultBlockState(), 3);
+                        }
                         for (int dy = 0; dy <= 64; dy++) {
                             level.setBlock(landing[i].above(dy), Blocks.AIR.defaultBlockState(), 2);
                         }

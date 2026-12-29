@@ -18,10 +18,12 @@ public final class SpaceMixinPlugin implements IMixinConfigPlugin {
             "FireBlockMixin", List.of("eriniumspace$burn", "eriniumspace$from", "eriniumspace$spread"),
             "FallingBlockMixin", List.of("eriniumspace$land"),
             "HopperBlockEntityMixin", List.of("eriniumspace$eject", "eriniumspace$suck"),
-            "ServerLevelMixin", List.of("eriniumspace$seed"));
+            "ServerLevelMixin", List.of("eriniumspace$seed"),
+            "ServerWeatherMixin", List.of("eriniumspace$thunderCap", "eriniumspace$rainCap"));
     /** Ce qui se perd sans elles, quand ce n'est pas une protection. */
     private static final Map<String, String> CONSEQUENCE = Map.of(
-            "ServerLevelMixin", "worlds keep the seed of the Minecraft world instead of their own");
+            "ServerLevelMixin", "worlds keep the seed of the Minecraft world instead of their own",
+            "ServerWeatherMixin", "the rain and thunder of a weather law are all or nothing");
 
     @Override
     public void postApply(String target, ClassNode node, String mixin, IMixinInfo info) {

@@ -101,6 +101,8 @@ public final class MeteorGameTests {
     private static final Id OVERWORLD = Id.parse("minecraft:overworld");
     /** Le dessus de la dalle : le premier bloc d'air. */
     private static final int FLOOR = 150;
+    /** Au-dessus de tout relief : le monde d'essai est un monde ordinaire, à la graine tirée à chaque lancement. */
+    private static final int HIGH = 150;
     private static final int DEPTH = 8;
     private static final int HALF = 20;
 
@@ -508,7 +510,7 @@ public final class MeteorGameTests {
         ready(helper, area)
                 .thenExecute(step(area, () -> area.air(0, 0)))
                 .thenIdle(2)
-                .thenExecute(step(area, () -> meteors[0] = area.spawn(meteor(area.at(0, 10, 0), new Vec3d(80, 0, 0), 100)
+                .thenExecute(step(area, () -> meteors[0] = area.spawn(meteor(area.at(0, HIGH, 0), new Vec3d(80, 0, 0), 100)
                         .trajectory(STRAIGHT).unloadedChunks(MeteorSpec.UnloadedChunks.WAIT))))
                 .thenIdle(120)
                 .thenExecute(step(area, () -> {
@@ -525,7 +527,7 @@ public final class MeteorGameTests {
                 }))
                 .thenWaitUntil(until(() -> helper.assertTrue(Settings.settled(), "settings")))
                 .thenIdle(2)
-                .thenExecute(step(area, () -> meteors[1] = area.spawn(meteor(area.at(0, 10, 0), new Vec3d(80, 0, 0), 100)
+                .thenExecute(step(area, () -> meteors[1] = area.spawn(meteor(area.at(0, HIGH, 0), new Vec3d(80, 0, 0), 100)
                         .trajectory(STRAIGHT))))
                 .thenWaitUntil(until(() -> {
                     Chunks.pace(area.level);
@@ -535,7 +537,7 @@ public final class MeteorGameTests {
                 .thenExecute(step(area, () -> {
                     meteors[1].cancel();
                     // Partie d'un chunk que personne n'a chargé, elle tombe jusqu'au sol.
-                    meteors[2] = area.spawn(meteor(area.at(5_000, 10, 0), new Vec3d(0, -60, 0), 100).trajectory(STRAIGHT)
+                    meteors[2] = area.spawn(meteor(area.at(5_000, HIGH, 0), new Vec3d(0, -60, 0), 100).trajectory(STRAIGHT)
                             .crater(MeteorSpec.NO_CRATER));
                 }))
                 .thenWaitUntil(until(() -> {
