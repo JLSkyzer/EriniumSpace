@@ -114,7 +114,7 @@ final class MeteorServiceImpl implements MeteorService {
                     + MeteorSpec.MAX_DATA_BYTES);
         }
         Id dimension = Convert.dimension(level);
-        limits(from, dimension, spec.entry());
+        limits(from, dimension, spec.kind(), spec.entry());
         Vec3d entry = spec.entry();
         if (entry.y() < level.getMaxBuildHeight() && level.getChunkSource()
                 .getChunkNow(BlockPos.containing(entry.x(), entry.y(), entry.z()).getX() >> 4,
@@ -130,9 +130,20 @@ final class MeteorServiceImpl implements MeteorService {
         return flight;
     }
 
-    private void limits(SettingPlace from, Id dimension, Vec3d entry) {
+    private void limits(SettingPlace from, Id dimension, Id kind, Vec3d entry) {
         int max = SpaceConfig.METEOR_MAX_ACTIVE.get();
-        if (flights.size() >= max) {
+        Map<String, Integer> quotas = EriniumSpace.registrations().meteorQuotas;
+        Integer own = quotas.get(kind.namespace());
+        if (own != null && max > 0) {
+            // Son quota à lui : elles ne prennent pas sur les autres. maxActive à 0 arrête tout le monde.
+            long mine = flights.values().stream()
+                    .filter(flight -> flight.spec().kind().namespace().equals(kind.namespace())).count();
+            if (mine >= own) {
+                throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED,
+                        "the meteor quota of " + kind.namespace() + " is " + own);
+            }
+        } else if (flights.values().stream()
+                .filter(flight -> !quotas.containsKey(flight.spec().kind().namespace())).count() >= max) {
             throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED, "meteors.maxActive is " + max);
         }
         double near = SpaceConfig.METEOR_AREA_CHUNKS.at(from) * 16.0;

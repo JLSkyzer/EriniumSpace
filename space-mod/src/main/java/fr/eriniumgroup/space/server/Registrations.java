@@ -1,6 +1,8 @@
 package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.api.settings.BodySettings;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import fr.eriniumgroup.space.config.SettingOverrides;
 import fr.eriniumgroup.space.api.vessels.AtmosphereDragRule;
@@ -71,6 +73,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.fml.ModLoadingContext;
 
 /**
@@ -119,6 +122,9 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<EnvironmentRule> environmentRules = new Registry<>("environment rule");
     final Registry<EnvironmentProtection> environmentProtections = new Registry<>("environment protection");
     final Registry<Id> breathableGases = new Registry<>("breathable gas");
+    /** Le quota propre d'un espace de noms : ses météorites et ses événements ne prennent pas sur ceux des autres. */
+    final Map<String, Integer> meteorQuotas = new LinkedHashMap<>();
+    final Map<String, Integer> eventQuotas = new LinkedHashMap<>();
     final Registry<fr.eriniumgroup.space.api.environment.BreathRule> breathRules = new Registry<>("breath rule");
     final Registry<RadialGravityRule> radialGravityRules = new Registry<>("radial gravity rule");
     final Registry<AtmosphereDragRule> atmosphereDragRules = new Registry<>("atmosphere drag rule");
@@ -309,6 +315,23 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void breathRule(fr.eriniumgroup.space.api.environment.BreathRule rule) {
         breathRules.add(rule.id(), rule, mod());
+    }
+
+    @Override
+    public void meteorQuota(String namespace, int max) {
+        quota(meteorQuotas, namespace, max);
+    }
+
+    @Override
+    public void eventQuota(String namespace, int max) {
+        quota(eventQuotas, namespace, max);
+    }
+
+    private static void quota(Map<String, Integer> quotas, String namespace, int max) {
+        if (!ResourceLocation.isValidNamespace(namespace) || max < 0) {
+            throw new IllegalArgumentException("a quota is a namespace and a number from 0: " + namespace + " " + max);
+        }
+        quotas.put(namespace, max);
     }
 
     @Override

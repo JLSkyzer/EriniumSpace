@@ -37,7 +37,7 @@ Every other setting is the same for the whole server.
 | `storage.backupsKept` | `6` | Backups kept |
 | `events.history` | `200` | Ended space events kept |
 | `events.catchUp` | `20` | After a long stop, occurrences recreated per event type, the current one included. A data pack may set another number for one type (`catch_up`) |
-| `events.maxActive` | `16` | Space events running at once, `0` for no limit. Past it, a request is refused (`LIMIT_REACHED`), an occurrence is dropped, a chained event or a scenario step waits |
+| `events.maxActive` | `16` | Space events running at once, `0` for no limit. Past it, a request is refused (`LIMIT_REACHED`), an occurrence is dropped, a chained event or a scenario step waits. A namespace a mod gave its own quota (`eventQuota`) is counted apart |
 | `events.maxChainDepth` | `8` | How many events one chain may bring after the first |
 | `events.maxPending` | `256` | Chained events waiting for their time; past it, further ones are dropped and logged |
 | `events.tickSeconds` | `1` | Real seconds between two checks of the running events: their while conditions and their `onTick` |
@@ -65,7 +65,8 @@ Every other setting is the same for the whole server.
 | `flight.maxStep` | `64` | Longest path of one tick counted as flight, in blocks, for a craft whose speed does not say more: a longer jump is a teleport and moves nothing in space. A fast craft is allowed 1.5 times the path its speed makes in a tick (and 2 blocks more), so the speed cap of the physics engine never turns it into a teleport |
 | `flight.holdUnmanned` | `true` | Hold still, in its flight zone, a craft that no player is aboard or near. Its velocity is kept and given back. A vessel type may answer otherwise (`VesselType.holdWhenUnattended`) |
 | `flight.nearbyRadius` | `256` | Blocks around a craft within which a player keeps it flying |
-| `flight.preloadSeconds` | `2` | Seconds of its way ahead of a flying craft whose chunks are asked for in advance (512 blocks at most); `0` asks for none. A craft that enters chunks not ready yet stops until they are, then takes its velocity back |
+| `flight.preloadSeconds` | `2` | Seconds of its way ahead of a flying craft whose chunks are asked for in advance, from 0 to 3600; `0` asks for none. A craft that enters chunks not ready yet stops until they are, then takes its velocity back |
+| `flight.preloadBlocks` | `512` | Blocks of that way asked for at most, from 0 to 1000000, whatever `flight.preloadSeconds` says |
 | `flight.recallSeconds` | `2` | Seconds a player may stay in a flight zone without being seated or carried by a craft before being put back aboard, or sent to their respawn point; `0` never does it. Creative and spectator players are left alone, and a mod may cancel `FlightStrayEvent` |
 | `flight.entryFactor` | `1.2` | A flying craft closer to the centre of a body with a surface than this many radii enters its atmosphere (`AtmosphereEntryEvent`). A body writes its own: component `eriniumspace:atmosphere_entry`, `factor` |
 | `flight.entrySpeed` | `20` | Fastest downward speed, in m/s, a craft keeps on arriving on a surface. Per body: `speed`; per entry: `AtmosphereEntryEvent.setVelocity` |
@@ -578,13 +579,13 @@ given up. A vessel it hits receives an impulse and an event, never damage.
 
 | Key | Default | Description |
 |---|---|---|
-| `meteors.maxActive` | `8` | Meteors in flight at once, the whole server; `0`: none can be spawned. Past it, `LIMIT_REACHED` |
+| `meteors.maxActive` | `8` | Meteors in flight at once, the whole server, from 0 to 100000; `0`: none can be spawned. Past it, `LIMIT_REACHED`. A namespace a mod gave its own quota (`meteorQuota`) is counted apart |
 | `meteors.maxPerChunkRadius` | `3` | Meteors in flight at once within `meteors.areaChunks` of one place (horizontally) |
 | `meteors.areaChunks` | `8` | The radius, in chunks, of "one place" for `maxPerChunkRadius` |
 | `meteors.craftHitRadius` | `4.0` | A meteor passing this close to the place of a vessel hits it, in blocks; `0`: vessels are never hit |
 | `meteors.impulseEfficiency` | `1.0` | Share of the momentum (mass x speed) a hit vessel receives |
 | `meteors.maxFlightSeconds` | `120` | A meteor still flying after this is given up |
-| `meteors.maxSpeed` | `2000.0` | Fastest speed a meteor may be asked or become, in m/s; a law that moves it further than twice that in a tick gives it up |
+| `meteors.maxSpeed` | `2000.0` | Fastest speed a meteor may be asked or become, in m/s; from 1 to 1000000000; a law that moves it further than twice that in a tick gives it up |
 | `meteors.densityPerKpa` | `1.225 / 101.325` | Air density, in kg/m³, per kilopascal of the pressure of the environment (1.225 at sea level) |
 | `meteors.unsaidGravity` | `9.80665` | Gravity, in m/s², where the environment says none |
 | `meteors.unsaidPressureKpa` | `101.325` | Pressure, in kPa, where the environment says none; `0`: no air there |
@@ -592,7 +593,7 @@ given up. A vessel it hits receives an impulse and an event, never damage.
 | `meteors.ablationKgPerJoule` | `2.0E-5` | Kilograms burnt off per joule of drag work; `0`: no ablation |
 | `meteors.burnedBelowKg` | `1.0` | A meteor lighter than this is burnt up |
 | `meteors.craterScale` | `0.04` | Blocks of crater radius per cube root of joule, divided by the cube root of the hardness of the block hit |
-| `meteors.maxCraterRadius` | `16` | Widest crater of the built-in law, in blocks of radius, up to 64; `0`: no crater |
+| `meteors.maxCraterRadius` | `16` | Widest crater of the built-in law, in blocks of radius, up to 192 (past it a crater no longer fits in a construction plan); `0`: no crater. A wide one costs memory and time |
 | `meteors.craterBlocksPerTick` | `0` | Blocks of a crater written per tick at most; `0`: only `structures.blocksPerTick` and the time budget of constructions |
 | `meteors.craterRetrySeconds` | `30` | A crater that cannot be placed yet (chunk not loaded, a vessel or another construction there) is retried this long |
 | `meteors.destroyBlockEntities` | `false` | Whether a crater may remove blocks that hold data (chests, machines); their content is then lost |
@@ -680,7 +681,7 @@ changed with `toBuilder()` leave unsaid what nobody had said there.
 
 | Key | Default | Description |
 |---|---|---|
-| `environment.volume.maxBlocks` | `20000` | Most blocks of air a sealed volume may have, and most cells of an `eriniumspace:cells` zone made in the game |
+| `environment.volume.maxBlocks` | `20000` | Most blocks of air a sealed volume may have, and most cells of an `eriniumspace:cells` zone made in the game, from 1 up; millions of blocks cost memory and time |
 | `environment.volume.recheckSeconds` | `5` | A volume is checked again after this many seconds |
 | `environment.volume.minRecheckTicks` | `10` | A volume where a block was broken or placed is not checked again sooner than this |
 | `environment.volume.blocksPerTick` | `20000` | Blocks of volumes checked in one tick; a volume started is finished, the others wait |

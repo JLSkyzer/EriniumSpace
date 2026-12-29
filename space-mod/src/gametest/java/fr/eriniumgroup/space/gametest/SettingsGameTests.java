@@ -27,6 +27,7 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.motion.Ref;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
@@ -238,5 +239,26 @@ public final class SettingsGameTests {
         } catch (IllegalArgumentException expected) {
             // Attendu.
         }
+    }
+
+    /** Les plafonds que l'on peut relever bien au-delà de leur valeur de départ. */
+    @GameTest(template = "empty", batch = "settingsCaps")
+    public static void theHardCapsAreOpen(GameTestHelper helper) {
+        clear(helper);
+        SettingsService settings = space(helper).settings();
+        Map<String, Object> wanted = Map.of("meteors.maxSpeed", 1_000_000.0, "meteors.maxCraterRadius", 192,
+                "meteors.maxActive", 5_000, "environment.volume.maxBlocks", 50_000_000, "flight.preloadSeconds", 600.0,
+                "flight.preloadBlocks", 8_192);
+        List<String> refused = new ArrayList<>();
+        wanted.forEach((path, value) -> {
+            try {
+                settings.set(path, value);
+                settings.reset(path);
+            } catch (IllegalArgumentException e) {
+                refused.add(e.getMessage());
+            }
+        });
+        helper.assertTrue(refused.isEmpty(), "refused: " + refused);
+        helper.succeed();
     }
 }

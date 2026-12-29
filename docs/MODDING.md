@@ -193,6 +193,8 @@ public final class MeteorShower implements SpaceEventType {
   (`CONDITION`), a spontaneous occurrence is dropped and the next period tries again, a scheduled one is dropped.
   `EventService.skippedByCondition(type)` counts them since the server started.
 - `request(type).ignoreConditions()` skips the conditions of the type, not `events.maxActive`.
+- **Your own quota**: `RegisterSpaceEvent.eventQuota(namespace, max)` takes the event types of that namespace out of
+  `events.maxActive`; they are only counted against `max` (`Integer.MAX_VALUE`: no limit).
 - `EventCondition` is a one-method interface: write your own. A condition that throws is false, even under `not`.
   `EventConditions` offers `allOf`, `anyOf`, `not`, `playersOnline`, `bodyExists`, `afterEvent`, `notWhileActive`,
   `inDimension` and `environmentAt` (the environment at the event's place).
@@ -543,6 +545,10 @@ Meteor meteor = SpaceApi.require(server).meteors().spawn(level, spec);
 `meteors.maxSpeed`, data too heavy) and `SpaceRefusedException` for `LIMIT_REACHED`, `UNREACHABLE` (below the build
 limit in a chunk that is not loaded, or a closed world) and `CANCELLED` (a `MeteorSpawnEvent` listener). A meteor is not
 saved: it does not survive a restart, and unloading its world cancels it. Everything runs on the server thread.
+
+**Your own quota.** `meteors.maxActive` is shared by everyone; `RegisterSpaceEvent.meteorQuota(namespace, max)` gives
+the meteors whose kind is in your namespace a count of their own. A server with `meteors.maxActive` at 0 still has no
+meteor at all, and `meteors.maxPerChunkRadius` holds for everyone.
 
 **Your own behaviour.** Declare on `RegisterSpaceEvent`, then name it in the spec:
 

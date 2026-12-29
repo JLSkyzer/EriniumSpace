@@ -179,9 +179,17 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
         return e -> EriniumSpace.LOGGER.error("{} failed, taken as false", what, e);
     }
 
-    private boolean full() {
+    /** Vrai si un événement de plus de ce type passerait le quota de son espace de noms, ou la limite commune. */
+    private boolean full(Id type) {
+        Map<String, Integer> quotas = EriniumSpace.registrations().eventQuotas;
+        Integer own = quotas.get(type.namespace());
+        if (own != null) {
+            return registry.active().stream().filter(event -> event.type().namespace().equals(type.namespace()))
+                    .count() >= own;
+        }
         int max = SpaceConfig.EVENT_MAX_ACTIVE.get();
-        return max > 0 && registry.active().size() >= max;
+        return max > 0 && registry.active().stream()
+                .filter(event -> !quotas.containsKey(event.type().namespace())).count() >= max;
     }
 
     /** Les enchaînements dont l'heure est venue ; celui dont le type manque, ou qui n'a pas de place, attend. */
@@ -191,8 +199,9 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
             if (type == null) {
                 continue;
             }
-            if (full()) {
-                break;
+            if (full(link.type())) {
+                // Les quotas sont par espace de noms : un autre enchaînement peut encore avoir sa place.
+                continue;
             }
             // Retiré d'abord : un événement instantané se termine dans l'ajout et peut en attendre un autre.
             chains.remove(link.id());
@@ -243,7 +252,7 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
                 runs.remove(id);
                 return;
             }
-            if (run.readyAt() > now() || full() || waits(run)) {
+            if (run.readyAt() > now() || full(scenario.steps().get(run.step()).type()) || waits(run)) {
                 return;
             }
             start(scenario.steps().get(run.step()), run);
@@ -424,8 +433,9 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
 
     @Override
     public boolean starting(SpaceEventImpl event) {
-        if (full()) {
-            EriniumSpace.LOGGER.warn("Space event {} not started: events.maxActive is reached", event.type());
+        if (full(event.type())) {
+            EriniumSpace.LOGGER.warn("Space event {} not started: events.maxActive, or the quota of its mod, is reached",
+                    event.type());
             return refused(event, Refused.Reason.LIMIT_REACHED);
         }
         SpaceEventType type = types.eventTypes.get(event.type()).orElse(null);

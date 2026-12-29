@@ -393,6 +393,28 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
     public abstract void breathRule(fr.eriniumgroup.space.api.environment.BreathRule rule);
 
     /**
+     * Donne à un espace de noms son propre quota de météorites en vol : celles dont le genre
+     * ({@code MeteorSpec.kind}) est dans cet espace ne comptent plus dans {@code meteors.maxActive}, seulement dans ce
+     * quota. {@code meteors.maxActive} à 0 arrête tout de même toutes les météorites ; la limite par lieu
+     * ({@code meteors.maxPerChunkRadius}) vaut pour tous.
+     *
+     * @param namespace l'espace de noms, en général l'identifiant du mod
+     * @param max       le plus de météorites en vol à la fois, {@code Integer.MAX_VALUE} pour sans limite, 0 pour aucune
+     * @throws IllegalArgumentException si l'espace de noms n'en est pas un ou si {@code max} est négatif
+     */
+    public abstract void meteorQuota(String namespace, int max);
+
+    /**
+     * Le même pour les événements : ceux dont le type est dans cet espace de noms ne comptent plus dans
+     * {@code events.maxActive}, seulement dans ce quota.
+     *
+     * @param namespace l'espace de noms des types
+     * @param max       le plus d'événements en cours à la fois, {@code Integer.MAX_VALUE} pour sans limite, 0 pour aucun
+     * @throws IllegalArgumentException si l'espace de noms n'en est pas un ou si {@code max} est négatif
+     */
+    public abstract void eventQuota(String namespace, int max);
+
+    /**
      * Pose un réglage du moteur pour tout le serveur, avant qu'il ne démarre : il passe avant le fichier du serveur, qui
      * n'est pas modifié. Voir {@link fr.eriniumgroup.space.api.settings.SettingsService}. Deux mods qui posent le même
      * réglage : le dernier l'emporte, et le journal le dit.

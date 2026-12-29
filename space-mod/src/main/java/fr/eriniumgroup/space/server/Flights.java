@@ -67,7 +67,6 @@ final class Flights {
     private static final int KEPT_RADIUS = 3;
     /** Les chunks tenus devant un engin le sont tous les tant de blocs, et pas plus loin que cela. */
     private static final double AHEAD_STEP = 32;
-    private static final double AHEAD_MOST = 512;
     /** Le temps au plus qu'on attend les chunks d'une arrivée avant d'y déplacer un engin quand même. */
     private static final int PRELOAD_TICKS = 100;
     /** La marge en hauteur au moins qu'une dimension de vol laisse sous ses cases : le plancher du réglage. */
@@ -645,7 +644,7 @@ final class Flights {
         double factor = Math.max(1, ModCalls.ask("body of vessel " + craft.id(), 1.0,
                 Objects.requireNonNull(craft.body)::distanceFactor));
         Vec3d way = craft.velocity.scale(SpaceConfig.PRELOAD_SECONDS.get() / factor);
-        double length = Math.min(way.length(), AHEAD_MOST);
+        double length = Math.min(way.length(), SpaceConfig.PRELOAD_BLOCKS.get());
         for (double along = AHEAD_STEP; along < length + AHEAD_STEP; along += AHEAD_STEP) {
             Vec3d at = craft.at.position().plus(way.scale(Math.min(along, length) / way.length()));
             keep(level, new ChunkPos(Convert.block(at)));

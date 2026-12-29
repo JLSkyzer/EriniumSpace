@@ -88,6 +88,8 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class MeteorGameTests {
     private static final Id KIND = new Id(EriniumSpace.ID, "test_meteor");
+    /** Les météorites de cet espace de noms ont leur propre quota. */
+    private static final Id QUOTA = new Id("eriniumspace_quota", "rock");
     private static final Id STRAIGHT = new Id(EriniumSpace.ID, "test_straight");
     private static final Id BEACON = new Id(EriniumSpace.ID, "test_beacon");
     private static final Id STORM = new Id(EriniumSpace.ID, "test_meteor_storm");
@@ -117,6 +119,7 @@ public final class MeteorGameTests {
     }
 
     static void declare(RegisterSpaceEvent event) {
+        event.meteorQuota(QUOTA.namespace(), 2);
         // Tout droit, sans pesanteur ni air : la loi d'un mod.
         event.meteorTrajectory(STRAIGHT, moment -> new MeteorStep(
                 moment.position().plus(moment.velocity().scale(moment.seconds())), moment.velocity(), moment.mass()));
@@ -795,6 +798,39 @@ public final class MeteorGameTests {
                     // Et elle ne peut pas partir sous le haut du monde d'un chunk absent.
                     refused(helper, SpaceRefusedException.UNREACHABLE, () -> area.spawn(
                             meteor(area.at(5_000, 10, 0), Vec3d.ZERO, 100)));
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    /**
+     * Un mod qui déclare son quota ne prend pas sur les météorites des autres ; {@code meteors.maxActive} à 0 arrête
+     * tout de même tout le monde.
+     */
+    @GameTest(template = "empty", batch = "meteorQuota", timeoutTicks = 600)
+    public static void aModHasItsOwnQuota(GameTestHelper helper) {
+        Area area = new Area(helper, 17);
+        ready(helper, area)
+                .thenExecute(step(area, () -> Settings.hold(SpaceConfig.METEOR_MAX_ACTIVE, 1)))
+                .thenIdle(3)
+                .thenExecute(step(area, () -> {
+                    area.spawn(meteor(area.at(0, 300, 0), Vec3d.ZERO, 100).trajectory(STRAIGHT));
+                    refused(helper, SpaceRefusedException.LIMIT_REACHED, () -> area.spawn(
+                            meteor(area.at(2_000, 300, 0), Vec3d.ZERO, 100).trajectory(STRAIGHT)));
+                    for (int i = 0; i < 2; i++) {
+                        area.spawn(MeteorSpec.builder(QUOTA, area.at(4_000 + 2_000 * i, 300, 0), Vec3d.ZERO, 100, 0.5)
+                                .trajectory(STRAIGHT));
+                    }
+                    refused(helper, SpaceRefusedException.LIMIT_REACHED, () -> area.spawn(
+                            MeteorSpec.builder(QUOTA, area.at(8_000, 300, 0), Vec3d.ZERO, 100, 0.5).trajectory(STRAIGHT)));
+                    area.meteors.clear();
+                    Settings.hold(SpaceConfig.METEOR_MAX_ACTIVE, 0);
+                }))
+                .thenIdle(3)
+                .thenExecute(step(area, () -> {
+                    refused(helper, SpaceRefusedException.LIMIT_REACHED, () -> area.spawn(
+                            MeteorSpec.builder(QUOTA, area.at(0, 300, 0), Vec3d.ZERO, 100, 0.5).trajectory(STRAIGHT)));
+                    Settings.release(SpaceConfig.METEOR_MAX_ACTIVE);
                     area.close();
                 }))
                 .thenSucceed();

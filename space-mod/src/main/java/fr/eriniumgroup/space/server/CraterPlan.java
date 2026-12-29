@@ -46,9 +46,11 @@ final class CraterPlan {
         // Le plus bas creusé de chaque colonne : le fond où vont les ressources.
         Map<Long, Integer> floor = new HashMap<>();
         int reach = shape.reach();
+        // Le bol ne descend ni ne monte plus que sa profondeur : un grand cratère ne parcourt pas un cube.
+        int deep = (int) Math.ceil(shape.depth());
         for (int dx = -reach; dx <= reach; dx++) {
             for (int dz = -reach; dz <= reach; dz++) {
-                for (int dy = -reach; dy <= reach; dy++) {
+                for (int dy = -deep; dy <= deep; dy++) {
                     if (shape.digs(dx, dy, dz)) {
                         writes.put(struck.offset(dx, dy, dz), AIR);
                         floor.merge(column(dx, dz), dy, Math::min);

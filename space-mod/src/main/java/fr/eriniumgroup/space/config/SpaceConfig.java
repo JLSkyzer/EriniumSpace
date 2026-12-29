@@ -126,6 +126,7 @@ public final class SpaceConfig {
     public static final Setting<Boolean> HOLD_UNMANNED;
     public static final Setting<Double> NEARBY_RADIUS;
     public static final Setting<Double> PRELOAD_SECONDS;
+    public static final Setting<Integer> PRELOAD_BLOCKS;
     public static final Setting<Double> ENTRY_FACTOR;
     public static final Setting<Double> ENTRY_SPEED;
     public static final Setting<Boolean> LEVEL_ON_ENTRY;
@@ -298,7 +299,9 @@ public final class SpaceConfig {
                 .defineInRange("nearbyRadius", 256d, 0, 1e6));
         PRELOAD_SECONDS = global(builder.comment("Seconds of its way ahead of a flying craft whose chunks are asked for in",
                 "advance; 0 asks for none. A craft that enters chunks not ready yet stops until they are.")
-                .defineInRange("preloadSeconds", 2d, 0, 30));
+                .defineInRange("preloadSeconds", 2d, 0, 3600));
+        PRELOAD_BLOCKS = global(builder.comment("Blocks of its way asked for in advance at most, whatever preloadSeconds",
+                "says. More costs chunks: memory and time.").defineInRange("preloadBlocks", 512, 0, 1_000_000));
         ENTRY_FACTOR = global(builder.comment("A flying craft closer to the centre of a body with a surface than this many",
                 "times its radius enters its atmosphere.").defineInRange("entryFactor", 1.2d, 1, 100));
         ENTRY_SPEED = global(builder.comment("Fastest downward speed, in metres per second, a craft keeps on arriving on a",
@@ -559,7 +562,8 @@ public final class SpaceConfig {
         builder.pop();
         builder.push("volume");
         VOLUME_MAX_BLOCKS = global(builder.comment("Most blocks of air a sealed volume may have: beyond, it is not sealed. Also the most",
-                "cells of a zone of shape eriniumspace:cells.").defineInRange("maxBlocks", 20_000, 1, 1_000_000));
+                "cells of a zone of shape eriniumspace:cells. A large volume costs memory and time.")
+                .defineInRange("maxBlocks", 20_000, 1, Integer.MAX_VALUE));
         VOLUME_RECHECK_SECONDS = global(builder.comment("A pressurized volume is checked again after this many seconds.")
                 .defineInRange("recheckSeconds", 5, 1, 86_400));
         VOLUME_MIN_RECHECK_TICKS = global(builder.comment("A volume where a block was broken or placed is checked again, but no sooner",
@@ -594,9 +598,9 @@ public final class SpaceConfig {
 
         builder.push("meteors");
         METEOR_MAX_ACTIVE = global(builder.comment("Meteors in flight at once, the whole server. 0: none can be spawned.")
-                .defineInRange("maxActive", 8, 0, 1024));
+                .defineInRange("maxActive", 8, 0, 100_000));
         METEOR_MAX_PER_AREA = placed(builder.comment("Meteors in flight at once around one place (see areaChunks).")
-                .defineInRange("maxPerChunkRadius", 3, 1, 1024));
+                .defineInRange("maxPerChunkRadius", 3, 1, 100_000));
         METEOR_AREA_CHUNKS = placed(builder.comment("The radius, in chunks, of \"one place\" for maxPerChunkRadius.")
                 .defineInRange("areaChunks", 8, 1, 4096));
         METEOR_CRAFT_HIT_RADIUS = placed(builder.comment("A meteor passing this close to the place of a vessel hits it, in blocks.")
@@ -607,7 +611,7 @@ public final class SpaceConfig {
         METEOR_FLIGHT_SECONDS = placed(builder.comment("A meteor still flying after this is given up.")
                 .defineInRange("maxFlightSeconds", 120, 1, 86_400));
         METEOR_MAX_SPEED = placed(builder.comment("The fastest a meteor may be asked or become, in metres per second.")
-                .defineInRange("maxSpeed", 2000.0, 1.0, 20_000.0));
+                .defineInRange("maxSpeed", 2000.0, 1.0, 1.0E9));
         METEOR_DENSITY_PER_KPA = placed(builder.comment("Air density, in kg/m3, for each kilopascal of pressure.")
                 .defineInRange("densityPerKpa", 1.225 / 101.325, 0.0, 100.0));
         METEOR_UNSAID_GRAVITY = placed(builder.comment("Gravity, in m/s2, where nothing says one (a world the engine knows nothing of).")
@@ -621,8 +625,9 @@ public final class SpaceConfig {
                 .defineInRange("burnedBelowKg", 1.0, 0.0, 1.0e12));
         METEOR_CRATER_SCALE = placed(builder.comment("Blocks of crater radius per cube root of joule, divided by the cube root",
                 "of the hardness of the ground hit.").defineInRange("craterScale", 0.04, 0.0, 100.0));
-        METEOR_CRATER_MAX_RADIUS = placed(builder.comment("The widest crater, in blocks of radius. 0: no crater is dug.")
-                .defineInRange("maxCraterRadius", 16, 0, 64));
+        METEOR_CRATER_MAX_RADIUS = placed(builder.comment("The widest crater, in blocks of radius. 0: no crater is dug.",
+                "Past 192 a crater no longer fits in a construction plan. A wide one costs memory and time.")
+                .defineInRange("maxCraterRadius", 16, 0, 192));
         METEOR_CRATER_BLOCKS_PER_TICK = placed(builder.comment("Blocks of a crater written per tick at most.",
                 "0: only the budget of constructions (structures.blocksPerTick).")
                 .defineInRange("craterBlocksPerTick", 0, 0, 1_000_000));

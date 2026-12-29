@@ -71,7 +71,11 @@ public final class EventConditionGameTests {
         final List<EndReason> ends = new ArrayList<>();
 
         Probe(String name) {
-            this.id = new Id(EriniumSpace.ID, "test_" + name);
+            this(new Id(EriniumSpace.ID, "test_" + name));
+        }
+
+        Probe(Id id) {
+            this.id = id;
         }
 
         Probe reset() {
@@ -176,7 +180,12 @@ public final class EventConditionGameTests {
     private static final Id BROKEN_SCENARIO = new Id(EriniumSpace.ID, "test_broken_scenario");
     private static int brokenConditionTries;
 
+    /** Les événements de cet espace de noms ont leur propre quota. */
+    private static final Probe OWN = new Probe(new Id("eriniumspace_quota", "own"));
+
     static void declare(RegisterSpaceEvent event) {
+        event.eventType(OWN);
+        event.eventQuota(OWN.id.namespace(), 2);
         Stream.of(WAIT, SPARSE, HELD, FIRST, SECOND, LOOP, RECURSE, BROKEN, CATCH, PLENTY, ORPHAN, AFTER, STEP_A,
                 STEP_B).forEach(event::eventType);
         event.scenario(new Scenario(SCENARIO, List.of(new Scenario.Step(STEP_A.id, 0),
@@ -396,6 +405,35 @@ public final class EventConditionGameTests {
                     Settings.release(SpaceConfig.EVENT_MAX_CHAIN_DEPTH);
                     LOOP.reset();
                     RECURSE.reset();
+                })
+                .thenSucceed();
+    }
+
+    /** Un mod qui déclare son quota ne prend pas sur les événements des autres. */
+    @GameTest(template = "empty", batch = "eventquota", timeoutTicks = 200)
+    public static void aModHasItsOwnQuota(GameTestHelper helper) {
+        EventService events = events(helper);
+        Settings.reset();
+        WAIT.reset();
+        OWN.reset();
+        helper.startSequence()
+                .thenExecute(() -> {
+                    events.start(WAIT.id);
+                    Settings.hold(SpaceConfig.EVENT_MAX_ACTIVE, events.active().size());
+                })
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "setting"))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    helper.assertTrue(refusal(() -> events.start(WAIT.id)).equals("limit_reached"), "the shared limit");
+                    String own = refusal(() -> events.start(OWN.id)) + " " + refusal(() -> events.start(OWN.id)) + " "
+                            + refusal(() -> events.start(OWN.id));
+                    running(helper, OWN).forEach(event -> events.end(event.id()));
+                    running(helper, WAIT).forEach(event -> events.end(event.id()));
+                    Settings.release(SpaceConfig.EVENT_MAX_ACTIVE);
+                    OWN.reset();
+                    WAIT.reset();
+                    helper.assertTrue(own.endsWith("limit_reached") && own.indexOf("limit_reached")
+                            == own.length() - "limit_reached".length(), "the own quota of two: " + own);
                 })
                 .thenSucceed();
     }
