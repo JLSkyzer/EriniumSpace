@@ -1278,3 +1278,42 @@ session ; copie retirée ensuite.
 de la nébuleuse, de la poussière, des vaisseaux lointains et de la ceinture inclinée, le ressenti d'une dose, les saccades
 d'un bloc qui tombe à haute vitesse, un joueur qui tape les commandes `/space zone` (jouées par le répartiteur de commandes
 dans `aClientCannotCreateAZone`), le casque porté par un vrai joueur, un redémarrage de serveur dédié.
+
+## Ajout après le lot : le frein de l'atmosphère en vol (29/12, demandé par Killian)
+
+**Constat** : la dimension de vol recevait un air vide (`AxionEnvironments.flight`), même sous le plafond d'un astre ; un
+engin n'y avait aucune traînée.
+
+**Mécanisme** (`server/AtmosphereBrake`, `bridge/axion/ParameterDrag`, réglage `environment.axion.atmosphereDrag`, API
+`AtmosphereDragRule`) : la densité est celle qu'AxionEngine applique lui-même à ses engins. Chaque case de vol qui porte un
+engin dans un air reçoit une zone d'environnement (`eriniumspace:zone/air/<x>_<z>`, priorité juste après la pluie du
+monde, sous toutes les zones déclarées), à la densité de l'engin le plus bas dans cet air. L'écart d'altitude des autres et
+les règles de mods passent par un modificateur `eriniumspace:atmosphere` sur `aero.drag` et `surface.<n>.drag`. `applyForce`
+écarté : la surface frontale et le coefficient ne se lisent pas tous, et il aurait doublé le calcul d'AxionEngine.
+
+**Essais** (`AtmosphereDragGameTests`, 4) vus rouges avant le code (« below the ceiling lost 2,0 for 12,2 »), verts après
+(12,80 pour 12,77 attendus ; facteur 3 : 25,9 pour 25,7).
+
+**Régression trouvée dans l'exemple** : le contrôleur du skiff calcule sa propre traînée (4 m²) d'après la densité lue,
+prévue pour la nébuleuse. Il lisait maintenant l'air de Terra à la sortie (3 000 m), plafonnait à 48 m/s et finissait sans
+carburant avant la Lune. Corrigé dans l'exemple : `SkiffFlight.DRAG_LIMIT` = 10 m/s² (essai unitaire vu rouge). Voyage
+refait : posé sur la Lune, 15,5 de carburant restant ; nébuleuse inchangée (5,2 m/s perdus).
+
+**Limites** (détail dans `docs/CONFIGURATION.md`) : un engin sans bloc `aero` n'a pas de traînée ; la portance et les
+`surfaces` anciennes suivent l'air de la case ; un contrôleur qui calcule sa traînée lit l'air quelle que soit la règle ;
+une case nouvelle n'a son air qu'au relevé suivant ; les zones d'air comptent dans les 64 par monde.
+
+**Passes (29/12, mini PC)** :
+
+| Passe | Résultat |
+|---|---|
+| `build listTemporary` | BUILD SUCCESSFUL, 5 `@Temporary` (inchangés) |
+| `:space-mod:runGameTestServer` | All 567 required tests passed |
+| `:space-mod:runGameTestServer -PaxionOff` | All 567 required tests passed |
+| `:space-mod:runGameTestServer -Palone` | All 6 required tests passed |
+| `:space-example:test` et `:space-example:runGameTestServer` | BUILD SUCCESSFUL ; All 43 required tests passed |
+
+Les premières passes complètes ont eu des rouges hors de ce code, rejoués ensuite : `placeReproducesTheCapture` et
+`theDoseDecaysAndStopsAtItsMaximum` (verts 5 fois sur 5 seuls), `aRecoveryInterruptedThenReplayedIsUndone`
+(`WritingException` à l'écriture des réglages : 1 échec sur 5 avec AxionEngine, 0 sur 10 sans ; **non rejoué sur la base
+sans ce changement**), `maxCreatedIsEnforced` sous `-PaxionOff` (course de relecture des réglages, 10 sur 10 seul).

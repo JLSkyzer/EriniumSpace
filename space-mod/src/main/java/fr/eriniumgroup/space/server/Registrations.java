@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.api.vessels.AtmosphereDragRule;
 import fr.eriniumgroup.space.api.vessels.RadialGravityRule;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.RegisterSpaceEvent;
@@ -102,6 +103,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<EnvironmentProtection> environmentProtections = new Registry<>("environment protection");
     final Registry<Id> breathableGases = new Registry<>("breathable gas");
     final Registry<RadialGravityRule> radialGravityRules = new Registry<>("radial gravity rule");
+    final Registry<AtmosphereDragRule> atmosphereDragRules = new Registry<>("atmosphere drag rule");
     final Registry<SolarLaw> solarLaws = new Registry<>("solar law");
     final Registry<fr.eriniumgroup.space.api.meteors.MeteorTrajectory> meteorTrajectories =
             new Registry<>("meteor trajectory");
@@ -225,7 +227,7 @@ public final class Registrations extends RegisterSpaceEvent {
                 regionTypes, machineOwners, eventTypes, scenarios, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
                 airtightRules, environmentRules, environmentProtections, breathableGases, solarLaws, meteorTrajectories,
-                meteorCraters, radialGravityRules));
+                meteorCraters, radialGravityRules, atmosphereDragRules));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -307,6 +309,11 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void radialGravityRule(RadialGravityRule rule) {
         radialGravityRules.add(rule.id(), rule, mod());
+    }
+
+    @Override
+    public void atmosphereDragRule(AtmosphereDragRule rule) {
+        atmosphereDragRules.add(rule.id(), rule, mod());
     }
 
     @Override

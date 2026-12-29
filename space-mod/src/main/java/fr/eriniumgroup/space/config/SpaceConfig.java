@@ -145,6 +145,7 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec.BooleanValue WEATHER_AXION;
     public static final ForgeConfigSpec.BooleanValue AXION_HIDDEN_ZONES;
     public static final ForgeConfigSpec.DoubleValue AXION_DENSITY_PER_KPA;
+    public static final ForgeConfigSpec.BooleanValue AXION_ATMOSPHERE_DRAG;
     public static final ForgeConfigSpec.BooleanValue AXION_RADIAL_GRAVITY;
     public static final ForgeConfigSpec.IntValue AXION_RADIAL_SAMPLE_TICKS;
     public static final ForgeConfigSpec.IntValue MAX_SUBJECTS_PER_TICK;
@@ -468,6 +469,9 @@ public final class SpaceConfig {
                 "client.").define("hiddenZones", false);
         AXION_DENSITY_PER_KPA = builder.comment("Air density (kg/m3) of one kilopascal. Default: 1.225 kg/m3 at 101.325 kPa.")
                 .defineInRange("densityPerKpa", 1.225 / 101.325, 0.0, 100.0);
+        AXION_ATMOSPHERE_DRAG = builder.comment("A craft in a flight world is braked by the air of the body that dominates it, as",
+                "the same air brakes it on a surface. Above the atmosphere nothing changes. Needs push.")
+                .define("atmosphereDrag", true);
         AXION_RADIAL_GRAVITY = builder.comment("A craft in a flight world is pulled toward the body that dominates it, as",
                 "gravity says (apply.gravity). AxionEngine has no radial gravity: a force is pushed every tick.")
                 .define("radialGravity", true);

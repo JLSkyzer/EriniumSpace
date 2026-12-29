@@ -35,6 +35,7 @@ public final class AxionBridge {
     private static Boolean compatible;
     private static Boolean stretches;
     private static Boolean impulses;
+    private static Boolean parameters;
     private static boolean listingRefused;
     private static Boolean environmentCompatible;
     private static volatile boolean withoutEnvironment;
@@ -283,6 +284,21 @@ public final class AxionBridge {
         }
     }
 
+    /** {@return vrai si ce corps est un engin d'AxionEngine dont la traînée se règle} */
+    public static boolean draggable(PilotableBody body) {
+        return body instanceof AxionBody axion && axion.assembly().isValid();
+    }
+
+    /**
+     * Met la traînée de l'engin de ce corps à {@code ratio} fois celle de sa fiche et des autres causes ; à 1, la lui
+     * rend. Sans effet avec un AxionEngine sans paramètres réglables. À n'appeler que si {@link #environmentSupported}.
+     */
+    public static void drag(PilotableBody body, double ratio) {
+        if (parameters() && body instanceof AxionBody axion && axion.assembly().isValid()) {
+            ParameterDrag.scale(axion.assembly(), ratio);
+        }
+    }
+
     /**
      * Pour les essais : un AxionEngine sans zones d'environnement.
      *
@@ -339,6 +355,18 @@ public final class AxionBridge {
             }
         }
         return stretches;
+    }
+
+    /** Vrai si une assembly du moteur chargé a des paramètres réglables. */
+    private static synchronized boolean parameters() {
+        if (parameters == null) {
+            try {
+                parameters = compatible() && has(Assembly.class, "parameters");
+            } catch (LinkageError e) {
+                parameters = false;
+            }
+        }
+        return parameters;
     }
 
     /** Vrai si une assembly du moteur chargé reçoit une impulsion (ajoutée après sa publication : une par défaut lève). */

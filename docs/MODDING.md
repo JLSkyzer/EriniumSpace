@@ -349,6 +349,8 @@ skiff of the example slows down in the nebula that way). What reaches craft:
   world, `environment.axion.maxZones`);
 - **near a body in a flight world**, a radial pull, computed from the chain at each craft (a force: a vehicle
   controller still reads a zero gravity there);
+- **inside an atmosphere in a flight world**, the air of the body at the altitude of the craft, so that it brakes there
+  as on the surface;
 - wind, gusts, rain and wet ground, from the free values of `SpaceWeatherService`.
 
 The details and settings are in [CONFIGURATION.md](CONFIGURATION.md), "What AxionEngine is told".
@@ -372,6 +374,30 @@ The factors of all rules multiply. It is asked every `environment.axion.radialSa
 factor counts as 0, a number that is not finite or an exception as 1. It only scales the pull the engine would give. Craft
 docked or towed together share their pulls: a rule that holds one should hold the others too. On the surface of a
 planet, gravity is the world's (AxionEngine): a vehicle controller of yours counters it there.
+
+### Deciding the brake of one craft
+
+The air of a body brakes a craft in flight below its ceiling (`environment.axion.atmosphereDrag`, on by default). A
+mod scales that brake craft by craft:
+
+```java
+event.atmosphereDragRule(new AtmosphereDragRule() {
+    public Id id() { return new Id("mymod", "parachute"); }
+    public double factor(Vessel vessel, Body around) {
+        // 0: no brake; 1: the drag of its file (always say 1 for craft that are not yours); 8: an open parachute.
+        return vessel.data().getBoolean("mymod:chute") ? 8 : 1;
+    }
+});
+```
+
+The factors of all rules multiply. It is asked every `environment.sampleTicks` (10 by default) for each craft in flight
+inside an air; a negative factor counts as 0, a number that is not finite or an exception as 1. It only scales drag: it
+makes no air above the atmosphere, leaves lift as the air gives it, and does nothing on a surface. A lifting surface's
+drag is capped at 4 times by AxionEngine. The craft needs an `aero` block to have any drag at all.
+
+A vehicle controller of yours that reads the air (`view.environment()`) now finds the planet's air in flight too. If it
+computes a drag of its own, check that the craft can still climb out: the factor above does not reach it. The skiff of
+the example caps its own at 10 m/s², below its thrust.
 
 ## What a player's client knows
 
@@ -1259,8 +1285,10 @@ What the engine cannot do, as opposed to what it has not been asked to do yet. E
 - An entity of another mod that falls by its own code keeps the gravity of Earth, unless its mod reads
   `EnvironmentService.at`. Living things follow through `forge:entity_gravity`.
 - Fake players are neither weighed nor suffocated.
-- Craft of AxionEngine do not feel regions, nor zones attached to a craft or to a point of space; near a planet, a
-  flight world has no air for them; and only zones visible to players reach them, unless `environment.axion.hiddenZones`.
+- Craft of AxionEngine do not feel regions, nor zones attached to a craft or to a point of space; and only zones visible
+  to players reach them, unless `environment.axion.hiddenZones`.
+- The atmosphere brakes craft of AxionEngine only: a body of your own (`VesselBodyProvider`) reads the air from
+  `EnvironmentService.at` and brakes itself.
 - A craft in a flight world near a body is pulled by it, but its vehicle controller reads a zero gravity: the skiff of
   the example does not hover there: released, it falls toward the planet, and braking it still sinks slowly.
   A mod that wants a craft to hover takes the pull away with `radialGravityRule` ("Deciding the pull of one craft").

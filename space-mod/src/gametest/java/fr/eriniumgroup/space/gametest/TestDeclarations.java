@@ -93,6 +93,10 @@ public final class TestDeclarations {
 
     /** Le facteur de la pesanteur radiale que la règle d'essai donne à un véhicule ; absent : 1. */
     static final java.util.Map<UUID, Double> PULL = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Un véhicule dont le corps est la luge à réaction d'exemple d'AxionEngine : elle traîne (Cd 0,8 ; 0,6 m²). */
+    static final Id SLED = new Id(EriniumSpace.ID, "test_sled");
+    /** Le facteur du frein de l'atmosphère que la règle d'essai donne à un véhicule ; absent : 1. */
+    static final java.util.Map<UUID, Double> DRAG = new java.util.concurrent.ConcurrentHashMap<>();
 
     private TestDeclarations() {
     }
@@ -111,6 +115,18 @@ public final class TestDeclarations {
                 return PULL.getOrDefault(vessel.id(), 1.0);
             }
         });
+        event.atmosphereDragRule(new fr.eriniumgroup.space.api.vessels.AtmosphereDragRule() {
+            @Override
+            public Id id() {
+                return new Id(EriniumSpace.ID, "test_drag");
+            }
+
+            @Override
+            public double factor(Vessel vessel, fr.eriniumgroup.space.core.bodies.Body around) {
+                return DRAG.getOrDefault(vessel.id(), 1.0);
+            }
+        });
+        event.vesselType(craft(SLED, new Id("axion", "example/jet_sled")));
         event.vesselType(ship(HULL));
         event.vesselType(SyncGameTests.secretType());
         event.visibilityFilter(SyncGameTests.filter());

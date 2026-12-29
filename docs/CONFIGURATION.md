@@ -465,6 +465,23 @@ AxionEngine does not ask the engine: the engine pushes what its chain says, ever
   point of space) leaves the craft with neither. The zones of the craft itself and of what is docked to it do not count.
   AxionEngine has no radial gravity: a force is pushed every tick, a provisional measure, decided every
   `environment.axion.radialSampleTicks`. A vehicle controller still reads a zero gravity there.
+- **Air around a craft in flight**: a craft of a flight world that is inside the atmosphere of the body that dominates
+  it is braked by AxionEngine as the same air would brake it on a surface (drag, and the lift of its wings). Each flight
+  cell holding such a craft gets one box zone (`eriniumspace:zone/air/<x>_<z>`), with the density and temperature the
+  engine says where the lowest of those craft is, the laws and providers of mods included; a declared zone over it keeps
+  the last word. A craft higher in the same cell, and the factor of an `atmosphereDragRule`, are set on its own drag
+  (modifier `eriniumspace:atmosphere` on `aero.drag` and `surface.<name>.drag`); a lone craft with no rule is not
+  touched. Above the atmosphere there is no zone, so an orbit without thrust stays possible. Limits:
+  - only the air is updated every `environment.sampleTicks`: a craft that enters a cell feels it up to that much later;
+  - a craft that declares no `aero` block has no drag, on a surface as in flight;
+  - the factor and the altitude difference reach the drag of the hull and of lifting surfaces of schema 18; the drag of
+    older `surfaces` (`cd` × `area`) is that of the air of the cell, and so is the lift of every craft of the cell;
+  - a definition that limits its own `aero.drag` range may refuse a factor: the craft then keeps the drag of its file;
+  - what a craft tows without being a vehicle feels the air of the cell, not the rule of the craft;
+  - the air is that of the whole cell: everything of AxionEngine flying in it feels it, and a vehicle controller that
+    computes its own drag from `view.environment()` reads it too, whatever the rule says;
+  - the air zones count in `environment.axion.maxZones` and in the 64 zones AxionEngine takes per world, so one world
+    holds the air of at most that many cells.
 - **Sleeping craft**: AxionEngine does not wake a craft at rest when its gravity changes; the engine does (a zero force)
   for the craft of a world whose gravity changes, and for those in or near a zone that appears, moves, changes or goes.
 - Players are not moved by any of this: the engine applies the environment to them itself. The server file of
@@ -479,6 +496,7 @@ AxionEngine does not ask the engine: the engine pushes what its chain says, ever
 | `environment.axion.maxChangesPerRefresh` | `16` | Most zones sent in one refresh of a world (starting value, not measured). New zones go first, then those that have waited longest; `/space environment` says how many wait |
 | `environment.axion.hiddenZones` | `false` | Zones hidden from players (data `visible` not `true`) are not given: AxionEngine sends its zones to clients, where a modified client could read their place and gravity. Zones made of cells are never given, even with `true` |
 | `environment.axion.densityPerKpa` | `0.01209` | Air density (kg/m³) of one kilopascal: 1.225 kg/m³ at 101.325 kPa |
+| `environment.axion.atmosphereDrag` | `true` | The brake of the atmosphere in flight worlds. A mod decides it craft by craft with `RegisterSpaceEvent.atmosphereDragRule` |
 | `environment.axion.radialGravity` | `true` | The pull toward the dominating body in flight worlds. A mod decides it craft by craft with `RegisterSpaceEvent.radialGravityRule` |
 | `environment.axion.radialSampleTicks` | `5` | Ticks between two computations of that pull for a craft (1 to 200); the force is given every tick |
 

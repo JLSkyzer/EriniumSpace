@@ -46,6 +46,8 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.ToDoubleFunction;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -89,6 +91,7 @@ final class AxionEnvironments {
     }
 
     private final SpaceServer space;
+    private final AtmosphereBrake brake;
     /** Ce que chaque monde a reçu ; absent : rien, il n'est alors pas touché. */
     private final Map<Id, EnvironmentPush.World> worlds = new HashMap<>();
     /** Les zones données à chaque monde au dernier passage, par identifiant. */
@@ -105,6 +108,7 @@ final class AxionEnvironments {
 
     AxionEnvironments(SpaceServer space) {
         this.space = space;
+        this.brake = new AtmosphereBrake(space);
     }
 
     void tick(int ticks) {
@@ -112,8 +116,11 @@ final class AxionEnvironments {
             return;
         }
         if (ticks % SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get() == 0) {
+            Map<Id, List<EnvironmentPush.Zone>> air = AxionBridge.environmentSupported() ? brake.apply() : Map.of();
             for (ServerLevel level : space.server().getAllLevels()) {
-                SpaceServer.guard("AxionEngine environment of " + Convert.dimension(level), () -> refresh(level));
+                Id dimension = Convert.dimension(level);
+                SpaceServer.guard("AxionEngine environment of " + dimension,
+                        () -> refresh(level, air.getOrDefault(dimension, List.of())));
             }
         }
         long before = System.nanoTime();
@@ -166,6 +173,9 @@ final class AxionEnvironments {
 
     /** Le serveur s'arrête : rien de ce qui a été donné ne reste pour le suivant. */
     void stop() {
+        if (AxionBridge.ready() && AxionBridge.environmentSupported()) {
+            SpaceServer.guard("atmosphere drag", brake::release);
+        }
         for (ServerLevel level : space.server().getAllLevels()) {
             SpaceServer.guard("AxionEngine environment of " + Convert.dimension(level), () -> unloaded(level));
         }
@@ -187,12 +197,12 @@ final class AxionEnvironments {
                 + " waiting for environment.axion.maxChangesPerRefresh");
     }
 
-    private void refresh(ServerLevel level) {
+    private void refresh(ServerLevel level, List<EnvironmentPush.Zone> air) {
         Id dimension = Convert.dimension(level);
         Around around = around(level, dimension, space.flights().zone(dimension));
         give(dimension, level, around.world(), true);
         if (AxionBridge.environmentSupported()) {
-            zonesOf(level, dimension, around);
+            zonesOf(level, dimension, around, air);
         }
     }
 
@@ -339,12 +349,12 @@ final class AxionEnvironments {
         return Math.round(Math.max(-50, Math.min(50, value)) * 1e4) / 1e4;
     }
 
-    private static double density(double pressure) {
+    static double density(double pressure) {
         double density = pressure * SpaceConfig.AXION_DENSITY_PER_KPA.get();
         return Math.round(Math.max(0, Math.min(1e4, density)) * 1e4) / 1e4;
     }
 
-    private static double temperature(Reading reading) {
+    static double temperature(Reading reading) {
         return reading.applies(SpaceConfig.APPLY_TEMPERATURE.get(), Contribution.TEMPERATURE)
                 && reading.environment().temperature() > 0 ? kelvins(reading.environment().temperature()) : TEMPERATURE;
     }
@@ -356,7 +366,7 @@ final class AxionEnvironments {
 
     // Les zones
 
-    private void zonesOf(ServerLevel level, Id dimension, Around around) {
+    private void zonesOf(ServerLevel level, Id dimension, Around around, List<EnvironmentPush.Zone> air) {
         List<Wanted> wanted = new ArrayList<>();
         int hidden = 0;
         if (SpaceConfig.AXION_PUSH.get()
@@ -397,6 +407,7 @@ final class AxionEnvironments {
                         wet), geometry.approximated()));
             }
         }
+        air.forEach(zone -> wanted.add(new Wanted(zone, false)));
         int overLimit = envelope(level, wanted);
         // La pluie et le mouillé du monde entier, qu'AxionEngine ne sait dire que par zone : appliquée avant toutes les
         // autres, et hors du plafond.
@@ -410,7 +421,8 @@ final class AxionEnvironments {
         double threshold = SpaceConfig.AXION_MOVE_THRESHOLD.get();
         for (Wanted each : wanted) {
             EnvironmentPush.Zone old = before.get(each.zone().id());
-            now.put(each.zone().id(), old != null && onlyMoved(old, each.zone(), threshold) ? old : each.zone());
+            boolean kept = old != null && (onlyMoved(old, each.zone(), threshold) || nearlySameAir(old, each.zone()));
+            now.put(each.zone().id(), kept ? old : each.zone());
         }
         // Comparé à chaque passage à ce qu'AxionEngine porte, même sans rien vouloir : une zone orpheline est retirée.
         EnvironmentPush.Synced synced = AxionBridge.environmentZones(level, dimension, List.copyOf(now.values()),
@@ -459,6 +471,16 @@ final class AxionEnvironments {
         return new EnvironmentPush.Zone(old.id(), old.priority(), now.centre(), old.half(), old.radius(), old.gravity(),
                 old.density(), old.temperature(), old.wind(), old.rain(), old.wet()).equals(now)
                 && old.centre().minus(now.centre()).length() < threshold;
+    }
+
+    /**
+     * Vrai pour une zone d'air d'une case dont la densité a bougé de moins d'un centième : un engin qui monte ne fait pas
+     * repousser à chaque passage.
+     */
+    private static boolean nearlySameAir(EnvironmentPush.Zone old, EnvironmentPush.Zone now) {
+        return now.id().startsWith(AtmosphereBrake.PREFIX) && old.centre().equals(now.centre())
+                && old.half().equals(now.half()) && Math.abs(old.density() - now.density()) <= 0.01 * old.density()
+                && Math.abs(old.temperature() - now.temperature()) <= 2;
     }
 
     /**
@@ -581,19 +603,28 @@ final class AxionEnvironments {
     /** {@return le produit des facteurs des règles de pesanteur radiale pour cet engin} */
     private double share(UUID vessel, Body around) {
         Vessel craft = space.vessels().get(vessel).orElse(null);
-        if (craft == null) {
-            return 1;
-        }
+        return craft == null ? 1 : factors(EriniumSpace.registrations().radialGravityRules.all(), RadialGravityRule::id,
+                rule -> rule.factor(craft, around), failedRules, "radial gravity");
+    }
+
+    /**
+     * {@return le produit des facteurs que ces règles de mods donnent} Un facteur négatif compte pour 0 ; ce qui n'est
+     * pas un nombre fini, ou une panne, pour 1.
+     *
+     * @param failed les règles dont la panne a déjà été dite
+     */
+    static <R> double factors(Iterable<R> rules, Function<R, Id> id, ToDoubleFunction<R> factor, Set<Id> failed,
+            String what) {
         double share = 1;
-        for (RadialGravityRule rule : EriniumSpace.registrations().radialGravityRules.all()) {
+        for (R rule : rules) {
             try {
-                double factor = rule.factor(craft, around);
-                if (Double.isFinite(factor)) {
-                    share *= Math.max(0, factor);
+                double said = factor.applyAsDouble(rule);
+                if (Double.isFinite(said)) {
+                    share *= Math.max(0, said);
                 }
             } catch (RuntimeException | LinkageError error) {
-                if (failedRules.add(rule.id())) {
-                    EriniumSpace.LOGGER.error("The radial gravity ignores {}, which failed; said once", rule.id(), error);
+                if (failed.add(id.apply(rule))) {
+                    EriniumSpace.LOGGER.error("The {} ignores {}, which failed; said once", what, id.apply(rule), error);
                 }
             }
         }

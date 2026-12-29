@@ -8,3 +8,6 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | # | Choix fait | Autre possibilité |
 |---|---|---|
 | 1 | Un mod peut choisir, vaisseau par vaisseau, avec quelle force l'astre proche l'attire (rien du tout : il reste en l'air). Cela se fait par le code du mod, pas par une commande, et ne change pas le poids des joueurs | ajouter aussi une commande pour les opérateurs |
+| 2 | Dans l'espace, l'air d'une planète freine les vaisseaux sans rien avoir à activer ; un réglage du serveur le coupe | frein éteint au départ, à activer par le serveur |
+| 3 | Un mod peut rendre ce frein plus fort ou plus faible vaisseau par vaisseau (coque lisse, parachute), par le code seulement | ajouter aussi une commande pour les opérateurs |
+| 4 | La règle d'un mod change le frein, pas la portance des ailes | qu'elle change les deux ensemble |

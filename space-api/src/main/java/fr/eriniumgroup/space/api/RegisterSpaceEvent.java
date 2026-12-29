@@ -20,6 +20,7 @@ import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.api.storage.TableMigration;
+import fr.eriniumgroup.space.api.vessels.AtmosphereDragRule;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.RadialGravityRule;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
@@ -275,6 +276,14 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param rule la règle
      */
     public abstract void radialGravityRule(RadialGravityRule rule);
+
+    /**
+     * Déclare une règle disant avec quelle force l'air de l'astre proche freine un engin en vol : aucune pour une coque
+     * qui ne le sent pas, davantage pour un parachute.
+     *
+     * @param rule la règle
+     */
+    public abstract void atmosphereDragRule(AtmosphereDragRule rule);
 
     /**
      * Déclare une loi d'altitude, que les astres nomment dans le champ {@code altitude} de leur
