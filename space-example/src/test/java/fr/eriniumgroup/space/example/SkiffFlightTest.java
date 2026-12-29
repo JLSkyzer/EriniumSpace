@@ -25,6 +25,18 @@ class SkiffFlightTest {
     }
 
     @Test
+    void inGasTheDragNeverTakesMoreThanTheThrusterCanFight() {
+        // The air of a planet at 3 km, at the speed the autopilot flies: the skiff (4,000 N) must still climb out.
+        Command fast = SkiffFlight.command(new Reading(160, NONE, new double[] {0, 350, 0}, NONE, false, 1, 0, 0, 0, 0,
+                0, 0, 0.86));
+        assertEquals(-160 * 10, fast.force()[1], 1e-6);
+        // Slowly, it is the gas that says: ½ρv²·4 m².
+        Command slow = SkiffFlight.command(new Reading(160, NONE, new double[] {0, 20, 0}, NONE, false, 1, 0, 0, 0, 0,
+                0, 0, 0.86));
+        assertEquals(-0.5 * 0.86 * 20 * 20 * 4, slow.force()[1], 1e-6);
+    }
+
+    @Test
     void underGravityTheAirborneCraftHoversByItself() {
         Command command = SkiffFlight.command(air(EARTH, NONE, NONE));
         assertEquals(160 * 9.81, command.force()[1], 1e-6);

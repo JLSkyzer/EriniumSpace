@@ -57,6 +57,11 @@ public final class SkiffFlight {
     static final double ASSIST = 0.02;
     /** La traînée dans un gaz, coefficient fois surface en m2 : celle d'une nébuleuse, là où aucune pesanteur ne règne. */
     static final double DRAG_AREA = 4.0;
+    /**
+     * Le plus que la traînée d'un gaz retire au skiff, en m/s² : sous la poussée de son propulseur (4 000 N pour moins de
+     * 200 kg), pour qu'il sorte de l'atmosphère d'une planète, qui freine aussi en vol. Il y tombe toujours doucement.
+     */
+    static final double DRAG_LIMIT = 10.0;
 
     private SkiffFlight() {
     }
@@ -139,12 +144,13 @@ public final class SkiffFlight {
         return new Command(force, torque);
     }
 
-    /** ½ρv²·C_dA contre la vitesse, jamais plus que ce qui arrêterait l'engin en un dixième de seconde. */
+    /** ½ρv²·C_dA contre la vitesse, jamais plus que {@link #DRAG_LIMIT} ni que ce qui l'arrêterait en un dixième de seconde. */
     private static void drag(Reading in, double[] force) {
         double[] v = in.velocity();
         double speed = Math.sqrt(dot(v, v));
         if (speed > 0) {
-            double accel = Math.min(10 * speed, 0.5 * in.airDensity() * speed * speed * DRAG_AREA / in.mass());
+            double accel = Math.min(Math.min(10 * speed, DRAG_LIMIT),
+                    0.5 * in.airDensity() * speed * speed * DRAG_AREA / in.mass());
             add(force, scale(v, -in.mass() * accel / speed));
         }
     }
