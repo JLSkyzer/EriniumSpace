@@ -27,7 +27,7 @@ final class SkiffController implements VehicleController {
         SkiffFlight.Reading reading = new SkiffFlight.Reading(view.parameter(Parameters.MASS),
                 new double[] {gravity.x(), gravity.y(), gravity.z()}, body.velocity(), body.localAngularVelocity(),
                 body.onGround(), battery(view), input.throttle(), input.brake(), input.steer(), input.pitch(),
-                input.roll(), input.yaw());
+                input.roll(), input.yaw(), view.environment().airDensity());
         SkiffFlight.Command command = SkiffFlight.command(reading);
         double[] force = command.force();
         double[] torque = command.torque();

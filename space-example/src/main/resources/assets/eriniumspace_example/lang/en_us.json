@@ -46,5 +46,12 @@
   "eriniumspace.seat.in_flight": "You cannot leave your seat in flight",
   "eriniumspace.dock.not_allowed": "You do not command this vessel: you cannot dock or undock it",
   "eriniumspace_example.skiff.fuel": "Fuel",
-  "eriniumspace_example.skiff.battery": "Battery"
+  "eriniumspace_example.skiff.battery": "Battery",
+  "item.eriniumspace_example.space_helmet": "Space helmet",
+  "event.eriniumspace_example.meteor_alert": "Meteor alert: a shower is coming, take cover",
+  "event.eriniumspace_example.meteor_shower": "Meteor shower!",
+  "message.eriniumspace_example.exposure.radiation": "Radiation! Dose %s mSv",
+  "message.eriniumspace_example.exposure.cold": "You are freezing",
+  "message.eriniumspace_example.exposure.heat": "The heat is unbearable",
+  "message.eriniumspace_example.exposure.vacuum": "Vacuum! Put a space helmet on"
 }

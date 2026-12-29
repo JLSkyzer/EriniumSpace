@@ -70,6 +70,8 @@ public final class Commands {
                                     return builder.buildFuture();
                                 })
                                 .executes(context -> run(context, Commands::observe))))
+                .then(literal("habitat").requires(source -> source.hasPermission(2))
+                        .executes(context -> run(context, Commands::buildHabitat)))
                 .then(literal("probe").requires(source -> source.hasPermission(2))
                         .then(literal("launch").executes(context -> run(context, Commands::launchProbe))))
                 .then(literal("moonlet").requires(source -> source.hasPermission(2))
@@ -92,6 +94,14 @@ public final class Commands {
                 .orElseThrow(() -> new IllegalArgumentException("The place " + name + " cannot be opened"));
         reply(context, Sites.building(site) ? "Building " + name + "..." : name + " is already built");
         Sites.whenReady(site, built -> reply(context, built ? name + " is built" : name + " could not be built"));
+        return 1;
+    }
+
+    /** Une pièce étanche autour du joueur, pressurisée. */
+    private static int buildHabitat(CommandContext<CommandSourceStack> context, SpaceService space)
+            throws CommandSyntaxException {
+        Habitats.build(context.getSource().getPlayerOrException(), space);
+        reply(context, "The habitat is sealed and pressurized");
         return 1;
     }
 

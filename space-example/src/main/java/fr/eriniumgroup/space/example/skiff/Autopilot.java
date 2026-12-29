@@ -36,6 +36,8 @@ public final class Autopilot {
      * keeps the craft's own speed under the governor of {@link SkiffFlight#CRUISE}.
      */
     static final double CLOSING = 350;
+    /** Sous cet écart de vitesse, en m/s, le pilote laisse filer : sans amortissement, rien ne l'éloigne de sa route. */
+    private static final double COASTING = 5;
     /** Slower than this, on the ground, the craft has arrived. */
     private static final double STILL = 0.5;
     private static final double[] UP = {0, 1, 0};
@@ -83,10 +85,8 @@ public final class Autopilot {
                 SkiffDrive.drive(key, null, true);
             }
         } else if (vessel.state() instanceof VesselState.Flying flying) {
-            double[] burn = burn(space, vessel, flying, target);
-            if (burn != null) {
-                SkiffDrive.drive(key, burn, false);
-            }
+            // Sans poussée à donner, les commandes reviennent au repos : les dernières ne restent pas enfoncées.
+            SkiffDrive.drive(key, burn(space, vessel, flying, target), false);
         }
     }
 
@@ -131,6 +131,10 @@ public final class Autopilot {
         Vec3d targetMoves = later.position().relativeTo(aroundLater.position())
                 .minus(there.position().relativeTo(around.position()));
         Vec3d relative = flying.velocity().minus(targetMoves);
+        double distance = toTarget.length();
+        if (distance > 0 && toTarget.scale(CLOSING / distance).minus(relative).length() < COASTING) {
+            return null;
+        }
         return Guidance.burn(new double[] {toTarget.x(), toTarget.y(), toTarget.z()},
                 new double[] {relative.x(), relative.y(), relative.z()}, CLOSING);
     }

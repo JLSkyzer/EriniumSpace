@@ -4,6 +4,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.event.AtmosphereExitEvent;
+import fr.eriniumgroup.space.api.spaceevents.EndReason;
+import fr.eriniumgroup.space.api.spaceevents.EventChain;
+import fr.eriniumgroup.space.api.spaceevents.EventCondition;
+import fr.eriniumgroup.space.api.spaceevents.EventConditions;
 import fr.eriniumgroup.space.api.event.SpaceEventStartEvent;
 import fr.eriniumgroup.space.api.spaceevents.EventContext;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEvent;
@@ -50,9 +54,71 @@ public final class Events {
     private static final Map<UUID, Set<Id>> INSIDE = new HashMap<>();
 
     public static List<SpaceEventType> types() {
-        return List.of(type(Ids.COMET, 3600, 1800, Events::cometOrbit),
-                type(Ids.SOLAR_STORM, 5400, 300, context -> Optional.empty()),
-                type(Ids.WRECK, 7200, 3600, Events::wreckOrbit));
+        return List.of(type(Ids.COMET, 3600, 1800, Events::cometOrbit), storm(),
+                type(Ids.WRECK, 7200, 3600, Events::wreckOrbit), alert(), Showers.type());
+    }
+
+    /**
+     * L'orage solaire : il n'éclate que s'il y a quelqu'un pour le subir, et jamais pendant une pluie de météorites, un
+     * danger à la fois. Ce qu'il fait tient dans {@link #started} : l'étoile s'agite, et l'exemple en tire son
+     * rayonnement.
+     */
+    private static SpaceEventType storm() {
+        SpaceEventType plain = type(Ids.SOLAR_STORM, 5400, 300, context -> Optional.empty());
+        return new SpaceEventType() {
+            @Override
+            public Id id() {
+                return plain.id();
+            }
+
+            @Override
+            public double interval() {
+                return plain.interval();
+            }
+
+            @Override
+            public double duration() {
+                return plain.duration();
+            }
+
+            @Override
+            public List<EventCondition> conditions() {
+                return List.of(EventConditions.playersOnline(1), EventConditions.notWhileActive(Ids.METEOR_SHOWER));
+            }
+        };
+    }
+
+    /**
+     * L'alerte : quelqu'un est au sol de Luna ou de Cinder. Une minute plus tard, la pluie de météorites s'enchaîne. Une
+     * alerte arrêtée avant son terme n'est suivie de rien.
+     */
+    private static SpaceEventType alert() {
+        return new SpaceEventType() {
+            @Override
+            public Id id() {
+                return Ids.METEOR_ALERT;
+            }
+
+            @Override
+            public double interval() {
+                return 9000;
+            }
+
+            @Override
+            public double duration() {
+                return 60;
+            }
+
+            @Override
+            public List<EventCondition> conditions() {
+                return List.of(EventConditions.playersOnline(1), Showers.SOMEONE_EXPOSED);
+            }
+
+            @Override
+            public List<EventChain> onEnd(EventContext context, SpaceEvent event, EndReason reason) {
+                return reason == EndReason.EXPIRED ? List.of(new EventChain(Ids.METEOR_SHOWER, 0)) : List.of();
+            }
+        };
     }
 
     private static SpaceEventType type(Id id, double interval, double duration,
@@ -133,6 +199,22 @@ public final class Events {
                 .flatMap(anchor -> space.universe().body(Id.parse(anchor.around().key())))
                 .map(found -> found.name().fallback()).orElse("");
         return Component.translatable("event." + event.type().namespace() + "." + event.type().path(), body);
+    }
+
+    /** Un orage commence : l'étoile reste agitée autant qu'il dure, et ce que cela fait est l'affaire du moteur et d'ici. */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void stormBreaks(SpaceEventStartEvent event) {
+        SpaceEvent started = event.spaceEvent();
+        if (started.type().equals(Ids.SOLAR_STORM)) {
+            Game.running().ifPresent(space -> {
+                long seconds = Math.max(1, Math.round(started.end() - Math.max(started.start(), space.time())));
+                for (Body star : space.universe().bodies()) {
+                    if (star.type().equals(Body.STAR) && star.system().equals(StarSystem.DEFAULT)) {
+                        space.weather().boost(star.id(), 1, seconds);
+                    }
+                }
+            });
+        }
     }
 
     /** Un événement de l'exemple commence : il l'annonce, sauf si un autre mod vient de l'annuler. */

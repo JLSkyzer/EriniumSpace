@@ -50,6 +50,13 @@ public final class SkiffFlight {
     private static final double DEAD_ZONE = 0.05;
     /** Under this gravity (m/s²) a craft is in space. */
     private static final double SPACE = 0.01;
+    /**
+     * L'assistance près du sol : la part de sa vitesse que le skiff perd par seconde, comme dans de l'air. Dans l'espace
+     * il n'y en a pas, rien n'y ralentit : la définition ne pose donc aucun amortissement.
+     */
+    static final double ASSIST = 0.02;
+    /** La traînée dans un gaz, coefficient fois surface en m2 : celle d'une nébuleuse, là où aucune pesanteur ne règne. */
+    static final double DRAG_AREA = 4.0;
 
     private SkiffFlight() {
     }
@@ -72,7 +79,14 @@ public final class SkiffFlight {
      */
     public record Reading(double mass, double[] gravity, double[] velocity, double[] angularVelocity,
             boolean onGround, double battery, double throttle, double brake, double steer, double pitch, double roll,
-            double yaw) {
+            double yaw, double airDensity) {
+
+        /** Hors de tout gaz. */
+        public Reading(double mass, double[] gravity, double[] velocity, double[] angularVelocity, boolean onGround,
+                double battery, double throttle, double brake, double steer, double pitch, double roll, double yaw) {
+            this(mass, gravity, velocity, angularVelocity, onGround, battery, throttle, brake, steer, pitch, roll, yaw,
+                    0);
+        }
     }
 
     /**
@@ -88,12 +102,17 @@ public final class SkiffFlight {
     public static Command command(Reading in) {
         double[] force = new double[3];
         double[] torque = new double[3];
+        double pull = Math.sqrt(dot(in.gravity(), in.gravity()));
+        boolean underGravity = pull > SPACE;
+        // La traînée ne demande pas de batterie : c'est le gaz qui freine. Sous une pesanteur, l'assistance ci-dessous
+        // en tient lieu, pour garder le vol près d'un sol tel qu'il était.
+        if (!underGravity && in.airDensity() > 0) {
+            drag(in, force);
+        }
         if (in.battery() <= 0) {
             return new Command(force, torque);
         }
         attitude(in, torque);
-        double pull = Math.sqrt(dot(in.gravity(), in.gravity()));
-        boolean underGravity = pull > SPACE;
         double[] up = underGravity ? scale(in.gravity(), -1 / pull) : new double[] {0, 1, 0};
         double[] v = in.velocity();
         // The weight is carried in the air, and on the ground as soon as the pilot touches the thruster or the pitch:
@@ -110,11 +129,24 @@ public final class SkiffFlight {
             add(force, scale(up, in.mass() * accel));
         }
         double speed = Math.sqrt(dot(v, v));
+        if (underGravity) {
+            add(force, scale(v, -in.mass() * ASSIST));
+        }
         if (speed > CRUISE) {
             double accel = Math.min(GOVERNOR_LIMIT, GOVERNOR_GAIN * (speed - CRUISE));
             add(force, scale(v, -in.mass() * accel / speed));
         }
         return new Command(force, torque);
+    }
+
+    /** ½ρv²·C_dA contre la vitesse, jamais plus que ce qui arrêterait l'engin en un dixième de seconde. */
+    private static void drag(Reading in, double[] force) {
+        double[] v = in.velocity();
+        double speed = Math.sqrt(dot(v, v));
+        if (speed > 0) {
+            double accel = Math.min(10 * speed, 0.5 * in.airDensity() * speed * speed * DRAG_AREA / in.mass());
+            add(force, scale(v, -in.mass() * accel / speed));
+        }
     }
 
     private static void attitude(Reading in, double[] torque) {

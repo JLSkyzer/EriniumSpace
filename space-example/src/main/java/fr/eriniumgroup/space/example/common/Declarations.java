@@ -36,6 +36,12 @@ public final class Declarations {
         Events.types().forEach(event::eventType);
         event.objectType(() -> Ids.PROBE);
         event.systemGenerator(new Stars());
+        event.breathableGas(Air.OXYGEN);
+        event.zoneShape(ShellShape.factory());
+        event.environmentProvider(Hazards.storm());
+        event.environmentRule(Hazards.warnings());
+        event.environmentProtection(Hazards.helmet());
+        event.solarLaw(Hazards.flaresId(), Hazards.flares());
     }
 
     /** Un astéroïde ou une épave : sa clé dit où il est. */

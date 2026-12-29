@@ -3,6 +3,8 @@ package fr.eriniumgroup.space.example.content;
 import fr.eriniumgroup.space.example.EriniumSpaceExample;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ArmorItem;
+import net.minecraft.world.item.ArmorMaterials;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
@@ -39,6 +41,9 @@ public final class ExampleContent {
     public static final RegistryObject<Item> AIRLOCK_ITEM = blockItem("airlock", AIRLOCK);
     public static final RegistryObject<Item> STATION_CORE = ITEMS.register("station_core",
             () -> new StationCoreItem(new Item.Properties().stacksTo(16)));
+    /** Le casque étanche : porté, il protège du vide, du froid, de la chaleur et des rayonnements, et fait respirer. */
+    public static final RegistryObject<Item> SPACE_HELMET = ITEMS.register("space_helmet",
+            () -> new ArmorItem(ArmorMaterials.IRON, ArmorItem.Type.HELMET, new Item.Properties()));
 
     static {
         TABS.register("main", () -> CreativeModeTab.builder()
@@ -49,6 +54,7 @@ public final class ExampleContent {
                     output.accept(STATION_CORE.get());
                     output.accept(NAV_CONSOLE_ITEM.get());
                     output.accept(AIRLOCK_ITEM.get());
+                    output.accept(SPACE_HELMET.get());
                 }).build());
     }
 

@@ -38,6 +38,9 @@ public final class Ids {
     public static final Id COMET = id("comet");
     public static final Id SOLAR_STORM = id("solar_storm");
     public static final Id WRECK = id("wreck");
+    public static final Id METEOR_ALERT = id("meteor_alert");
+    public static final Id METEOR_SHOWER = id("meteor_shower");
+    public static final Id METEOR = id("meteor");
 
     /** L'effet de passage d'une navette qui quitte un astre. */
     public static final Id ASCENT = id("ascent");

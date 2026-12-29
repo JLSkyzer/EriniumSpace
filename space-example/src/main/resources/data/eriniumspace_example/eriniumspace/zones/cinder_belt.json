@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "type": "eriniumspace:environment_override",
+  "anchor": {"around": {"kind": "eriniumspace:body", "key": "eriniumspace_example:cinder"},
+             "motion": {"type": "eriniumspace:fixed", "params": {"x": 0, "y": 0, "z": 0}}},
+  "shape": {"type": "eriniumspace_example:shell", "params": {"inner": 9000, "outer": 30000}},
+  "data": {"radiation": 3.6, "visible": true},
+  "data_version": 0
+}

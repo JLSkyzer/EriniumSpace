@@ -15,7 +15,7 @@ import java.util.Random;
  * à partir de l'astre et de son rang : rien n'est stocké tant que personne n'y est allé.
  */
 public record AsteroidField(String name, double radius, double width, double height, double period, int count,
-        int minSize, int maxSize, Id rock, List<Ore> ores) {
+        int minSize, int maxSize, Id rock, List<Ore> ores, double inclination) {
 
     private static final Codec<Id> ID = Codec.STRING.xmap(Id::parse, Id::toString);
 
@@ -38,7 +38,8 @@ public record AsteroidField(String name, double radius, double width, double hei
                     Codec.INT.fieldOf("min_size").forGetter(AsteroidField::minSize),
                     Codec.INT.fieldOf("max_size").forGetter(AsteroidField::maxSize),
                     ID.fieldOf("rock").forGetter(AsteroidField::rock),
-                    Ore.CODEC.listOf().optionalFieldOf("ores", List.of()).forGetter(AsteroidField::ores)
+                    Ore.CODEC.listOf().optionalFieldOf("ores", List.of()).forGetter(AsteroidField::ores),
+                    Codec.DOUBLE.optionalFieldOf("inclination", 0.0).forGetter(AsteroidField::inclination)
             ).apply(it, AsteroidField::new)));
 
     public AsteroidField {
@@ -48,7 +49,14 @@ public record AsteroidField(String name, double radius, double width, double hei
         require(period >= 1 && period <= OrbitElements.MAX / 8, "period out of range");
         require(count >= 1 && count <= 100_000, "count must be between 1 and 100000");
         require(minSize >= 2 && maxSize >= minSize && maxSize <= 24, "sizes must be between 2 and 24");
+        require(Math.abs(inclination) <= Math.PI, "inclination must be between -PI and PI");
         ores = List.copyOf(ores);
+    }
+
+    /** Un anneau dans le plan de l'orbite de l'astre, sans inclinaison. */
+    public AsteroidField(String name, double radius, double width, double height, double period, int count,
+            int minSize, int maxSize, Id rock, List<Ore> ores) {
+        this(name, radius, width, height, period, count, minSize, maxSize, rock, ores, 0);
     }
 
     /** Les caractéristiques d'un astéroïde, en orbite autour de l'astre du champ. */
@@ -64,11 +72,15 @@ public record AsteroidField(String name, double radius, double width, double hei
         long seed = around.toString().hashCode() * 0x9E3779B97F4A7C15L + index;
         Random random = new Random(seed);
         double r = radius + (random.nextDouble() - 0.5) * width;
-        double inclination = Math.atan((random.nextDouble() - 0.5) * height / r);
+        double scatter = Math.atan((random.nextDouble() - 0.5) * height / r);
         double node = random.nextDouble() * 2 * Math.PI;
+        // Un anneau penché : tous ses rochers suivent le même plan, à peu près ; à plat, chacun garde son nœud.
+        if (inclination != 0) {
+            node = (node / (2 * Math.PI) - 0.5) * 0.2;
+        }
         double phase = random.nextDouble() * 2 * Math.PI;
         int size = minSize + random.nextInt(maxSize - minSize + 1);
-        return new Asteroid(index, new OrbitElements(r, 0, inclination, node, 0, phase,
+        return new Asteroid(index, new OrbitElements(r, 0, inclination + scatter, node, 0, phase,
                 Math.max(1, period * Math.pow(r / radius, 1.5))), size, seed);
     }
 

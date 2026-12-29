@@ -73,7 +73,8 @@ class SkiffFlightTest {
     @Test
     void withThrottleTheClimbIsNotDamped() {
         Command command = SkiffFlight.command(with(air(EARTH, new double[] {0, 6, 0}, NONE), 1, 0, 0, 0, 0, 0));
-        assertEquals(160 * 9.81, command.force()[1], 1e-6);
+        // The weight carried, less the assist near the ground (2 % of the speed a second).
+        assertEquals(160 * (9.81 - 0.02 * 6), command.force()[1], 1e-6);
     }
 
     @Test
@@ -82,6 +83,17 @@ class SkiffFlightTest {
         for (int axis = 0; axis < 3; axis++) {
             assertEquals(0, command.force()[axis], 1e-9);
         }
+    }
+
+    @Test
+    void aGasInOpenSpaceSlowsTheCraftAndNotUnderGravity() {
+        Reading cloud = new Reading(160, NONE, new double[] {100, 0, 0}, NONE, false, 1, 0, 0, 0, 0, 0, 0, 0.05);
+        // 0.5 * 0.05 kg/m3 * (100 m/s)^2 * 4 m2 = 1000 N against the velocity, with or without a battery.
+        assertEquals(-1000, SkiffFlight.command(cloud).force()[0], 1e-6);
+        Reading flat = new Reading(160, NONE, new double[] {100, 0, 0}, NONE, false, 0, 0, 0, 0, 0, 0, 0, 0.05);
+        assertEquals(-1000, SkiffFlight.command(flat).force()[0], 1e-6);
+        Reading near = new Reading(160, EARTH, NONE, NONE, false, 1, 0, 0, 0, 0, 0, 0, 1.2);
+        assertEquals(0, SkiffFlight.command(near).force()[0], 1e-9);
     }
 
     @Test
@@ -97,7 +109,7 @@ class SkiffFlightTest {
         assertTrue(fast.force()[0] < 0, "the sideways speed is taken off");
         assertTrue(fast.force()[1] > 160 * 9.81, "a fast fall is slowed: " + fast.force()[1]);
         Command settled = SkiffFlight.command(with(air(EARTH, new double[] {0, -3, 0}, NONE), 0, 1, 0, 0, 0, 0));
-        assertEquals(160 * 9.81, settled.force()[1], 1e-6);
+        assertEquals(160 * (9.81 + 0.02 * 3), settled.force()[1], 1e-6);
     }
 
     @Test

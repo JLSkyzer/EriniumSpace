@@ -46,5 +46,12 @@
   "eriniumspace.seat.in_flight": "On ne quitte pas son siège en vol",
   "eriniumspace.dock.not_allowed": "Vous ne commandez pas ce véhicule : vous ne pouvez ni l'amarrer ni le détacher",
   "eriniumspace_example.skiff.fuel": "Carburant",
-  "eriniumspace_example.skiff.battery": "Batterie"
+  "eriniumspace_example.skiff.battery": "Batterie",
+  "item.eriniumspace_example.space_helmet": "Casque spatial",
+  "event.eriniumspace_example.meteor_alert": "Alerte météorites : une pluie approche, mettez-vous à l'abri",
+  "event.eriniumspace_example.meteor_shower": "Pluie de météorites !",
+  "message.eriniumspace_example.exposure.radiation": "Radiations ! Dose %s mSv",
+  "message.eriniumspace_example.exposure.cold": "Vous gelez",
+  "message.eriniumspace_example.exposure.heat": "La chaleur est insupportable",
+  "message.eriniumspace_example.exposure.vacuum": "Le vide ! Mettez un casque spatial"
 }

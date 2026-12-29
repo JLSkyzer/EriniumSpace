@@ -9,5 +9,5 @@
   "sphere_of_influence": 120000,
   "rotation_period": 1500,
   "surfaces": [{"dimension": "eriniumspace_example:cinder", "arrival": [0, 0], "entry_y": 100, "exit_y": 500, "seed": 20261227, "weather": {"law": "eriniumspace:seeded_cycle", "params": {"period": 600, "rain": 0.5, "thunder": 0.15}}}],
-  "components": {"eriniumspace_example:colors": {"color": "#c4603a", "secondary_color": "#7a2f22"}, "eriniumspace_example:atmosphere": {"height": 400, "color": "#e09060"}, "eriniumspace_example:radiation": {"radius": 40000}}
+  "components": {"eriniumspace_example:colors": {"color": "#c4603a", "secondary_color": "#7a2f22"}, "eriniumspace_example:atmosphere": {"height": 400, "color": "#e09060"}, "eriniumspace_example:radiation": {"radius": 40000}, "eriniumspace:environment": {"atmosphere": {"surface_pressure": 30, "scale_height": 6000, "ceiling": 30000, "composition": {"eriniumspace_example:carbon_dioxide": 0.96, "eriniumspace_example:nitrogen": 0.04}, "surface_temperature": 420}, "albedo": 0.2, "background_radiation": 0.36, "sky": {"law": "eriniumspace:daylight", "params": {"reference_pressure": 60}}}}
 }

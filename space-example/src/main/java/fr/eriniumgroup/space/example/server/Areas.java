@@ -1,12 +1,15 @@
 package fr.eriniumgroup.space.example.server;
 
 import fr.eriniumgroup.space.api.SpaceApi;
+import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.event.RegionProtectionEvent;
 import fr.eriniumgroup.space.api.ownership.Actions;
 import fr.eriniumgroup.space.api.regions.Access;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.example.ExampleConfig;
+import fr.eriniumgroup.space.example.common.Air;
 import fr.eriniumgroup.space.example.common.Ids;
 import fr.eriniumgroup.space.example.content.AirlockBlock;
 import fr.eriniumgroup.space.example.content.ExampleContent;
@@ -92,7 +95,7 @@ public final class Areas {
 
     /** On n'y construit que si on l'a fondée ou qu'on y est invité, jamais sur le quai. */
     private static RegionType station() {
-        return new Area(Ids.STATION) {
+        return new Housing(Ids.STATION) {
             @Override
             public boolean mayModify(ServerPlayer player, Region region, Access access) {
                 return !onDock(region, access.pos())
@@ -169,7 +172,7 @@ public final class Areas {
 
     /** La cabine d'une navette : personne n'en change un bloc. */
     private static RegionType cabin() {
-        return new Area(Ids.CABIN) {
+        return new Housing(Ids.CABIN) {
             @Override
             public boolean mayInteract(ServerPlayer player, Region region, Access access) {
                 return passage(access);
@@ -184,7 +187,7 @@ public final class Areas {
 
     /** Le pont d'observation, commun à tous. */
     private static RegionType deck() {
-        return new Area(Ids.DECK) {
+        return new Housing(Ids.DECK) {
             @Override
             public boolean mayInteract(ServerPlayer player, Region region, Access access) {
                 return passage(access);
@@ -233,6 +236,21 @@ public final class Areas {
         @Override
         public boolean mayAffect(Region region, Access access) {
             return false;
+        }
+    }
+
+    /**
+     * Ce qu'on habite : l'exemple y met de l'air et une pesanteur. Sans cela on y aurait le vide ou l'air raréfié de
+     * l'orbite, et la faible pesanteur de l'astre autour duquel on tourne.
+     */
+    private abstract static class Housing extends Area {
+        private Housing(Id id) {
+            super(id);
+        }
+
+        @Override
+        public Environment environment(Region region, ServerLevel level, BlockPos pos, Environment current) {
+            return Air.indoors(current.toBuilder().gravity(ExampleConfig.STATION_GRAVITY.get())).build();
         }
     }
 

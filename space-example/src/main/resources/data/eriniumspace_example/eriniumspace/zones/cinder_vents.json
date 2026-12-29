@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "type": "eriniumspace:environment_override",
+  "anchor": {"around": {"kind": "eriniumspace:level", "key": "eriniumspace_example:cinder"},
+             "motion": {"type": "eriniumspace:fixed", "params": {"x": 64, "y": 110, "z": 64}}},
+  "shape": {"type": "eriniumspace:box", "params": {"min": [-16, -70, -16], "max": [16, 70, 16]}},
+  "data": {"gravity": 1.0, "visible": true},
+  "data_version": 0
+}

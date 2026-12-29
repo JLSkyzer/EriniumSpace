@@ -139,7 +139,8 @@ public final class ExplorationGameTests {
 
             EventService events = Trips.space(helper).events();
             List<Id> asked = List.of(Ids.COMET, Ids.SOLAR_STORM);
-            asked.forEach(events::start);
+            // Courts : un orage demandé agite le soleil jusqu'à son terme, les essais suivants le veulent calme.
+            asked.forEach(type -> events.request(type).duration(5).start());
             // Des occurrences naturelles peuvent s'ajouter : on vérifie que les deux demandées courent bien.
             for (Id type : asked) {
                 helper.assertTrue(events.active().stream().anyMatch(e -> e.type().equals(type)),

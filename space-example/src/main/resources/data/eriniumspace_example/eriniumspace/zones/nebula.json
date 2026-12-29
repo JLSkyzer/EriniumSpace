@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "type": "eriniumspace:environment_override",
+  "anchor": {"around": {"kind": "eriniumspace:level", "key": "eriniumspace_example:flight"},
+             "motion": {"type": "eriniumspace:fixed", "params": {"x": -900, "y": 128, "z": -900}}},
+  "shape": {"type": "eriniumspace:sphere", "params": {"radius": 250}},
+  "data": {"pressure": 4.0, "composition": {"eriniumspace_example:hydrogen": 1.0}, "visible": true},
+  "data_version": 0
+}

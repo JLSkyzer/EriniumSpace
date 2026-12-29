@@ -13,13 +13,16 @@ import fr.eriniumgroup.space.api.client.ClientSpace;
 import fr.eriniumgroup.space.api.client.EventView;
 import fr.eriniumgroup.space.api.client.RegionView;
 import fr.eriniumgroup.space.api.client.SpaceClientApi;
+import fr.eriniumgroup.space.api.client.VesselView;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.orbits.Orbits;
+import fr.eriniumgroup.space.example.ExampleClientConfig;
 import fr.eriniumgroup.space.example.common.AsteroidField;
 import fr.eriniumgroup.space.example.common.Ids;
 import fr.eriniumgroup.space.example.common.Looks;
@@ -30,6 +33,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.GameRenderer;
 import org.joml.Matrix4f;
 
@@ -73,6 +78,10 @@ final class ExampleSky {
         SpacePos observer = space == null ? null : space.viewpoint().map(Pose::position).orElse(null);
         if (observer != null) {
             renderFar(pose.last().pose(), space, observer, null, new Seen(1, 1, 1, 1, true, 0), SMALLEST);
+            renderVessels(pose.last().pose(), space, observer);
+            if (flying() && ExampleClientConfig.DUST.get()) {
+                renderDust(pose.last().pose(), observer);
+            }
         }
         end();
     }
@@ -239,6 +248,61 @@ final class ExampleSky {
         near.sort(Comparator.comparingDouble(Near::distance));
         rocks = near.stream().limit(ASTEROIDS).map(Near::rock).toList();
         return rocks;
+    }
+
+    private static boolean flying() {
+        ClientLevel level = Minecraft.getInstance().level;
+        return level != null && level.dimension() == Ids.level(Ids.id("flight"));
+    }
+
+    /** Les autres véhicules, au-delà de ce que le jeu en montre : un point qui grossit en approchant. */
+    private static void renderVessels(Matrix4f matrix, ClientSpace space, SpacePos observer) {
+        double time = space.time();
+        for (VesselView vessel : space.vessels()) {
+            SpacePos at = space.poseOf(Ref.vessel(vessel.id()), time).map(Pose::position).orElse(null);
+            if (at == null || !at.system().equals(observer.system())) {
+                continue;
+            }
+            Vec3d offset = at.relativeTo(observer);
+            double distance = offset.length();
+            // Le sien, et ceux qu'on voit en blocs, ne sont pas redessinés.
+            if (distance >= 96) {
+                speck(matrix, offset.scale(1 / distance), Math.max(0.0022, 8 / distance), 0.55f, 0.95f, 1);
+            }
+        }
+    }
+
+    /** La maille du réseau de poussière, en mètres, et le nombre de mailles de part et d'autre. */
+    private static final double MOTE_GRID = 40;
+    private static final int MOTE_REACH = 3;
+
+    /**
+     * Une poussière fixe dans l'univers, une par maille d'un réseau : on la dépasse en volant, quel que soit le
+     * recentrage du monde de vol.
+     */
+    private static void renderDust(Matrix4f matrix, SpacePos observer) {
+        Vec3d here = observer.relativeTo(SpacePos.origin(observer.system()));
+        long x = (long) Math.floor(here.x() / MOTE_GRID);
+        long y = (long) Math.floor(here.y() / MOTE_GRID);
+        long z = (long) Math.floor(here.z() / MOTE_GRID);
+        double range = MOTE_GRID * MOTE_REACH;
+        for (long i = x - MOTE_REACH; i <= x + MOTE_REACH; i++) {
+            for (long j = y - MOTE_REACH; j <= y + MOTE_REACH; j++) {
+                for (long k = z - MOTE_REACH; k <= z + MOTE_REACH; k++) {
+                    long seed = i * 0x9E3779B97F4A7C15L + j * 0xC2B2AE3D27D4EB4FL + k * 0x165667B19E3779F9L;
+                    seed ^= seed >>> 31;
+                    Vec3d mote = new Vec3d((i + (seed & 1023) / 1024.0) * MOTE_GRID,
+                            (j + (seed >>> 10 & 1023) / 1024.0) * MOTE_GRID,
+                            (k + (seed >>> 20 & 1023) / 1024.0) * MOTE_GRID);
+                    Vec3d offset = mote.plus(here.scale(-1));
+                    double distance = offset.length();
+                    if (distance > 4 && distance < range) {
+                        float lit = (float) (0.75 * (1 - distance / range));
+                        speck(matrix, offset.scale(1 / distance), Math.min(0.004, 0.08 / distance), lit, lit, lit);
+                    }
+                }
+            }
+        }
     }
 
     /** Un petit losange de taille apparente {@code angle}. */
