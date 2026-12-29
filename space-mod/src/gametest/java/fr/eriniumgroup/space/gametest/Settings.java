@@ -1,9 +1,11 @@
 package fr.eriniumgroup.space.gametest;
 
+import com.electronwill.nightconfig.core.io.WritingException;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.LockSupport;
 import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
@@ -14,6 +16,9 @@ import net.minecraftforge.eventbus.api.EventPriority;
  * fichier quand il change : une relecture qui tombe entre deux changements d'un même tick redonne l'ancienne valeur
  * (observé : joinDistance restée à sa valeur d'essai après la remise en place). Chaque valeur voulue est donc reposée à
  * chaque tick tant qu'elle n'est pas rendue.
+ *
+ * <p>La relecture a son propre fil, et Forge réécrit le fichier qu'il lit à moitié écrit : une écriture des essais peut
+ * tomber pendant la sienne et lever {@link WritingException}. Elle est alors refaite.
  */
 public final class Settings {
     private static final List<ForgeConfigSpec.ConfigValue<?>> TOUCHED = List.of(SpaceConfig.METEOR_MAX_ACTIVE,
@@ -92,9 +97,24 @@ public final class Settings {
     private static void enforce() {
         WANTED.forEach((value, wanted) -> {
             if (!wanted.equals(value.get())) {
-                ((ForgeConfigSpec.ConfigValue<Object>) value).set(wanted);
+                write((ForgeConfigSpec.ConfigValue<Object>) value, wanted);
             }
         });
+    }
+
+    /** Écrit un réglage, en recommençant tant que le fil de relecture tient le fichier (une seconde au plus). */
+    private static void write(ForgeConfigSpec.ConfigValue<Object> value, Object wanted) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                value.set(wanted);
+                return;
+            } catch (WritingException e) {
+                if (attempt >= 200) {
+                    throw e;
+                }
+                LockSupport.parkNanos(5_000_000);
+            }
+        }
     }
 
     private static void listen() {
