@@ -126,6 +126,21 @@ n'a donc pas été observée chez nous. Détail : « Écarts à l'exécution » 
 
 > **17/12, confirmé par AxionEngine (ADR-221) :** l'espace est son M13 et la 1.0 son M14 ; l'espace sort donc avant la 1.0.
 
+## Réponse d'AxionEngine (29/12/2026)
+
+Question posée sans demander d'avancer un jalon. Tout est faisable selon sa session ; rien n'est codé. En attendant, ce
+qui est contournable chez nous l'est.
+
+| Demande | Jalon AxionEngine |
+|---|---|
+| D11 gravité centrée, lue aussi par les contrôleurs | M13, avec CAP-66 |
+| D12 profil d'air par points | M13 (CAP-63 et CAP-70, changement d'ABI) |
+| D13 plafond de zones réglable ; zone attachée à une assembly | petit pour le plafond ; zone attachée à M13 |
+| D14 réveil des assemblies quand leur gravité change | petit, mais à M13, pas avant |
+| D15 un champ d'environnement sans effacer les autres mods | M13 (modèle « par cause ») |
+| D5 contact au sol sur toute assembly | M6 |
+| D6 signaux des attaches | M6 |
+
 ## Réponse d'AxionEngine (17/12/2026)
 
 Acceptée par Killian : ADR-220, commit `f5f25fa2`. Rien n'est encore codé, hormis ce qui est « déjà couvert ».
