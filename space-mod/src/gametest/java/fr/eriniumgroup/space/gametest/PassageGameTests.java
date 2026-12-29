@@ -8,6 +8,7 @@ import dev.axion.api.content.DefinitionRef;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.vessels.ForwardingPilotableBody;
 import fr.eriniumgroup.space.api.layouts.LayoutService;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.core.coordinates.Box;
@@ -344,6 +345,55 @@ public final class PassageGameTests {
                 .thenExecute(() -> {
                     trip.close();
                     layouts.resetFlightZone(file);
+                })
+                .thenSucceed();
+    }
+
+    /** Un corps qui ne dure pas peut emmener son équipage en trajet, s'il le demande. */
+    @GameTest(template = "empty", batch = "passageCrewed", timeoutTicks = 800)
+    public static void aBodyThatDoesNotLastMayCarryItsCrewOnATrip(GameTestHelper helper) {
+        Trip trip = new Trip(helper, 38);
+        ServerPlayer[] pilot = new ServerPlayer[1];
+        helper.startSequence()
+                .thenWaitUntil(trip::loaded)
+                .thenExecute(() -> trip.land(TestDrone.CREWED))
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    pilot[0] = trip.pilot(GameType.SURVIVAL);
+                    TestDrone.CRAFTS.get(trip.id).riding.add(pilot[0]);
+                    trip.vessels.travel(trip.id, Destination.orbit(MOON));
+                })
+                .thenWaitUntil(() -> {
+                    helper.assertTrue(trip.state() instanceof VesselState.Travelling, "state " + trip.state());
+                    helper.assertTrue(trip.body().location().dimension().equals(ZONE), "drone in " + trip.body().location());
+                    helper.assertTrue(pilot[0].level() == trip.zone, "pilot in " + pilot[0].level().dimension().location());
+                })
+                .thenExecute(() -> {
+                    TestDrone.CRAFTS.get(trip.id).riding.add(pilot[0]);
+                    trip.endTrip();
+                })
+                .thenWaitUntil(trip::expectFlying)
+                .thenExecute(() -> trip.close())
+                .thenSucceed();
+    }
+
+    /** Un mod complète un corps qui n'est pas le sien, et le rang choisit entre deux fournisseurs. */
+    @GameTest(template = "empty", batch = "passageDressed", timeoutTicks = 400)
+    public static void aModCompletesABodyAndRanksProviders(GameTestHelper helper) {
+        Trip trip = new Trip(helper, 39);
+        helper.startSequence()
+                .thenWaitUntil(trip::loaded)
+                .thenExecute(() -> trip.land(TestDrone.DRESSED))
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(trip.id), "no drone yet"))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    TestDrone under = TestDrone.CRAFTS.get(trip.id);
+                    helper.assertTrue(!under.liar, "the provider of the lower rank was asked first");
+                    helper.assertTrue(trip.body() instanceof ForwardingPilotableBody dressed
+                            && dressed.delegate() == under, "not dressed: " + trip.body());
+                    helper.assertTrue(trip.body().grounded() && !under.grounded, "the decorator is not asked");
+                    trip.close();
                 })
                 .thenSucceed();
     }

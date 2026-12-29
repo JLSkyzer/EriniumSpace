@@ -46,6 +46,25 @@ public interface VesselBodyProvider {
     }
 
     /**
+     * {@return le rang de ce fournisseur : le plus haut est demandé d'abord} Celui du moteur (AxionEngine) est au rang 0
+     * et passe après ceux des mods du même rang ; un rang négatif ne sert que là où le moteur ne fait rien. Entre mods
+     * du même rang, l'ordre des déclarations.
+     */
+    default int priority() {
+        return 0;
+    }
+
+    /**
+     * {@return vrai si ses corps emmènent leur équipage en trajet} Un corps qui dure le fait déjà. Un corps qui ne dure
+     * pas est d'ordinaire retiré au départ : avec ceci, il part dans la zone de vol, où il passe
+     * ({@code changeWorld}) ou y est redemandé par {@link #embodyInFlight}, y est tenu immobile le temps du trajet, et
+     * ses occupants avec lui. Il est redemandé de même après un redémarrage en cours de trajet.
+     */
+    default boolean travelsWithCrew() {
+        return false;
+    }
+
+    /**
      * {@return le corps déjà fait de ce véhicule, s'il est chargé dans ce monde} Appelé seulement pour un fournisseur
      * persistant ; vide ne veut pas dire détruit. {@link Vessel#bodyKey} rend ce que le corps avait dit de lui.
      *

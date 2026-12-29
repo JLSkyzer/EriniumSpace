@@ -51,6 +51,10 @@ public record FleetVessel(UUID id, Id type, Owner owner, Label name, VesselState
         return keptKeys.containsKey(destination);
     }
 
+    public FleetVessel withType(Id value) {
+        return new FleetVessel(id, value, owner, name, state, crew, data, attachments, keptKeys, embodiment);
+    }
+
     public FleetVessel withState(VesselState value) {
         return new FleetVessel(id, type, owner, name, value, crew, data, attachments, keptKeys, embodiment);
     }

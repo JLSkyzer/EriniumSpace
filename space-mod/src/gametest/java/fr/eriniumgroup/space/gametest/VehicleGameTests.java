@@ -366,6 +366,34 @@ public final class VehicleGameTests {
         });
     }
 
+    /** Un véhicule change de type et garde le reste ; les règles du nouveau valent aussitôt. */
+    @GameTest(template = "empty", batch = "vehicles_retype")
+    public static void aVesselChangesItsTypeAndKeepsTheRest(GameTestHelper helper) {
+        SpaceService space = space(helper);
+        VesselService vessels = space.vessels();
+        Vessel hull = ship(space, TestDeclarations.HULL, null);
+        CompoundTag data = new CompoundTag();
+        data.putBoolean("Grounded", true);
+        vessels.setData(hull.id(), data);
+        ServerPlayer pilot = TestPlayers.connected(helper);
+        vessels.board(hull.id(), pilot, CrewMember.PILOT);
+        Vessel ship = vessels.retype(hull.id(), TestDeclarations.SHIP);
+        helper.assertTrue(ship.id().equals(hull.id()) && ship.type().equals(TestDeclarations.SHIP)
+                && ship.state().equals(hull.state()) && ship.data().getBoolean("Grounded")
+                && ship.crew().size() == 1, "retyped " + ship);
+        helper.assertTrue(vessels.get(hull.id()).orElseThrow().type().equals(TestDeclarations.SHIP), "not kept");
+        helper.assertTrue(!vessels.mayTravel(pilot, hull.id(), Destination.orbit(MOON)), "the old rules remain");
+        try {
+            vessels.retype(hull.id(), Id.parse("eriniumspace:nothing"));
+            helper.fail("an unknown type was taken");
+        } catch (IllegalArgumentException expected) {
+            helper.assertTrue(vessels.get(hull.id()).orElseThrow().type().equals(TestDeclarations.SHIP), "changed");
+        }
+        vessels.remove(hull.id());
+        helper.getLevel().getServer().getPlayerList().remove(pilot);
+        helper.succeed();
+    }
+
     /** L'entrée d'atmosphère d'un trajet se choisit : la surface, l'assiette, le voile et ce qu'il dure. */
     @GameTest(template = "empty", batch = "vehicles_entry_chosen", timeoutTicks = 20000)
     public static void aModChoosesTheSurfaceTheAttitudeAndTheVeilOfAnEntry(GameTestHelper helper) {

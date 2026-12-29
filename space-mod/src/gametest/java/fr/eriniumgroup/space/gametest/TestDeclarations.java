@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.api.objects.SpaceObject;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
+import fr.eriniumgroup.space.api.vessels.ForwardingPilotableBody;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
 import fr.eriniumgroup.space.api.vessels.Vessel;
@@ -157,6 +158,37 @@ public final class TestDeclarations {
         event.vesselType(TestDrone.type(TestDrone.KEPT));
         event.vesselBodyProvider(TestDrone.provider(TestDrone.KEPT, true, true));
         event.vesselType(craft(CRATE, new Id("axion", "example/crate")));
+        event.vesselType(TestDrone.type(TestDrone.CREWED));
+        event.vesselBodyProvider(TestDrone.provider(TestDrone.CREWED, false, false));
+        event.vesselType(TestDrone.type(TestDrone.DRESSED));
+        // Déclaré le premier mais au rang -1 : l'autre fournisseur passe devant. Son corps se reconnaît à « liar ».
+        VesselBodyProvider low = TestDrone.provider(TestDrone.DRESSED, false, false);
+        event.vesselBodyProvider(new VesselBodyProvider() {
+            @Override
+            public Id id() {
+                return new Id(EriniumSpace.ID, "test_low_provider");
+            }
+
+            @Override
+            public int priority() {
+                return -1;
+            }
+
+            @Override
+            public Optional<VesselBody> embody(Vessel vessel, ServerLevel level, WorldPos at) {
+                Optional<VesselBody> made = low.embody(vessel, level, at);
+                made.ifPresent(body -> ((TestDrone) body).liar = true);
+                return made;
+            }
+        });
+        event.vesselBodyProvider(TestDrone.provider(TestDrone.DRESSED, false, false));
+        event.pilotableBodyDecorator(new Id(EriniumSpace.ID, "test_decorator"),
+                (vessel, body) -> !vessel.type().equals(TestDrone.DRESSED) ? body : new ForwardingPilotableBody(body) {
+                    @Override
+                    public boolean grounded() {
+                        return true;
+                    }
+                });
         event.vesselType(TestDrone.type(TestDrone.PLAIN));
         event.vesselBodyProvider(TestDrone.provider(TestDrone.PLAIN, false, false));
         event.ownershipProvider(broken());

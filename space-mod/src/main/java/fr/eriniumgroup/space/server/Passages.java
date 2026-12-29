@@ -382,7 +382,8 @@ final class Passages {
         VesselState arrival = order.arrival().apply(body, target);
         // Ce qu'on emmène, relu à l'instant : quelqu'un a pu monter ou descendre pendant le chargement. Personne si le
         // véhicule n'aura aucun corps là-bas : on ne fait pas descendre qui n'ira nulle part.
-        boolean carries = lasting || arrival instanceof VesselState.Flying || arrival instanceof VesselState.Landed;
+        boolean carries = lasting || arrival instanceof VesselState.Flying || arrival instanceof VesselState.Landed
+                || space.vessels().carriedOnTrips(id);
         Map<UUID, Entity> riders = carries ? occupants(body, run.from) : Map.of();
         Map<UUID, String> seats = new LinkedHashMap<>();
         if (carries) {
@@ -431,6 +432,9 @@ final class Passages {
         space.vessels().setState(id, arrival);
         if (copy == null) {
             // Un corps qui ne dure pas : retiré ici, refait là-bas.
+            if (arrival instanceof VesselState.Travelling) {
+                space.vessels().travelPlace(id, target);
+            }
             space.vessels().rebody(id);
         }
 

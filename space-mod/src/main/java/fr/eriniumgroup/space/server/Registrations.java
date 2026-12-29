@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.api.RegisterSpaceEvent;
 import fr.eriniumgroup.space.api.VisibilityFilter;
 import fr.eriniumgroup.space.api.bodies.ComponentKey;
 import fr.eriniumgroup.space.api.layouts.FlightArrangement;
+import fr.eriniumgroup.space.api.vessels.PilotableBodyDecorator;
 import fr.eriniumgroup.space.api.bodies.LowOrbits;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
@@ -82,6 +83,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<FlightZone> flightZones = new Registry<>("flight zone");
     final Registry<CellSpace> cellSpaces = new Registry<>("parcel space");
     final Registry<FlightArrangement> flightArrangements = new Registry<>("flight arrangement");
+    final Registry<PilotableBodyDecorator> bodyDecorators = new Registry<>("pilotable body decorator");
     final Registry<VesselType> vesselTypes = new Registry<>("vessel type");
     final Registry<DestinationType> destinationTypes = new Registry<>("destination type");
     final Registry<TrajectoryPlanner> planners = new Registry<>("trajectory planner");
@@ -237,7 +239,7 @@ public final class Registrations extends RegisterSpaceEvent {
                 regionTypes, machineOwners, eventTypes, scenarios, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
                 airtightRules, environmentRules, environmentProtections, breathableGases, solarLaws, meteorTrajectories,
-                meteorCraters, radialGravityRules, atmosphereDragRules, flightZones, cellSpaces, flightArrangements));
+                meteorCraters, radialGravityRules, atmosphereDragRules, flightZones, cellSpaces, flightArrangements, bodyDecorators));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -370,6 +372,11 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void flightArrangement(Id id, FlightArrangement arrangement) {
         flightArrangements.add(id, arrangement, mod());
+    }
+
+    @Override
+    public void pilotableBodyDecorator(Id id, PilotableBodyDecorator decorator) {
+        bodyDecorators.add(id, decorator, mod());
     }
 
     @Override

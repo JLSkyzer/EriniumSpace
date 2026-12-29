@@ -18,3 +18,5 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 
 | 9 | Ce qu'un mod change en cours de partie aux zones de vol et aux espaces à parcelles n'est pas sauvegardé : il le redit à chaque démarrage | le moteur le sauvegarde avec le monde |
 | 10 | Un mod qui range lui-même les vaisseaux d'une zone de vol n'est plus tenu aux règles de distance du moteur (seules les places impossibles sont ignorées) | garder les mêmes vérifications pour lui aussi |
+| 11 | Un corps d'engin qui ne dure pas n'emmène son équipage en trajet que si le mod le demande ; sinon il est retiré au départ, comme avant | l'emmener pour tout le monde |
+| 12 | Quand plusieurs mods proposent un corps pour le même véhicule, le rang le plus haut gagne ; à rang égal les mods passent avant le moteur (AxionEngine, rang 0) | laisser le moteur passer d'abord à rang égal |

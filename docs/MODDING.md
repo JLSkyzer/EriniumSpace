@@ -559,6 +559,13 @@ What the example does with it (`client/SurfaceSky`), and what a mod replacing th
 
 A `VesselType` names the AxionEngine definition of its body (`definition`), or a mod gives the body itself with a
 `VesselBodyProvider`. `PilotableBody` may be implemented by mods: methods added to it later come with defaults.
+`VesselService.retype` changes the type of a living vehicle and keeps the rest.
+
+- **Which provider is asked first** is `VesselBodyProvider.priority()`: the highest first; the engine's (AxionEngine) is
+  0 and comes after the mods of the same priority, so a negative one only serves where the engine does nothing.
+- **Completing a body that is not yours**, the engine's included: `RegisterSpaceEvent.pilotableBodyDecorator` returns a
+  `ForwardingPilotableBody` with what you change (`grounded`, `energy`, `canChangeWorld`…). The engine still knows the
+  AxionEngine craft underneath.
 
 - **A body is attached** (created, found again, or replaced by `VesselService.repair`): `VesselBodyAttachedEvent` and
   `VesselType.bodyAttached`, once the body is ready. That is where a mod gives fuel (`setEnergy`, `fillEnergy`), cargo or
@@ -691,7 +698,8 @@ A pilotable craft goes from a surface to the flight zone and back with its crew,
   default of `canChangeWorld` is `false`, and the engine asks it **before** it ejects anyone or undoes an attachment: a
   lasting body that keeps the defaults is left where it is, with nothing touched and no event published, at each retry.
   A body that does not last is released and asked again from its provider in the arrival world, only when the vessel
-  keeps a body there (flying or landed): a trip does not carry a body that does not last, nor its crew.
+  keeps a body there (flying or landed). A trip does not carry it, nor its crew, unless its provider says
+  `travelsWithCrew()`: it then goes to the flight zone with them and waits there, held, as a lasting craft does.
 
 ## The day, the weather and the seed of a world
 

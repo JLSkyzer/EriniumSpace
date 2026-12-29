@@ -35,6 +35,10 @@ final class TestDrone implements PilotableBody {
     static final Id PLAIN = new Id(EriniumSpace.ID, "test_plain_drone");
     /** Un corps qui dure et sait changer de monde. */
     static final Id KEPT = new Id(EriniumSpace.ID, "test_kept_drone");
+    /** Un corps qui ne dure pas, ne change pas de monde, mais emmène son équipage en trajet. */
+    static final Id CREWED = new Id(EriniumSpace.ID, "test_crewed_drone");
+    /** Un corps qu'un décorateur complète, et pour lequel deux fournisseurs se présentent. */
+    static final Id DRESSED = new Id(EriniumSpace.ID, "test_dressed_drone");
     /** Les mètres d'un de ses blocs. */
     static final double FACTOR = 10;
     static final Map<UUID, TestDrone> CRAFTS = new HashMap<>();
@@ -108,6 +112,11 @@ final class TestDrone implements PilotableBody {
             @Override
             public boolean persistent() {
                 return lasting;
+            }
+
+            @Override
+            public boolean travelsWithCrew() {
+                return id.equals(CREWED);
             }
 
             @Override

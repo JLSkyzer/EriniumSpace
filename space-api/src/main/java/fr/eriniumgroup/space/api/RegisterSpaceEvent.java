@@ -23,6 +23,7 @@ import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.api.storage.TableMigration;
 import fr.eriniumgroup.space.api.vessels.AtmosphereDragRule;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
+import fr.eriniumgroup.space.api.vessels.PilotableBodyDecorator;
 import fr.eriniumgroup.space.api.vessels.RadialGravityRule;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
 import fr.eriniumgroup.space.api.vessels.VesselAttachmentType;
@@ -199,6 +200,14 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param provider le fournisseur
      */
     public abstract void vesselBodyProvider(VesselBodyProvider provider);
+
+    /**
+     * Déclare un décorateur des corps pilotables.
+     *
+     * @param id        son identifiant
+     * @param decorator le décorateur
+     */
+    public abstract void pilotableBodyDecorator(Id id, PilotableBodyDecorator decorator);
 
     /**
      * Déclare un type d'objet libre.

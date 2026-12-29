@@ -35,6 +35,7 @@ import java.util.HashSet;
 import fr.eriniumgroup.space.bridge.axion.SeatRules;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.api.vessels.PilotableBodyDecorator;
 import fr.eriniumgroup.space.api.event.VesselBodyLostEvent;
 import fr.eriniumgroup.space.api.vessels.DockResult;
 import fr.eriniumgroup.space.api.vessels.VesselRequest;
@@ -71,6 +72,7 @@ import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import fr.eriniumgroup.space.core.fleet.Passage;
 import java.util.function.Function;
@@ -126,6 +128,10 @@ final class VesselServiceImpl implements VesselService {
     private final Set<UUID> admitted = new HashSet<>();
     /** Les joueurs en train de se déconnecter : ils restent de leur équipage. */
     private final Set<UUID> departing = new HashSet<>();
+    /** Le fournisseur de chaque corps demandé. */
+    private final Map<UUID, Id> makers = new HashMap<>();
+    /** Où attendent, dans la zone de vol, les corps qui ne durent pas des véhicules en route. */
+    private final Map<UUID, WorldPos> travelPlaces = new HashMap<>();
     /** Qui est monté à bord par le service et attend que le corps ait ses sièges. */
     private final Map<UUID, UUID> toSeat = new HashMap<>();
     /** Le siège précis qu'on veut rendre à qui attend d'être rassis, et jusqu'à quel tick on y tient. */
@@ -583,7 +589,7 @@ final class VesselServiceImpl implements VesselService {
         Optional<FlightZone> zone = pilotable(vessel.id()).flatMap(body -> zoneFor(from));
         // Le corps d'un mod qui ne dure pas n'est pas emmené dans la zone pour un trajet : un véhicule en route n'a pas de
         // corps, il serait refait nulle part et son équipage laissé à l'altitude de sortie. Il est retiré, comme au lot 1.
-        if (zone.isPresent() && !keepsBody(vessel.id()) && !inZone(vessel.id())) {
+        if (zone.isPresent() && !keepsBody(vessel.id()) && !inZone(vessel.id()) && !carriedOnTrips(vessel.id())) {
             zone = Optional.empty();
         }
         if (zone.isEmpty() && keepsBody(vessel.id())) {
@@ -981,6 +987,7 @@ final class VesselServiceImpl implements VesselService {
 
     /** Termine un trajet : à l'arrêt ou dans le monde, puis les mods sont prévenus. */
     void arrived(UUID id, VesselState state, Destination at) {
+        travelPlaces.remove(id);
         FleetVessel vessel = fleet.get(id).orElse(null);
         if (vessel == null) {
             return;
@@ -1041,7 +1048,8 @@ final class VesselServiceImpl implements VesselService {
     }
 
     /** Ce corps, arrivé dans un autre monde, est désormais celui du véhicule. */
-    void adopt(UUID id, PilotableBody body) {
+    void adopt(UUID id, PilotableBody raw) {
+        PilotableBody body = decorated(id, raw);
         bodies.put(id, body);
         missing.remove(id);
         lost.remove(id);
@@ -1210,6 +1218,16 @@ final class VesselServiceImpl implements VesselService {
     public Vessel rename(UUID id, Label name) {
         FleetVessel vessel = require(id);
         return view(fleet.update(vessel.withName(Objects.requireNonNull(name, "name"))));
+    }
+
+    @Override
+    public Vessel retype(UUID id, Id type) {
+        onServerThread();
+        FleetVessel vessel = require(id);
+        if (types.vesselTypes.get(Objects.requireNonNull(type, "type")).isEmpty()) {
+            throw new IllegalArgumentException("unknown vessel type " + type);
+        }
+        return view(fleet.update(vessel.withType(type)));
     }
 
     @Override
@@ -2058,6 +2076,34 @@ final class VesselServiceImpl implements VesselService {
         return ModCalls.allows("vessel body", body::valid);
     }
 
+    /** Vrai si le corps de ce véhicule, qui ne dure pas, vient d'un fournisseur qui l'emmène en trajet. */
+    boolean carriedOnTrips(UUID id) {
+        Id maker = makers.get(id);
+        return maker != null && provider(maker).map(VesselServiceImpl::travels).orElse(false);
+    }
+
+    private static boolean travels(VesselBodyProvider provider) {
+        return ModCalls.allows("body provider " + provider.id(), provider::travelsWithCrew);
+    }
+
+    /** La place, dans la zone de vol, où attend pendant son trajet le corps d'un véhicule en route. */
+    void travelPlace(UUID id, WorldPos at) {
+        travelPlaces.put(id, at);
+    }
+
+    /** La place d'un véhicule en route ; après un redémarrage, une case libre de la zone de son départ. */
+    private WorldPos travelPlace(UUID id, VesselState.Travelling leg) {
+        WorldPos known = travelPlaces.get(id);
+        if (known != null || providers().stream().noneMatch(VesselServiceImpl::travels)) {
+            return known;
+        }
+        return space.flights().zoneOf(leg.start().position().system()).map(zone -> {
+            WorldPos at = freePlace(zone, leg.start().orientation());
+            travelPlaces.put(id, at);
+            return at;
+        }).orElse(null);
+    }
+
     /** Vrai si ce véhicule tient à un corps qu'on ne retire pas pour le refaire ailleurs. */
     boolean keepsBody(UUID id) {
         return fleet.get(id).flatMap(FleetVessel::bodyLink).map(link -> !link.wrecked()).orElse(false);
@@ -2071,6 +2117,7 @@ final class VesselServiceImpl implements VesselService {
     }
 
     private void discard(UUID id) {
+        makers.remove(id);
         VesselBody body = bodies.remove(id);
         if (body != null) {
             ModCalls.tell("release of the body of vessel " + id, body::release);
@@ -2088,10 +2135,15 @@ final class VesselServiceImpl implements VesselService {
                 .orElse(null);
     }
 
-    /** Ceux des mods d'abord, puis celui du moteur s'il a de quoi travailler. */
+    /**
+     * Par rang, le plus haut d'abord ; au même rang ceux des mods, puis celui du moteur s'il a de quoi travailler (rang
+     * 0).
+     */
     private List<VesselBodyProvider> providers() {
         List<VesselBodyProvider> all = new ArrayList<>(types.bodyProviders.all());
         engine.filter(provider -> AxionBridge.ready()).ifPresent(all::add);
+        all.sort(Comparator.comparingInt((VesselBodyProvider provider) -> ModCalls.ask(
+                "priority of body provider " + provider.id(), 0, provider::priority)).reversed());
         return all;
     }
 
@@ -2123,9 +2175,11 @@ final class VesselServiceImpl implements VesselService {
             }
             return;
         }
-        boolean flying = vessel.state() instanceof VesselState.Flying;
+        boolean travelling = vessel.state() instanceof VesselState.Travelling;
+        boolean flying = travelling || vessel.state() instanceof VesselState.Flying;
         WorldPos at = vessel.state() instanceof VesselState.Landed landed ? landed.at()
-                : vessel.state() instanceof VesselState.Flying flight ? flight.at() : null;
+                : vessel.state() instanceof VesselState.Flying flight ? flight.at()
+                : vessel.state() instanceof VesselState.Travelling leg ? travelPlace(id, leg) : null;
         if (at == null) {
             return;
         }
@@ -2134,6 +2188,10 @@ final class VesselServiceImpl implements VesselService {
             return;
         }
         for (VesselBodyProvider provider : providers()) {
+            // En route, seul qui emmène son équipage est redemandé.
+            if (travelling && !travels(provider)) {
+                continue;
+            }
             boolean lasting = persistent(provider);
             // Ses entités se chargent après le chunk : un engin non noté, après un arrêt brutal, y est peut-être.
             if (lasting && !entitiesLoaded(level, at)) {
@@ -2144,6 +2202,10 @@ final class VesselServiceImpl implements VesselService {
                             : provider.embody(view(vessel), level, at)).orElse(null);
             if (body != null) {
                 take(id, body, BodyCause.CREATED);
+                makers.put(id, provider.id());
+                if (travelling && bodies.get(id) instanceof PilotableBody held) {
+                    SpaceServer.guard("holding vessel " + id, () -> held.hold(Passages.HELD));
+                }
                 if (lasting) {
                     SpaceServer.guard("body of vessel " + id, () -> link(provider.id(), id, body));
                 }
@@ -2152,8 +2214,25 @@ final class VesselServiceImpl implements VesselService {
         }
     }
 
+    /** Ce corps passé aux décorateurs des mods ; ce qui échoue laisse le corps tel quel. */
+    private PilotableBody decorated(UUID id, PilotableBody body) {
+        FleetVessel vessel = fleet.get(id).orElse(null);
+        if (vessel == null) {
+            return body;
+        }
+        PilotableBody dressed = body;
+        for (PilotableBodyDecorator decorator : types.bodyDecorators.all()) {
+            PilotableBody inner = dressed;
+            PilotableBody outer = ModCalls.ask("pilotable body decorator", inner,
+                    () -> decorator.decorate(view(vessel), inner));
+            dressed = outer == null ? inner : outer;
+        }
+        return dressed;
+    }
+
     /** Ce corps est désormais celui du véhicule ; il sera annoncé aux mods dès qu'il sera prêt. */
-    private void take(UUID id, VesselBody body, BodyCause cause) {
+    private void take(UUID id, VesselBody found, BodyCause cause) {
+        VesselBody body = found instanceof PilotableBody pilotable ? decorated(id, pilotable) : found;
         bodies.put(id, body);
         missing.remove(id);
         lost.remove(id);

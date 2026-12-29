@@ -266,6 +266,18 @@ public interface VesselService {
     Vessel rename(UUID id, Label name);
 
     /**
+     * Change le type d'un véhicule : un engin qui se déploie, des modules qui deviennent une station. Il garde son
+     * identifiant, son nom, son propriétaire, son équipage, son état, ses données, ses attaches et son corps ; les règles
+     * du nouveau type valent dès maintenant.
+     *
+     * @param id   le véhicule
+     * @param type un type déclaré
+     * @return le véhicule tel qu'il est devenu
+     * @throws IllegalArgumentException si le véhicule n'existe pas ou si le type n'est pas déclaré
+     */
+    Vessel retype(UUID id, Id type);
+
+    /**
      * {@return le véhicule, dont le corps détruit ou introuvable est remplacé : il recevra un corps neuf à sa place ;
      * inchangé s'il n'est ni une épave ni sans corps ({@link Vessel#bodyMissing})} Ne coûte rien et ne vérifie aucun
      * droit. L'ancien corps, s'il reparaît, est immobilisé, jamais retiré.

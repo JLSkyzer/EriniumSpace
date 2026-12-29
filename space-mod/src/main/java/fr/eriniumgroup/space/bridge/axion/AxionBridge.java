@@ -12,6 +12,7 @@ import dev.axion.api.content.ContentProvider;
 import dev.axion.api.content.ContentQuery;
 import dev.axion.api.physics.PhysicsService;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.vessels.ForwardingPilotableBody;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
@@ -259,7 +260,7 @@ public final class AxionBridge {
      * que si {@link #environmentSupported}.
      */
     public static boolean pullable(PilotableBody body) {
-        return body instanceof AxionBody axion && axion.assembly().isValid()
+        return bare(body) instanceof AxionBody axion && axion.assembly().isValid()
                 && (!axion.assembly().isFrozen() || !axion.towed().isEmpty());
     }
 
@@ -271,7 +272,7 @@ public final class AxionBridge {
      * @param pulled les engins déjà servis ce tick, complétés ici
      */
     public static void pull(PilotableBody body, Vec3d acceleration, Set<UUID> pulled) {
-        if (!(body instanceof AxionBody axion)) {
+        if (!(bare(body) instanceof AxionBody axion)) {
             return;
         }
         if (pulled.add(axion.assembly().id())) {
@@ -284,9 +285,18 @@ public final class AxionBridge {
         }
     }
 
+    /** Le corps sous les habillages des mods : c'est lui que le moteur reconnaît comme sien. */
+    private static PilotableBody bare(PilotableBody body) {
+        PilotableBody under = body;
+        while (under instanceof ForwardingPilotableBody dressed) {
+            under = dressed.delegate();
+        }
+        return under;
+    }
+
     /** {@return vrai si ce corps est un engin d'AxionEngine dont la traînée se règle} */
     public static boolean draggable(PilotableBody body) {
-        return body instanceof AxionBody axion && axion.assembly().isValid();
+        return bare(body) instanceof AxionBody axion && axion.assembly().isValid();
     }
 
     /**
@@ -294,7 +304,7 @@ public final class AxionBridge {
      * rend. Sans effet avec un AxionEngine sans paramètres réglables. À n'appeler que si {@link #environmentSupported}.
      */
     public static void drag(PilotableBody body, double ratio) {
-        if (parameters() && body instanceof AxionBody axion && axion.assembly().isValid()) {
+        if (parameters() && bare(body) instanceof AxionBody axion && axion.assembly().isValid()) {
             ParameterDrag.scale(axion.assembly(), ratio);
         }
     }
