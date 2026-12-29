@@ -445,6 +445,19 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
             java.util.function.Predicate<net.minecraft.world.entity.LivingEntity> exposed);
 
     /**
+     * Donne la pesanteur du lieu à des entités non vivantes d'un mod (ou à des bateaux, des wagonnets) : celle que
+     * Minecraft retire à leur vitesse verticale à chaque tick, en blocs par tick au carré (0,04 pour un objet ou un
+     * bateau, 0,05 pour une flèche). Le serveur et les clients la corrigent ensuite comme celle des objets ; dans l'eau
+     * ou la lave, seules celles qui n'y flottent pas le sont. L'étiquette {@code eriniumspace:falls} vaut 0,04.
+     *
+     * @param id   l'identifiant de cette désignation
+     * @param pull la traction de Minecraft sur cette entité, 0 ou moins pour celles qui ne sont pas concernées ;
+     *             demandée à l'entrée de l'entité dans un monde, sur le serveur et le client : sans effet de bord
+     */
+    public abstract void fallingEntities(Id id,
+            java.util.function.ToDoubleFunction<net.minecraft.world.entity.Entity> pull);
+
+    /**
      * Donne à un espace de noms son propre quota de météorites en vol : celles dont le genre
      * ({@code MeteorSpec.kind}) est dans cet espace ne comptent plus dans {@code meteors.maxActive}, seulement dans ce
      * quota. {@code meteors.maxActive} à 0 arrête tout de même toutes les météorites ; la limite par lieu

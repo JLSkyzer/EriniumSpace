@@ -21,3 +21,4 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 24 | Un mod peut rendre un danger plus fort qu'il n'est (une protection de facteur 5 le multiplie par 5), sans plafond | une protection ne peut que réduire un danger |
 | 25 | Un mod qui se donne un quota de météorites ou d'événements ne prend pas sur la limite commune du serveur ; la limite commune des météorites à 0 arrête tout de même tout le monde | le serveur reste le seul maître des quotas |
 | 26 | Les créatures autres que les joueurs ne sont exposées aux dangers, ni suivies par les zones, que si un mod ou un data pack les désigne | toutes les créatures sont exposées comme les joueurs |
+| 27 | Les bateaux, les wagonnets et les objets de mods gardent la pesanteur de la Terre tant qu'un mod ou un data pack ne les désigne pas | ils pèsent tous comme le lieu le dit, d'office |

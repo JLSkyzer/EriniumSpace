@@ -129,6 +129,9 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<fr.eriniumgroup.space.api.environment.StarlightLaw> starlightLaws = new Registry<>("starlight law");
     final Registry<fr.eriniumgroup.space.api.environment.LeakLaw> leakLaws = new Registry<>("leak law");
     final Registry<DeclaredHazard> hazards = new Registry<>("hazard");
+    final Registry<java.util.function.ToDoubleFunction<net.minecraft.world.entity.Entity>> fallingEntities =
+            new Registry<>("falling entities");
+    private final java.util.Set<Object> failedPulls = java.util.concurrent.ConcurrentHashMap.newKeySet();
     final Registry<java.util.function.Predicate<net.minecraft.world.entity.LivingEntity>> exposedEntities =
             new Registry<>("exposed entities");
 
@@ -272,7 +275,7 @@ public final class Registrations extends RegisterSpaceEvent {
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, scenarios, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
-                airtightRules, environmentRules, environmentProtections, hazards, exposedEntities, breathableGases, breathRules, temperatureLaws, sunlightLaws,
+                airtightRules, environmentRules, environmentProtections, hazards, exposedEntities, fallingEntities, breathableGases, breathRules, temperatureLaws, sunlightLaws,
                 starlightLaws, leakLaws, solarLaws, meteorTrajectories,
                 meteorCraters, radialGravityRules, atmosphereDragRules, flightZones, cellSpaces, flightArrangements, bodyDecorators,
                 dominanceRules));
@@ -368,6 +371,32 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void exposedEntities(Id id, java.util.function.Predicate<net.minecraft.world.entity.LivingEntity> exposed) {
         exposedEntities.add(id, exposed, mod());
+    }
+
+    @Override
+    public void fallingEntities(Id id, java.util.function.ToDoubleFunction<net.minecraft.world.entity.Entity> pull) {
+        fallingEntities.add(id, pull, mod());
+    }
+
+    /**
+     * {@return la traction qu'un mod dit que Minecraft exerce sur cette entité, 0 si aucun} La première désignation qui
+     * répond ; une qui lève ne compte pas.
+     */
+    public double pull(net.minecraft.world.entity.Entity entity) {
+        for (java.util.function.ToDoubleFunction<net.minecraft.world.entity.Entity> designation : fallingEntities.all()) {
+            try {
+                double pull = designation.applyAsDouble(entity);
+                if (pull > 0 && pull != Double.POSITIVE_INFINITY) {
+                    return pull;
+                }
+            } catch (RuntimeException | LinkageError error) {
+                if (failedPulls.add(entity.getType())) {
+                    fr.eriniumgroup.space.EriniumSpace.LOGGER.error("A falling entity designation failed for {}",
+                            entity.getType(), error);
+                }
+            }
+        }
+        return 0;
     }
 
     @Override

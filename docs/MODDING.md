@@ -419,6 +419,10 @@ public static void register(RegisterSpaceEvent event) {
 - `EnvironmentService.dose(subject)` and `setDose` read and change the accumulated radiation, for a medicine say.
 - Entity type tags: `eriniumspace:does_not_breathe`, `eriniumspace:needs_air` (undead that need it all the same) and
   `eriniumspace:keeps_its_gravity` (what a mod drives itself).
+- **What else falls**: tag an entity type `eriniumspace:falls` (it loses 0.04 block/tick² as items, boats and minecarts
+  do), or `RegisterSpaceEvent.fallingEntities(id, pull)` with what your entity takes from its own vertical speed each
+  tick. The designation is asked on the server and on clients. A boat driven by a player is computed by that player's
+  client, which the server only tells the share.
 - **Who breathes what** is a `BreathRule` (`RegisterSpaceEvent.breathRule`): for one creature and the environment at its
   eyes it says whether it needs air, which gases it breathes and the partial pressure it needs. Rules chain in the order
   they were declared, from the engine's default:
@@ -1459,10 +1463,11 @@ What the engine cannot do, as opposed to what it has not been asked to do yet. E
 7. **A meteor only falls on loaded chunks**: one that reaches an unloaded chunk is abandoned and counted, never deferred.
 
 **More on gravity and air.**
-- Minecraft writes the gravity of items, arrows and falling blocks in its code: the engine pushes them every tick on the
-  server, and the client, which computes with the gravity of Earth, is corrected a few times a second.
-- An entity of another mod that falls by its own code keeps the gravity of Earth, unless its mod reads
-  `EnvironmentService.at`. Living things follow through `forge:entity_gravity`.
+- Minecraft writes the gravity of items, arrows and falling blocks in its code: the engine pushes them every tick, on
+  the server and on the clients it tells.
+- A non-living entity of another mod that falls by its own code keeps the gravity of Earth until its type is tagged
+  `eriniumspace:falls` or designated (`RegisterSpaceEvent.fallingEntities`). Living things follow through
+  `forge:entity_gravity`.
 - Fake players are neither weighed nor suffocated.
 - Craft of AxionEngine do not feel regions, nor zones attached to a craft or to a point of space; and only zones visible
   to players reach them, unless `environment.axion.hiddenZones`.

@@ -930,6 +930,13 @@ public final class SpaceServer {
         }
 
         @SubscribeEvent
+        public void seen(PlayerEvent.StartTracking event) {
+            if (current != null && event.getEntity() instanceof ServerPlayer player) {
+                guard("environment effects", () -> current.effects.seen(player, event.getTarget()));
+            }
+        }
+
+        @SubscribeEvent
         public void changedWorld(PlayerEvent.PlayerChangedDimensionEvent event) {
             if (current != null && event.getEntity() instanceof ServerPlayer player) {
                 guard("environment effects", () -> current.effects.changedWorld(player));

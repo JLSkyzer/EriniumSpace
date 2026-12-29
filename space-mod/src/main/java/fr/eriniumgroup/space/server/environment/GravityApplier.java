@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server.environment;
 
+import java.util.function.BiConsumer;
 import java.util.function.ToDoubleFunction;
 import fr.eriniumgroup.space.api.environment.EnvironmentTags;
 import fr.eriniumgroup.space.config.SpaceConfig;
@@ -14,6 +15,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
@@ -52,15 +54,38 @@ public final class GravityApplier {
         private boolean stuck;
         /** Le tick de sa vie où sa place a été redite aux clients. */
         private int told = -SEND_EVERY;
+        /** Ce que Minecraft retire à sa vitesse verticale à chaque tick. */
+        private final double pull;
+        /** La part de la pesanteur terrestre dite aux clients, {@code NaN} quand rien ne s'applique. */
+        private double sent = Double.NaN;
 
-        private Falling(Entity entity) {
+        private Falling(Entity entity, double pull) {
             this.entity = entity;
+            this.pull = pull;
         }
     }
 
     private final Set<LivingEntity> weighed = Collections.newSetFromMap(new IdentityHashMap<>());
     /** Dans l'ordre du prochain balayage. */
     private final Map<Entity, Falling> falling = new LinkedHashMap<>();
+    private final ToDoubleFunction<Entity> designated;
+    private final BiConsumer<Entity, Double> ratioChanged;
+
+    /** Les choses de Minecraft seulement, sans rien dire à personne. */
+    public GravityApplier() {
+        this(entity -> 0, (entity, ratio) -> {
+        });
+    }
+
+    /**
+     * @param designated   la traction des entités qu'un mod désigne, 0 pour les autres
+     * @param ratioChanged reçoit la part de la pesanteur terrestre d'une chose quand elle change, {@code NaN} quand plus
+     *                     rien ne s'applique
+     */
+    public GravityApplier(ToDoubleFunction<Entity> designated, BiConsumer<Entity, Double> ratioChanged) {
+        this.designated = designated;
+        this.ratioChanged = ratioChanged;
+    }
 
     /**
      * Donne à cette créature la pesanteur du lieu.
@@ -122,9 +147,18 @@ public final class GravityApplier {
 
     /** Une chose qui vient d'entrer dans un monde : suivie si sa pesanteur peut être corrigée. */
     public void track(Entity entity) {
-        if (falls(entity)) {
-            falling.put(entity, new Falling(entity));
+        if (!falling.containsKey(entity)) {
+            double pull = pullOf(entity);
+            if (pull > 0) {
+                falling.put(entity, new Falling(entity, pull));
+            }
         }
+    }
+
+    /** {@return la part de la pesanteur terrestre dite pour cette chose, vide si aucune} */
+    public OptionalDouble told(Entity entity) {
+        Falling one = falling.get(entity);
+        return one == null || Double.isNaN(one.sent) ? OptionalDouble.empty() : OptionalDouble.of(one.sent);
     }
 
     public void forget(Entity entity) {
@@ -173,7 +207,7 @@ public final class GravityApplier {
         return visits;
     }
 
-    private static void correct(Falling one, Function<Entity, OptionalDouble> ratios,
+    private void correct(Falling one, Function<Entity, OptionalDouble> ratios,
             ToDoubleFunction<Entity> maxSpeed) {
         Entity entity = one.entity;
         int now = entity.tickCount;
@@ -189,19 +223,26 @@ public final class GravityApplier {
         // Le tick qui libère une flèche ne la fait pas peser : il n'y a rien à lui rendre.
         boolean freed = one.stuck && !stuck;
         one.stuck = stuck;
+        // Les flèches, les projectiles, les blocs et la TNT tombent dans l'eau ; le reste y flotte.
+        boolean floats = !(weighsAfterMoving || entity instanceof AbstractArrow || entity instanceof FallingBlockEntity
+                || entity instanceof PrimedTnt);
         if (elapsed <= 0 || stuck || freed || entity.isNoGravity() || entity.isPassenger()
-                || (entity instanceof ItemEntity || entity instanceof ExperienceOrb)
-                        && (entity.isInWater() || entity.isInLava())
+                || floats && (entity.isInWater() || entity.isInLava())
                 || entity.getType().is(EnvironmentTags.KEEPS_ITS_GRAVITY)) {
             return;
         }
         OptionalDouble ratio = ratios.apply(entity);
+        boolean applies = ratio.isPresent() && Math.abs(ratio.getAsDouble() - 1) >= SAME;
+        tell(one, applies ? ratio.getAsDouble() : Double.NaN);
         // Posée, une chose ne pèse plus sur rien, sauf si la pesanteur est tournée vers le haut : elle décolle.
-        if (ratio.isEmpty() || Math.abs(ratio.getAsDouble() - 1) < SAME
-                || entity.onGround() && ratio.getAsDouble() >= 0) {
+        if (!applies || entity.onGround() && ratio.getAsDouble() >= 0) {
             return;
         }
-        push(entity, pull(entity) * (1 - ratio.getAsDouble()) * elapsed, maxSpeed.applyAsDouble(entity));
+        // Ce qu'un joueur conduit est calculé par son client : le pousser d'ailleurs troublerait la conduite.
+        if (entity.getControllingPassenger() instanceof Player driver && !driver.isLocalPlayer()) {
+            return;
+        }
+        push(entity, one.pull * (1 - ratio.getAsDouble()) * elapsed, maxSpeed.applyAsDouble(entity));
         // Depuis le dernier envoi, et non un tick rond : passée toutes les quelques ticks, elle n'en verrait jamais.
         if (now - one.told >= SEND_EVERY) {
             one.told = now;
@@ -219,6 +260,25 @@ public final class GravityApplier {
         double speed = push < 0 ? Math.max(motion.y + push, Math.min(motion.y, -bound))
                 : Math.min(motion.y + push, Math.max(motion.y, bound));
         entity.setDeltaMovement(motion.x, speed, motion.z);
+    }
+
+    private void tell(Falling one, double ratio) {
+        if (Double.isNaN(ratio) ? !Double.isNaN(one.sent) : !(Math.abs(ratio - one.sent) <= SAME)) {
+            one.sent = ratio;
+            ratioChanged.accept(one.entity, ratio);
+        }
+    }
+
+    /** Ce que Minecraft retire à sa vitesse à chaque tick : d'abord ce qu'un mod en dit ; 0, elle n'est pas suivie. */
+    private double pullOf(Entity entity) {
+        double said = designated.applyAsDouble(entity);
+        if (said > 0) {
+            return said;
+        }
+        if (falls(entity)) {
+            return pull(entity);
+        }
+        return entity.getType().is(EnvironmentTags.FALLS) ? 0.04 : 0;
     }
 
     /** Celles dont la pesanteur est connue. Une chose d'un mod qui n'en est pas s'en charge elle-même. */

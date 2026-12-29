@@ -81,7 +81,8 @@ final class EnvironmentEffects {
     }
 
     private final SpaceServer space;
-    private final GravityApplier gravity = new GravityApplier();
+    private final GravityApplier gravity = new GravityApplier(entity -> EriniumSpace.registrations().pull(entity),
+            (entity, ratio) -> SpaceNetwork.sendEntityGravity(entity, ratio.floatValue()));
     private final BreathApplier breath = new BreathApplier();
     private final RadiationApplier radiation;
     private final ExposureSampler<Target> subjects = new ExposureSampler<>();
@@ -505,6 +506,11 @@ final class EnvironmentEffects {
     void release(LivingEntity entity) {
         gravity.lift(entity);
         breath.forget(entity);
+    }
+
+    /** Un joueur se met à voir une entité : ce qu'il faut pour qu'elle tombe comme ici. */
+    void seen(ServerPlayer player, Entity entity) {
+        gravity.told(entity).ifPresent(ratio -> SpaceNetwork.sendEntityGravity(player, entity, (float) ratio));
     }
 
     void changedWorld(ServerPlayer player) {

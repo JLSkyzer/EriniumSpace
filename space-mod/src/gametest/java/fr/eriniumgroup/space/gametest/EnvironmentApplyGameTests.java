@@ -52,6 +52,7 @@ import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -116,10 +117,14 @@ public final class EnvironmentApplyGameTests {
     /** Les spores autour de chaque sujet. */
     private static final Map<UUID, Double> SPORED = new HashMap<>();
 
+    /** Les entités que l'essai fait tomber. */
+    private static final Set<UUID> FALLING = new HashSet<>();
     /** Les créatures que l'essai expose. */
     private static final Set<UUID> EXPOSED = new HashSet<>();
 
     static void declare(RegisterSpaceEvent event) {
+        event.fallingEntities(new Id(EriniumSpace.ID, "test_falling"),
+                entity -> FALLING.contains(entity.getUUID()) ? 0.04 : 0);
         event.exposedEntities(new Id(EriniumSpace.ID, "test_exposed"), creature -> EXPOSED.contains(creature.getUUID()));
         event.hazard(SPORES, (subject, here) -> SPORED.getOrDefault(subject.id(), 0.0));
         event.breathableGas(OXYGEN);
@@ -1034,6 +1039,112 @@ public final class EnvironmentApplyGameTests {
                     helper.assertTrue(doses[0] > 0 && told, "the designated pig: " + all + " told " + told);
                     helper.assertTrue(doses[1] == 0, "the cow nobody designates: " + all);
                     helper.assertTrue(doses[2] > 0, "the tagged llama: " + all);
+                }))
+                .thenSucceed();
+    }
+
+    /**
+     * Un bateau désigné par un mod et un wagonnet étiqueté pèsent comme le lieu le dit, et le client en est averti ; un
+     * bateau que rien ne désigne tombe comme sur Terre.
+     */
+    @GameTest(template = "empty", batch = "envApplyFalling", timeoutTicks = 300)
+    public static void aModMakesItsEntitiesFall(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 above = surface(helper).add(0, 20, 0);
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[1];
+        Entity[] things = new Entity[3];
+        List<SpaceNetwork.EntityGravity> sent = new ArrayList<>();
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, above, 13, 13, 13, data("gravity", 0));
+                    player[0] = survivor(helper, level, above.add(0, 0, 4));
+                }))
+                .thenIdle(5)
+                .thenExecute(guard(() -> {
+                    things[0] = EntityType.BOAT.create(level);
+                    things[1] = EntityType.CHEST_MINECART.create(level);
+                    things[2] = EntityType.BOAT.create(level);
+                    FALLING.add(things[0].getUUID());
+                    for (int i = 0; i < things.length; i++) {
+                        things[i].moveTo(above.x + 3 * (i - 1), above.y, above.z, 0, 0);
+                        level.addFreshEntity(things[i]);
+                    }
+                }))
+                .thenIdle(10)
+                .thenExecute(guard(() -> {
+                    double[] fell = java.util.Arrays.stream(things).mapToDouble(thing -> above.y - thing.getY())
+                            .toArray();
+                    EmbeddedChannel channel = (EmbeddedChannel) player[0].connection.connection.channel();
+                    channel.runPendingTasks();
+                    Object message;
+                    while ((message = channel.readOutbound()) != null) {
+                        if (message instanceof ClientboundCustomPayloadPacket payload) {
+                            SpaceNetwork.entityGravity(payload.getIdentifier(), payload.getData()).ifPresent(sent::add);
+                        }
+                    }
+                    int boat = things[0].getId();
+                    for (Entity thing : things) {
+                        thing.discard();
+                    }
+                    leave(player);
+                    remove(helper, zone[0]);
+                    FALLING.clear();
+                    String all = java.util.Arrays.toString(fell);
+                    helper.assertTrue(fell[0] < 1 && fell[1] < 1, "designated and tagged fell " + all);
+                    helper.assertTrue(fell[2] > 1.5, "the other boat fell " + all);
+                    helper.assertTrue(sent.stream().anyMatch(one -> one.entity() == boat && one.ratio() == 0),
+                            "the client was told " + sent);
+                }))
+                .thenSucceed();
+    }
+
+    /**
+     * Un bateau qu'un joueur conduit est calculé par son client : le serveur dit la pesanteur et ne pousse pas, sans quoi
+     * ses envois de vitesse troubleraient la conduite.
+     */
+    @GameTest(template = "empty", batch = "envApplyDriven", timeoutTicks = 300)
+    public static void aDrivenBoatIsLeftToItsDriver(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 above = surface(helper).add(0, 30, 0);
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[1];
+        Entity[] boat = new Entity[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, above, 13, 13, 13, data("gravity", 1));
+                    player[0] = survivor(helper, level, above);
+                    boat[0] = EntityType.BOAT.create(level);
+                    FALLING.add(boat[0].getUUID());
+                    boat[0].moveTo(above.x, above.y, above.z, 0, 0);
+                    level.addFreshEntity(boat[0]);
+                    helper.assertTrue(player[0].startRiding(boat[0], true), "not riding");
+                }))
+                .thenIdle(20)
+                .thenExecute(guard(() -> {
+                    EmbeddedChannel channel = (EmbeddedChannel) player[0].connection.connection.channel();
+                    channel.runPendingTasks();
+                    List<Object> pushed = new ArrayList<>();
+                    boolean told = false;
+                    Object message;
+                    while ((message = channel.readOutbound()) != null) {
+                        if (message instanceof ClientboundSetEntityMotionPacket motion
+                                && motion.getId() == boat[0].getId() && motion.getYa() != 0) {
+                            pushed.add(motion.getYa());
+                        }
+                        if (message instanceof ClientboundCustomPayloadPacket payload) {
+                            told |= SpaceNetwork.entityGravity(payload.getIdentifier(), payload.getData()).isPresent();
+                        }
+                    }
+                    player[0].stopRiding();
+                    boat[0].discard();
+                    leave(player);
+                    remove(helper, zone[0]);
+                    FALLING.clear();
+                    helper.assertTrue(told, "the driver's client was not told");
+                    helper.assertTrue(pushed.isEmpty(), "the server pushed the driven boat " + pushed);
                 }))
                 .thenSucceed();
     }

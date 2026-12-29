@@ -422,9 +422,10 @@ of it is saved with the entity. Fake players (the machines of other mods) are no
 
 - **Gravity** (`eriniumspace:gravity` modifier on `forge:entity_gravity`) for living things; dropped items, arrows,
   falling blocks, primed TNT, experience orbs and the thrown projectiles of Minecraft are pushed every tick, within
-  `environment.gravity.maxEntitiesPerTick`, never beyond `environment.gravity.maxSpeed` blocks a tick. Clients compute
-  the fall of objects with the gravity of Earth and are corrected a few times a second. Objects of other kinds, and entity types tagged `eriniumspace:keeps_its_gravity`, are
-  left alone.
+  `environment.gravity.maxEntitiesPerTick`, never beyond `environment.gravity.maxSpeed` blocks a tick. Clients are
+  told the share of gravity and fall the same way. Objects of other kinds (boats, minecarts, entities of mods) take part
+  if tagged `eriniumspace:falls` or designated by a mod (`RegisterSpaceEvent.fallingEntities`); those tagged
+  `eriniumspace:keeps_its_gravity` are left alone.
 - **Breathing**: where the breathable gas is under `environment.breath.minOxygenKpa`, creatures lose air and drown as
   Minecraft does. The breathable gases are those mods declare (`RegisterSpaceEvent.breathableGas`) and those of
   `environment.breath.gases`; with none, or where the composition is not said, only the total pressure counts. Undead

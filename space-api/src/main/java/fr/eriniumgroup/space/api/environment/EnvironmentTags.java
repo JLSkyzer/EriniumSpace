@@ -23,6 +23,13 @@ public final class EnvironmentTags {
      */
     public static final TagKey<EntityType<?>> EXPOSED = tag("exposed");
 
+    /**
+     * Les entités non vivantes dont le moteur corrige la chute comme celle des objets, en plus des objets, orbes, blocs
+     * qui tombent, TNT, flèches et projectiles de Minecraft : bateaux, wagonnets, ou les vôtres si elles tombent de 0,04
+     * bloc par tick au carré.
+     */
+    public static final TagKey<EntityType<?>> FALLS = tag("falls");
+
     /** Les entités dont le moteur ne change pas la pesanteur, vivantes ou non : un mod s'en charge lui-même. */
     public static final TagKey<EntityType<?>> KEEPS_ITS_GRAVITY = tag("keeps_its_gravity");
 

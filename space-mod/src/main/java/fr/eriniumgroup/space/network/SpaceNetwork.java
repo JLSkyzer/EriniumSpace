@@ -1,5 +1,7 @@
 package fr.eriniumgroup.space.network;
 
+import net.minecraft.world.entity.Entity;
+import fr.eriniumgroup.space.client.ClientGravity;
 import java.util.Map;
 import java.util.List;
 import fr.eriniumgroup.space.core.Id;
@@ -42,6 +44,7 @@ public final class SpaceNetwork {
     private static int pressureIndex;
     private static int meteorIndex;
     private static int surroundingsIndex;
+    private static int entityGravityIndex;
 
     public record Clock(long sequence, double time, double rate) {
     }
@@ -74,6 +77,10 @@ public final class SpaceNetwork {
      * (affichage d'un mod).
      */
     public record Listen(boolean pressure, boolean environment) {
+    }
+
+    /** La part de la pesanteur terrestre d'une entité non vivante, pour que le client la fasse tomber de même. */
+    public record EntityGravity(int entity, float ratio) {
     }
 
     /** Les conditions autour du joueur, à qui les a demandées. */
@@ -177,6 +184,16 @@ public final class SpaceNetwork {
                 .consumerMainThread((message, context) -> handled(context,
                         () -> ClientView.INSTANCE.environment(message.environment)))
                 .add();
+        entityGravityIndex = id;
+        CHANNEL.messageBuilder(EntityGravity.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((message, buffer) -> {
+                    buffer.writeVarInt(message.entity);
+                    buffer.writeFloat(message.ratio);
+                })
+                .decoder(buffer -> new EntityGravity(buffer.readVarInt(), buffer.readFloat()))
+                .consumerMainThread((message, context) -> handled(context,
+                        () -> ClientGravity.set(message.entity, message.ratio)))
+                .add();
         meteorIndex = id;
         CHANNEL.messageBuilder(MeteorMessage.class, id, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder((message, buffer) -> buffer.writeByteArray(message.meteor))
@@ -244,6 +261,22 @@ public final class SpaceNetwork {
         FriendlyByteBuf copy = new FriendlyByteBuf(data.copy());
         return channel.equals(NAME) && copy.readableBytes() > 1 && copy.readUnsignedByte() == surroundingsIndex
                 ? Optional.of(read(copy)) : Optional.empty();
+    }
+
+    /** La pesanteur d'entité que porte ce paquet, s'il en est une ; pour les essais. */
+    public static Optional<EntityGravity> entityGravity(ResourceLocation channel, FriendlyByteBuf data) {
+        FriendlyByteBuf copy = new FriendlyByteBuf(data.copy());
+        return channel.equals(NAME) && copy.readableBytes() > 1 && copy.readUnsignedByte() == entityGravityIndex
+                ? Optional.of(new EntityGravity(copy.readVarInt(), copy.readFloat())) : Optional.empty();
+    }
+
+    /** À tous ceux qui voient cette entité. */
+    public static void sendEntityGravity(Entity entity, float ratio) {
+        CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> entity), new EntityGravity(entity.getId(), ratio));
+    }
+
+    public static void sendEntityGravity(ServerPlayer player, Entity entity, float ratio) {
+        send(player, new EntityGravity(entity.getId(), ratio));
     }
 
     private static void write(FriendlyByteBuf buffer, LocalEnvironment here) {
