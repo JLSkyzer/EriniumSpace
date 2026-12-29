@@ -24,6 +24,7 @@ tasks.register('publicJavadoc', Javadoc) {
     source = sourceSets.main.allJava
     include "${core}/*.java"
     rootProject.ext.publicCorePackages.each { include "${core}/${it}/**" }
+    rootProject.ext.publicCoreFiles.each { include "${core}/${it}.java" }
     (['package-info'] + rootProject.ext.publicCoreStorage).each { include "${core}/storage/${it}.java" }
     classpath = sourceSets.main.output + sourceSets.main.compileClasspath
     destinationDir = layout.buildDirectory.dir('docs/publicJavadoc').get().asFile
@@ -42,6 +43,7 @@ def compilePublicCore = tasks.register('compilePublicCore', JavaCompile) {
     source = sourceSets.main.java
     include "${core}/*.java"
     rootProject.ext.publicCorePackages.each { include "${core}/${it}/**" }
+    rootProject.ext.publicCoreFiles.each { include "${core}/${it}.java" }
     ([ 'package-info' ] + rootProject.ext.publicCoreStorage).each { include "${core}/storage/${it}.java" }
     classpath = sourceSets.main.compileClasspath
     destinationDirectory = layout.buildDirectory.dir('classes/publicCore')

@@ -99,6 +99,9 @@ public interface SpaceService {
     /** {@return le jour, la météo et la graine propres à chaque monde} */
     DimensionService dimensions();
 
+    /** {@return les zones de vol et les espaces à parcelles, qui se déclarent et se retirent en cours de partie} */
+    fr.eriniumgroup.space.api.layouts.LayoutService layouts();
+
     /** {@return les chunks tenus chargés sans joueur} */
     ChunkHoldService chunks();
 

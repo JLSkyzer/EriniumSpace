@@ -22,8 +22,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class RegionRegistryTest {
-    private static final Id WORLD = Id.parse("minecraft:overworld");
-    private static final Id OTHER = Id.parse("minecraft:the_nether");
+    private static final Id WORLD = Id.parse("t:world");
+    private static final Id OTHER = Id.parse("t:other");
     private static final Id SPACE = Id.parse("t:docks");
 
     @TempDir
@@ -105,6 +105,9 @@ class RegionRegistryTest {
     void cellsDoNotOverlapAndFreedOnesWaitForTheirErasure() throws IOException {
         RecordStore store = RecordStore.open(dir);
         CellAllocator cells = new CellAllocator(store);
+        // Une parcelle rendue est vidée : un espace fait par le code non plus n'est pas dans un monde de Minecraft.
+        assertThrows(IllegalArgumentException.class,
+                () -> new CellSpace(Id.parse("minecraft:overworld"), 4096, 512, 96));
         CellSpace space = cells.freeze(SPACE, new CellSpace(WORLD, 4096, 512, 96));
         RegionRegistry registry = open(store);
         Cells first = cells.find(SPACE, 2, 1, taken -> false);

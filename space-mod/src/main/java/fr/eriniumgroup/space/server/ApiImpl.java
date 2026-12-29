@@ -18,7 +18,10 @@ import fr.eriniumgroup.space.api.storage.TableMigration;
 import fr.eriniumgroup.space.api.transit.TransitService;
 import fr.eriniumgroup.space.api.transit.ViewpointService;
 import fr.eriniumgroup.space.api.vessels.VesselService;
+import fr.eriniumgroup.space.api.layouts.LayoutService;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.flight.FlightZone;
+import fr.eriniumgroup.space.core.regions.CellSpace;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Universe;
@@ -162,6 +165,63 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     public OwnershipService ownership() {
         onServerThread();
         return space.ownership();
+    }
+
+    @Override
+    public LayoutService layouts() {
+        onServerThread();
+        return new Layouts();
+    }
+
+    /** Les zones de vol et les espaces à parcelles, tels que le serveur les lit. */
+    private final class Layouts implements LayoutService {
+        @Override
+        public Map<Id, FlightZone> flightZones() {
+            onServerThread();
+            return Definitions.flightZones();
+        }
+
+        @Override
+        public void putFlightZone(Id name, FlightZone zone) {
+            onServerThread();
+            Definitions.flightZones.put(Objects.requireNonNull(name, "name"), Objects.requireNonNull(zone, "zone"));
+        }
+
+        @Override
+        public boolean removeFlightZone(Id name) {
+            onServerThread();
+            return Definitions.flightZones.remove(name);
+        }
+
+        @Override
+        public boolean resetFlightZone(Id name) {
+            onServerThread();
+            return Definitions.flightZones.reset(name);
+        }
+
+        @Override
+        public Map<Id, CellSpace> cellSpaces() {
+            onServerThread();
+            return Definitions.spaces();
+        }
+
+        @Override
+        public void putCellSpace(Id name, CellSpace value) {
+            onServerThread();
+            Definitions.spaces.put(Objects.requireNonNull(name, "name"), Objects.requireNonNull(value, "space"));
+        }
+
+        @Override
+        public boolean removeCellSpace(Id name) {
+            onServerThread();
+            return Definitions.spaces.remove(name);
+        }
+
+        @Override
+        public boolean resetCellSpace(Id name) {
+            onServerThread();
+            return Definitions.spaces.reset(name);
+        }
     }
 
     @Override

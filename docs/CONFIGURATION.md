@@ -323,9 +323,17 @@ default margin, and keeps the roof where the Overworld has nothing built either)
 are entities: they work above the roof of the dimension. With a shallower floor the zone still works, with a smaller
 vertical margin.
 
-The file is refused, with the reason in the log and in `/space check`, unless
-`flight.joinDistance < flight.splitDistance < near` and
-`cell_spacing - 2 * flight.recenterRadius - 2 * flight.splitDistance > far`: two cells must never slow each other down.
+A zone may write its own grouping, every field optional, the `flight.*` setting otherwise: `join_distance`,
+`split_distance`, `recenter_radius`, `recenter_height`, and `arrangement`, a `FlightArrangement` a mod declares to place
+craft itself instead of the engine.
+
+With the engine's grouping the file is refused, with the reason in the log and in `/space check`, unless
+`join distance < split distance < near` and `cell_spacing - 2 * recenter radius - 2 * split distance > far`: two cells
+must never slow each other down. With an arrangement of a mod, that is its business.
+
+A zone or a parcel space needs no data pack: `RegisterSpaceEvent.flightZone` and `cellSpace` declare them at load, and
+`SpaceService.layouts()` puts or removes them while the game runs (not saved: say it again at each server start). On
+the same name, the game wins over the data pack, which wins over the code.
 
 AxionEngine reads its own per-dimension settings file first: a server that sets a distance scale or gravity there for
 the same dimension keeps its values, and the engine follows the scale each craft reports.

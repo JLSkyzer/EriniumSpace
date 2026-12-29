@@ -54,7 +54,9 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 5. Impossible d'interdire à un joueur une destination du moteur (orbite, surface, véhicule, objet, région). `A\vessels\DestinationType.java:77`, `S\EngineTypes.java`. `VesselType.mayTravel`. P
    - **Levé (29/12).** `VesselType.mayTravel` et l'événement annulable `TravelPermissionEvent`, pour toute destination. Les opérateurs passent toujours, comme ailleurs.
 6. Zones de vol et espaces à parcelles seulement par data pack. Sans zone de vol, un engin ne quitte pas son monde. `S\Flights.java:169`. Déclaration par code, aussi en cours de partie. M
+   - **Levé (29/12)** : `RegisterSpaceEvent.flightZone` / `cellSpace` et `SpaceService.layouts()` (pose, retrait, retour) en cours de partie ; non sauvegardé, à redire au démarrage.
 7. Vol groupé fermé : distances globales, algorithme non remplaçable, engin ramené à sa case. `S\Flights.java:203,474`. M
+   - **Levé (29/12)** : une zone écrit ses distances et peut nommer un rangement de mod (`RegisterSpaceEvent.flightArrangement`) ; sans rien, les réglages `flight.*` et le rangement du moteur.
 8. Orbite basse figée à 2,5 rayons. `C\fleet\Flight.java:27,103`. Donnée d'astre. P
    - **Levé (29/12)** : composant `eriniumspace:low_orbit` par astre (rayon, période, excentricité, plan, phase) ; sans lui, les valeurs d'avant.
 9. Le type d'un véhicule ne change jamais, ses états sont une liste fermée, un véhicule amarré ne se pose pas seul. `C\vessels\VesselState.java:19`, `S\VesselServiceImpl.java:690`. P à G

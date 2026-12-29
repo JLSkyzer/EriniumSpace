@@ -9,6 +9,7 @@ import fr.eriniumgroup.space.api.environment.EnvironmentProtection;
 import fr.eriniumgroup.space.api.environment.EnvironmentProvider;
 import fr.eriniumgroup.space.api.environment.EnvironmentRule;
 import fr.eriniumgroup.space.api.generation.SystemGenerator;
+import fr.eriniumgroup.space.api.layouts.FlightArrangement;
 import fr.eriniumgroup.space.api.meteors.MeteorCraterLaw;
 import fr.eriniumgroup.space.api.meteors.MeteorTrajectory;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
@@ -35,7 +36,9 @@ import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.environment.AltitudeLawType;
 import fr.eriniumgroup.space.core.environment.SkyVisibilityType;
 import fr.eriniumgroup.space.core.environment.SolarLaw;
+import fr.eriniumgroup.space.core.flight.FlightZone;
 import fr.eriniumgroup.space.core.motion.MotionType;
+import fr.eriniumgroup.space.core.regions.CellSpace;
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.fml.event.IModBusEvent;
 
@@ -86,6 +89,31 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param key la clé du composant
      */
     public abstract void component(ComponentKey<?> key);
+
+    /**
+     * Déclare une zone de vol sans data pack. Un data pack du même nom la remplace ; {@code SpaceService.layouts()} la
+     * change en cours de partie.
+     *
+     * @param name son nom
+     * @param zone la zone
+     */
+    public abstract void flightZone(Id name, FlightZone zone);
+
+    /**
+     * Déclare un espace à parcelles sans data pack, avec les mêmes priorités que {@link #flightZone}.
+     *
+     * @param name  son nom
+     * @param space l'espace
+     */
+    public abstract void cellSpace(Id name, CellSpace space);
+
+    /**
+     * Déclare un rangement des véhicules en vol, qu'une zone nomme dans {@code arrangement}.
+     *
+     * @param id          son identifiant
+     * @param arrangement le rangement
+     */
+    public abstract void flightArrangement(Id id, FlightArrangement arrangement);
 
     /**
      * Déclare un type de véhicule.

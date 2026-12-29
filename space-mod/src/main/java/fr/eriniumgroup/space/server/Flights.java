@@ -16,6 +16,7 @@ import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.fleet.FleetVessel;
 import fr.eriniumgroup.space.core.flight.FlightGrid;
+import fr.eriniumgroup.space.api.layouts.FlightArrangement;
 import fr.eriniumgroup.space.core.flight.FlightGroups;
 import fr.eriniumgroup.space.core.flight.FlightMath;
 import fr.eriniumgroup.space.core.flight.FlightZone;
@@ -33,6 +34,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -199,10 +202,28 @@ final class Flights {
         apply();
     }
 
+    private static double join(FlightZone zone) {
+        return zone.grouping().joinDistance().orElseGet(SpaceConfig.JOIN_DISTANCE::get);
+    }
+
+    private static double split(FlightZone zone) {
+        return zone.grouping().splitDistance().orElseGet(SpaceConfig.SPLIT_DISTANCE::get);
+    }
+
+    private static double radius(FlightZone zone) {
+        return zone.grouping().recenterRadius().orElseGet(SpaceConfig.RECENTER_RADIUS::get);
+    }
+
+    private static double height(FlightZone zone) {
+        return zone.grouping().recenterHeight().orElseGet(SpaceConfig.RECENTER_HEIGHT::get);
+    }
+
     private Optional<String> problem(FlightZone zone, Universe universe, Set<Id> dimensions, Set<Id> systems) {
-        double join = SpaceConfig.JOIN_DISTANCE.get();
-        double split = SpaceConfig.SPLIT_DISTANCE.get();
-        double radius = SpaceConfig.RECENTER_RADIUS.get();
+        double join = join(zone);
+        double split = split(zone);
+        double radius = radius(zone);
+        // Les distances ne contraignent que le rangement du moteur : celui d'un mod répond de ses cases.
+        boolean ours = zone.grouping().arrangement().isEmpty();
         ServerLevel level = Convert.level(space.server(), zone.dimension());
         String said = null;
         if (level == null) {
@@ -212,10 +233,13 @@ final class Flights {
         } else if (universe.bodies().stream().anyMatch(body -> body.surfaces().stream()
                 .anyMatch(surface -> surface.dimension().equals(zone.dimension())))) {
             said = zone.dimension() + " is the world of a surface";
-        } else if (!(join < split && split < zone.near())) {
+        } else if (!ours && EriniumSpace.registrations().flightArrangements
+                .get(zone.grouping().arrangement().get()).isEmpty()) {
+            said = "no flight arrangement " + zone.grouping().arrangement().get() + " is declared";
+        } else if (ours && !(join < split && split < zone.near())) {
             said = "flight.joinDistance < flight.splitDistance < near is required: " + join + ", " + split + ", "
                     + zone.near();
-        } else if (!(zone.cellSpacing() - 2 * radius - 2 * split > zone.far())) {
+        } else if (ours && !(zone.cellSpacing() - 2 * radius - 2 * split > zone.far())) {
             said = "cell_spacing - 2 * flight.recenterRadius - 2 * flight.splitDistance must be over 'far': "
                     + zone.cellSpacing() + " - " + 2 * radius + " - " + 2 * split + " is not over " + zone.far();
         } else if (zone.height() - LEAST_MARGIN < level.getMinBuildHeight()
@@ -229,7 +253,7 @@ final class Flights {
 
     /** La marge en hauteur de cette zone : la réglée, ou ce que le plancher de sa dimension laisse. */
     private double heightMargin(FlightZone zone) {
-        double wanted = SpaceConfig.RECENTER_HEIGHT.get();
+        double wanted = height(zone);
         ServerLevel level = Convert.level(space.server(), zone.dimension());
         return level == null ? wanted : FlightMath.margin(wanted, zone.height(), level.getMinBuildHeight());
     }
@@ -237,10 +261,10 @@ final class Flights {
     /** Dit une fois qu'une dimension est trop peu profonde pour la marge réglée. */
     private void tellMargin(FlightZone zone) {
         double used = heightMargin(zone);
-        String said = "flight zone of " + zone.dimension() + ": flight.recenterHeight " + SpaceConfig.RECENTER_HEIGHT.get()
+        String said = "flight zone of " + zone.dimension() + ": flight.recenterHeight " + height(zone)
                 + " does not fit over the floor of the dimension under cells at height " + zone.height() + ", " + used
                 + " blocks are used (a lower min_y in its dimension type gives the full margin)";
-        if (used < SpaceConfig.RECENTER_HEIGHT.get() && told.add(said)) {
+        if (used < height(zone) && told.add(said)) {
             EriniumSpace.LOGGER.warn("{}", said);
         }
     }
@@ -441,6 +465,22 @@ final class Flights {
         return crafts;
     }
 
+    /** Le rangement d'un mod : seuls ceux qui peuvent bouger, à des places finies ; une erreur ne déplace personne. */
+    private static Map<UUID, Vec3d> arrangedBy(FlightArrangement mod, FlightZone zone,
+            List<FlightGroups.Unit> arranged, FlightGroups.Limits limits) {
+        Set<UUID> movable = arranged.stream().filter(FlightGroups.Unit::movable).map(FlightGroups.Unit::id)
+                .collect(Collectors.toSet());
+        Map<UUID, Vec3d> moves = ModCalls.ask("flight arrangement of " + zone.dimension(), Map.<UUID, Vec3d>of(),
+                () -> Map.copyOf(mod.arrange(zone, List.copyOf(arranged), limits)));
+        Map<UUID, Vec3d> kept = new LinkedHashMap<>();
+        new TreeMap<>(moves).forEach((id, to) -> {
+            if (movable.contains(id) && to.isFinite()) {
+                kept.put(id, to);
+            }
+        });
+        return kept;
+    }
+
     /** Rapproche, sépare et recentre ; ce qui est attaché ne fait qu'un. */
     private void arrange(FlightZone zone, List<Craft> here) {
         Map<UUID, Craft> byId = new HashMap<>();
@@ -471,9 +511,12 @@ final class Flights {
         units.forEach((id, unit) -> arranged.add(new FlightGroups.Unit(id, unit.get(0).at.position(),
                 unit.get(0).position.relativeTo(common), unit.stream().allMatch(this::settled) && unit.get(0).body != null,
                 unit.stream().mapToInt(craft -> craft.record.crew().size()).sum())));
-        Map<UUID, Vec3d> moves = FlightGroups.arrange(zone, arranged, new FlightGroups.Limits(
-                SpaceConfig.RECENTER_RADIUS.get(), heightMargin(zone),
-                SpaceConfig.JOIN_DISTANCE.get(), SpaceConfig.SPLIT_DISTANCE.get()));
+        FlightGroups.Limits limits =
+                new FlightGroups.Limits(radius(zone), heightMargin(zone), join(zone), split(zone));
+        Map<UUID, Vec3d> moves = zone.grouping().arrangement()
+                .flatMap(id -> EriniumSpace.registrations().flightArrangements.get(id))
+                .map(mod -> arrangedBy(mod, zone, arranged, limits))
+                .orElseGet(() -> FlightGroups.arrange(zone, arranged, limits));
         moves.forEach((id, to) -> {
             List<Craft> unit = units.get(id);
             Craft leader = unit.get(0);

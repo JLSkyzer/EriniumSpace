@@ -992,6 +992,9 @@ public final class SpaceServer {
 
         @SubscribeEvent
         public void stopped(ServerStoppedEvent event) {
+            // Ce qu'un mod a changé en jeu ne passe pas au monde suivant.
+            Definitions.flightZones.forgetChanges();
+            Definitions.spaces.forgetChanges();
             SpaceServer stopped = current;
             current = null;
             ChunkHolds.forget();

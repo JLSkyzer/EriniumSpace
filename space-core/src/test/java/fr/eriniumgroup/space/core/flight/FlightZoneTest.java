@@ -51,6 +51,20 @@ class FlightZoneTest {
     }
 
     @Test
+    void aZoneWritesItsOwnGrouping() {
+        Map<String, String> fields = example();
+        fields.put("arrangement", "\"mymod:lanes\"");
+        fields.put("join_distance", "10");
+        fields.put("recenter_height", "8");
+        FlightZone.Grouping grouping = FlightZone.parse(json(fields)).grouping();
+        assertEquals(java.util.Optional.of(Id.parse("mymod:lanes")), grouping.arrangement());
+        assertEquals(10, grouping.joinDistance().getAsDouble());
+        assertEquals(8, grouping.recenterHeight().getAsDouble());
+        assertTrue(grouping.splitDistance().isEmpty() && grouping.recenterRadius().isEmpty());
+        refused(with("split_distance", "-1"), "split_distance");
+    }
+
+    @Test
     void aMissingFieldIsNamed() {
         for (String field : List.of("format", "dimension", "system", "cell_spacing", "height", "scale", "near",
                 "far")) {

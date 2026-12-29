@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.RegisterSpaceEvent;
 import fr.eriniumgroup.space.api.VisibilityFilter;
 import fr.eriniumgroup.space.api.bodies.ComponentKey;
+import fr.eriniumgroup.space.api.layouts.FlightArrangement;
 import fr.eriniumgroup.space.api.bodies.LowOrbits;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
@@ -33,6 +34,8 @@ import fr.eriniumgroup.space.api.vessels.VesselAttachmentType;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
 import fr.eriniumgroup.space.api.vessels.VesselType;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.flight.FlightZone;
+import fr.eriniumgroup.space.core.regions.CellSpace;
 import fr.eriniumgroup.space.core.bodies.LawRef;
 import fr.eriniumgroup.space.core.environment.AltitudeLaw;
 import fr.eriniumgroup.space.core.environment.AltitudeLawType;
@@ -76,6 +79,9 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<Body> bodies = new Registry<>("body");
     final Registry<MotionType> motionTypes = new Registry<>("motion type");
     final Registry<ComponentKey<?>> components = new Registry<>("component");
+    final Registry<FlightZone> flightZones = new Registry<>("flight zone");
+    final Registry<CellSpace> cellSpaces = new Registry<>("parcel space");
+    final Registry<FlightArrangement> flightArrangements = new Registry<>("flight arrangement");
     final Registry<VesselType> vesselTypes = new Registry<>("vessel type");
     final Registry<DestinationType> destinationTypes = new Registry<>("destination type");
     final Registry<TrajectoryPlanner> planners = new Registry<>("trajectory planner");
@@ -231,7 +237,7 @@ public final class Registrations extends RegisterSpaceEvent {
                 regionTypes, machineOwners, eventTypes, scenarios, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
                 airtightRules, environmentRules, environmentProtections, breathableGases, solarLaws, meteorTrajectories,
-                meteorCraters, radialGravityRules, atmosphereDragRules));
+                meteorCraters, radialGravityRules, atmosphereDragRules, flightZones, cellSpaces, flightArrangements));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -347,6 +353,23 @@ public final class Registrations extends RegisterSpaceEvent {
     public void motionType(MotionType type) {
         motionTypes.add(type.id(), type, mod());
         motions.register(type);
+    }
+
+    @Override
+    public void flightZone(Id name, FlightZone zone) {
+        flightZones.add(name, zone, mod());
+        Definitions.flightZones.declare(name, zone);
+    }
+
+    @Override
+    public void cellSpace(Id name, CellSpace space) {
+        cellSpaces.add(name, space, mod());
+        Definitions.spaces.declare(name, space);
+    }
+
+    @Override
+    public void flightArrangement(Id id, FlightArrangement arrangement) {
+        flightArrangements.add(id, arrangement, mod());
     }
 
     @Override

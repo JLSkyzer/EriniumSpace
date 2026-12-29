@@ -150,6 +150,7 @@ tasks.named('processResources', ProcessResources).configure {
 def publicNames = ['api', 'example'] +
         ['Id', 'Label', 'Owner', 'Temporary'].collect { "core.${it}".toString() } +
         rootProject.ext.publicCorePackages.collect { "core.${it}".toString() } +
+        rootProject.ext.publicCoreFiles.collect { "core.${it.replace('/', '.')}".toString() } +
         rootProject.ext.publicCoreStorage.collect { "core.storage.${it}".toString() }
 
 tasks.register('checkPublicApiOnly') {

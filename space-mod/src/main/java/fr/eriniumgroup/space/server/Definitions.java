@@ -12,6 +12,7 @@ import fr.eriniumgroup.space.core.universe.BodyLayers;
 import fr.eriniumgroup.space.core.universe.Universes;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
 import fr.eriniumgroup.space.core.regions.CellSpace;
+import fr.eriniumgroup.space.core.internal.Layered;
 import java.util.ArrayList;
 import java.io.IOException;
 import java.io.Reader;
@@ -45,8 +46,9 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
 
     private static final String FOLDER = "eriniumspace/bodies";
 
-    private static volatile Map<Id, CellSpace> spaces = Map.of();
-    private static volatile Map<Id, FlightZone> flightZones = Map.of();
+    /** Les espaces à parcelles et les zones de vol : code, data packs et changements en jeu. */
+    static final Layered<CellSpace> spaces = new Layered<>();
+    static final Layered<FlightZone> flightZones = new Layered<>();
     private static volatile List<String> flightProblems = List.of();
     private static volatile Map<Id, EventOverride> eventOverrides = Map.of();
     private static volatile List<String> problems = List.of();
@@ -97,7 +99,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
                 spaceProblems.add("space " + id + ": " + e.getMessage());
             }
         });
-        spaces = loadedSpaces;
+        spaces.data(loadedSpaces);
         Map<Id, FlightZone> loadedFlights = new TreeMap<>();
         found.flights().forEach((id, json) -> {
             try {
@@ -106,7 +108,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
                 spaceProblems.add("flight zone " + id + ": " + e.getMessage());
             }
         });
-        flightZones = loadedFlights;
+        flightZones.data(loadedFlights);
         DefinitionLoader.Loaded<EventOverride> loadedEvents = DefinitionLoader.loadEvents(found.events());
         eventOverrides = loadedEvents.items().stream()
                 .collect(Collectors.toUnmodifiableMap(EventOverride::type, Function.identity()));
@@ -159,9 +161,9 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
         return declared;
     }
 
-    /** Les zones de vol des data packs, dans l'ordre de leurs noms. */
+    /** Les zones de vol en vigueur, dans l'ordre de leurs noms ; la même instance tant que rien ne change. */
     static Map<Id, FlightZone> flightZones() {
-        return flightZones;
+        return flightZones.view();
     }
 
     /** Les zones que les réglages ou le serveur refusent en ce moment. */
@@ -169,9 +171,9 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
         flightProblems = List.copyOf(refused);
     }
 
-    /** Les espaces à parcelles des data packs. */
+    /** Les espaces à parcelles en vigueur. */
     static Map<Id, CellSpace> spaces() {
-        return spaces;
+        return spaces.view();
     }
 
     /** Ce que les data packs changent aux types d'événements, par type. */

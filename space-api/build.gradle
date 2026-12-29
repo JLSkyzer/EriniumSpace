@@ -46,6 +46,7 @@ tasks.named('jar', Jar).configure {
         def root = 'fr/eriniumgroup/space/core'
         include "${root}/*.class"
         rootProject.ext.publicCorePackages.each { include "${root}/${it}/**" }
+        rootProject.ext.publicCoreFiles.each { include "${root}/${it}.class", "${root}/${it}\$*.class" }
         rootProject.ext.publicCoreStorage.each { include "${root}/storage/${it}.class", "${root}/storage/${it}\$*.class" }
         include "${root}/storage/package-info.class"
     }

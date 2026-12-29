@@ -618,6 +618,13 @@ A vessel flies in the flight zone of its star system (format in `CONFIGURATION.m
 reference it is, at which offset in metres, its orientation and velocity, and where its body is in the zone. The engine
 reads the path its body makes there, multiplied by `PilotableBody.distanceFactor`, and moves it in space by that much.
 
+- **Zones from code.** `RegisterSpaceEvent.flightZone` / `cellSpace`, and `SpaceService.layouts()` during play
+  (`putFlightZone`, `removeFlightZone`, `resetFlightZone`, the same for parcel spaces).
+- **Who shares a cell is replaceable.** `RegisterSpaceEvent.flightArrangement(id, (zone, units, limits) -> moves)`,
+  named by the zone (`arrangement`, or `FlightZone.Grouping`): you get every craft of the zone with its place in blocks
+  and in space, and return where those that may move go. `FlightGroups.arrange`, the engine's, stays callable.
+  A zone may also keep the engine's grouping with its own distances.
+
 - `VesselService.fly(id, around, offset)` puts a vessel in flight at a place in space; on a vessel already flying it
   only moves it there, without touching the world. A vessel without a body gets one from
   `VesselBodyProvider.embodyInFlight`.

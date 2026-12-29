@@ -8,6 +8,11 @@ import dev.axion.api.content.DefinitionRef;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.layouts.LayoutService;
+import fr.eriniumgroup.space.api.regions.Region;
+import fr.eriniumgroup.space.core.coordinates.Box;
+import fr.eriniumgroup.space.core.flight.FlightZone;
+import fr.eriniumgroup.space.core.regions.CellSpace;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.bodies.AtmosphereEntry;
 import fr.eriniumgroup.space.api.event.AtmosphereEntryEvent;
@@ -37,7 +42,9 @@ import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.server.SpaceServer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.UUID;
 import java.util.function.Consumer;
 import net.minecraft.gametest.framework.GameTest;
@@ -246,6 +253,97 @@ public final class PassageGameTests {
                     helper.assertTrue(proposed[0] == -60, "the body writes 60 m/s, the event proposed " + proposed[0]);
                     helper.assertTrue(arrived[0] <= -25, "the mod asked for 35 m/s down, it falls at " + arrived[0]);
                     trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Les zones de vol et les espaces à parcelles se déclarent et se retirent en cours de partie. */
+    @GameTest(template = "empty", batch = "passageLayouts", timeoutTicks = 800)
+    public static void zonesAndParcelSpacesAreDeclaredWhilePlaying(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Trip trip = new Trip(helper, 36);
+        LayoutService layouts = trip.space.layouts();
+        Id file = Id.parse("eriniumspace:test");
+        Id mine = Id.parse("eriniumspace:test_code");
+        Id probe = Id.parse("eriniumspace:seed_probe");
+        helper.startSequence()
+                .thenWaitUntil(trip::loaded)
+                .thenExecute(() -> {
+                    FlightZone written = layouts.flightZones().get(file);
+                    helper.assertTrue(written != null && written.scale() == 20, "zones " + layouts.flightZones());
+                    trip.vessel(TestDeclarations.HULL);
+                    var far = new fr.eriniumgroup.space.core.coordinates.Vec3d(0, 40_000, 0);
+                    helper.assertTrue(layouts.removeFlightZone(file), "not removed");
+                    try {
+                        trip.vessels.fly(trip.id, Ref.body(HOME), far);
+                        helper.fail("flew without a zone");
+                    } catch (SpaceRefusedException e) {
+                        helper.assertTrue(e.reason().equals(SpaceRefusedException.UNREACHABLE), "refused " + e);
+                    }
+                    layouts.putFlightZone(mine, new FlightZone(written.dimension(), written.system(), 16384, 128, 40,
+                            2000, 4000));
+                    trip.vessels.fly(trip.id, Ref.body(HOME), far);
+                    helper.assertTrue(trip.state() instanceof VesselState.Flying flying
+                            && flying.at().dimension().equals(written.dimension()), "state " + trip.state());
+                    trip.vessels.park(trip.id, Destination.orbit(HOME));
+                    layouts.removeFlightZone(mine);
+                    helper.assertTrue(layouts.resetFlightZone(file), "nothing to reset");
+                    helper.assertTrue(layouts.flightZones().equals(Map.of(file, written)),
+                            "zones " + layouts.flightZones());
+
+                    layouts.putCellSpace(mine, new CellSpace(probe, 4096, 32, 80, false));
+                    Region region = trip.space.regions().request(RegionGameTests.PLAIN).inSpace(mine, 1, 1).create();
+                    Box box = region.boxes().get(0);
+                    helper.assertTrue(region.dimension().equals(probe) && box.maxX() - box.minX() == 31,
+                            "region " + region.dimension() + " " + box);
+                    trip.space.regions().remove(region.id());
+                    helper.assertTrue(layouts.removeCellSpace(mine) && !layouts.cellSpaces().containsKey(mine),
+                            "spaces " + layouts.cellSpaces());
+                    layouts.resetCellSpace(mine);
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
+    /** Le rangement d'une zone est celui qu'elle nomme, et ses distances sont les siennes. */
+    @GameTest(template = "empty", batch = "passageGrouping", timeoutTicks = 800)
+    public static void aZoneArrangesItsVesselsItsOwnWay(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Trip trip = new Trip(helper, 37);
+        LayoutService layouts = trip.space.layouts();
+        Id file = Id.parse("eriniumspace:test");
+        FlightZone written = layouts.flightZones().get(file);
+        var far = new fr.eriniumgroup.space.core.coordinates.Vec3d(0, 40_000, 0);
+        helper.startSequence()
+                .thenWaitUntil(trip::loaded)
+                .thenExecute(() -> {
+                    // Des distances qui ne conviennent pas au rangement du moteur : la zone est écartée.
+                    layouts.putFlightZone(file, new FlightZone(written.dimension(), written.system(), 16384, 128, 20,
+                            2000, 4000, new FlightZone.Grouping(Optional.empty(), OptionalDouble.of(3000),
+                                    OptionalDouble.of(3500), OptionalDouble.empty(), OptionalDouble.empty())));
+                    trip.vessel(TestDeclarations.CRAFT);
+                    try {
+                        trip.vessels.fly(trip.id, Ref.body(HOME), far);
+                        helper.fail("flew in a refused zone");
+                    } catch (SpaceRefusedException e) {
+                        helper.assertTrue(e.reason().equals(SpaceRefusedException.UNREACHABLE), "refused " + e);
+                    }
+                    layouts.putFlightZone(file, new FlightZone(written.dimension(), written.system(), 16384, 128, 20,
+                            2000, 4000, FlightZone.Grouping.of(TestDeclarations.LANE)));
+                    trip.vessels.fly(trip.id, Ref.body(HOME), far);
+                })
+                .thenWaitUntil(() -> {
+                    trip.flyingWithBody();
+                    var at = trip.body().location().position();
+                    helper.assertTrue(Math.abs(at.x() - 40) < 1 && Math.abs(at.z() - 24) < 1, "at " + at);
+                })
+                .thenExecute(() -> {
+                    trip.close();
+                    layouts.resetFlightZone(file);
                 })
                 .thenSucceed();
     }

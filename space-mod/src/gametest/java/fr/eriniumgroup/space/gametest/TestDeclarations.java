@@ -104,8 +104,14 @@ public final class TestDeclarations {
     private TestDeclarations() {
     }
 
+    /** Un rangement de vol qui met chacun à un endroit reconnaissable de sa dimension. */
+    static final Id LANE = new Id(EriniumSpace.ID, "test_lane");
+
     @SubscribeEvent
     public static void declare(RegisterSpaceEvent event) {
+        event.flightArrangement(LANE, (zone, units, limits) -> units.stream().collect(java.util.stream.Collectors.toMap(
+                fr.eriniumgroup.space.core.flight.FlightGroups.Unit::id,
+                unit -> new fr.eriniumgroup.space.core.coordinates.Vec3d(40, zone.height(), 24))));
         event.vesselType(ship(SHIP));
         event.radialGravityRule(new fr.eriniumgroup.space.api.vessels.RadialGravityRule() {
             @Override
