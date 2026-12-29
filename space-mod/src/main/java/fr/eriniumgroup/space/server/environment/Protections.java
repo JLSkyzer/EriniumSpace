@@ -13,8 +13,8 @@ public final class Protections {
     }
 
     /**
-     * {@return le produit des facteurs, chacun ramené à [0 ; 1]} Un facteur qui n'est pas un nombre, ou une protection
-     * qui lève, compte pour 1.
+     * {@return le produit des facteurs : sous 1 ils protègent, au-delà ils aggravent} Un facteur négatif compte pour
+     * 0 ; ce qui n'est pas un nombre fini, ou une protection qui lève, compte pour 1.
      */
     public static double factor(List<EnvironmentProtection> protections, Subject subject, Hazard hazard,
             BiConsumer<Id, Throwable> onError) {
@@ -22,8 +22,8 @@ public final class Protections {
         for (EnvironmentProtection protection : protections) {
             try {
                 double factor = protection.factor(subject, hazard);
-                if (!Double.isNaN(factor)) {
-                    through *= Math.max(0, Math.min(1, factor));
+                if (!Double.isNaN(factor) && factor != Double.POSITIVE_INFINITY) {
+                    through = Math.min(Double.MAX_VALUE, through * Math.max(0, factor));
                 }
             } catch (RuntimeException | LinkageError error) {
                 onError.accept(protection.id(), error);

@@ -119,6 +119,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<EnvironmentRule> environmentRules = new Registry<>("environment rule");
     final Registry<EnvironmentProtection> environmentProtections = new Registry<>("environment protection");
     final Registry<Id> breathableGases = new Registry<>("breathable gas");
+    final Registry<fr.eriniumgroup.space.api.environment.BreathRule> breathRules = new Registry<>("breath rule");
     final Registry<RadialGravityRule> radialGravityRules = new Registry<>("radial gravity rule");
     final Registry<AtmosphereDragRule> atmosphereDragRules = new Registry<>("atmosphere drag rule");
     final Registry<SolarLaw> solarLaws = new Registry<>("solar law");
@@ -248,7 +249,7 @@ public final class Registrations extends RegisterSpaceEvent {
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, scenarios, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
-                airtightRules, environmentRules, environmentProtections, breathableGases, solarLaws, meteorTrajectories,
+                airtightRules, environmentRules, environmentProtections, breathableGases, breathRules, solarLaws, meteorTrajectories,
                 meteorCraters, radialGravityRules, atmosphereDragRules, flightZones, cellSpaces, flightArrangements, bodyDecorators,
                 dominanceRules));
     }
@@ -303,6 +304,11 @@ public final class Registrations extends RegisterSpaceEvent {
             throw new IllegalStateException("environment provider " + id + " is a layer of the engine");
         }
         environmentProviders.add(id, provider, mod());
+    }
+
+    @Override
+    public void breathRule(fr.eriniumgroup.space.api.environment.BreathRule rule) {
+        breathRules.add(rule.id(), rule, mod());
     }
 
     @Override

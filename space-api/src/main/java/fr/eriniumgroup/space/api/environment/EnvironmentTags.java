@@ -9,10 +9,13 @@ import net.minecraft.world.entity.EntityType;
 public final class EnvironmentTags {
 
     /**
-     * Les créatures qui n'ont pas besoin d'air (machines, robots) : le moteur ne les fait jamais suffoquer. Les
+     * Les créatures qui n'ont pas besoin d'air (machines, robots) : le moteur ne les fait pas suffoquer. Les
      * morts-vivants de Minecraft en sont sans l'étiquette.
      */
     public static final TagKey<EntityType<?>> DOES_NOT_BREATHE = tag("does_not_breathe");
+
+    /** Les morts-vivants qui ont besoin d'air quand même. */
+    public static final TagKey<EntityType<?>> NEEDS_AIR = tag("needs_air");
 
     /** Les entités dont le moteur ne change pas la pesanteur, vivantes ou non : un mod s'en charge lui-même. */
     public static final TagKey<EntityType<?>> KEEPS_ITS_GRAVITY = tag("keeps_its_gravity");

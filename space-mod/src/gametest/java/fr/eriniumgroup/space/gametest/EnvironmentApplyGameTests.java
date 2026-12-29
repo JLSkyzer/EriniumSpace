@@ -5,6 +5,8 @@ import fr.eriniumgroup.space.api.RegisterSpaceEvent;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
+import fr.eriniumgroup.space.api.environment.BreathRule;
+import fr.eriniumgroup.space.api.environment.Respiration;
 import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.environment.EnvironmentExposureEvent;
 import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
@@ -35,9 +37,11 @@ import fr.eriniumgroup.space.server.environment.GravityApplier;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
@@ -103,8 +107,26 @@ public final class EnvironmentApplyGameTests {
     private static final Map<UUID, List<Subject>> RULED_SUBJECTS = new HashMap<>();
     private static final List<UUID> BREAKS = new ArrayList<>();
 
+    /** Les morts-vivants que la règle d'essai fait respirer, et les créatures à qui elle fait respirer le néon. */
+    private static final Set<UUID> NEEDS_AIR = new HashSet<>();
+    private static final Set<UUID> BREATHES_NEON = new HashSet<>();
+
     static void declare(RegisterSpaceEvent event) {
         event.breathableGas(OXYGEN);
+        event.breathRule(new BreathRule() {
+            @Override
+            public Id id() {
+                return new Id(EriniumSpace.ID, "test_breath");
+            }
+
+            @Override
+            public Respiration breath(LivingEntity entity, Environment environment, Respiration usual) {
+                if (NEEDS_AIR.contains(entity.getUUID())) {
+                    return usual.withNeedsAir(true);
+                }
+                return BREATHES_NEON.contains(entity.getUUID()) ? usual.withGases(Set.of(NEON)) : usual;
+            }
+        });
         event.environmentRule(new EnvironmentRule() {
             @Override
             public Id id() {
@@ -915,6 +937,53 @@ public final class EnvironmentApplyGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * Un mod dit qui respire et quoi : ses morts-vivants suffoquent, son extraterrestre vit du néon. L'étiquette
+     * {@code eriniumspace:needs_air} fait de même sans code.
+     */
+    @GameTest(template = "empty", batch = "envApplyBreathRules", timeoutTicks = 300)
+    public static void aModDecidesWhoBreathesAndWhat(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 ground = surface(helper);
+        Vec3 above = ground.add(0, 20, 0);
+        Zone[] zone = new Zone[2];
+        Mob[] mobs = new Mob[5];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, ground, 11, 11, 11, vacuum());
+                    zone[1] = zone(helper, above, 11, 11, 11, air(101.3, NEON, 1));
+                    mobs[0] = mob(level, EntityType.ZOMBIE, ground);
+                    mobs[1] = mob(level, EntityType.HUSK, ground);
+                    mobs[2] = mob(level, EntityType.SKELETON, ground);
+                    mobs[3] = mob(level, EntityType.PIG, above);
+                    mobs[4] = mob(level, EntityType.PIG, above.add(1, 0, 0));
+                    NEEDS_AIR.add(mobs[0].getUUID());
+                    BREATHES_NEON.add(mobs[3].getUUID());
+                    for (Mob each : mobs) {
+                        each.setNoAi(true);
+                        each.setNoGravity(true);
+                    }
+                }))
+                .thenIdle(60)
+                .thenExecute(guard(() -> {
+                    int[] air = java.util.Arrays.stream(mobs).mapToInt(Mob::getAirSupply).toArray();
+                    for (Mob each : mobs) {
+                        each.discard();
+                    }
+                    remove(helper, zone);
+                    NEEDS_AIR.clear();
+                    BREATHES_NEON.clear();
+                    String all = java.util.Arrays.toString(air);
+                    helper.assertTrue(air[0] < 260, "the zombie the rule makes breathe: " + all);
+                    helper.assertTrue(air[1] < 260, "the tagged husk: " + all);
+                    helper.assertTrue(air[2] == 300, "the skeleton, which nothing changes: " + all);
+                    helper.assertTrue(air[3] == 300, "the pig that breathes neon: " + all);
+                    helper.assertTrue(air[4] < 260, "the pig that does not: " + all);
+                }))
+                .thenSucceed();
+    }
+
     // Expositions et doses
 
     @GameTest(template = "empty", batch = "envApplyDose", timeoutTicks = 300)
@@ -966,8 +1035,9 @@ public final class EnvironmentApplyGameTests {
     @GameTest(template = "empty", batch = "envApplyClamp", timeoutTicks = 300)
     public static void protectionFactorIsClamped(GameTestHelper helper) {
         fresh();
-        // Trop, négatif, pas un nombre, et une protection qui lève.
-        protection(helper, spot(helper, 8), new double[] {1, 5, -3, Double.NaN, -42}, new double[] {1, 1, 0, 1, 1});
+        // Un facteur au-delà de 1 aggrave ; négatif, pas un nombre, sans fin, et une protection qui lève.
+        protection(helper, spot(helper, 8), new double[] {1, 5, -3, Double.NaN, -42, Double.POSITIVE_INFINITY},
+                new double[] {1, 5, 0, 1, 1, 1});
     }
 
     private static void protection(GameTestHelper helper, Vec3 at, double[] factors, double[] shares) {
@@ -987,7 +1057,7 @@ public final class EnvironmentApplyGameTests {
                     double whole = dose(helper, player[0].getUUID());
                     for (int i = 1; i < factors.length; i++) {
                         double got = dose(helper, player[i].getUUID());
-                        if (!(Math.abs(got - shares[i] * whole) <= 0.6)) {
+                        if (!(Math.abs(got - shares[i] * whole) <= 0.6 * Math.max(1, shares[i]))) {
                             wrong.add("factor " + factors[i] + " gives " + got + " of " + whole);
                         }
                     }

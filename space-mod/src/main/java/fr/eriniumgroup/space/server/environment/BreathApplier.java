@@ -21,18 +21,19 @@ public final class BreathApplier {
 
     private final Map<LivingEntity, Verdict> verdicts = new WeakHashMap<>();
     private long budgetTick = -1;
-    private int judged;
+    private int spent;
 
     /**
      * @param now        le tick du serveur
      * @param interval   les ticks pendant lesquels un jugement vaut
      * @param budget     les créatures hors joueurs jugées au plus par tick
+     * @param mayNeedAir si cette créature peut avoir besoin d'air : écartée ici, elle ne coûte rien au budget
      * @param suffocates si l'air du lieu de cette créature ne se respire pas
      */
     public void apply(LivingBreatheEvent event, long now, int interval, int budget,
-            Predicate<LivingEntity> suffocates) {
+            Predicate<LivingEntity> mayNeedAir, Predicate<LivingEntity> suffocates) {
         LivingEntity entity = event.getEntity();
-        if (!needsAir(entity)) {
+        if (!judged(entity) || !mayNeedAir.test(entity)) {
             return;
         }
         Verdict verdict = verdicts.get(entity);
@@ -41,9 +42,9 @@ public final class BreathApplier {
             if (!mayJudge) {
                 if (budgetTick != now) {
                     budgetTick = now;
-                    judged = 0;
+                    spent = 0;
                 }
-                mayJudge = judged++ < budget;
+                mayJudge = spent++ < budget;
             }
             if (mayJudge) {
                 verdict = new Verdict(now, suffocates.test(entity));
@@ -60,11 +61,15 @@ public final class BreathApplier {
         verdicts.remove(entity);
     }
 
-    private static boolean needsAir(LivingEntity entity) {
+    private static boolean judged(LivingEntity entity) {
         return !(entity instanceof FakePlayer)
                 && !(entity instanceof Player player && player.getAbilities().invulnerable)
-                && entity.getMobType() != MobType.UNDEAD
-                && !entity.getType().is(EnvironmentTags.DOES_NOT_BREATHE)
                 && entity.getEyeInFluidType().isAir();
+    }
+
+    /** {@return vrai si, sans qu'aucune règle le dise, cette créature a besoin d'air} */
+    public static boolean needsAir(LivingEntity entity) {
+        return (entity.getMobType() != MobType.UNDEAD || entity.getType().is(EnvironmentTags.NEEDS_AIR))
+                && !entity.getType().is(EnvironmentTags.DOES_NOT_BREATHE);
     }
 }

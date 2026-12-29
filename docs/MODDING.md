@@ -381,13 +381,27 @@ public static void register(RegisterSpaceEvent event) {
 - A **subject** is a player or a vehicle. Its exposure is computed every `environment.sampleTicks`. A creative or
   spectator player is not exposed.
 - `value` is sieverts per hour for radiation, the kelvins beyond the threshold for cold and heat, the kilopascals short
-  of the threshold for vacuum, after protections (each between 0 and 1, multiplied together). `seconds` is the time since
+  of the threshold for vacuum, after protections (multiplied together: under 1 they shield, over 1 they make it worse, a
+  negative one counts as 0). The thresholds can be set for one world or one body (*Settings*). `seconds` is the time since
   the previous sample: multiply by it, the interval is a setting and grows on a crowded server.
 - `factor(Entity, Hazard)` is asked for players. A vehicle is not an entity: override `factor(Subject, Hazard)` to
   shield it.
 - `EnvironmentExposureEvent` (Forge bus, cancelable) is posted before the rules; cancelled, no dose is counted.
 - `EnvironmentService.dose(subject)` and `setDose` read and change the accumulated radiation, for a medicine say.
-- Entity type tags: `eriniumspace:does_not_breathe` and `eriniumspace:keeps_its_gravity` (what a mod drives itself).
+- Entity type tags: `eriniumspace:does_not_breathe`, `eriniumspace:needs_air` (undead that need it all the same) and
+  `eriniumspace:keeps_its_gravity` (what a mod drives itself).
+- **Who breathes what** is a `BreathRule` (`RegisterSpaceEvent.breathRule`): for one creature and the environment at its
+  eyes it says whether it needs air, which gases it breathes and the partial pressure it needs. Rules chain in the order
+  they were declared, from the engine's default:
+
+  ```java
+  event.breathRule(new BreathRule() {
+      public Id id() { return new Id("mymod", "martians"); }
+      public Respiration breath(LivingEntity entity, Environment here, Respiration usual) {
+          return entity instanceof Martian ? usual.withGases(Set.of(METHANE)).withMinimumKpa(2) : usual;
+      }
+  });
+  ```
 - Breathing is Forge's `LivingBreatheEvent`: the engine refuses the air at high priority; a suit of yours gives it back
   after it (the example does so for its helmet, at low priority).
 

@@ -18,3 +18,4 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 21 | Un réglage posé par un mod passe avant le fichier du serveur : l'administrateur ne peut pas le reprendre par ce fichier | le fichier de l'administrateur gagne quand il a été changé |
 | 22 | Par monde ou par astre : pesanteur, air, température, radiations, vent, étoiles et météorites ; les limites et les réglages de performance valent pour tout le serveur | tous les réglages par monde |
 | 23 | En mode automatique, une planète ou une lune sans environnement déclaré garde la pesanteur normale, même si sa voisine en déclare un ; l'espace entre les astres est concerné dès qu'un astre du système en déclare un | un seul astre déclaré active tous les autres, comme avant |
+| 24 | Un mod peut rendre un danger plus fort qu'il n'est (une protection de facteur 5 le multiplie par 5), sans plafond | une protection ne peut que réduire un danger |

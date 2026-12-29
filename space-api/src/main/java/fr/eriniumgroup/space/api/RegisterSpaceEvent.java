@@ -386,6 +386,13 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
     public abstract void breathableGas(Id gas);
 
     /**
+     * Déclare une règle du souffle : qui respire, quoi, et à partir de quelle pression.
+     *
+     * @param rule la règle
+     */
+    public abstract void breathRule(fr.eriniumgroup.space.api.environment.BreathRule rule);
+
+    /**
      * Pose un réglage du moteur pour tout le serveur, avant qu'il ne démarre : il passe avant le fichier du serveur, qui
      * n'est pas modifié. Voir {@link fr.eriniumgroup.space.api.settings.SettingsService}. Deux mods qui posent le même
      * réglage : le dernier l'emporte, et le journal le dit.

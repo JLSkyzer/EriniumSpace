@@ -4,12 +4,14 @@ import fr.eriniumgroup.space.core.Id;
 import net.minecraft.world.entity.Entity;
 
 /**
- * Ce qui protège : une combinaison, un blindage. Déclarée par {@code RegisterSpaceEvent.environmentProtection}. Les
- * facteurs de toutes les protections se multiplient : 1 laisse tout passer, 0 arrête tout, ce qui sort de [0 ; 1] y est
- * ramené, ce qui n'est pas un nombre (ou une exception) compte pour 1.
+ * Ce qui protège ou expose : une combinaison, un blindage, une fragilité. Déclarée par
+ * {@code RegisterSpaceEvent.environmentProtection}. Les facteurs de toutes les protections se multiplient : 1 laisse
+ * tout passer, 0 arrête tout, au-delà de 1 le danger est plus fort ; un négatif compte pour 0, ce qui n'est pas un
+ * nombre fini (ou une exception) pour 1.
  *
- * <p>Elle n'agit pas sur le souffle : une combinaison qui fait respirer écoute {@code LivingBreatheEvent} de Forge, le
- * moteur y passant avant les auditeurs de priorité normale.
+ * <p>Elle n'agit pas sur le souffle : qui respire et quoi se dit par une {@link BreathRule} ; une combinaison qui fait
+ * respirer peut aussi écouter {@code LivingBreatheEvent} de Forge, le moteur y passant avant les auditeurs de priorité
+ * normale.
  */
 public interface EnvironmentProtection {
 
@@ -17,7 +19,7 @@ public interface EnvironmentProtection {
     Id id();
 
     /**
-     * {@return la part du danger qui atteint cette entité, de 0 à 1}
+     * {@return le facteur du danger qui atteint cette entité : 1 en entier, 0 pas du tout}
      *
      * @param entity le joueur
      * @param hazard le danger

@@ -422,8 +422,9 @@ of it is saved with the entity. Fake players (the machines of other mods) are no
   left alone.
 - **Breathing**: where the breathable gas is under `environment.breath.minOxygenKpa`, creatures lose air and drown as
   Minecraft does. The breathable gases are those mods declare (`RegisterSpaceEvent.breathableGas`) and those of
-  `environment.breath.gases`; with none, or where the composition is not said, only the total pressure counts. Undead,
-  types tagged `eriniumspace:does_not_breathe`, creative and spectator players are not concerned.
+  `environment.breath.gases`; with none, or where the composition is not said, only the total pressure counts. Undead
+  (unless tagged `eriniumspace:needs_air`), types tagged `eriniumspace:does_not_breathe`, creative and spectator players
+  are not concerned. A mod's `BreathRule` may say otherwise, creature by creature.
 - **Cold, heat, vacuum, radiation**: the engine hurts nobody. It computes the exposure of players and vehicles,
   publishes `EnvironmentExposureEvent` and calls the `EnvironmentRule`s of mods, after their `EnvironmentProtection`s;
   radiation accumulates a saved dose (`/space check` reports the ones that cannot be read).

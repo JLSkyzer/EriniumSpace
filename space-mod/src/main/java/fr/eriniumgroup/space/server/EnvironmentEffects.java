@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.config.Setting;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.environment.BreathRule;
 import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.environment.EnvironmentExposureEvent;
@@ -10,6 +11,7 @@ import fr.eriniumgroup.space.api.environment.EnvironmentProtection;
 import fr.eriniumgroup.space.api.environment.EnvironmentRule;
 import fr.eriniumgroup.space.api.environment.Exposure;
 import fr.eriniumgroup.space.api.environment.Hazard;
+import fr.eriniumgroup.space.api.environment.Respiration;
 import fr.eriniumgroup.space.api.environment.Subject;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.zones.SubjectKind;
@@ -34,6 +36,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
@@ -302,8 +305,11 @@ final class EnvironmentEffects {
 
     void breathe(LivingBreatheEvent event) {
         if (applied(SpaceConfig.APPLY_BREATHING)) {
+            // Avec une règle de mod, n'importe qui peut avoir besoin d'air.
+            boolean ruled = !EriniumSpace.registrations().breathRules.all().isEmpty();
             breath.apply(event, space.server().getTickCount(), SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get(),
-                    SpaceConfig.MAX_SUBJECTS_PER_TICK.get(), this::suffocates);
+                    SpaceConfig.MAX_SUBJECTS_PER_TICK.get(), entity -> ruled || BreathApplier.needsAir(entity),
+                    this::suffocates);
         }
     }
 
@@ -325,8 +331,12 @@ final class EnvironmentEffects {
         if (!here.applies(mode, Contribution.PRESSURE)) {
             return false;
         }
+        Respiration needs = respiration(entity, here.environment(), place);
+        if (!needs.needsAir()) {
+            return false;
+        }
         double available = here.environment().pressure();
-        Set<Id> gases = breathable(place);
+        Set<Id> gases = needs.gases();
         if (!gases.isEmpty() && here.applies(mode, Contribution.COMPOSITION)) {
             double share = 0;
             for (Map.Entry<Id, Double> gas : here.environment().composition().entrySet()) {
@@ -336,7 +346,21 @@ final class EnvironmentEffects {
             }
             available *= share;
         }
-        return available < SpaceConfig.MIN_OXYGEN_KPA.at(place);
+        return available < needs.minimumKpa();
+    }
+
+    /** Ce qu'il faut à cette créature : le défaut du lieu, puis les règles des mods dans leur ordre. */
+    private Respiration respiration(LivingEntity entity, Environment environment, SettingPlace place) {
+        Respiration needs = new Respiration(BreathApplier.needsAir(entity), breathable(place),
+                SpaceConfig.MIN_OXYGEN_KPA.at(place));
+        for (BreathRule rule : EriniumSpace.registrations().breathRules.all()) {
+            try {
+                needs = Objects.requireNonNull(rule.breath(entity, environment, needs), "no respiration");
+            } catch (RuntimeException | LinkageError error) {
+                report(rule.id(), error);
+            }
+        }
+        return needs;
     }
 
     private static Set<Id> breathable(SettingPlace place) {
