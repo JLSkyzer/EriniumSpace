@@ -31,6 +31,7 @@ import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.environment.AirFit;
 import fr.eriniumgroup.space.core.environment.EnvironmentField;
 import fr.eriniumgroup.space.core.fleet.FleetVessel;
+import fr.eriniumgroup.space.core.Temporary;
 import fr.eriniumgroup.space.core.flight.FlightZone;
 import fr.eriniumgroup.space.core.motion.MotionContext;
 import fr.eriniumgroup.space.core.motion.Ref;
@@ -387,6 +388,8 @@ final class AxionEnvironments {
 
     // Les zones
 
+    @Temporary(until = "AxionEngine D17 (zone dont les conditions varient selon le point)",
+            reason = "a zone of a mod's type is given to AxionEngine with what it changes at its centre")
     private void zonesOf(ServerLevel level, Id dimension, Around around, List<EnvironmentPush.Zone> air) {
         List<Wanted> wanted = new ArrayList<>();
         int hidden = 0;

@@ -120,6 +120,7 @@ que la forme poussée donne déjà (densité de la zone lue par `view.environmen
 | n° | Besoin | Forme attendue | État constaté |
 |---|---|---|---|
 | **D16** | Ne pas perdre une vitesse verticale imposée pendant l'attente d'un chunk (R-649) | `ImposedVelocity.linear` reprend ce qu'un mod a demandé dès que la demande bouge l'engin, vertical compris | `linear` ne garde la demande que si sa composante horizontale atteint `TerrainGuard.MIN_SPEED` : un engin qui arrive dans un monde et reçoit aussitôt `setLinearVelocity(0, -35, 0)` repart de 0 (mesuré le 29/12 : −1,99 m/s trois ticks plus tard, la seule pesanteur). Provisoire chez nous : une vitesse choisie par un mod est redite à chaque tick jusqu'à ce que l'engin la prenne (`Passages.repeatMotions`). **Réponse d'AxionEngine (29/12) :** pas voulu ; correction consignée dans son `tasks/todo.md` (`5f5d1582`), ni faite, ni datée, ni rattachée à un jalon |
+| **D17** | Une zone dont les conditions varient selon le point | une loi d'environnement donnée par la zone (points interpolés, ou fonction du repère local) au lieu d'une valeur unique par champ | `EnvironmentZone` porte une pesanteur, un air et un vent uniques. Provisoire chez nous : une zone d'un type de mod est donnée avec ses conditions au centre (la pesanteur au point de l'engin reste possible par `environment.axion.localGravity`) |
 
 Restent aussi sans effet sur les joueurs les zones de gravité d'AxionEngine : le moteur applique les siennes lui-même,
 rien n'est demandé pour lui.
