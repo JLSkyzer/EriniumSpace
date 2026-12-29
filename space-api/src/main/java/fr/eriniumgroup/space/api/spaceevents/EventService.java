@@ -75,20 +75,51 @@ public interface EventService {
     long skippedByCondition(Id type);
 
     /**
-     * {@return le scénario démarré, à sa première étape}
+     * {@return l'événement avec cette fin} Le prolonge ou l'écourte ; une fin passée le termine au prochain tour.
+     *
+     * @param id   l'événement, en cours ou programmé
+     * @param time l'heure d'univers de sa fin, {@link Double#POSITIVE_INFINITY} pour qu'il dure jusqu'à son arrêt
+     * @throws IllegalArgumentException s'il n'est ni en cours ni programmé, ou si cette fin précède son début
+     */
+    SpaceEvent setEnd(UUID id, double time);
+
+    /**
+     * {@return le scénario démarré, à sa première étape} Son déroulement habituel.
      *
      * @param scenario son identifiant
      * @throws IllegalArgumentException si aucun mod ni data pack ne le déclare
      * @throws fr.eriniumgroup.space.api.SpaceRefusedException s'il est déjà en cours ({@code IN_USE})
      */
-    ScenarioProgress startScenario(Id scenario);
+    default ScenarioProgress startScenario(Id scenario) {
+        return startScenario(scenario, ScenarioStart.DEFAULT);
+    }
 
     /**
-     * {@return {@code true} si un scénario en cours a été arrêté} L'événement de son étape continue.
+     * {@return le déroulement démarré, à sa première étape}
+     *
+     * @param scenario son identifiant
+     * @param start    son nom, sa place et ses données
+     * @throws IllegalArgumentException si aucun mod ni data pack ne le déclare, ou si la place est illisible
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException si un déroulement de ce nom est déjà en cours
+     *         ({@code IN_USE})
+     */
+    ScenarioProgress startScenario(Id scenario, ScenarioStart start);
+
+    /**
+     * {@return {@code true} si un déroulement de ce scénario a été arrêté} Tous le sont ; les événements de leurs étapes
+     * continuent.
      *
      * @param scenario son identifiant
      */
     boolean stopScenario(Id scenario);
+
+    /**
+     * {@return {@code true} si ce déroulement a été arrêté}
+     *
+     * @param scenario le scénario
+     * @param instance son nom, vide pour l'habituel
+     */
+    boolean stopScenario(Id scenario, String instance);
 
     /** {@return les scénarios en cours} */
     Collection<ScenarioProgress> scenarios();

@@ -16,6 +16,7 @@ import fr.eriniumgroup.space.api.spaceevents.EventContext;
 import fr.eriniumgroup.space.api.spaceevents.EventService;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.ScenarioProgress;
+import fr.eriniumgroup.space.api.spaceevents.ScenarioStart;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEvent;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.config.SpaceConfig;
@@ -37,6 +38,7 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraftforge.common.MinecraftForge;
@@ -69,6 +71,8 @@ public final class EventConditionGameTests {
         List<EventChain> chains = List.of();
         final List<UUID> ticked = new ArrayList<>();
         final List<EndReason> ends = new ArrayList<>();
+        /** Sa place habituelle. */
+        String home = "eriniumspace:home";
 
         Probe(String name) {
             this(new Id(EriniumSpace.ID, "test_" + name));
@@ -93,6 +97,7 @@ public final class EventConditionGameTests {
             chains = List.of();
             ticked.clear();
             ends.clear();
+            home = "eriniumspace:home";
             return this;
         }
 
@@ -117,7 +122,7 @@ public final class EventConditionGameTests {
             if (placeThrows) {
                 throw new IllegalStateException("place broken on purpose");
             }
-            return Optional.of(new Anchor(Ref.body(Id.parse("eriniumspace:home")), Motion.still()));
+            return Optional.of(new Anchor(Ref.body(Id.parse(home)), Motion.still()));
         }
 
         @Override
@@ -183,6 +188,14 @@ public final class EventConditionGameTests {
     /** Les événements de cet espace de noms ont leur propre quota. */
     private static final Probe OWN = new Probe(new Id("eriniumspace_quota", "own"));
 
+    private static final Probe RUN_A = new Probe("run_a");
+    private static final Probe RUN_B = new Probe("run_b");
+    private static final Probe LONG = new Probe("long");
+    private static final Probe LINK_A = new Probe("link_a");
+    private static final Probe LINK_B = new Probe("link_b");
+    private static final Id KEEPING = new Id(EriniumSpace.ID, "test_keeping");
+    private static final Id TWICE = new Id(EriniumSpace.ID, "test_twice");
+
     static void declare(RegisterSpaceEvent event) {
         event.eventType(OWN);
         event.eventQuota(OWN.id.namespace(), 2);
@@ -190,6 +203,14 @@ public final class EventConditionGameTests {
                 STEP_B).forEach(event::eventType);
         event.scenario(new Scenario(SCENARIO, List.of(new Scenario.Step(STEP_A.id, 0),
                 new Scenario.Step(STEP_B.id, 50, context -> secondStepAllowed))));
+        event.scenario(new Scenario(KEEPING, List.of(new Scenario.Step(RUN_A.id, 0),
+                new Scenario.Step(RUN_B.id, 0).keepingPlace().keepingData())));
+        event.scenario(new Scenario(TWICE, List.of(new Scenario.Step(RUN_A.id, 0))));
+        Stream.of(RUN_A, RUN_B, LONG, LINK_A, LINK_B).forEach(event::eventType);
+        event.eventCondition(new Id(EriniumSpace.ID, "test_flag"), value -> {
+            boolean flag = value.getAsBoolean();
+            return context -> flag;
+        });
         event.scenario(new Scenario(BROKEN_SCENARIO, List.of(new Scenario.Step(STEP_B.id, 0, context -> {
             brokenConditionTries++;
             throw new IllegalStateException("step condition broken on purpose");
@@ -692,6 +713,191 @@ public final class EventConditionGameTests {
                     STEP_B.reset();
                 })
                 .thenSucceed();
+    }
+
+    private static Anchor around(String body) {
+        return new Anchor(Ref.body(Id.parse(body)), Motion.still());
+    }
+
+    private static CompoundTag named(String name) {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("name", name);
+        return tag;
+    }
+
+    private static SpaceEvent named(GameTestHelper helper, Probe type, String name) {
+        return everything(helper, type).stream().filter(e -> e.data().getString("name").equals(name)).findFirst()
+                .orElseThrow(() -> new net.minecraft.gametest.framework.GameTestAssertException(
+                        "no " + type.id + " for " + name));
+    }
+
+    @GameTest(template = "empty", batch = "eventruns", timeoutTicks = 400)
+    public static void aScenarioRunsSeveralTimesAtOnce(GameTestHelper helper) {
+        EventService events = events(helper);
+        RUN_A.reset();
+        events.stopScenario(TWICE);
+        helper.assertTrue(events.startScenario(TWICE, ScenarioStart.named("north").at(around("eriniumspace:sun"))
+                .with(named("north"))).instance().equals("north"), "the run is not named");
+        events.startScenario(TWICE, ScenarioStart.named("south").with(named("south")));
+        events.startScenario(TWICE, ScenarioStart.named("east").with(named("east")));
+        helper.assertTrue(refusal(() -> events.startScenario(TWICE, ScenarioStart.named("north"))).equals("in_use"),
+                "the same run started twice");
+        helper.assertTrue(events.stopScenario(TWICE, "east"), "the third run was not stopped");
+        helper.assertTrue(!events.stopScenario(TWICE, "east"), "stopped twice");
+        SpaceServer.get().restartEvents();
+        helper.startSequence()
+                .thenIdle(25)
+                .thenExecute(() -> {
+                    EventService again = events(helper);
+                    helper.assertTrue(running(helper, RUN_A).size() == 2, "running: " + running(helper, RUN_A).size());
+                    helper.assertTrue(named(helper, RUN_A, "north").anchor().orElseThrow()
+                            .equals(named(helper, RUN_A, "north").anchor().orElseThrow()), "no place");
+                    helper.assertTrue(named(helper, RUN_A, "north").anchor().orElseThrow().around().key()
+                            .equals("eriniumspace:sun"), "the place of the run is not taken");
+                    helper.assertTrue(named(helper, RUN_A, "south").anchor().orElseThrow().around().key()
+                            .equals("eriniumspace:home"), "the place of the type is not taken");
+                    helper.assertTrue(again.scenarios().stream().filter(p -> p.scenario().equals(TWICE)).count() == 2,
+                            "runs: " + again.scenarios());
+                    helper.assertTrue(again.stopScenario(TWICE), "not stopped");
+                    helper.assertTrue(again.scenarios().stream().noneMatch(p -> p.scenario().equals(TWICE)),
+                            "a run stays");
+                    stopAll(helper, RUN_A);
+                    RUN_A.reset();
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "eventkeep", timeoutTicks = 400)
+    public static void aScenarioStepMayKeepThePlaceAndTheData(GameTestHelper helper) {
+        EventService events = events(helper);
+        RUN_A.reset();
+        RUN_B.reset();
+        RUN_A.home = "eriniumspace:sun";
+        events.stopScenario(KEEPING);
+        events.startScenario(KEEPING);
+        helper.startSequence()
+                .thenIdle(25)
+                .thenExecute(() -> {
+                    SpaceEvent first = running(helper, RUN_A).get(0);
+                    events.setData(first.id(), named("kept"));
+                    events.end(first.id());
+                    SpaceServer.get().restartEvents();
+                })
+                .thenIdle(45)
+                .thenExecute(() -> {
+                    EventService again = events(helper);
+                    SpaceEvent second = running(helper, RUN_B).get(0);
+                    helper.assertTrue(second.data().getString("name").equals("kept"), "data: " + second.data());
+                    helper.assertTrue(second.anchor().orElseThrow().around().key().equals("eriniumspace:sun"),
+                            "place: " + second.anchor());
+                    again.stopScenario(KEEPING);
+                    stopAll(helper, RUN_B);
+                    RUN_A.reset();
+                    RUN_B.reset();
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "eventlink", timeoutTicks = 400)
+    public static void aChainHandsOverThePlaceAndTheData(GameTestHelper helper) {
+        EventService events = events(helper);
+        LINK_A.reset();
+        LINK_B.reset();
+        LINK_A.chains = List.of(new EventChain(LINK_B.id, 0).at(around("eriniumspace:sun")).with(named("chained")));
+        events.end(events.start(LINK_A.id).id());
+        SpaceServer.get().restartEvents();
+        helper.startSequence()
+                .thenIdle(25)
+                .thenExecute(() -> {
+                    SpaceEvent next = running(helper, LINK_B).get(0);
+                    helper.assertTrue(next.data().getString("name").equals("chained"), "data: " + next.data());
+                    helper.assertTrue(next.anchor().orElseThrow().around().key().equals("eriniumspace:sun"),
+                            "place: " + next.anchor());
+                    stopAll(helper, LINK_B);
+                    LINK_A.reset();
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "eventprolong", timeoutTicks = 400)
+    public static void anEventCanBeProlongedOrCutShort(GameTestHelper helper) {
+        EventService events = events(helper);
+        LONG.reset();
+        SpaceEvent[] event = new SpaceEvent[1];
+        helper.startSequence()
+                .thenExecute(() -> {
+                    event[0] = events.request(LONG.id).duration(2).start();
+                    SpaceEvent longer = events.setEnd(event[0].id(), now() + 1_000);
+                    helper.assertTrue(longer.end() > event[0].end() + 900, "not prolonged: " + longer.end());
+                    for (Runnable bad : new Runnable[] {() -> events.setEnd(event[0].id(), longer.start() - 1),
+                            () -> events.setEnd(event[0].id(), Double.NaN),
+                            () -> events.setEnd(UUID.randomUUID(), now() + 5)}) {
+                        try {
+                            bad.run();
+                            helper.fail("a bad end was taken");
+                        } catch (IllegalArgumentException expected) {
+                            // Refusé.
+                        }
+                    }
+                    SpaceServer.get().restartEvents();
+                })
+                .thenIdle(100)
+                .thenExecute(() -> {
+                    helper.assertTrue(running(helper, LONG).size() == 1, "it ended at its first end");
+                    events(helper).setEnd(event[0].id(), now());
+                })
+                .thenIdle(25)
+                .thenExecute(() -> {
+                    helper.assertTrue(running(helper, LONG).isEmpty(), "it did not end");
+                    LONG.reset();
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "eventticks", timeoutTicks = 400)
+    public static void theCheckCadenceIsASetting(GameTestHelper helper) {
+        EventService events = events(helper);
+        LINK_A.reset();
+        LINK_B.reset();
+        Settings.reset();
+        Settings.hold(SpaceConfig.EVENT_CHECK_TICKS, 72_000);
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    LINK_A.chains = List.of(new EventChain(LINK_B.id, 0));
+                    events.end(events.start(LINK_A.id).id());
+                })
+                .thenIdle(45)
+                .thenExecute(() -> {
+                    helper.assertTrue(running(helper, LINK_B).isEmpty(), "checked every second");
+                    Settings.hold(SpaceConfig.EVENT_CHECK_TICKS, 1);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    helper.assertTrue(running(helper, LINK_B).size() == 1, "not checked at every tick");
+                    stopAll(helper, LINK_B);
+                    Settings.reset();
+                    LINK_A.reset();
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "eventpackconditions")
+    public static void aModAddsConditionsToDataPacks(GameTestHelper helper) {
+        Id file = new Id("essai", "faux");
+        ScenarioLoader.Read read = ScenarioLoader.read(Map.of(file, "{\"format\":1,\"steps\":["
+                + "{\"type\":\"a:b\",\"condition\":{\"eriniumspace:test_flag\":false}},"
+                + "{\"type\":\"a:b\",\"keep_place\":true,\"keep_data\":true,\"condition\":"
+                + "{\"solar_activity_at_least\":{\"star\":\"eriniumspace:sun\",\"activity\":0}}}]}"));
+        helper.assertTrue(read.problems().isEmpty(), read.problems().toString());
+        List<Scenario.Step> steps = read.scenarios().get(file).steps();
+        helper.assertTrue(!steps.get(0).condition().test(null) && !steps.get(0).keepPlace(), "the first step");
+        helper.assertTrue(steps.get(1).keepPlace() && steps.get(1).keepData(), "the second step keeps nothing");
+        helper.assertTrue(ScenarioLoader.read(Map.of(file, "{\"format\":1,\"steps\":[{\"type\":\"a:b\","
+                + "\"condition\":{\"nobody:knows\":1}}]}")).problems().size() == 1, "an unknown condition");
+        helper.succeed();
     }
 
     @GameTest(template = "empty", batch = "eventbatch")

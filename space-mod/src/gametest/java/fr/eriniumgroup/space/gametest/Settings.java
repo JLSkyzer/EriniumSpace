@@ -24,7 +24,9 @@ import net.minecraftforge.eventbus.api.EventPriority;
 public final class Settings {
     private static final List<Setting<?>> TOUCHED = List.of(SpaceConfig.METEOR_MAX_ACTIVE,
             SpaceConfig.METEOR_MAX_PER_AREA, SpaceConfig.METEOR_IMPULSE_EFFICIENCY, SpaceConfig.METEOR_ANNOUNCE,
-            SpaceConfig.METEOR_CRATER_BLOCKS_PER_TICK,SpaceConfig.JOIN_DISTANCE,
+            SpaceConfig.METEOR_CRATER_BLOCKS_PER_TICK,
+            SpaceConfig.METEOR_STOP_AT_ENTITIES,
+            SpaceConfig.EVENT_CHECK_TICKS, SpaceConfig.METEOR_UNLOADED_CHUNKS,SpaceConfig.JOIN_DISTANCE,
             SpaceConfig.SPLIT_DISTANCE, SpaceConfig.RECENTER_RADIUS, SpaceConfig.RECENTER_HEIGHT,
             SpaceConfig.DOCK_REACH, SpaceConfig.CLOCK_TICKS, SpaceConfig.WEATHER_TICKS,
             SpaceConfig.SLEEP_SKIPS_CLOCKED_NIGHTS, SpaceConfig.MAX_CREATED, SpaceConfig.MAX_LOADED,

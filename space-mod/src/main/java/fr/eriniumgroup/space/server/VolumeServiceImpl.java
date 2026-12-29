@@ -27,6 +27,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import javax.annotation.Nullable;
@@ -96,7 +98,7 @@ final class VolumeServiceImpl implements VolumeService {
 
     @Override
     public Zone pressurize(Owner owner, ServerLevel level, BlockPos inside, Environment environment) {
-        return add(java.util.Objects.requireNonNull(owner, "owner"), level, inside, environment);
+        return add(Objects.requireNonNull(owner, "owner"), level, inside, environment);
     }
 
     private Zone add(@Nullable Owner owner, ServerLevel level, BlockPos inside, Environment environment) {
@@ -140,6 +142,22 @@ final class VolumeServiceImpl implements VolumeService {
     public void release(Zone volume) {
         onServerThread();
         space.zones().remove(volume(volume).id());
+    }
+
+    @Override
+    public Optional<Volume> recheck(Zone zone) {
+        onServerThread();
+        volume(zone);
+        Tracked volume = tracked.get(zone.id());
+        volume.checked = space.server().getTickCount();
+        VolumeScan.Result found = check(volume);
+        return found == null ? Optional.empty() : Optional.of(view(found, volume.origin));
+    }
+
+    @Override
+    public int recheck(ServerLevel level, BlockPos pos) {
+        onServerThread();
+        return changed(Objects.requireNonNull(level, "level"), Objects.requireNonNull(pos, "pos"));
     }
 
     @Override
@@ -267,12 +285,13 @@ final class VolumeServiceImpl implements VolumeService {
 
     // Les contrôles
 
-    /** Un bloc est cassé ou posé : les volumes dont la boîte, élargie d'un bloc, le contient sont à revoir. */
-    void changed(ServerLevel level, BlockPos pos) {
+    /**
+     * Un bloc est cassé ou posé : les volumes dont la boîte, élargie d'un bloc, le contient sont à revoir ; rend leur
+     * nombre.
+     */
+    int changed(ServerLevel level, BlockPos pos) {
         refresh();
-        if (tracked.isEmpty()) {
-            return;
-        }
+        int marked = 0;
         Id dimension = Convert.dimension(level);
         for (Tracked volume : tracked.values()) {
             if (volume.dimension.equals(dimension) && pos.getX() >= volume.min.getX() - 1
@@ -280,8 +299,10 @@ final class VolumeServiceImpl implements VolumeService {
                     && pos.getY() <= volume.max.getY() + 1 && pos.getZ() >= volume.min.getZ() - 1
                     && pos.getZ() <= volume.max.getZ() + 1) {
                 volume.dirty = true;
+                marked++;
             }
         }
+        return marked;
     }
 
     /** Recontrôle les volumes dus, les plus anciens d'abord, dans le budget de blocs du tick. */
@@ -316,16 +337,20 @@ final class VolumeServiceImpl implements VolumeService {
             }
             volume.checked = now;
             int[] visited = new int[1];
-            SpaceServer.guard("volume " + id, () -> visited[0] = check(volume));
+            SpaceServer.guard("volume " + id, () -> {
+                VolumeScan.Result found = check(volume);
+                visited[0] = found == null ? 0 : Math.max(1, found.visited());
+            });
             budget -= visited[0];
         }
     }
 
-    /** Balaie ce volume et enregistre ce qui a changé ; rend le nombre de blocs regardés. */
-    private int check(Tracked volume) {
+    /** Balaie ce volume et enregistre ce qui a changé ; {@code null} si ses chunks ne sont pas là. */
+    @Nullable
+    private VolumeScan.Result check(Tracked volume) {
         ServerLevel level = space.server().getLevel(Convert.levelKey(volume.dimension));
         if (level == null || !loaded(level, volume)) {
-            return 0;
+            return null;
         }
         volume.dirty = false;
         MinecraftAirtight grid = grid(level);
@@ -334,7 +359,7 @@ final class VolumeServiceImpl implements VolumeService {
                 ? new VolumeScan.Result(false, List.of(), List.of(), 1) : scan(grid, start);
         volume.scans++;
         apply(level, volume, found);
-        return Math.max(1, found.visited());
+        return found;
     }
 
     /** Les chunks du volume et de son bord sont là : sinon il garde son état, rien n'est chargé. */

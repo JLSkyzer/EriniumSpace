@@ -21,7 +21,10 @@ public interface Meteor {
         IMPACTED,
         /** Consumée par l'air avant d'arriver. */
         BURNED,
-        /** Perdue : arrivée sur un chunk non chargé, sortie par le bas, trop longue en vol, ou loi en panne. */
+        /**
+         * Perdue : arrivée sur un chunk non chargé (voir {@link MeteorSpec.UnloadedChunks}), sortie par le bas, trop
+         * longue en vol, ou loi en panne.
+         */
         ABANDONED,
         /** Annulée : par {@link Meteor#cancel}, un écouteur, ou la fermeture de son monde. */
         CANCELLED
@@ -65,6 +68,31 @@ public interface Meteor {
 
     /** {@return pourquoi son cratère n'a pas pu être posé ; vide tant qu'il n'a pas été abandonné} */
     Optional<String> craterFailure();
+
+    /**
+     * La déplace. Sans effet sur une météorite qui ne vole plus.
+     *
+     * @param position en blocs
+     * @throws IllegalArgumentException si la position n'est pas finie
+     */
+    void setPosition(Vec3d position);
+
+    /**
+     * La dévie : sa loi part de cette vitesse au pas suivant. Appelée pendant qu'elle touche un engin ou une créature, elle
+     * s'arrête à ce point et repart de là. Sans effet sur une météorite qui ne vole plus.
+     *
+     * @param velocity en mètres par seconde
+     * @throws IllegalArgumentException si la vitesse n'est pas finie ou dépasse {@code meteors.maxSpeed}
+     */
+    void setVelocity(Vec3d velocity);
+
+    /**
+     * Change sa masse, et avec elle son rayon. Sans effet sur une météorite qui ne vole plus.
+     *
+     * @param mass en kg
+     * @throws IllegalArgumentException si la masse n'est pas un nombre positif
+     */
+    void setMass(double mass);
 
     /**
      * Arrête son vol : {@link State#CANCELLED}. Son cratère en attente est abandonné ; un cratère déjà en cours de pose se

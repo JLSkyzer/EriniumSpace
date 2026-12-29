@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.meteors.Meteor;
 import fr.eriniumgroup.space.api.meteors.MeteorCrater;
 import fr.eriniumgroup.space.api.meteors.MeteorEndEvent;
+import fr.eriniumgroup.space.api.meteors.MeteorEntityHitEvent;
 import fr.eriniumgroup.space.api.meteors.MeteorImpact;
 import fr.eriniumgroup.space.api.meteors.MeteorImpactEvent;
 import fr.eriniumgroup.space.api.meteors.MeteorMoment;
@@ -23,8 +24,11 @@ import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.network.MeteorCodec;
 import fr.eriniumgroup.space.network.SpaceNetwork;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -36,11 +40,14 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -62,6 +69,9 @@ final class MeteorFlight implements Meteor {
     private static final double PARTICLE_REACH = 512;
     /** Le centre du bloc affiché est à mi-hauteur de l'entité. */
     private static final double HALF_BLOCK = 0.49;
+    /** Les chunks d'une météorite qui charge : jamais sauvegardé, lâché cinq secondes après la dernière demande. */
+    private static final TicketType<ChunkPos> TICKET = TicketType.create("eriniumspace_meteor",
+            Comparator.comparingLong(ChunkPos::toLong), 100);
 
     private final MeteorServiceImpl service;
     /** Lâché quand plus rien n'en aura besoin : une météorite gardée consultable ne retient pas son monde. */
@@ -84,6 +94,13 @@ final class MeteorFlight implements Meteor {
     @Nullable
     private FallingBlockEntity shown;
     private final Set<UUID> struck = new HashSet<>();
+    private final Set<UUID> met = new HashSet<>();
+    /** Déviée ou déplacée depuis le dernier envoi ou la dernière rencontre ; {@code moved} : sa place a été dite. */
+    private boolean steered;
+    private boolean moved;
+    private boolean resend;
+    /** Arrêtée devant un chunk non chargé. */
+    private boolean waiting;
     /** Les joueurs prévenus : un joueur reconnecté ou réapparu est un autre objet, il est prévenu à nouveau. */
     private final Map<UUID, ServerPlayer> told = new HashMap<>();
 
@@ -170,6 +187,48 @@ final class MeteorFlight implements Meteor {
     @Override
     public Optional<String> craterFailure() {
         return Optional.ofNullable(failure);
+    }
+
+    @Override
+    public void setPosition(Vec3d value) {
+        service.onServerThread();
+        if (!value.isFinite()) {
+            throw new IllegalArgumentException("a meteor needs a finite position: " + value);
+        }
+        if (flying()) {
+            position = value;
+            steered = moved = resend = true;
+        }
+    }
+
+    @Override
+    public void setVelocity(Vec3d value) {
+        service.onServerThread();
+        if (!value.isFinite()) {
+            throw new IllegalArgumentException("a meteor needs a finite velocity: " + value);
+        }
+        if (!flying()) {
+            return;
+        }
+        double maxSpeed = SpaceConfig.METEOR_MAX_SPEED.at(place());
+        if (value.length() > maxSpeed) {
+            throw new IllegalArgumentException("a meteor at " + value.length() + " m/s is faster than meteors.maxSpeed ("
+                    + maxSpeed + ")");
+        }
+        velocity = value;
+        steered = resend = true;
+    }
+
+    @Override
+    public void setMass(double value) {
+        service.onServerThread();
+        if (!(value > 0) || value > Double.MAX_VALUE) {
+            throw new IllegalArgumentException("a meteor needs a positive mass: " + value);
+        }
+        if (flying()) {
+            mass = value;
+            resend = true;
+        }
     }
 
     @Override
@@ -280,6 +339,14 @@ final class MeteorFlight implements Meteor {
             end(State.ABANDONED);
             return;
         }
+        Path path = walk(position, next);
+        if (path.lost() && held(here, next)) {
+            return;
+        }
+        if (waiting) {
+            waiting = false;
+            resend = true;
+        }
         double speed = step.velocity().length();
         velocity = speed > maxSpeed ? step.velocity().scale(maxSpeed / speed) : step.velocity();
         mass = Math.max(0, Math.min(step.mass(), Double.MAX_VALUE));
@@ -290,9 +357,8 @@ final class MeteorFlight implements Meteor {
             end(State.BURNED);
             return;
         }
-        Path path = walk(position, next);
         Vec3d reached = path.hit() != null ? vec(path.hit().getLocation()) : path.lost() ? position : next;
-        if (hitVehicle(position, reached)) {
+        if (hitVehicle(position, reached) || hitEntities(position, reached)) {
             return;
         }
         if (path.lost()) {
@@ -311,6 +377,60 @@ final class MeteorFlight implements Meteor {
         show();
         trail();
         announce();
+    }
+
+    /** {@return ce que fait celle-ci devant un chunk non chargé} */
+    private MeteorSpec.UnloadedChunks unloaded(SettingPlace here) {
+        return spec.unloadedChunks().orElseGet(() -> SpaceConfig.METEOR_UNLOADED_CHUNKS.at(here));
+    }
+
+    /**
+     * Le chemin arrive dans un chunk non chargé : vrai si elle s'arrête là pour ce tick, en le demandant si elle charge.
+     * Rien d'elle n'a changé : le pas sera recalculé.
+     */
+    private boolean held(SettingPlace here, Vec3d next) {
+        MeteorSpec.UnloadedChunks rule = unloaded(here);
+        if (rule == MeteorSpec.UnloadedChunks.ABANDON) {
+            return false;
+        }
+        if (rule == MeteorSpec.UnloadedChunks.LOAD) {
+            load(position, next);
+        }
+        if (!waiting) {
+            waiting = true;
+            resend = true;
+        }
+        show();
+        announce();
+        return true;
+    }
+
+    /** Demande les chunks de ce trajet, et leurs voisins, pour quelques secondes. */
+    private void load(Vec3d from, Vec3d to) {
+        Vec3d whole = to.minus(from);
+        int pieces = Math.max(1, (int) Math.ceil(whole.length() / PIECE));
+        for (int i = 0; i <= pieces; i++) {
+            Vec3d at = from.plus(whole.scale((double) i / pieces));
+            hold(level, (int) Math.floor(at.x()) >> 4, (int) Math.floor(at.z()) >> 4);
+        }
+    }
+
+    private static void hold(ServerLevel level, int x, int z) {
+        ChunkPos chunk = new ChunkPos(x, z);
+        level.getChunkSource().addRegionTicket(TICKET, chunk, 1, chunk);
+    }
+
+    /** Si elle charge ce qu'il lui faut, les chunks de ce cratère ; sans effet sinon. */
+    void loadFor(MeteorCrater crater) {
+        BlockPos origin = crater.origin();
+        if (unloaded(service.space().environment().place(level, origin)) != MeteorSpec.UnloadedChunks.LOAD) {
+            return;
+        }
+        for (int x = origin.getX() >> 4; x <= (origin.getX() + crater.plan().sizeX() - 1) >> 4; x++) {
+            for (int z = origin.getZ() >> 4; z <= (origin.getZ() + crater.plan().sizeZ() - 1) >> 4; z++) {
+                hold(level, x, z);
+            }
+        }
     }
 
     /** Ce que le trajet d'un tick rencontre : un bloc, ou un chunk qu'on ne peut pas lire. */
@@ -377,6 +497,7 @@ final class MeteorFlight implements Meteor {
                 continue;
             }
             struck.add(entry.getKey());
+            steered = moved = false;
             Vec3d impulse = velocity.scale(mass * SpaceConfig.METEOR_IMPULSE_EFFICIENCY.at(place()));
             MeteorVehicleHitEvent event = new MeteorVehicleHitEvent(this, level, entry.getKey(), body, closest, impulse);
             boolean accepted = MeteorServiceImpl.accepted(event);
@@ -399,8 +520,69 @@ final class MeteorFlight implements Meteor {
                 end(State.IMPACTED);
                 return true;
             }
+            if (steered) {
+                return turned(closest);
+            }
         }
         return false;
+    }
+
+    // Les entités
+
+    /** Une entité sur le trajet, où et à quelle distance. */
+    private record Met(Entity entity, Vec3 point, double distance) {
+    }
+
+    /** Vrai si une entité rencontrée sur ce trajet l'arrête ou la dévie. */
+    private boolean hitEntities(Vec3d from, Vec3d to) {
+        Vec3 a = new Vec3(from.x(), from.y(), from.z());
+        Vec3 b = new Vec3(to.x(), to.y(), to.z());
+        double reach = radius();
+        List<Met> found = new ArrayList<>();
+        for (Entity entity : level.getEntities((Entity) null, new AABB(a, b).inflate(reach + 1),
+                entity -> !entity.isSpectator() && !entity.getTags().contains(SHOWN) && !met.contains(entity.getUUID()))) {
+            AABB box = entity.getBoundingBox().inflate(reach);
+            Vec3 point = box.contains(a) ? a : box.clip(a, b).orElse(null);
+            if (point != null) {
+                found.add(new Met(entity, point, point.distanceToSqr(a)));
+            }
+        }
+        found.sort(Comparator.comparingDouble(Met::distance).thenComparing(each -> each.entity().getUUID()));
+        for (Met each : found) {
+            // Un écouteur a pu la retirer en répondant à la précédente.
+            if (each.entity().isRemoved()) {
+                continue;
+            }
+            met.add(each.entity().getUUID());
+            steered = moved = false;
+            Vec3d point = vec(each.point());
+            MeteorEntityHitEvent event = new MeteorEntityHitEvent(this, level, each.entity(), point,
+                    SpaceConfig.METEOR_STOP_AT_ENTITIES.at(place()));
+            boolean accepted = MeteorServiceImpl.accepted(event);
+            if (over) {
+                return true;
+            }
+            if (accepted && event.consumed()) {
+                position = point;
+                end(State.IMPACTED);
+                return true;
+            }
+            if (steered) {
+                return turned(point);
+            }
+        }
+        return false;
+    }
+
+    /** Déviée à ce point : le reste de l'ancien chemin n'est pas parcouru. */
+    private boolean turned(Vec3d point) {
+        if (!moved) {
+            position = point;
+        }
+        show();
+        trail();
+        announce();
+        return true;
     }
 
     /** {@return le point du segment le plus proche de celui-là} */
@@ -548,17 +730,21 @@ final class MeteorFlight implements Meteor {
         long now = level.getGameTime();
         byte[] appear = null;
         byte[] move = null;
-        boolean due = age > 0 && age % SpaceConfig.METEOR_ANNOUNCE_TICKS.at(here) == 0;
+        boolean due = resend || age > 0 && age % SpaceConfig.METEOR_ANNOUNCE_TICKS.at(here) == 0;
+        resend = false;
+        // Arrêtée devant un chunk, un client ne doit pas la faire avancer.
+        Vec3d shownVelocity = waiting ? Vec3d.ZERO : velocity;
         for (ServerPlayer player : level.players()) {
             if (told.get(player.getUUID()) != player) {
                 if (appear == null) {
-                    appear = MeteorCodec.appear(id, spec.kind(), dimension, position, velocity, now, radius(), spec.data());
+                    appear = MeteorCodec.appear(id, spec.kind(), dimension, position, shownVelocity, now, radius(),
+                            spec.data());
                 }
                 told.put(player.getUUID(), player);
                 send(player, appear);
             } else if (due) {
                 if (move == null) {
-                    move = MeteorCodec.move(id, position, velocity, now, radius());
+                    move = MeteorCodec.move(id, position, shownVelocity, now, radius());
                 }
                 send(player, move);
             }

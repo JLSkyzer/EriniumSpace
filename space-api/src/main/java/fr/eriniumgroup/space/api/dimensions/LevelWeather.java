@@ -11,7 +11,8 @@ import net.minecraft.server.level.ServerLevel;
 public interface LevelWeather extends DataType {
 
     /**
-     * La pluie et l'orage, de 0 (rien) à 1.
+     * La pluie et l'orage, de 0 (rien) à 1, la force de Minecraft : ses règles s'en servent (il pleut pour le jeu au-delà
+     * de 0,2 ; la foudre tombe quand l'orage fois la pluie dépasse 0,9).
      *
      * @param rain    la pluie
      * @param thunder l'orage
@@ -20,8 +21,7 @@ public interface LevelWeather extends DataType {
     }
 
     /**
-     * {@return le temps qu'il fait ; Minecraft ne distingue que « il pleut » et « il y a de l'orage », vrais à partir de
-     * 0,5} Appelé tous les {@code dimensions.weatherTicks} ticks ; si l'appel lève, le monde suit la météo de
+     * {@return le temps qu'il fait ; la pluie et l'orage du monde vont vers ces forces, d'un centième par tick} Appelé tous les {@code dimensions.weatherTicks} ticks ; si l'appel lève, le monde suit la météo de
      * Minecraft et l'erreur est journalisée une fois par minute.
      *
      * @param level        le monde

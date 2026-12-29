@@ -309,11 +309,14 @@ final class Levels {
             DimensionRecord record = registry.get(id(level)).orElse(null);
             if (record != null && needsData(record)) {
                 drive(level, record, now, false);
-            } else if (level.dimension() == Level.OVERWORLD) {
-                pilots.remove(id(level));
-            } else if (level.serverLevelData instanceof EngineLevelData data) {
-                data.clocked(false);
-                data.weathered(false);
+            } else {
+                strength(level, -1, -1);
+                if (level.dimension() == Level.OVERWORLD) {
+                    pilots.remove(id(level));
+                } else if (level.serverLevelData instanceof EngineLevelData data) {
+                    data.clocked(false);
+                    data.weathered(false);
+                }
             }
         }
     }
@@ -361,6 +364,7 @@ final class Levels {
         }
         if (pilot.weather == null || !level.dimensionType().hasSkyLight()) {
             weathered(data, false);
+            strength(level, -1, -1);
         } else if (now >= pilot.nextWeather) {
             int period = SpaceConfig.WEATHER_TICKS.get();
             pilot.nextWeather = now + period;
@@ -371,12 +375,24 @@ final class Levels {
                 }
                 weathered(data, true);
                 // Deux périodes de minuterie : la prochaine pose arrive avant qu'elle ne s'éteigne.
-                level.setWeatherParameters(0, 2 * period, weather.rain() >= 0.5f, weather.thunder() >= 0.5f);
+                float rain = force(weather.rain());
+                float thunder = force(weather.thunder());
+                level.setWeatherParameters(0, 2 * period, rain > 0, thunder > 0);
+                strength(level, rain, thunder);
             } catch (RuntimeException e) {
                 weathered(data, false);
+                strength(level, -1, -1);
                 failed(pilot, false, now, record, e);
             }
         }
+    }
+
+    private static float force(float value) {
+        return value > 0 ? Math.min(value, 1) : 0;
+    }
+
+    private static void strength(ServerLevel level, float rain, float thunder) {
+        ((WeatherStrength) level).eriniumspace$strength(rain, thunder);
     }
 
     private static void clocked(Pilot pilot, @Nullable EngineLevelData data, boolean value) {

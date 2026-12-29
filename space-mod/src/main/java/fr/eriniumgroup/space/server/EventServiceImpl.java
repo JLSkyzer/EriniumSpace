@@ -12,11 +12,13 @@ import fr.eriniumgroup.space.api.spaceevents.EventRequest;
 import fr.eriniumgroup.space.api.spaceevents.EventService;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.ScenarioProgress;
+import fr.eriniumgroup.space.api.spaceevents.ScenarioStart;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEvent;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.events.Carried;
 import fr.eriniumgroup.space.core.events.ChainQueue;
 import fr.eriniumgroup.space.core.events.EventOverride;
 import fr.eriniumgroup.space.core.events.EventRegistry;
@@ -36,6 +38,7 @@ import java.util.OptionalDouble;
 import java.util.Random;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.ToIntFunction;
 import java.util.stream.Stream;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
@@ -68,7 +71,7 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
     /** Pourquoi le dernier départ de chaque événement ajouté à l'instant a été refusé. */
     private final Map<UUID, Refused.Reason> refusals = new HashMap<>();
     /** Les étapes de scénario refusées : laquelle, et à quel tick. Un redémarrage les retente aussitôt. */
-    private final Map<Id, Refusal> refusedSteps = new HashMap<>();
+    private final Map<String, Refusal> refusedSteps = new HashMap<>();
 
     private record Refusal(int step, int tick) {
     }
@@ -82,8 +85,9 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
         this.registry = new EventRegistry(space.simulation().store(), space.simulation().worldSeed(),
                 SpaceConfig.EVENT_HISTORY.get(), SpaceConfig.EVENT_CATCH_UP.get(),
                 law -> types.motions().type(law).map(MotionType::version).orElse(-1));
-        this.chains = new ChainQueue(space.simulation().store());
-        this.runs = new ScenarioRuns(space.simulation().store());
+        ToIntFunction<Id> laws = law -> types.motions().type(law).map(MotionType::version).orElse(-1);
+        this.chains = new ChainQueue(space.simulation().store(), laws);
+        this.runs = new ScenarioRuns(space.simulation().store(), laws);
         Stream.of(registry.problems(), chains.problems(), runs.problems()).flatMap(List::stream)
                 .forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
         registry.all().forEach(this::upgrade);
@@ -207,6 +211,7 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
             chains.remove(link.id());
             try {
                 Draft draft = new Draft(type, link.depth());
+                draft.take(link.given());
                 draft.prepare();
                 draft.add();
             } catch (RuntimeException e) {
@@ -223,9 +228,9 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
     private void advanceScenarios() {
         for (ScenarioRuns.Run run : runs.all()) {
             try {
-                scenario(run.scenario()).ifPresent(scenario -> advance(scenario, run.scenario()));
+                scenario(run.scenario()).ifPresent(scenario -> advance(scenario, run.key()));
             } catch (RuntimeException e) {
-                EriniumSpace.LOGGER.error("Scenario {} failed", run.scenario(), e);
+                EriniumSpace.LOGGER.error("Scenario {} failed", run.key(), e);
             }
         }
     }
@@ -234,9 +239,9 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
      * Fait avancer un scénario tant qu'il peut : un événement instantané laisse partir l'étape suivante dans le même
      * tour, au plus autant de fois qu'il y a d'étapes.
      */
-    private void advance(Scenario scenario, Id id) {
+    private void advance(Scenario scenario, String key) {
         for (int turn = 0; turn <= scenario.steps().size(); turn++) {
-            ScenarioRuns.Run run = runs.get(id).orElse(null);
+            ScenarioRuns.Run run = runs.get(key).orElse(null);
             if (run == null) {
                 return;
             }
@@ -245,18 +250,19 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
                 if (current != null && current.state() != SpaceEventImpl.State.ENDED) {
                     return;
                 }
-                next(scenario, run.step() + 1);
+                // Ses données ont pu changer pendant qu'il durait ; sorti de l'historique, on garde celles du départ.
+                next(scenario, run, current == null ? run.last() : new Carried(current.anchor(), current.data()));
                 continue;
             }
             if (run.step() >= scenario.steps().size()) {
-                runs.remove(id);
+                runs.remove(key);
                 return;
             }
             if (run.readyAt() > now() || full(scenario.steps().get(run.step()).type()) || waits(run)) {
                 return;
             }
             start(scenario.steps().get(run.step()), run);
-            if (runs.get(id).map(after -> after.event() == null).orElse(true)) {
+            if (runs.get(key).map(after -> after.event() == null).orElse(true)) {
                 return;
             }
         }
@@ -264,22 +270,23 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
 
     /** Cette étape ne sera retentée qu'après {@code events.scenarioRetrySeconds}. */
     private void postpone(ScenarioRuns.Run run) {
-        refusedSteps.put(run.scenario(), new Refusal(run.step(), space.server().getTickCount()));
+        refusedSteps.put(run.key(), new Refusal(run.step(), space.server().getTickCount()));
     }
 
     /** Vrai tant que le refus de cette étape est trop récent pour la retenter ({@code events.scenarioRetrySeconds}). */
     private boolean waits(ScenarioRuns.Run run) {
-        Refusal refusal = refusedSteps.get(run.scenario());
+        Refusal refusal = refusedSteps.get(run.key());
         return refusal != null && refusal.step() == run.step()
                 && space.server().getTickCount() - refusal.tick() < SpaceConfig.EVENT_SCENARIO_RETRY.get() * 20;
     }
 
-    private void next(Scenario scenario, int step) {
+    /** Passe à l'étape d'après, ou termine ce déroulement. */
+    private void next(Scenario scenario, ScenarioRuns.Run run, Carried last) {
+        int step = run.step() + 1;
         if (step >= scenario.steps().size()) {
-            runs.remove(scenario.id());
+            runs.remove(run.key());
         } else {
-            runs.put(new ScenarioRuns.Run(scenario.id(), step, now() + scenario.steps().get(step).delaySeconds(),
-                    null));
+            runs.put(run.at(step, now() + scenario.steps().get(step).delaySeconds(), last));
         }
     }
 
@@ -291,6 +298,10 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
         }
         Draft draft = new Draft(type, 0);
         try {
+            // Ce qu'on a donné au démarrage vaut pour toutes les étapes ; sinon ce que l'étape garde de la précédente.
+            Carried given = run.given();
+            draft.take(new Carried(given.anchor() != null ? given.anchor() : step.keepPlace() ? run.last().anchor() : null,
+                    given.data() != null ? given.data() : step.keepData() ? run.last().data() : null));
             draft.prepare();
         } catch (RuntimeException e) {
             EriniumSpace.LOGGER.error("Scenario {}: the event {} could not be prepared, tried again later", run.scenario(),
@@ -306,13 +317,14 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
             return;
         }
         // Noté avant l'ajout : un événement instantané se termine pendant celui-ci.
-        runs.put(new ScenarioRuns.Run(run.scenario(), run.step(), run.readyAt(), draft.id));
+        runs.put(run.started(draft.id, new Carried(draft.anchor,
+                new Blob(type.dataVersion(), Convert.bytes(draft.data)))));
         // Vide sans refus : terminé aussitôt et déjà sorti de l'historique ({@code events.history} à zéro).
         if (draft.add().isEmpty() && refusals.containsKey(draft.id)) {
             runs.put(run);
             postpone(run);
         } else {
-            refusedSteps.remove(run.scenario());
+            refusedSteps.remove(run.key());
         }
     }
 
@@ -498,11 +510,26 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
                         type.id());
                 return;
             }
-            if (!chains.add(link.type(), now() + link.delaySeconds(), depth, SpaceConfig.EVENT_MAX_PENDING.get())) {
+            Carried given;
+            try {
+                given = carried(link.anchor(), link.data());
+            } catch (RuntimeException e) {
+                EriniumSpace.LOGGER.error("Chained space event {} dropped: its place or data cannot be kept", link.type(),
+                        e);
+                continue;
+            }
+            if (!chains.add(link.type(), now() + link.delaySeconds(), depth, SpaceConfig.EVENT_MAX_PENDING.get(),
+                    given)) {
                 EriniumSpace.LOGGER.warn("Chained space event {} dropped: events.maxPending is reached", link.type());
                 return;
             }
         }
+    }
+
+    /** La place vérifiée et les données d'un mod, telles qu'elles seront gardées. */
+    private Carried carried(Optional<Anchor> anchor, Optional<CompoundTag> data) {
+        return new Carried(anchor.map(this::checked).orElse(null),
+                data.map(content -> new Blob(0, Convert.bytes(content))).orElse(null));
     }
 
     // Services
@@ -616,6 +643,12 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
             this.depth = depth;
         }
 
+        /** Ce qu'un autre lui donne, au lieu de ce que son type dirait. */
+        void take(Carried given) {
+            anchor = given.anchor();
+            data = given.data() == null ? null : Convert.tag(given.data().bytes());
+        }
+
         void prepare() {
             Random random = new Random(id.getLeastSignificantBits());
             if (anchor == null) {
@@ -655,17 +688,26 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
     }
 
     @Override
-    public ScenarioProgress startScenario(Id id) {
+    public SpaceEvent setEnd(UUID id, double time) {
+        onServerThread();
+        return view(registry.setEnd(Objects.requireNonNull(id, "id"), time));
+    }
+
+    @Override
+    public ScenarioProgress startScenario(Id id, ScenarioStart start) {
         onServerThread();
         Scenario scenario = scenario(Objects.requireNonNull(id, "scenario"))
                 .orElseThrow(() -> new IllegalArgumentException("unknown scenario " + id));
-        if (runs.get(id).isPresent()) {
-            throw Convert.refused(Refused.Reason.IN_USE, "scenario " + id + " is already running");
+        String instance = Objects.requireNonNull(start, "start").instance();
+        String key = ScenarioRuns.key(id, instance);
+        if (runs.get(key).isPresent()) {
+            throw Convert.refused(Refused.Reason.IN_USE, "scenario " + key + " is already running");
         }
-        refusedSteps.remove(id);
-        ScenarioRuns.Run run = new ScenarioRuns.Run(id, 0, now() + scenario.steps().get(0).delaySeconds(), null);
+        refusedSteps.remove(key);
+        ScenarioRuns.Run run = new ScenarioRuns.Run(id, instance, 0, now() + scenario.steps().get(0).delaySeconds(),
+                null, carried(start.anchor(), start.data()), Carried.NONE);
         if (!runs.put(run)) {
-            throw Convert.refused(Refused.Reason.NEWER_DATA, "the saved progress of scenario " + id + " is unreadable");
+            throw Convert.refused(Refused.Reason.NEWER_DATA, "the saved progress of scenario " + key + " is unreadable");
         }
         return progress(run);
     }
@@ -673,8 +715,22 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
     @Override
     public boolean stopScenario(Id id) {
         onServerThread();
-        refusedSteps.remove(Objects.requireNonNull(id, "scenario"));
-        return runs.remove(id);
+        Objects.requireNonNull(id, "scenario");
+        boolean stopped = false;
+        for (ScenarioRuns.Run run : runs.all()) {
+            if (run.scenario().equals(id)) {
+                stopped |= stopScenario(id, run.instance());
+            }
+        }
+        return stopped;
+    }
+
+    @Override
+    public boolean stopScenario(Id id, String instance) {
+        onServerThread();
+        String key = ScenarioRuns.key(Objects.requireNonNull(id, "scenario"), Objects.requireNonNull(instance, "instance"));
+        refusedSteps.remove(key);
+        return runs.remove(key);
     }
 
     @Override
@@ -684,7 +740,7 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
     }
 
     private ScenarioProgress progress(ScenarioRuns.Run run) {
-        return new ScenarioProgress(run.scenario(), run.step(),
+        return new ScenarioProgress(run.scenario(), run.instance(), run.step(),
                 scenario(run.scenario()).map(scenario -> scenario.steps().size()).orElse(0),
                 Optional.ofNullable(run.event()));
     }

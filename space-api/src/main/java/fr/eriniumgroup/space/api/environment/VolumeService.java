@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.api.environment;
 import fr.eriniumgroup.space.api.zones.Zone;
 import fr.eriniumgroup.space.core.Owner;
 import java.util.Collection;
+import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 
@@ -14,7 +15,7 @@ import net.minecraft.server.level.ServerLevel;
  *
  * <p>Il est recontrôlé toutes les {@code environment.volume.recheckSeconds} secondes, et peu après qu'un bloc est cassé
  * ou posé dans sa boîte (pas plus souvent que {@code environment.volume.minRecheckTicks}). Un piston, une explosion, un
- * fluide ou une porte ne sont vus qu'au recontrôle suivant. Un tick ne recontrôle pas plus de
+ * fluide ou une porte ne sont vus qu'au recontrôle suivant, ou dès qu'un mod le demande ({@link #recheck}). Un tick ne recontrôle pas plus de
  * {@code environment.volume.blocksPerTick} blocs, plus le volume commencé : les autres attendent. Un volume dont les
  * chunks ne sont pas chargés garde son état ; rien n'est jamais chargé pour lui.
  *
@@ -80,6 +81,27 @@ public interface VolumeService {
      * @throws IllegalArgumentException si la zone n'est pas un volume
      */
     void release(Zone volume);
+
+    /**
+     * Recontrôle ce volume tout de suite, hors du budget du tick, et applique ce qu'il trouve : {@code leaking}, la forme
+     * et les {@link VolumeEvent} sont à jour au retour.
+     *
+     * @param volume la zone du volume
+     * @return ce qui a été trouvé ; vide si les chunks du volume ne sont pas chargés : il garde son état
+     * @throws IllegalArgumentException si la zone n'est pas un volume
+     */
+    Optional<Volume> recheck(Zone volume);
+
+    /**
+     * Marque à revoir les volumes dont la boîte contient ce bloc ou le touche, comme un bloc cassé : pour un changement
+     * que le moteur ne voit pas (la porte d'un mod, un piston). Le contrôle suit, pas avant
+     * {@code environment.volume.minRecheckTicks} depuis le précédent.
+     *
+     * @param level le monde
+     * @param pos   le bloc changé
+     * @return le nombre de volumes à revoir
+     */
+    int recheck(ServerLevel level, BlockPos pos);
 
     /** {@return les volumes pressurisés} */
     Collection<Zone> volumes();

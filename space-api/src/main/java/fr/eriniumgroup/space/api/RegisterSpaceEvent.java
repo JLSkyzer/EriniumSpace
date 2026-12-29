@@ -17,6 +17,7 @@ import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.MachineOwners;
 import fr.eriniumgroup.space.api.surfaces.SurfaceProvider;
 import fr.eriniumgroup.space.api.regions.RegionType;
+import fr.eriniumgroup.space.api.spaceevents.EventCondition;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
@@ -32,6 +33,8 @@ import fr.eriniumgroup.space.api.vessels.VesselType;
 import fr.eriniumgroup.space.api.zones.ZoneShape;
 import fr.eriniumgroup.space.api.zones.ZoneType;
 import fr.eriniumgroup.space.core.Id;
+import com.google.gson.JsonElement;
+import java.util.function.Function;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.DominanceRule;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
@@ -245,6 +248,14 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param scenario le scénario
      */
     public abstract void scenario(Scenario scenario);
+
+    /**
+     * Déclare une condition utilisable dans les scénarios des data packs : {@code {"yourmod:name": <valeur>}}.
+     *
+     * @param id     son nom, dans l'espace de noms du mod
+     * @param reader lit la valeur ; une valeur illisible lève {@link IllegalArgumentException} et écarte le fichier
+     */
+    public abstract void eventCondition(Id id, Function<JsonElement, EventCondition> reader);
 
     /**
      * Déclare une sorte de propriétaire : faction, ville, entreprise.

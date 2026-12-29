@@ -12,6 +12,7 @@ import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
 import fr.eriniumgroup.space.api.meteors.Meteor;
 import fr.eriniumgroup.space.api.meteors.MeteorCrater;
 import fr.eriniumgroup.space.api.meteors.MeteorEndEvent;
+import fr.eriniumgroup.space.api.meteors.MeteorEntityHitEvent;
 import fr.eriniumgroup.space.api.meteors.MeteorImpactEvent;
 import fr.eriniumgroup.space.api.meteors.MeteorService;
 import fr.eriniumgroup.space.api.meteors.MeteorSpec;
@@ -69,6 +70,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Pig;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -92,6 +94,8 @@ public final class MeteorGameTests {
     private static final Id QUOTA = new Id("eriniumspace_quota", "rock");
     private static final Id STRAIGHT = new Id(EriniumSpace.ID, "test_straight");
     private static final Id BEACON = new Id(EriniumSpace.ID, "test_beacon");
+    /** Un cratère d'un bloc d'air au point touché, qui passe outre toutes les protections. */
+    private static final Id RUTHLESS = new Id(EriniumSpace.ID, "test_ruthless");
     private static final Id STORM = new Id(EriniumSpace.ID, "test_meteor_storm");
     private static final Id STORM_SCENARIO = new Id(EriniumSpace.ID, "test_meteor_scenario");
     private static final Id OVERWORLD = Id.parse("minecraft:overworld");
@@ -110,6 +114,9 @@ public final class MeteorGameTests {
     /** Parmi ces dernières, celles que l'écouteur laisse ensuite continuer leur vol. */
     private static final Set<UUID> NOT_CONSUMED = new HashSet<>();
     private static final Map<UUID, Integer> ENDS = new HashMap<>();
+    /** Les entités que chaque météorite a rencontrées, et celles qu'un écouteur dévie à la première. */
+    private static final Map<UUID, List<UUID>> MET = new HashMap<>();
+    private static final Set<UUID> DEFLECTED = new HashSet<>();
     private static boolean listening;
     /** Où la tempête d'essai lance sa météorite ; {@code null} : nulle part. */
     private static Vec3d stormEntry;
@@ -129,6 +136,12 @@ public final class MeteorGameTests {
             plan.block(0, 0, 0, "minecraft:gold_block");
             plan.block(0, 1, 0, "minecraft:diamond_block");
             return Optional.of(new MeteorCrater(plan.build(), impact.block()));
+        });
+        event.meteorCrater(RUTHLESS, impact -> {
+            Blueprint.Builder plan = Blueprint.builder(1, 1, 1);
+            plan.block(0, 0, 0, "minecraft:air");
+            return Optional.of(new MeteorCrater(plan.build(), impact.block(),
+                    java.util.EnumSet.allOf(MeteorCrater.Protection.class)));
         });
         event.eventType(new SpaceEventType() {
             @Override
@@ -180,6 +193,13 @@ public final class MeteorGameTests {
             if (CANCEL_ON_HIT.contains(id)) {
                 event.setConsumed(!NOT_CONSUMED.contains(id));
                 event.meteor().cancel();
+            }
+        });
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, MeteorEntityHitEvent.class, event -> {
+            UUID id = event.meteor().id();
+            MET.computeIfAbsent(id, ignored -> new ArrayList<>()).add(event.entity().getUUID());
+            if (DEFLECTED.contains(id)) {
+                event.meteor().setVelocity(new Vec3d(20, 0, 0));
             }
         });
         MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, MeteorEndEvent.class,
@@ -388,6 +408,167 @@ public final class MeteorGameTests {
         return area.level.getEntities(EntityType.FALLING_BLOCK, new AABB(area.x - 60, FLOOR - DEPTH, area.z - 60,
                 area.x + 60, FLOOR + 80, area.z + 60), each -> each.getTags().contains("eriniumspace_meteor"))
                 .stream().map(FallingBlockEntity.class::cast).toList();
+    }
+
+    // Les rencontres, la déviation, les chunks, les protections
+
+    /** Une créature sur le chemin, ni poussée ni blessée par le moteur. */
+    private static Pig target(Area area, double height) {
+        Pig pig = EntityType.PIG.create(area.level);
+        pig.setNoAi(true);
+        pig.setNoGravity(true);
+        Vec3d at = area.at(0.5, height, 0.5);
+        pig.moveTo(at.x(), at.y(), at.z(), 0, 0);
+        area.level.addFreshEntity(pig);
+        area.entities.add(pig);
+        return pig;
+    }
+
+    /** Une météorite qui descend tout droit sur le milieu, sans cratère. */
+    private static MeteorSpec.Builder falling(Area area) {
+        return meteor(area.at(0.5, 20, 0.5), new Vec3d(0, -20, 0), 100).trajectory(STRAIGHT)
+                .crater(MeteorSpec.NO_CRATER);
+    }
+
+    @GameTest(template = "empty", batch = "meteorEntities", timeoutTicks = 900)
+    public static void aMeteorMeetsCreaturesAndTheModDecides(GameTestHelper helper) {
+        Area area = new Area(helper, 30);
+        Meteor[] meteors = new Meteor[2];
+        Pig[] pig = new Pig[1];
+        ready(helper, area)
+                .thenExecute(step(area, () -> {
+                    pig[0] = target(area, 6);
+                    meteors[0] = area.spawn(falling(area));
+                }))
+                .thenWaitUntil(until(() -> landed(helper, meteors[0])))
+                .thenExecute(step(area, () -> {
+                    helper.assertTrue(MET.getOrDefault(meteors[0].id(), List.of()).equals(List.of(pig[0].getUUID())),
+                            "met " + MET.get(meteors[0].id()));
+                    helper.assertTrue(meteors[0].position().y() < FLOOR + 1, "it stopped at " + meteors[0].position());
+                    helper.assertTrue(pig[0].isAlive() && pig[0].getHealth() == pig[0].getMaxHealth(), "hurt");
+                    Settings.hold(SpaceConfig.METEOR_STOP_AT_ENTITIES, true);
+                }))
+                .thenWaitUntil(until(() -> helper.assertTrue(Settings.settled(), "settings")))
+                .thenIdle(2)
+                .thenExecute(step(area, () -> meteors[1] = area.spawn(falling(area))))
+                .thenWaitUntil(until(() -> landed(helper, meteors[1])))
+                .thenExecute(step(area, () -> {
+                    helper.assertTrue(meteors[1].state() == Meteor.State.IMPACTED && meteors[1].position().y() > FLOOR + 4,
+                            "it went on: " + meteors[1].state() + " at " + meteors[1].position());
+                    helper.assertTrue(pig[0].isAlive() && pig[0].getHealth() == pig[0].getMaxHealth(), "hurt");
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "meteorDeflected", timeoutTicks = 900)
+    public static void aMeteorCanBeDeflected(GameTestHelper helper) {
+        Area area = new Area(helper, 31);
+        Meteor[] meteors = new Meteor[2];
+        ready(helper, area)
+                .thenExecute(step(area, () -> {
+                    target(area, 6);
+                    meteors[0] = area.spawn(falling(area));
+                    DEFLECTED.add(meteors[0].id());
+                }))
+                .thenIdle(40)
+                .thenExecute(step(area, () -> {
+                    Vec3d at = meteors[0].position();
+                    helper.assertTrue(meteors[0].state() == Meteor.State.FALLING && at.y() > FLOOR + 3
+                            && at.x() > area.x + 3, "not deflected: " + meteors[0].state() + " at " + at);
+                    meteors[0].setMass(500);
+                    helper.assertTrue(meteors[0].mass() == 500, "mass " + meteors[0].mass());
+                    meteors[0].setPosition(area.at(3.5, 12, 3.5));
+                    helper.assertTrue(meteors[0].position().equals(area.at(3.5, 12, 3.5)), "not moved");
+                    try {
+                        meteors[0].setVelocity(new Vec3d(1.0e8, 0, 0));
+                        helper.fail("a velocity over meteors.maxSpeed was taken");
+                    } catch (IllegalArgumentException expected) {
+                        // Comme au lancement.
+                    }
+                    meteors[0].setVelocity(new Vec3d(0, -20, 0));
+                }))
+                .thenWaitUntil(until(() -> landed(helper, meteors[0])))
+                .thenExecute(step(area, () -> {
+                    Vec3d at = meteors[0].position();
+                    helper.assertTrue(meteors[0].state() == Meteor.State.IMPACTED && Math.abs(at.x() - area.x - 3.5) < 1
+                            && at.y() < FLOOR + 1, "it came down elsewhere: " + at);
+                    // Finie, elle ne bouge plus.
+                    meteors[0].setVelocity(new Vec3d(5, 0, 0));
+                    helper.assertTrue(meteors[0].velocity().x() == 0, "a finished meteor changed");
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "meteorWaits", timeoutTicks = 900)
+    public static void aMeteorMayWaitForOrLoadUnloadedChunks(GameTestHelper helper) {
+        Area area = new Area(helper, 32);
+        Meteor[] meteors = new Meteor[3];
+        ready(helper, area)
+                .thenExecute(step(area, () -> area.air(0, 0)))
+                .thenIdle(2)
+                .thenExecute(step(area, () -> meteors[0] = area.spawn(meteor(area.at(0, 10, 0), new Vec3d(80, 0, 0), 100)
+                        .trajectory(STRAIGHT).unloadedChunks(MeteorSpec.UnloadedChunks.WAIT))))
+                .thenIdle(120)
+                .thenExecute(step(area, () -> {
+                    Vec3d at = meteors[0].position();
+                    helper.assertTrue(meteors[0].state() == Meteor.State.FALLING && at.x() > area.x + 30
+                            && at.x() < area.x + 400, "not waiting: " + meteors[0].state() + " at " + at);
+                    helper.assertTrue(meteors[0].velocity().x() == 80, "its velocity changed: " + meteors[0].velocity());
+                    helper.assertTrue(area.level.getChunkSource()
+                            .getChunkNow((BlockPos.containing(at.x() + 8, at.y(), at.z()).getX() >> 4) + 1,
+                                    area.z >> 4) == null, "the chunk ahead was loaded");
+                    meteors[0].cancel();
+                    // Sans demande de sa part, le réglage décide.
+                    Settings.hold(SpaceConfig.METEOR_UNLOADED_CHUNKS, MeteorSpec.UnloadedChunks.LOAD);
+                }))
+                .thenWaitUntil(until(() -> helper.assertTrue(Settings.settled(), "settings")))
+                .thenIdle(2)
+                .thenExecute(step(area, () -> meteors[1] = area.spawn(meteor(area.at(0, 10, 0), new Vec3d(80, 0, 0), 100)
+                        .trajectory(STRAIGHT))))
+                .thenWaitUntil(until(() -> {
+                    Chunks.pace(area.level);
+                    helper.assertTrue(meteors[1].position().x() > area.x + 450, "stuck " + meteors[1].state() + " at "
+                            + meteors[1].position());
+                }))
+                .thenExecute(step(area, () -> {
+                    meteors[1].cancel();
+                    // Partie d'un chunk que personne n'a chargé, elle tombe jusqu'au sol.
+                    meteors[2] = area.spawn(meteor(area.at(5_000, 10, 0), new Vec3d(0, -60, 0), 100).trajectory(STRAIGHT)
+                            .crater(MeteorSpec.NO_CRATER));
+                }))
+                .thenWaitUntil(until(() -> {
+                    Chunks.pace(area.level);
+                    landed(helper, meteors[2]);
+                }))
+                .thenExecute(step(area, () -> {
+                    helper.assertTrue(meteors[2].state() == Meteor.State.IMPACTED,
+                            "it ended " + meteors[2].state() + " at " + meteors[2].position());
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "meteorRuthless", timeoutTicks = 900)
+    public static void aCraterLawMayIgnoreProtections(GameTestHelper helper) {
+        Area area = new Area(helper, 33);
+        Meteor[] meteor = new Meteor[1];
+        BlockPos struck = new BlockPos(area.x, FLOOR - 1, area.z);
+        ready(helper, area)
+                .thenExecute(step(area, () -> {
+                    area.level.setBlock(struck, Blocks.BEDROCK.defaultBlockState(), Block.UPDATE_CLIENTS);
+                    area.protect(new Box(area.x - HALF, FLOOR - DEPTH, area.z - HALF, area.x + HALF, FLOOR + 8,
+                            area.z + HALF));
+                    meteor[0] = area.spawn(meteor(area.at(0.5, 30, 0.5), new Vec3d(0, -60, 0), 2000).crater(RUTHLESS));
+                }))
+                .thenWaitUntil(until(() -> done(helper, meteor[0])))
+                .thenExecute(step(area, () -> {
+                    helper.assertTrue(area.level.getBlockState(struck).isAir(), "kept " + area.level.getBlockState(struck));
+                    helper.assertTrue(meteor[0].refusedCells() == 0, "refused " + meteor[0].refusedCells());
+                    area.close();
+                }))
+                .thenSucceed();
     }
 
     // Le vol

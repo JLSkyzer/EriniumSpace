@@ -41,6 +41,7 @@ Every other setting is the same for the whole server.
 | `events.maxChainDepth` | `8` | How many events one chain may bring after the first |
 | `events.maxPending` | `256` | Chained events waiting for their time; past it, further ones are dropped and logged |
 | `events.tickSeconds` | `1` | Real seconds between two checks of the running events: their while conditions and their `onTick` |
+| `events.checkTicks` | `20` | Server ticks between two checks of the space events: starting what is due, ending what is over, following chains, advancing scenarios. `events.tickSeconds` cannot go faster than this |
 | `events.restartGraceSeconds` | `30` | Real seconds after a start during which the while conditions of the events that began before it are not judged, so that players have time to come back |
 | `events.scenarioRetrySeconds` | `30` | Real seconds (20 server ticks each) a scenario waits before trying again a step that was refused (a condition of its event type false, `events.maxActive` reached, or its start cancelled by a mod); `0` tries at every check. The step's own condition is still read at every check. Not kept across a restart |
 | `travel.defaultSpeed` | `8000` | Metres per universe second of a voyage, when nothing else decides |
@@ -563,7 +564,7 @@ of the dimension) and per zone. Zones that are never given (cells, hidden) keep 
 |---|---|---|
 | `weather.axionEngine` | `true` | Give the declared wind, rain and wet ground to AxionEngine. Needs `environment.axion.push` |
 | `weather.solar.law` | `eriniumspace:fixed` | `eriniumspace:fixed` (the activity below), `eriniumspace:seeded_cycle` (drawn from the universe seed, one value per period, joined smoothly), or a law a mod registers. A law that does not exist or fails: `fixed`, reported once, and the setting is kept |
-| `weather.solar.activity` | `0.0` | Activity given by `eriniumspace:fixed`, from 0 to 1 |
+| `weather.solar.activity` | `0.0` | Activity given by `eriniumspace:fixed`, from 0 to 1 (a mod's law or storm may go past 1) |
 | `weather.solar.period` | `7200.0` | Seconds of universe time between two draws of `eriniumspace:seeded_cycle` |
 | `weather.solar.stars` | `[]` | Stars with their own law or numbers, one line each: `"namespace:star law=namespace:law period=3600 activity=0.5"`. What a line leaves out is taken above; a line that cannot be read is reported and ignored whole |
 | `weather.solar.radiationGain` | `1.0` | At full activity, the radiation of the star is multiplied by 1 plus this |
@@ -596,6 +597,8 @@ given up. A vessel it hits receives an impulse and an event, never damage.
 | `meteors.areaChunks` | `8` | The radius, in chunks, of "one place" for `maxPerChunkRadius` |
 | `meteors.craftHitRadius` | `4.0` | A meteor passing this close to the place of a vessel hits it, in blocks; `0`: vessels are never hit |
 | `meteors.impulseEfficiency` | `1.0` | Share of the momentum (mass x speed) a hit vessel receives |
+| `meteors.stopAtEntities` | `false` | A meteor stops on the first player, creature or other entity it meets (no damage either way); a `MeteorEntityHitEvent` listener may decide for each |
+| `meteors.unloadedChunks` | `ABANDON` | What a meteor does when its path reaches a chunk that is not loaded: `ABANDON` (lost), `WAIT` (stops there until it is loaded) or `LOAD` (loads it, and its neighbours, for as long as it needs it, its crater included). `MeteorSpec.unloadedChunks` decides for one meteor |
 | `meteors.maxFlightSeconds` | `120` | A meteor still flying after this is given up |
 | `meteors.maxSpeed` | `2000.0` | Fastest speed a meteor may be asked or become, in m/s; from 1 to 1000000000; a law that moves it further than twice that in a tick gives it up |
 | `meteors.densityPerKpa` | `1.225 / 101.325` | Air density, in kg/m³, per kilopascal of the pressure of the environment (1.225 at sea level) |
@@ -686,7 +689,8 @@ air when it is full (a closed door does on the side it covers, an open door does
 air found.
 
 It is checked again every `environment.volume.recheckSeconds`, and shortly after a block is broken or placed in or
-around it. A piston, an explosion, a liquid or a door are only seen at the next check. Holed or too big, it keeps its
+around it. A piston, an explosion, a liquid or a door are only seen at the next check, or at once when a mod asks
+(`VolumeService.recheck`). Holed or too big, it keeps its
 blocks and its gravity, but its pressure moves towards the pressure around it, `environment.volume.leakPerSecond` kPa a
 second; once there, its composition and temperature are gone too. Where nothing says a pressure around it (an ordinary
 Minecraft world), there is nothing to move towards: the volume stops saying its air at once. Repaired, it has its values back at once; a mod that

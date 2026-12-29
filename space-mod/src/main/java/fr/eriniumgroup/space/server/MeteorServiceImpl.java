@@ -116,7 +116,9 @@ final class MeteorServiceImpl implements MeteorService {
         Id dimension = Convert.dimension(level);
         limits(from, dimension, spec.kind(), spec.entry());
         Vec3d entry = spec.entry();
-        if (entry.y() < level.getMaxBuildHeight() && level.getChunkSource()
+        // Partir d'un chunk absent ne se peut que pour qui attend ou charge.
+        if (spec.unloadedChunks().orElseGet(() -> SpaceConfig.METEOR_UNLOADED_CHUNKS.at(from))
+                == MeteorSpec.UnloadedChunks.ABANDON && entry.y() < level.getMaxBuildHeight() && level.getChunkSource()
                 .getChunkNow(BlockPos.containing(entry.x(), entry.y(), entry.z()).getX() >> 4,
                         BlockPos.containing(entry.x(), entry.y(), entry.z()).getZ() >> 4) == null) {
             throw new SpaceRefusedException(SpaceRefusedException.UNREACHABLE, "a meteor cannot start in a chunk that is not loaded");
@@ -316,6 +318,7 @@ final class MeteorServiceImpl implements MeteorService {
             return;
         }
         ServerLevel level = flight.level();
+        flight.loadFor(crater);
         CraterPlan.Filtered filtered = CraterPlan.filter(space, level, crater);
         flight.refused(filtered.refused());
         String later = filtered.busy() ? "another construction holds the place" : null;

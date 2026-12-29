@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
@@ -158,14 +159,19 @@ final class CraterPlan {
 
     /**
      * Retire du plan les places hors du monde, celles qui ont déjà l'état voulu, les blocs incassables, les blocs à
-     * données (sauf réglage) et ce qu'une région ne laisse pas exploser. Une place d'un chunk non chargé est gardée telle
+     * données (sauf réglage) et ce qu'une région ne laisse pas exploser, sauf les protections auxquelles le cratère passe
+     * outre. Une place d'un chunk non chargé est gardée telle
      * quelle : la pose sera refusée, et réessayée.
      */
     static Filtered filter(SpaceServer space, ServerLevel level, MeteorCrater crater) {
         Blueprint plan = crater.plan();
         BlockPos origin = crater.origin();
         Id dimension = Convert.dimension(level);
-        boolean destroyData = SpaceConfig.METEOR_DESTROY_BLOCK_ENTITIES.at(space.environment().place(level, origin));
+        Set<MeteorCrater.Protection> ignores = crater.ignores();
+        boolean destroyData = ignores.contains(MeteorCrater.Protection.BLOCK_ENTITIES)
+                || SpaceConfig.METEOR_DESTROY_BLOCK_ENTITIES.at(space.environment().place(level, origin));
+        boolean breakAll = ignores.contains(MeteorCrater.Protection.UNBREAKABLE);
+        boolean anywhere = ignores.contains(MeteorCrater.Protection.REGIONS);
         List<String> palette = plan.palette();
         BlockState[] wanted = new BlockState[palette.size()];
         for (int i = 1; i < wanted.length; i++) {
@@ -201,8 +207,8 @@ final class CraterPlan {
                         if (current == wanted[entry]) {
                             continue;
                         }
-                        if (current.getDestroySpeed(level, at) < 0 || !destroyData && current.hasBlockEntity()
-                                || !RegionProtection.mayChange(level, at, RegionType.EXPLOSION, null, null)) {
+                        if (!breakAll && current.getDestroySpeed(level, at) < 0 || !destroyData && current.hasBlockEntity()
+                                || !anywhere && !RegionProtection.mayChange(level, at, RegionType.EXPLOSION, null, null)) {
                             refused++;
                             continue;
                         }
@@ -215,7 +221,7 @@ final class CraterPlan {
         for (EntityData entity : plan.entities()) {
             BlockPos place = BlockPos.containing(origin.getX() + entity.x(), origin.getY() + entity.y(),
                     origin.getZ() + entity.z());
-            if (level.getChunkSource().getChunkNow(place.getX() >> 4, place.getZ() >> 4) == null
+            if (anywhere || level.getChunkSource().getChunkNow(place.getX() >> 4, place.getZ() >> 4) == null
                     || RegionProtection.mayChange(level, place, RegionType.EXPLOSION, null, null)) {
                 entities.add(entity);
             } else {
@@ -240,6 +246,6 @@ final class CraterPlan {
         java.util.Set<Integer> indices = new java.util.HashSet<>(kept.values());
         return Optional.of(new MeteorCrater(new Blueprint(plan.sizeX(), plan.sizeY(), plan.sizeZ(), plan.palette(), left,
                 plan.blockData().stream().filter(data -> indices.contains(data.index())).toList(), entities,
-                plan.anchors(), plan.dataVersion(), plan.meta()), crater.origin()));
+                plan.anchors(), plan.dataVersion(), plan.meta()), crater.origin(), crater.ignores()));
     }
 }

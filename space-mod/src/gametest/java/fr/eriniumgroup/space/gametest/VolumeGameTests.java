@@ -568,6 +568,42 @@ public final class VolumeGameTests {
                 .thenSucceed();
     }
 
+    /** Un mod qui change un bloc sans que le moteur le voie fait revoir le volume, tout de suite ou au plus tôt. */
+    @GameTest(template = "empty", batch = "volumeAsked", timeoutTicks = 200)
+    public static void aVolumeIsCheckedAgainWhenAsked(GameTestHelper helper) {
+        Room room = new Room(helper, 9, 3, Blocks.GLASS);
+        hold(3_600, 1);
+        listen();
+        Zone[] zone = new Zone[1];
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    zone[0] = volumes(helper).pressurize(room.level, room.middle(), air(9.81));
+                    room.set(room.wall(), Blocks.AIR);
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    helper.assertTrue(!volumes(helper).leaking(zone[0]), "seen without being asked");
+                    helper.assertTrue(!volumes(helper).recheck(zone[0]).orElseThrow().sealed(), "found sealed");
+                    helper.assertTrue(volumes(helper).leaking(zone[0]), "not applied at once");
+                    helper.assertTrue(heard(VolumeEvent.Kind.LEAKING, zone[0]) == 1, "not announced");
+                    room.set(room.wall(), Blocks.GLASS);
+                    helper.assertTrue(volumes(helper).recheck(room.level, room.wall()) == 1, "no volume near");
+                    helper.assertTrue(volumes(helper).recheck(room.level, room.wall().west(40)) == 0, "a far block");
+                    helper.assertTrue(volumes(helper).leaking(zone[0]), "a mark is not a check");
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    helper.assertTrue(!volumes(helper).leaking(zone[0]), "the marked volume was not checked");
+                    helper.assertTrue(volumes(helper).recheck(zone[0]).orElseThrow().sealed(), "not sealed");
+                    volumes(helper).release(zone[0]);
+                    room.unload();
+                    Settings.reset();
+                })
+                .thenSucceed();
+    }
+
     /** Une porte fermée retient l'air, ouverte non ; la manœuvrer sans cesse ne fait pas plus de balayages. */
     @GameTest(template = "empty", batch = "volumeDoor", timeoutTicks = 400)
     public static void aDoorOpeningEveryTickDoesNotFlood(GameTestHelper helper) {

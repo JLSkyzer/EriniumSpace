@@ -30,6 +30,7 @@ public final class SpaceConfig {
     public static final Setting<Integer> EVENT_TICK_SECONDS;
     public static final Setting<Integer> EVENT_RESTART_GRACE;
     public static final Setting<Integer> EVENT_SCENARIO_RETRY;
+    public static final Setting<Integer> EVENT_CHECK_TICKS;
 
     public static final Setting<Integer> DEFAULT_SPEED;
     public static final Setting<Integer> MINIMUM_VOYAGE_SECONDS;
@@ -92,6 +93,8 @@ public final class SpaceConfig {
     public static final Setting<Boolean> METEOR_DESTROY_BLOCK_ENTITIES;
     public static final Setting<Boolean> METEOR_ANNOUNCE;
     public static final Setting<Integer> METEOR_ANNOUNCE_TICKS;
+    public static final Setting<Boolean> METEOR_STOP_AT_ENTITIES;
+    public static final Setting<fr.eriniumgroup.space.api.meteors.MeteorSpec.UnloadedChunks> METEOR_UNLOADED_CHUNKS;
     public static final Setting<Integer> STRUCTURES_MAX_VOLUME;
     public static final Setting<Integer> STRUCTURES_MAX_ENTITIES;
     public static final Setting<Integer> STRUCTURES_MAX_FILE_BYTES;
@@ -225,6 +228,8 @@ public final class SpaceConfig {
         EVENT_SCENARIO_RETRY = global(builder.comment("Real seconds a scenario waits before trying again a step that was refused: a",
                 "condition of its event type false, events.maxActive reached, or its start cancelled by a mod.",
                 "0: tried again at every check.").defineInRange("scenarioRetrySeconds", 30, 0, 86_400));
+        EVENT_CHECK_TICKS = global(builder.comment("Ticks between two checks of the space events: starting what is due, ending what is",
+                "over, following chains and advancing scenarios.").defineInRange("checkTicks", 20, 1, 72_000));
         builder.pop();
 
         builder.push("travel");
@@ -662,6 +667,13 @@ public final class SpaceConfig {
                 "trail from far.").define("announce", true));
         METEOR_ANNOUNCE_TICKS = placed(builder.comment("Ticks between two positions sent for an announced meteor.")
                 .defineInRange("announceTicks", 20, 1, 1200));
+        METEOR_STOP_AT_ENTITIES = placed(builder.comment("Whether a meteor stops on the first entity it meets (no damage is ",
+                "done either way). A listener of MeteorEntityHitEvent may decide otherwise for each.")
+                .define("stopAtEntities", false));
+        METEOR_UNLOADED_CHUNKS = placed(builder.comment("What a meteor does when its path reaches a chunk that is not loaded:",
+                "ABANDON (it is lost), WAIT (it stops there until the chunk is loaded) or LOAD (it loads the chunk while it",
+                "needs it). A mod may choose for each meteor (MeteorSpec).")
+                .defineEnum("unloadedChunks", fr.eriniumgroup.space.api.meteors.MeteorSpec.UnloadedChunks.ABANDON));
         builder.pop();
 
         SPEC = builder.build();

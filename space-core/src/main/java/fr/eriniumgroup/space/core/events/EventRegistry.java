@@ -229,6 +229,15 @@ public final class EventRegistry {
         return put(event.withData(data));
     }
 
+    /** @throws IllegalArgumentException s'il n'est ni en cours ni programmé, ou si la fin précède le début */
+    public SpaceEventImpl setEnd(UUID id, double end) {
+        SpaceEventImpl event = events.get(id);
+        if (event == null || event.state() == SpaceEventImpl.State.ENDED) {
+            throw new IllegalArgumentException("no active or scheduled event " + id);
+        }
+        return put(event.withEnd(end));
+    }
+
     /** Récrit un événement connu : conversion de ses données au chargement. */
     public SpaceEventImpl update(SpaceEventImpl event) {
         if (!events.containsKey(event.id())) {

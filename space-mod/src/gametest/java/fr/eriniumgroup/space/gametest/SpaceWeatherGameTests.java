@@ -254,6 +254,43 @@ public final class SpaceWeatherGameTests {
                 .thenSucceed();
     }
 
+    @GameTest(template = "empty", batch = "weatherStorms", timeoutTicks = 300)
+    public static void aStormMayExceedOneAndBeCalledOff(GameTestHelper helper) {
+        SpaceService space = start(helper);
+        Settings.hold(SpaceConfig.STAR_DOSE, DOSE);
+        Settings.hold(SpaceConfig.SOLAR_ACTIVITY, 0.2);
+        declareAir(space);
+        Id mine = new Id(EriniumSpace.ID, "test_storm_a");
+        Id other = new Id(EriniumSpace.ID, "test_storm_b");
+        double[] before = new double[1];
+        settled(helper.startSequence(), helper)
+                .thenExecute(step(space, () -> {
+                    space.weather().calm(SUN);
+                    before[0] = ground(helper, space).radiation();
+                    helper.assertTrue(space.weather().boost(SUN, mine, 5, 600), "not taken");
+                    near(helper, 5.2, space.weather().solarActivity(SUN), 1e-9, "a storm above 1");
+                    near(helper, 6.2 / 1.2, ground(helper, space).radiation() / before[0], 1e-3, "its radiation");
+                    // Le même nom : l'orage est réglé, pas empilé.
+                    space.weather().boost(SUN, mine, 3, 600);
+                    near(helper, 3.2, space.weather().solarActivity(SUN), 1e-9, "replaced");
+                    space.weather().boost(SUN, other, 2, 600);
+                    space.weather().boost(SUN, 1, 600);
+                    helper.assertTrue(space.weather().boosts(SUN).stream().map(b -> b.amount()).toList()
+                            .equals(List.of(3.0, 2.0, 1.0)), "running: " + space.weather().boosts(SUN));
+                    SpaceServer.get().restartWeather();
+                    near(helper, 3.2, space.weather().solarActivity(SUN), 1e-9, "after a restart");
+                    helper.assertTrue(space.weather().cancelBoost(SUN, mine), "not called off");
+                    helper.assertTrue(!space.weather().cancelBoost(SUN, mine), "called off twice");
+                    near(helper, 2.2, space.weather().solarActivity(SUN), 1e-9, "the other storm stays");
+                    helper.assertTrue(space.weather().calm(SUN), "nothing to calm");
+                    near(helper, 0.2, space.weather().solarActivity(SUN), 1e-9, "calm");
+                    near(helper, 1, ground(helper, space).radiation() / before[0], 1e-3, "radiation after calm");
+                    helper.assertTrue(space.weather().boosts(SUN).isEmpty(), "storms stay");
+                    end(space);
+                }))
+                .thenSucceed();
+    }
+
     private static EventContext context(MinecraftServer server, SpaceService space) {
         return new EventContext() {
             @Override
@@ -303,7 +340,7 @@ public final class SpaceWeatherGameTests {
             near(helper, 0.3, space.weather().solarActivity(SUN), 0, "a law that gives no number");
             modActivity = 7;
             space.environment().invalidate();
-            near(helper, 1, space.weather().solarActivity(SUN), 0, "a law that gives too much");
+            near(helper, 7, space.weather().solarActivity(SUN), 0, "a law that goes past 1");
             Settings.hold(SpaceConfig.SOLAR_STARS, List.of(SUN + " law=" + BROKEN_LAW + " activity=0.4"));
         }));
         settled(sequence, helper).thenExecute(step(space, () -> {

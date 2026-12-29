@@ -8,8 +8,8 @@ import java.util.Optional;
  *
  * <p>La loi rend un plan quelconque : blocs, air (qui creuse), places vides ({@code Blueprint.VOID}, laissées),
  * données de blocs, entités. Le moteur le pose comme toute construction (étalée, journalisée, annulable) <b>après en
- * avoir retiré ce que la protection refuse</b> : une loi ne peut pas passer outre une région. Une loi qui lève ne fait
- * pas de cratère ; dit une fois au journal.
+ * avoir retiré ce que la protection refuse</b>, sauf les protections que le cratère dit passer outre
+ * ({@link MeteorCrater#ignores}). Une loi qui lève ne fait pas de cratère ; dit une fois au journal.
  */
 @FunctionalInterface
 public interface MeteorCraterLaw {

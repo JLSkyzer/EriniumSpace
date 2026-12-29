@@ -200,14 +200,19 @@ public final class MeteorShower implements SpaceEventType {
   `inDimension` and `environmentAt` (the environment at the event's place).
 - A `while` condition that turns false ends the event (`CONDITION`); an `onTick` that throws ends it (`ERROR`).
 - `onEnd` returns the events that follow. The condition of an `EventChain` is judged when the first one ends; what
-  waits is saved as a type and a time, never as code, and the conditions of the next type are judged when its time
-  comes. A chained event whose mod is missing waits for it. Chains stop at `events.maxChainDepth`.
+  waits is saved as a type, a time and what the chain hands over, never as code, and the conditions of the next type are
+  judged when its time comes. A chained event whose mod is missing waits for it. Chains stop at `events.maxChainDepth`.
+- **Hand over a place and data**: `new EventChain(type, delay).at(event.anchor().orElseThrow()).with(event.data())` gives
+  the next event these instead of what its type would say.
+- **Prolong or cut short**: `events.setEnd(id, universeTime)` moves the end of a running or scheduled event
+  (`Double.POSITIVE_INFINITY`: until stopped; a time already passed: it ends at the next check).
+- The engine checks events, chains and scenarios every `events.checkTicks` server ticks (20 by default, 1 at least).
 
 ### Scenarios
 
 A scenario is a list of steps. Each one starts `delay` universe seconds after the previous step's event ended (after
 the scenario was started, for the first), as soon as its condition and those of its type hold; until then the
-scenario waits. Progress is saved. One run per scenario at a time.
+scenario waits. Progress is saved.
 
 ```java
 event.scenario(new Scenario(new Id("mymod", "invasion"), List.of(
@@ -217,6 +222,17 @@ event.scenario(new Scenario(new Id("mymod", "invasion"), List.of(
 
 Start it with `EventService.startScenario(id)` or `/space scenario start <id>`; nothing starts a scenario on its own.
 
+A scenario may run several times at once, under different names (a town, a player, a base):
+
+```java
+events.startScenario(invasion, ScenarioStart.named("north-base").at(anchor).with(data));
+events.stopScenario(invasion, "north-base");   // stopScenario(invasion) stops every run
+```
+
+The place and data given at the start go to the event of every step (`/space scenario start <id> <name>` gives a name
+only). Without them, a step takes what its type says, unless it keeps what the previous step's event had:
+`new Scenario.Step(type, delay).keepingPlace().keepingData()` (data as they were when that event ended).
+
 A data pack can write one, `data/<namespace>/eriniumspace/scenarios/<name>.json` (id `<namespace>:<name>`, wins over
 a scenario of the same id declared in code):
 
@@ -225,14 +241,17 @@ a scenario of the same id declared in code):
   "format": 1,
   "steps": [
     { "type": "mymod:alert" },
-    { "type": "mymod:meteor_shower", "delay": 600,
+    { "type": "mymod:meteor_shower", "delay": 600, "keep_place": true, "keep_data": true,
       "condition": { "all_of": [ { "players_online": 1 }, { "not_while_active": "mymod:solar_storm" } ] } }
   ]
 }
 ```
 
 Conditions of a data pack: `players_online` (number), `body_exists`, `in_dimension`, `not_while_active` (ids),
-`after_event` (`{"type": ..., "seconds": ...}`), `all_of`, `any_of` (lists) and `not`.
+`after_event` (`{"type": ..., "seconds": ...}`), `solar_activity_at_least` (`{"star": ..., "activity": ...}`), `all_of`,
+`any_of` (lists) and `not`. **A mod adds its own** with `RegisterSpaceEvent.eventCondition(id, value -> condition)`; a
+data pack then writes `{"mymod:is_festival": <value>}`. A value the mod cannot read, or a condition nobody declares,
+drops the file with a message.
 
 ### Changing a type from a data pack
 
@@ -393,6 +412,7 @@ Volume found = volumes.detect(level, pos);                 // sealed(), blocks()
 Zone room = volumes.pressurize(level, pos, Environment.builder().pressure(101.3)
         .gas(new Id("mymod", "oxygen"), 0.21).temperature(293).build());
 volumes.leaking(room);                                     // and VolumeEvent: SEALED, LEAKING, RESTORED
+volumes.recheck(room);                                     // now; or recheck(level, pos) after a change of yours
 volumes.release(room);
 ```
 
@@ -569,12 +589,13 @@ refuse any destination to a player, the engine's own included (orbit, surface, v
 
 `SpaceService.weather()`:
 
-- `solarActivity(star)`: from 0 to 1. Its law is a setting (`docs/CONFIGURATION.md`, "Space and planetary weather"); yours
+- `solarActivity(star)`: 0 is calm, 1 the strongest storm of the built-in laws; a law or a storm of yours may go past it,
+  and the radiation follows (`1 + activity × weather.solar.radiationGain`). Its law is a setting (`docs/CONFIGURATION.md`, "Space and planetary weather"); yours
   is declared by `RegisterSpaceEvent.solarLaw(id, (star, universeSeconds, seed) -> …)` and must be a pure function of its
   arguments and of what your mod saves. It is asked at most once per universe second and star.
 - `boost(star, amount, seconds)`: a storm that ends by itself and survives a restart. Storms do not add up: the strongest
-  running one counts. A mod starts one on `SpaceEventStartEvent`, or a space event type repeats short ones in `onTick` if it may
-  be stopped.
+  running one counts. Give it a name, `boost(star, new Id("mymod", "flare"), amount, seconds)`, to set it again or call it
+  off alone (`cancelBoost(star, name)`); `calm(star)` calls every storm off and `boosts(star)` lists them.
 - `EventConditions.solarActivityAtLeast(star, value)` for the events that only happen during a storm. To act on those
   exposed to a storm, use an `EnvironmentRule`: the radiation is already raised, and
   `here.value(SpaceWeatherService.SOLAR_ACTIVITY)` says the activity.
@@ -606,7 +627,8 @@ Meteor meteor = SpaceApi.require(server).meteors().spawn(level, spec);
 
 `spawn` throws `IllegalArgumentException` for what cannot be read (block, particle, law, speed past
 `meteors.maxSpeed`, data too heavy) and `SpaceRefusedException` for `LIMIT_REACHED`, `UNREACHABLE` (below the build
-limit in a chunk that is not loaded, or a closed world) and `CANCELLED` (a `MeteorSpawnEvent` listener). A meteor is not
+limit in a chunk that is not loaded, for a meteor that would be lost there, or a closed world) and `CANCELLED` (a
+`MeteorSpawnEvent` listener). A meteor is not
 saved: it does not survive a restart, and unloading its world cancels it. Everything runs on the server thread.
 
 **Your own quota.** `meteors.maxActive` is shared by everyone; `RegisterSpaceEvent.meteorQuota(namespace, max)` gives
@@ -617,11 +639,20 @@ meteor at all, and `meteors.maxPerChunkRadius` holds for everyone.
 
 - `meteorTrajectory(id, moment -> new MeteorStep(position, velocity, mass))`: where the meteor is after each tick.
   `MeteorMoment` gives the environment, the gravity and air density there, and your `data`. The engine still stops it on
-  blocks, vessels and unloaded chunks. The built-in one is `MeteorSpec.BALLISTIC` (parabola, drag, ablation).
+  blocks, and on vessels and entities if asked to. The built-in one is `MeteorSpec.BALLISTIC` (parabola, drag, ablation).
 - `meteorCrater(id, impact -> Optional.of(new MeteorCrater(blueprint, origin)))`: what the impact changes, as a
   `Blueprint` (air included where you dig). `MeteorSpec.BOWL` is the built-in crater, `MeteorSpec.NO_CRATER` none. The
   engine filters any law's plan: protected blocks, unbreakable blocks and (unless `meteors.destroyBlockEntities`) blocks
-  holding data are left alone, and counted in `refusedCells()`.
+  holding data are left alone, and counted in `refusedCells()`. A crater that must pass over one of these says so:
+  `new MeteorCrater(plan, origin, Set.of(MeteorCrater.Protection.REGIONS))`, `UNBREAKABLE` or `BLOCK_ENTITIES`.
+
+**Steering.** `Meteor.setVelocity`, `setPosition` and `setMass` change a meteor in flight, from a listener or from any
+code on the server thread. A meteor turned while it meets a vessel or an entity (without stopping on it) leaves from
+that point.
+
+**Chunks that are not loaded.** By default a meteor that reaches one is lost. `.unloadedChunks(WAIT)` makes it stop
+there until the chunk is loaded; `LOAD` makes it load what it flies through and what its crater covers, for as long as
+it needs it, and lets it start anywhere. `meteors.unloadedChunks` is the server's choice for meteors that ask nothing.
 
 **Events** (Forge bus, server):
 
@@ -630,6 +661,7 @@ meteor at all, and `meteors.maxPerChunkRadius` holds for everyone.
 | `MeteorSpawnEvent` | before it exists | cancel |
 | `MeteorImpactEvent` | it hits a block, before anything changes | cancel, or replace the crater with `setCrater` |
 | `MeteorVehicleHitEvent` | it passes within `meteors.craftHitRadius` of a vessel | cancel (it flies on), `setImpulse`, `setConsumed(false)`, do your own damage |
+| `MeteorEntityHitEvent` | it meets a player, a creature or another entity (spectators aside), once each | `setConsumed(true)` to stop it there (the default is `meteors.stopAtEntities`), do your own damage, turn it |
 | `MeteorEndEvent` | its flight is over (`IMPACTED`, `BURNED`, `ABANDONED`, `CANCELLED`) | read `craterJob()` |
 
 The crater is a construction job: `meteor.craterJob()` gives its progress, and `cancel()` puts back what it had written.
@@ -863,7 +895,8 @@ Overworld included.
   `body_rotation`). `year` is in universe seconds, by default the orbit of the body around its star).
 - Your own laws: `RegisterSpaceEvent.levelClock(LevelClock)` and `levelWeather(LevelWeather)`. `dayTime` returns ticks of
   Minecraft's day (a negative value is read as 0: Minecraft takes a negative time for "daylight frozen"); `at` returns a
-  rain and a thunder from 0 to 1, Minecraft keeping only "from 0.5". A law that throws leaves the world to Minecraft's
+  rain and a thunder from 0 to 1, which the world moves towards a hundredth a tick, as Minecraft's own weather does;
+  Minecraft's rules then apply (it rains for the game above 0.2; lightning needs thunder × rain above 0.9). A law that throws leaves the world to Minecraft's
   time or weather, the error is logged once a minute, and the setting stays.
 - **A law that is not declared** (mod removed) or whose saved parameters were written by a newer version of its mod
   leaves the world to Minecraft's time or weather. The setting is kept as it is: put the mod back and the world follows
@@ -1476,7 +1509,7 @@ What the engine cannot do, as opposed to what it has not been asked to do yet. E
 - Memory and start-up time grow with the number of **loaded** worlds. The engine caps them (`dimensions.maxLoaded`) and unloads
   surface worlds at rest; the real cost per world is in the measurements, it is not a promise.
 
-**Gravity, air and craft.** The seven things that are not possible today:
+**Gravity, air and craft.** The six things that are not possible today:
 
 1. **No oriented gravity for players**: Minecraft only knows "down"; gravity is a strength, not a direction.
 2. **No zone gravity on players through AxionEngine**: the engine applies its own attribute to them, without the
@@ -1484,10 +1517,10 @@ What the engine cannot do, as opposed to what it has not been asked to do yet. E
 3. **No gravity centred on a body for craft** before AxionEngine has it: a force pushed every tick stands in for it.
 4. **A zone given to AxionEngine is a static box or sphere**: a moving zone is posted again, a free shape approximated,
    and AxionEngine takes **64 zones at most** per world, all mods together.
-5. **No impact damage on a craft** by a meteor, only an impulse.
+5. **No impact damage by the engine** from a meteor, on a craft or anything else: a craft gets an impulse, and a mod
+   does the damage from the hit events.
 6. **A sealed volume is measured by walking blocks**: bounded by `environment.volume.maxBlocks`, checked again at its
-   own pace, not at every block a piston or an explosion moves.
-7. **A meteor only falls on loaded chunks**: one that reaches an unloaded chunk is abandoned and counted, never deferred.
+   own pace, not at every block a piston or an explosion moves, unless a mod asks (`VolumeService.recheck`).
 
 **More on gravity and air.**
 - Minecraft writes the gravity of items, arrows and falling blocks in its code: the engine pushes them every tick, on

@@ -61,6 +61,11 @@ public record SpaceEventImpl(UUID id, Id type, double start, double end, Anchor 
                 endedMillis);
     }
 
+    SpaceEventImpl withEnd(double time) {
+        return new SpaceEventImpl(id, type, start, time, anchor, data, state, depth, unconditional, startedMillis,
+                endedMillis);
+    }
+
     SpaceEventImpl startedOn(long millis) {
         return new SpaceEventImpl(id, type, start, end, anchor, data, State.ACTIVE, depth, unconditional, millis, 0);
     }

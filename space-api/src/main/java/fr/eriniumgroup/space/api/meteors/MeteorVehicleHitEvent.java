@@ -11,7 +11,7 @@ import net.minecraftforge.eventbus.api.Event;
 /**
  * Une météorite touche un engin, à moins de {@code meteors.craftHitRadius} blocs de sa place. Le moteur ne fait <b>aucun
  * dégât</b> : il donne une impulsion à un corps pilotable ({@code PilotableBody.applyImpulse}), et un mod fait le reste
- * d'ici. L'annuler laisse passer la météorite sans rien faire à l'engin ; un écouteur qui lève aussi. Une météorite ne
+ * d'ici, qui peut aussi la dévier ({@link Meteor#setVelocity}, avec {@code consumed} à faux). L'annuler laisse passer la météorite sans rien faire à l'engin ; un écouteur qui lève aussi. Une météorite ne
  * touche un même engin qu'une fois.
  */
 @Cancelable

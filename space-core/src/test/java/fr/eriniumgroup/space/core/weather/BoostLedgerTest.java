@@ -43,7 +43,7 @@ class BoostLedgerTest {
         ledger.add(SUN, 0.3, 0, 1000);
         ledger.add(SUN, 0.9, 0, 100);
         ledger.add(SUN, 2, 0, 10);
-        assertEquals(1, ledger.strongest(SUN, 5), 0, "above 1 counts as 1");
+        assertEquals(2, ledger.strongest(SUN, 5), 0, "a storm may exceed 1");
         assertEquals(0.9, ledger.strongest(SUN, 50), 0);
         assertEquals(0.3, ledger.strongest(SUN, 500), 0);
         // Rappelé à chaque tick : une seule entrée le porte, les plus faibles d'avant ne sont pas perdues.
@@ -58,14 +58,31 @@ class BoostLedgerTest {
     }
 
     @Test
-    void aStarKeepsABoundedNumberOfBoosts() throws IOException {
+    void aStarKeepsEveryBoostThatStillSaysSomething() throws IOException {
         BoostLedger ledger = open();
         // Aucune n'en couvre une autre : plus forte et plus courte à chaque fois.
-        for (int i = 0; i < BoostLedger.MOST + 5; i++) {
+        for (int i = 0; i < 40; i++) {
             ledger.add(SUN, 0.01 * (i + 1), 0, 10_000 - i);
         }
-        assertEquals(0.01 * (BoostLedger.MOST + 5), ledger.strongest(SUN, 0), 1e-12, "the strongest is kept");
+        assertEquals(40, open().running(SUN, 0).size());
+        assertEquals(0.4, ledger.strongest(SUN, 0), 1e-12);
         assertEquals(0, ledger.strongest(SUN, 10_001), 0);
+    }
+
+    @Test
+    void aNamedBoostIsReplacedAndCalledOffAlone() throws IOException {
+        BoostLedger ledger = open();
+        Id mine = Id.parse("test:mine");
+        ledger.add(SUN, 1, 0, 100);
+        ledger.put(SUN, mine, 5, 0, 100);
+        ledger.put(SUN, mine, 3, 0, 100);
+        assertEquals(3, open().strongest(SUN, 0), 0);
+        assertTrue(ledger.cancel(SUN, mine, 0));
+        assertFalse(ledger.cancel(SUN, mine, 0));
+        assertEquals(1, ledger.strongest(SUN, 0), 0);
+        assertTrue(ledger.calm(SUN, 0));
+        assertFalse(ledger.calm(SUN, 0));
+        assertEquals(0, ledger.strongest(SUN, 0), 0);
     }
 
     @Test

@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.Environment;
+import fr.eriniumgroup.space.api.weather.SolarBoost;
 import fr.eriniumgroup.space.api.weather.SpaceWeatherService;
 import fr.eriniumgroup.space.api.weather.WeatherState;
 import fr.eriniumgroup.space.core.Id;
@@ -15,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -52,7 +54,7 @@ final class SpaceWeatherServiceImpl implements SpaceWeatherService {
         if (before != null && before.second() == now && before.choice().equals(choice)) {
             return before.activity();
         }
-        double activity = BuiltinSolarLaws.unit(law(star, choice, now) + boosts.strongest(star, now));
+        double activity = Math.max(0, law(star, choice, now) + boosts.strongest(star, now));
         if (known.size() >= REMEMBERED) {
             known.clear();
         }
@@ -69,8 +71,9 @@ final class SpaceWeatherServiceImpl implements SpaceWeatherService {
         } else {
             try {
                 double activity = law.activity(star, now, space.universeSeed());
-                if (!Double.isNaN(activity)) {
-                    return BuiltinSolarLaws.unit(activity);
+                // Une loi peut dépasser 1 : ce n'est que le plus fort orage des lois du moteur.
+                if (Double.isFinite(activity)) {
+                    return Math.max(0, activity);
                 }
                 report(choice.law(), "solar law " + choice.law() + " gave no number for " + star, null);
             } catch (RuntimeException e) {
@@ -88,6 +91,42 @@ final class SpaceWeatherServiceImpl implements SpaceWeatherService {
 
     @Override
     public boolean boost(Id star, double amount, long seconds) {
+        long now = stormable(star, seconds);
+        return changed(boosts.add(star, amount, now, until(now, seconds)));
+    }
+
+    @Override
+    public boolean boost(Id star, Id source, double amount, long seconds) {
+        Objects.requireNonNull(source, "source");
+        long now = stormable(star, seconds);
+        return changed(boosts.put(star, source, amount, now, until(now, seconds)));
+    }
+
+    @Override
+    public boolean cancelBoost(Id star, Id source) {
+        Objects.requireNonNull(star, "star");
+        onServerThread();
+        return changed(boosts.cancel(star, source, seconds()));
+    }
+
+    @Override
+    public boolean calm(Id star) {
+        Objects.requireNonNull(star, "star");
+        onServerThread();
+        return changed(boosts.calm(star, seconds()));
+    }
+
+    @Override
+    public List<SolarBoost> boosts(Id star) {
+        Objects.requireNonNull(star, "star");
+        onServerThread();
+        return boosts.running(star, seconds()).stream()
+                .map(boost -> new SolarBoost(Optional.ofNullable(boost.source()), boost.amount(), boost.until()))
+                .toList();
+    }
+
+    /** {@return l'heure, après avoir vérifié qu'un orage de cette durée se peut sur cet astre} */
+    private long stormable(Id star, long seconds) {
         Objects.requireNonNull(star, "star");
         onServerThread();
         if (space.universe().universe().body(star).isEmpty()) {
@@ -96,18 +135,23 @@ final class SpaceWeatherServiceImpl implements SpaceWeatherService {
         if (seconds < 1) {
             throw new IllegalArgumentException("a storm lasts at least a second: " + seconds);
         }
-        long now = seconds();
-        long until = now > Long.MAX_VALUE - seconds ? Long.MAX_VALUE : now + seconds;
-        if (!boosts.add(star, amount, now, until)) {
-            return false;
+        return seconds();
+    }
+
+    private static long until(long now, long seconds) {
+        return now > Long.MAX_VALUE - seconds ? Long.MAX_VALUE : now + seconds;
+    }
+
+    private boolean changed(boolean changed) {
+        if (changed) {
+            // Les conditions gardées ne disent pas encore l'orage.
+            if (space.environment() != null) {
+                space.environment().invalidate();
+            } else {
+                forget();
+            }
         }
-        // Les conditions gardées ne disent pas encore l'orage.
-        if (space.environment() != null) {
-            space.environment().invalidate();
-        } else {
-            forget();
-        }
-        return true;
+        return changed;
     }
 
     @Override

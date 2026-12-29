@@ -24,6 +24,7 @@ import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.ScenarioProgress;
+import fr.eriniumgroup.space.api.spaceevents.ScenarioStart;
 import fr.eriniumgroup.space.core.events.SpaceEventImpl;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
@@ -154,9 +155,13 @@ public final class SpaceCommands {
                                             .map(Id::toString).distinct().forEach(builder::suggest);
                                     return builder.buildFuture();
                                 })
-                                .executes(context -> run(context, SpaceCommands::startScenario))))
+                                .executes(context -> run(context, SpaceCommands::startScenario))
+                                .then(Commands.argument("instance", StringArgumentType.word())
+                                        .executes(context -> run(context, SpaceCommands::startNamedScenario)))))
                         .then(Commands.literal("stop").then(Commands.argument("id", ResourceLocationArgument.id())
-                                .executes(context -> run(context, SpaceCommands::stopScenario)))))
+                                .executes(context -> run(context, SpaceCommands::stopScenario))
+                                .then(Commands.argument("instance", StringArgumentType.word())
+                                        .executes(context -> run(context, SpaceCommands::stopNamedScenario))))))
                 .then(Commands.literal("time").executes(context -> run(context, SpaceCommands::time))
                         .then(Commands.literal("set").requires(Permissions.command("time", 0))
                                 .then(Commands.argument("seconds", DoubleArgumentType.doubleArg())
@@ -650,27 +655,47 @@ public final class SpaceCommands {
             String where = progress.steps() == 0 ? "suspended, nothing declares it"
                     : "step " + (progress.step() + 1) + " of " + progress.steps()
                             + (progress.event().isPresent() ? ", running" : ", waiting");
-            reply(context, progress.scenario() + ", " + where);
+            String name = progress.instance().isEmpty() ? "" : " " + progress.instance();
+            reply(context, progress.scenario() + name + ", " + where);
         }
         context.getSource().sendSuccess(() -> Component.literal(running.size() + " scenario(s)"), false);
         return running.size();
     }
 
     private static int startScenario(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return startScenario(context, space, "");
+    }
+
+    private static int startNamedScenario(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return startScenario(context, space, StringArgumentType.getString(context, "instance"));
+    }
+
+    private static int startScenario(CommandContext<CommandSourceStack> context, SpaceServer space, String instance) {
         ResourceLocation id = ResourceLocationArgument.getId(context, "id");
         try {
-            space.events().startScenario(new Id(id.getNamespace(), id.getPath()));
+            space.events().startScenario(new Id(id.getNamespace(), id.getPath()), ScenarioStart.named(instance));
         } catch (SpaceRefusedException | IllegalArgumentException e) {
             context.getSource().sendFailure(Component.literal("Refused: " + e.getMessage()));
             return 0;
         }
-        context.getSource().sendSuccess(() -> Component.literal("Started scenario " + id), true);
+        context.getSource().sendSuccess(() -> Component.literal("Started scenario " + id + (instance.isEmpty() ? ""
+                : " " + instance)), true);
         return 1;
     }
 
     private static int stopScenario(CommandContext<CommandSourceStack> context, SpaceServer space) {
         ResourceLocation id = ResourceLocationArgument.getId(context, "id");
-        if (!space.events().stopScenario(new Id(id.getNamespace(), id.getPath()))) {
+        return stopped(context, id, space.events().stopScenario(new Id(id.getNamespace(), id.getPath())));
+    }
+
+    private static int stopNamedScenario(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        ResourceLocation id = ResourceLocationArgument.getId(context, "id");
+        return stopped(context, id, space.events().stopScenario(new Id(id.getNamespace(), id.getPath()),
+                StringArgumentType.getString(context, "instance")));
+    }
+
+    private static int stopped(CommandContext<CommandSourceStack> context, ResourceLocation id, boolean stopped) {
+        if (!stopped) {
             context.getSource().sendFailure(Component.literal("Scenario " + id + " is not running"));
             return 0;
         }

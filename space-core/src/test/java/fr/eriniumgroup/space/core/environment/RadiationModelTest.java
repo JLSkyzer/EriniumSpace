@@ -30,7 +30,8 @@ class RadiationModelTest {
         double storm = RadiationModel.flux(S, 10, 1, 0);
         assertTrue(quiet < half && half < storm, quiet + " " + half + " " + storm);
         assertEquals(2 * quiet, storm, 1e-12);
-        assertEquals(storm, RadiationModel.flux(S, 10, 5, 0), 1e-12);
+        // Au-delà du plus fort orage du moteur, ce qu'un mod demande.
+        assertEquals(6 * quiet, RadiationModel.flux(S, 10, 5, 0), 1e-12);
         assertEquals(quiet, RadiationModel.flux(S, 10, Double.NaN, 0), 1e-12);
     }
 

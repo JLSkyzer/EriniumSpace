@@ -71,7 +71,7 @@ public final class EventConditions {
      * {@link fr.eriniumgroup.space.api.weather.SpaceWeatherService#solarActivity}.
      *
      * @param star    l'étoile
-     * @param atLeast l'activité, de 0 à 1
+     * @param atLeast l'activité, 1 étant le plus fort orage des lois du moteur
      */
     public static EventCondition solarActivityAtLeast(Id star, double atLeast) {
         Objects.requireNonNull(star, "star");

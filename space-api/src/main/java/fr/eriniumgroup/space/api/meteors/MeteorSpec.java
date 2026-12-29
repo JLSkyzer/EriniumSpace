@@ -29,10 +29,24 @@ import net.minecraft.nbt.CompoundTag;
  * @param data       des données du mod, <b>envoyées aux clients</b> avec l'annonce, pour son propre dessin ; les lois les
  *                   lisent aussi
  * @param announced  si les clients de son monde en sont prévenus ({@code meteors.announce})
+ * @param unloadedChunks ce qu'elle fait devant un chunk non chargé ; vide : {@code meteors.unloadedChunks}
  */
 public record MeteorSpec(Id kind, Vec3d entry, Vec3d velocity, double mass, double radius, ResourceSpec resources,
         Optional<String> block, Optional<String> particle, int particles, Id trajectory, Id crater, long seed,
-        CompoundTag data, boolean announced) {
+        CompoundTag data, boolean announced, Optional<MeteorSpec.UnloadedChunks> unloadedChunks) {
+    /** Ce qu'une météorite fait quand son chemin arrive dans un chunk non chargé. */
+    public enum UnloadedChunks {
+        /** Elle est perdue ({@link Meteor.State#ABANDONED}). */
+        ABANDON,
+        /** Elle s'arrête devant lui et reprend quand il est chargé ; son temps de vol continue de compter. */
+        WAIT,
+        /**
+         * Elle le charge (et ses voisins) le temps de passer ou de poser son cratère, sans le garder chargé ; elle peut
+         * aussi partir d'un chunk non chargé.
+         */
+        LOAD
+    }
+
     /** Le vol du moteur : pesanteur, traînée et ablation selon l'environnement. */
     public static final Id BALLISTIC = new Id("eriniumspace", "ballistic");
     /** Le cratère du moteur : un bol à la mesure de l'énergie, ses éjectas, et les ressources au fond. */
@@ -59,6 +73,7 @@ public record MeteorSpec(Id kind, Vec3d entry, Vec3d velocity, double mass, doub
      * @param seed       la graine
      * @param data       les données
      * @param announced  annoncée aux clients
+     * @param unloadedChunks devant un chunk non chargé
      * @throws IllegalArgumentException si une valeur ne convient pas
      */
     public MeteorSpec {
@@ -70,6 +85,7 @@ public record MeteorSpec(Id kind, Vec3d entry, Vec3d velocity, double mass, doub
         Objects.requireNonNull(particle, "particle");
         Objects.requireNonNull(trajectory, "trajectory");
         Objects.requireNonNull(crater, "crater");
+        Objects.requireNonNull(unloadedChunks, "unloadedChunks");
         data = Objects.requireNonNull(data, "data").copy();
         if (!entry.isFinite() || !velocity.isFinite()) {
             throw new IllegalArgumentException("a meteor needs a finite entry and velocity: " + entry + ", " + velocity);
@@ -119,6 +135,7 @@ public record MeteorSpec(Id kind, Vec3d entry, Vec3d velocity, double mass, doub
         private long seed = ThreadLocalRandom.current().nextLong();
         private CompoundTag data = new CompoundTag();
         private boolean announced = true;
+        private UnloadedChunks unloadedChunks;
 
         private Builder(Id kind, Vec3d entry, Vec3d velocity, double mass, double radius) {
             this.kind = kind;
@@ -211,11 +228,21 @@ public record MeteorSpec(Id kind, Vec3d entry, Vec3d velocity, double mass, doub
             return this;
         }
 
+        /**
+         * {@return ce constructeur}
+         *
+         * @param value ce qu'elle fait devant un chunk non chargé, au lieu de {@code meteors.unloadedChunks}
+         */
+        public Builder unloadedChunks(UnloadedChunks value) {
+            this.unloadedChunks = value;
+            return this;
+        }
+
         /** {@return la description} */
         public MeteorSpec build() {
             return new MeteorSpec(kind, entry, velocity, mass, radius, new ResourceSpec(resources),
                     Optional.ofNullable(block), Optional.ofNullable(particle), particles, trajectory, crater, seed, data,
-                    announced);
+                    announced, Optional.ofNullable(unloadedChunks));
         }
     }
 }

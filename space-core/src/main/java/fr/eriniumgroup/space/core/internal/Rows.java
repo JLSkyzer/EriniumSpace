@@ -27,6 +27,11 @@ public final class Rows<V> {
         void write(DataOutputStream out, V value) throws IOException;
 
         V read(String key, DataInputStream in) throws IOException;
+
+        /** La même, pour une table qui lit encore d'anciens formats : {@code found} est celui de l'enregistrement. */
+        default V read(String key, DataInputStream in, int found) throws IOException {
+            return read(key, in);
+        }
     }
 
     private final Records store;
@@ -38,6 +43,11 @@ public final class Rows<V> {
     private final List<String> problems = new ArrayList<>();
 
     public Rows(Records store, String table, int format, Codec<V> codec) {
+        this(store, table, format, format, codec);
+    }
+
+    /** @param oldest le plus ancien format encore lu ; on écrit toujours {@code format} */
+    public Rows(Records store, String table, int format, int oldest, Codec<V> codec) {
         this.store = store;
         this.table = table;
         this.format = format;
@@ -46,10 +56,10 @@ public final class Rows<V> {
             try {
                 rows.put(key, Wire.read(bytes, in -> {
                     int found = in.readInt();
-                    if (found != format) {
+                    if (found < oldest || found > format) {
                         throw new IOException("unknown format " + found);
                     }
-                    return codec.read(key, in);
+                    return codec.read(key, in, found);
                 }));
             } catch (IOException | RuntimeException e) {
                 unreadable.add(key);

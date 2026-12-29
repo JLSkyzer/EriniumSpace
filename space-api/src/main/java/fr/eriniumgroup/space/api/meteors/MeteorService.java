@@ -23,7 +23,8 @@ public interface MeteorService {
      *                                  {@link MeteorSpec#MAX_DATA_BYTES} octets
      * @throws fr.eriniumgroup.space.api.SpaceRefusedException {@code LIMIT_REACHED} si {@code meteors.maxActive} ou
      *                                  {@code meteors.maxPerChunkRadius} l'interdit ; {@code UNREACHABLE} si elle part sous
-     *                                  le haut du monde dans un chunk non chargé ; {@code CANCELLED} si un écouteur de
+     *                                  le haut du monde dans un chunk non chargé sans l'attendre ni le charger
+     *                                  ({@link MeteorSpec.UnloadedChunks}) ; {@code CANCELLED} si un écouteur de
      *                                  {@link MeteorSpawnEvent} l'a refusée
      */
     Meteor spawn(ServerLevel level, MeteorSpec spec);

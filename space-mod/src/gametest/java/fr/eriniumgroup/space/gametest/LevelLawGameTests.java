@@ -357,10 +357,6 @@ public final class LevelLawGameTests {
                             "test_zone should be dry");
                     check(helper, server.overworld().getLevelData().isRaining() == overworldRain,
                             "the Overworld weather moved");
-                    service.dimensions().setWeather(SKY, FIXED_WEATHER, rain(0.6f, 0.2f));
-                    check(helper, sky.getLevelData().isRaining() && !sky.getLevelData().isThundering(),
-                            "rain 0.6 thunder 0.2: rain " + sky.getLevelData().isRaining() + ", thunder "
-                                    + sky.getLevelData().isThundering());
                     service.dimensions().setWeather(SKY, null, new CompoundTag());
                 })
                 .thenIdle(3)
@@ -368,6 +364,42 @@ public final class LevelLawGameTests {
                     check(helper, sky.getLevelData().isRaining() == server.overworld().getLevelData().isRaining(),
                             "cleared, test_sky follows the Overworld again");
                     clean(server, SKY, ZONE);
+                })
+                .thenSucceed();
+    }
+
+    private static boolean close(float value, float wanted) {
+        return Math.abs(value - wanted) < 0.005f;
+    }
+
+    /** La pluie et l'orage ont la force que dit la loi, et les règles de Minecraft suivent cette force. */
+    @GameTest(template = "empty", batch = "levelRainLevel", timeoutTicks = 800)
+    public static void aWorldRainsAsHardAsItsLawSays(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ServerLevel sky = server.getLevel(SKY);
+        check(helper, sky != null, "no test_sky world");
+        service.dimensions().setWeather(SKY, FIXED_WEATHER, rain(0.6f, 0.2f));
+        helper.startSequence()
+                .thenWaitUntil(() -> check(helper, close(sky.getRainLevel(1), 0.6f)
+                        && close(sky.getThunderLevel(1), 0.2f * 0.6f),
+                        "rain " + sky.getRainLevel(1) + ", thunder " + sky.getThunderLevel(1)))
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    check(helper, close(sky.getRainLevel(1), 0.6f), "it did not stay: " + sky.getRainLevel(1));
+                    check(helper, sky.isRaining() && !sky.isThundering(), "rain 0.6 should rain without lightning");
+                    service.dimensions().setWeather(SKY, FIXED_WEATHER, rain(1, 1));
+                })
+                .thenWaitUntil(() -> check(helper, sky.isThundering() && close(sky.getRainLevel(1), 1),
+                        "no full storm: " + sky.getRainLevel(1) + ", " + sky.getThunderLevel(1)))
+                .thenExecute(() -> service.dimensions().setWeather(SKY, FIXED_WEATHER, rain(0.1f, 0)))
+                .thenWaitUntil(() -> check(helper, close(sky.getRainLevel(1), 0.1f),
+                        "drizzle: " + sky.getRainLevel(1)))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    check(helper, !sky.isRaining() && sky.getLevelData().isRaining(),
+                            "a drizzle is seen but does nothing, as Minecraft rules");
+                    clean(server, SKY);
                 })
                 .thenSucceed();
     }
@@ -395,7 +427,7 @@ public final class LevelLawGameTests {
                     boolean raining = sky.getLevelData().isRaining();
                     var before = fr.eriniumgroup.space.core.dimensions.WeatherLaws.seededCycle(sky.getSeed(),
                             now - SpaceConfig.WEATHER_TICKS.get() * 0.05, 10, 0.5, 0.5);
-                    check(helper, raining == (expected.rain() >= 0.5f) || raining == (before.rain() >= 0.5f),
+                    check(helper, raining == (expected.rain() > 0) || raining == (before.rain() > 0),
                             "raining " + raining + " but the law says " + expected + " (before " + before + ")");
                     clean(server, SKY);
                 })

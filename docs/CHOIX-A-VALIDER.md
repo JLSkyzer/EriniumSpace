@@ -25,3 +25,10 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 28 | La pesanteur exacte du lieu pour les engins (régions, zones de vaisseau, altitude) est à activer par le serveur, car le moteur doit la pousser lui-même | activée d'office |
 | 29 | Entre zones qui se recouvrent, une priorité réglable passe avant la taille ; à priorité égale (0 par défaut), la plus petite gagne comme avant | la taille seule décide |
 | 30 | Une zone de data pack changée en jeu garde sa version changée, même si le data pack change ensuite, jusqu'à ce qu'on la rétablisse | le fichier reprend la main à chaque rechargement |
+| 31 | Une météorite traverse joueurs et créatures sans les blesser ; un mod est prévenu et peut l'arrêter, un réglage (coupé) l'arrête d'office sur le premier venu | elle s'arrête d'office |
+| 32 | Devant un chunk non chargé, une météorite est perdue comme avant ; le serveur ou le mod peut choisir d'attendre ou de charger | elle charge d'office |
+| 33 | Un cratère d'un mod peut passer outre les régions protégées, les blocs incassables et les coffres s'il le demande explicitement | les protections restent infranchissables même pour un mod |
+| 34 | La place et les données données au démarrage d'un scénario valent pour toutes ses étapes ; sinon chaque étape prend celles de son type, sauf si elle dit garder celles de la précédente | seule la première étape les reçoit |
+| 35 | Un orage solaire ou une loi d'un mod peut dépasser 1 (le rayonnement monte en proportion) | l'activité reste plafonnée à 1 |
+| 36 | La pluie et l'orage d'un monde ont la force exacte de sa loi, et les règles de Minecraft s'appliquent (pluie active au-delà de 0,2, foudre au-delà de 0,9) | tout ou rien à partir de 0,5, comme avant |
+| 37 | La revérification d'un volume demandée par un mod se fait tout de suite, hors du budget de blocs du tick | elle attend son tour dans le budget |

@@ -12,7 +12,9 @@
     "FireBlockMixin",
     "FlowingFluidMixin",
     "HopperBlockEntityMixin",
-    "ServerLevelMixin"
+    "LevelWeatherAccessor",
+    "ServerLevelMixin",
+    "ServerWeatherMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -717,8 +717,10 @@ public final class SpaceServer {
         if (ticks % 100 == 0) {
             guard("region miniatures", mirrors::refresh);
         }
-        if (ticks % 20 == 0) {
+        if (ticks % SpaceConfig.EVENT_CHECK_TICKS.get() == 0) {
             guard("space events", events::tick);
+        }
+        if (ticks % 20 == 0) {
             requests.tick();
         }
         // Après les événements, qui peuvent en lancer, et après les vols : les engins sont à leur place.

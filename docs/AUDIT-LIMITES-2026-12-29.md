@@ -112,9 +112,23 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
       modifie les conditions (`ZoneType.changesEnvironment` et `environment`), monde et espace, AxionEngine compris pour
       les zones fixées à un monde (avec ce qu'elles changent en leur centre : AxionEngine n'a qu'une valeur par zone).
 30. Météorites : elles traversent joueurs et créatures, ne se dévient pas, sont abandonnées hors chunks chargés, et le filtre de cratère s'impose aux lois des mods. `S\MeteorFlight.java:312`, `A\meteors\Meteor.java:73`, `S\CraterPlan.java:200`. P à M
+    - **Levé (29/12).** Une météorite rencontre joueurs et entités (`MeteorEntityHitEvent`, réglage
+      `meteors.stopAtEntities`, faux) ; elle se dévie, se déplace et change de masse (`Meteor.setVelocity`, `setPosition`,
+      `setMass`) ; devant un chunk non chargé elle est perdue, attend ou le charge (`meteors.unloadedChunks`, ou
+      `MeteorSpec.unloadedChunks`) ; un cratère d'un mod passe outre les protections qu'il nomme
+      (`MeteorCrater.ignores` : régions, incassables, blocs à données).
 31. Un seul déroulement de scénario par identifiant pour tout le serveur ; conditions de data pack fermées ; une chaîne ne transmet ni lieu ni données ; événement non prolongeable ; cadence d'une seconde en dur. `S\EventServiceImpl.java:645`, `S\ScenarioLoader.java:73-93`, `S\SpaceServer.java:704`. P à M
+    - **Levé (29/12).** Un scénario tourne autant de fois qu'il y a de noms (`ScenarioStart`), avec sa place et ses
+      données ; une étape peut garder celles de la précédente (`keep_place`, `keep_data`) ; un enchaînement les transmet
+      (`EventChain.at`, `.with`) ; un mod ajoute ses conditions de data pack (`eventCondition`) ; `setEnd` prolonge ou
+      écourte un événement ; la cadence est le réglage `events.checkTicks`.
 32. Tempête déclenchée ni annulable ni supérieure à 1 ; pluie en tout ou rien à 0,5 (Minecraft accepte une intensité). `A\weather\SpaceWeatherService.java:53`, `S\Levels.java:325`. P
+    - **Levé (29/12).** Un orage peut dépasser 1 et porte un nom qui le règle ou l'annule (`boost`, `cancelBoost`, `calm`,
+      `boosts`) ; une loi d'étoile aussi dépasse 1 ; la pluie et l'orage d'un monde prennent la force exacte que dit sa
+      loi (mixin sur le plafond du tick météo de Minecraft).
 33. Pas de revérification d'un volume étanche à la demande. `S\VolumeServiceImpl.java`. P
+    - **Levé (29/12).** `VolumeService.recheck(volume)` le recontrôle tout de suite ; `recheck(level, pos)` marque à revoir
+      les volumes autour d'un bloc qu'un mod a changé.
 
 **Protection, propriété, constructions**
 34. Joueurs et monstres jamais protégés par une région ; un chevauchement exige l'accord des deux types ; les opérateurs passent partout. `S\RegionProtection.java:401`, `S\RegionServiceImpl.java:367-376`, `S\VesselServiceImpl.java:1630`. P

@@ -39,7 +39,8 @@ public class MeteorImpactEvent extends Event {
     }
 
     /**
-     * Pose ce cratère au lieu de celui de la loi. La protection s'y applique de même.
+     * Pose ce cratère au lieu de celui de la loi. La protection s'y applique de même, selon
+     * {@link MeteorCrater#ignores}.
      *
      * @param value le cratère ; vide pour aucun
      */
