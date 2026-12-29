@@ -116,6 +116,9 @@ public interface SpaceService {
     /** {@return les zones de vol et les espaces à parcelles, qui se déclarent et se retirent en cours de partie} */
     fr.eriniumgroup.space.api.layouts.LayoutService layouts();
 
+    /** {@return les réglages du moteur, pour tout le serveur, un monde ou un astre} */
+    fr.eriniumgroup.space.api.settings.SettingsService settings();
+
     /** {@return les chunks tenus chargés sans joueur} */
     ChunkHoldService chunks();
 

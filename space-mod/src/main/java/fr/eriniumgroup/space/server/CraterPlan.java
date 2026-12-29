@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.config.SettingPlace;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import fr.eriniumgroup.space.api.meteors.MeteorCrater;
 import fr.eriniumgroup.space.api.meteors.MeteorImpact;
@@ -38,8 +39,9 @@ final class CraterPlan {
     static Optional<MeteorCrater> bowl(MeteorImpact impact) {
         ServerLevel level = impact.level();
         BlockPos struck = impact.block();
-        CraterShape shape = CraterShape.of(impact.energy(), impact.hardness(), SpaceConfig.METEOR_CRATER_SCALE.get(),
-                SpaceConfig.METEOR_CRATER_MAX_RADIUS.get(), impact.meteor().spec().seed());
+        SettingPlace here = SpaceServer.get().environment().place(level, struck);
+        CraterShape shape = CraterShape.of(impact.energy(), impact.hardness(), SpaceConfig.METEOR_CRATER_SCALE.at(here),
+                SpaceConfig.METEOR_CRATER_MAX_RADIUS.at(here), impact.meteor().spec().seed());
         Map<BlockPos, String> writes = new LinkedHashMap<>();
         // Le plus bas creusé de chaque colonne : le fond où vont les ressources.
         Map<Long, Integer> floor = new HashMap<>();
@@ -161,7 +163,7 @@ final class CraterPlan {
         Blueprint plan = crater.plan();
         BlockPos origin = crater.origin();
         Id dimension = Convert.dimension(level);
-        boolean destroyData = SpaceConfig.METEOR_DESTROY_BLOCK_ENTITIES.get();
+        boolean destroyData = SpaceConfig.METEOR_DESTROY_BLOCK_ENTITIES.at(space.environment().place(level, origin));
         List<String> palette = plan.palette();
         BlockState[] wanted = new BlockState[palette.size()];
         for (int i = 1; i < wanted.length; i++) {

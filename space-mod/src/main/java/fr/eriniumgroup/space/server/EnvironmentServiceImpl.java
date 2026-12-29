@@ -1,5 +1,8 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.config.SettingPlace;
+import fr.eriniumgroup.space.config.SettingOverrides;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.environment.Contribution;
@@ -45,7 +48,8 @@ final class EnvironmentServiceImpl implements EnvironmentService {
 
     /** Ce dont dépendent les réponses gardées. */
     private record Stamp(Universe universe, long regions, ZoneServiceImpl zones, long zoneRevision, List<?> disabled,
-            boolean falloff, double deepSpace, double luminosity, double dose, double leak, List<?> solar) {
+            long overrides, boolean falloff, double deepSpace, double luminosity, double dose, double leak,
+            List<?> solar) {
     }
 
     /** Un fournisseur peut regarder à côté, pas sans fin : au-delà, sa demande est refusée. */
@@ -76,7 +80,7 @@ final class EnvironmentServiceImpl implements EnvironmentService {
         layers.add(new RegionLayer(this::level, (level, pos) -> space.regions().allAt(level, pos),
                 declared.regionTypes::get, this::report));
         layers.add(new ZoneLayer(this::zones, () -> space.server().overworld().getGameTime(),
-                SpaceConfig.VOLUME_LEAK_PER_SECOND::get));
+                query -> SpaceConfig.VOLUME_LEAK_PER_SECOND.at(place(query))));
         declared.environmentProviders.all().forEach(provider -> layers.add(new ProviderLayer(provider.id(), provider,
                 this::level, this::report)));
         this.chain = chain(layers);
@@ -164,6 +168,39 @@ final class EnvironmentServiceImpl implements EnvironmentService {
         return bodiesDeclare;
     }
 
+    /** {@return le lieu de ce bloc, pour les réglages : son monde, et son astre de surface ou celui qui y domine} */
+    SettingPlace place(ServerLevel level, BlockPos pos) {
+        Id dimension = Convert.dimension(level);
+        Universe now = space.universe().universe();
+        Body body = now.bodyAt(dimension, pos.getX(), pos.getY(), pos.getZ())
+                .orElseGet(() -> inSpace(level, pos).flatMap(pose -> dominant(now, pose)).orElse(null));
+        return new SettingPlace(dimension, body);
+    }
+
+    /** {@return le lieu d'un monde entier : l'astre de surface à son origine} */
+    SettingPlace place(Id dimension) {
+        return new SettingPlace(dimension, space.universe().universe().bodyAt(dimension, 0, 0, 0).orElse(null));
+    }
+
+    /** {@return le lieu d'un point de l'espace} */
+    SettingPlace place(Pose pose) {
+        return new SettingPlace(null, dominant(space.universe().universe(), pose).orElse(null));
+    }
+
+    private SettingPlace place(EnvironmentQuery query) {
+        Id dimension = query.dimension().orElse(null);
+        Universe now = space.universe().universe();
+        Body body = query.pose().flatMap(pose -> dominant(now, pose))
+                .or(() -> query.dimension()
+                        .flatMap(id -> now.bodyAt(id, (int) query.x(), (int) query.y(), (int) query.z())))
+                .orElse(null);
+        return new SettingPlace(dimension, body);
+    }
+
+    private Optional<Body> dominant(Universe now, Pose pose) {
+        return now.dominantBodyAt(pose.position(), space.simulation().clock().time());
+    }
+
     /** Les lois d'altitude, les mêmes pour les conditions, les engins et la vue des joueurs. */
     Altitudes altitudes() {
         return altitudes;
@@ -203,7 +240,7 @@ final class EnvironmentServiceImpl implements EnvironmentService {
         onServerThread();
         Id dimension = Convert.dimension(level);
         Stamp stamp = new Stamp(space.universe().universe(), space.regions().revision(), space.zones(),
-                space.zones().revision(), List.copyOf(SpaceConfig.ENVIRONMENT_DISABLED.get()),
+                space.zones().revision(), List.copyOf(SpaceConfig.ENVIRONMENT_DISABLED.get()), SettingOverrides.revision(),
                 SpaceConfig.GRAVITY_FALLOFF.get(), SpaceConfig.DEEP_SPACE_KELVIN.get(),
                 SpaceConfig.LUMINOSITY_SCALE.get(), SpaceConfig.STAR_DOSE.get(),
                 SpaceConfig.VOLUME_LEAK_PER_SECOND.get(), SolarChoices.stamp());

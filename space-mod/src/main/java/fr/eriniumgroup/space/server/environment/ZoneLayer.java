@@ -9,7 +9,7 @@ import fr.eriniumgroup.space.core.environment.EnvironmentQuery;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.DoubleSupplier;
+import java.util.function.ToDoubleFunction;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import net.minecraft.nbt.CompoundTag;
@@ -29,14 +29,15 @@ public final class ZoneLayer implements EnvironmentLayer {
 
     private final Function<EnvironmentQuery, List<Zone>> zones;
     private final LongSupplier gameTime;
-    private final DoubleSupplier leakPerSecond;
+    private final ToDoubleFunction<EnvironmentQuery> leakPerSecond;
 
     /**
      * @param zones         les zones de conditions propres du point, la plus petite d'abord
      * @param gameTime      le temps du monde principal, en ticks
-     * @param leakPerSecond de combien la pression d'un volume percé bouge par seconde, en kPa
+     * @param leakPerSecond de combien la pression d'un volume percé bouge par seconde à ce point, en kPa
      */
-    public ZoneLayer(Function<EnvironmentQuery, List<Zone>> zones, LongSupplier gameTime, DoubleSupplier leakPerSecond) {
+    public ZoneLayer(Function<EnvironmentQuery, List<Zone>> zones, LongSupplier gameTime,
+            ToDoubleFunction<EnvironmentQuery> leakPerSecond) {
         this.zones = zones;
         this.gameTime = gameTime;
         this.leakPerSecond = leakPerSecond;
@@ -62,7 +63,7 @@ public final class ZoneLayer implements EnvironmentLayer {
             EnvironmentField said = said(data).finite();
             CompoundTag volume = data.getCompound("volume");
             if (volume.getBoolean("leaking")) {
-                said = leaked(said, running, volume.getLong("since"));
+                said = leaked(said, running, volume.getLong("since"), leakPerSecond.applyAsDouble(query));
             }
             running = running.merge(said);
         }
@@ -74,11 +75,11 @@ public final class ZoneLayer implements EnvironmentLayer {
         }
     }
 
-    private EnvironmentField leaked(EnvironmentField said, EnvironmentField around, long since) {
+    private EnvironmentField leaked(EnvironmentField said, EnvironmentField around, long since, double perSecond) {
         double target = said.pressure();
         double outside = around.pressure();
         if (!Double.isNaN(outside)) {
-            double moved = leakPerSecond.getAsDouble() * Math.max(0, gameTime.getAsLong() - since) / 20.0;
+            double moved = perSecond * Math.max(0, gameTime.getAsLong() - since) / 20.0;
             double pressure = target > outside ? Math.max(outside, target - moved) : Math.min(outside, target + moved);
             // La différence gardée : rejointe, l'air du lieu est revenu.
             if (pressure != outside && !Double.isNaN(pressure)) {

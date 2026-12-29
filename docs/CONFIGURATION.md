@@ -7,6 +7,27 @@ The engine **sleeps** while no other mod registers anything and no data pack or 
 `data/<namespace>/eriniumspace/`: it creates no folder in the world and `/space` is not available. The settings below
 only matter once it is awake.
 
+## What mods set on top
+
+A mod can set any setting without touching this file: once at registration (`RegisterSpaceEvent.setting`) or while the
+server runs (`SpaceService.settings()`). What a mod sets **wins over the file**; nothing is written to the file or
+saved, and what was set while running is forgotten when the server stops.
+
+Some settings can also differ **from one world or one body to another**, set by the same calls with a world, or carried
+by a body as the `eriniumspace:settings` component (data pack or code). The most precise wins: the world, then the body
+(the one of the surface, or the one that dominates the point in space), then the server.
+
+| Can differ by world or body |
+|---|
+| `environment.apply.*`, `environment.gravity.altitudeFalloff`, `fallDamage`, `maxSpeed` |
+| `environment.breath.minOxygenKpa`, `gases`, `environment.vacuum.belowKpa`, `environment.deepSpaceKelvin` |
+| `environment.thermal.*`, `environment.radiation.starDoseAtOneMetre`, `maxDose`, `resetOnRespawn`, `environment.volume.leakPerSecond` |
+| `environment.axion.push`, `densityPerKpa`, `atmosphereDrag`, `radialGravity`, `weather.axionEngine` |
+| `weather.solar.law`, `activity`, `period`, `radiationGain`, `temperatureKelvins` (a star's own body carries its values; a line of `weather.solar.stars` still wins) |
+| `meteors.*`, except `maxActive` |
+
+Every other setting is the same for the whole server.
+
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | `false`: the space features stay idle. Saved data is left untouched |

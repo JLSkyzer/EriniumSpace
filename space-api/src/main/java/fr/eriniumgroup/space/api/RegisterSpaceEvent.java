@@ -384,4 +384,25 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param gas le gaz, tel qu'il est nommé dans les compositions
      */
     public abstract void breathableGas(Id gas);
+
+    /**
+     * Pose un réglage du moteur pour tout le serveur, avant qu'il ne démarre : il passe avant le fichier du serveur, qui
+     * n'est pas modifié. Voir {@link fr.eriniumgroup.space.api.settings.SettingsService}. Deux mods qui posent le même
+     * réglage : le dernier l'emporte, et le journal le dit.
+     *
+     * @param path  la clé, comme dans {@code docs/CONFIGURATION.md}
+     * @param value la valeur
+     * @throws IllegalArgumentException si la clé n'existe pas ou si la valeur ne lui convient pas
+     */
+    public abstract void setting(String path, Object value);
+
+    /**
+     * Pose un réglage du moteur pour un seul monde.
+     *
+     * @param path      la clé, d'un réglage par lieu
+     * @param dimension le monde
+     * @param value     la valeur
+     * @throws IllegalArgumentException si la clé n'existe pas, ne vaut pas par lieu, ou si la valeur ne lui convient pas
+     */
+    public abstract void setting(String path, Id dimension, Object value);
 }

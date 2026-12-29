@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server.environment;
 
+import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.weather.SpaceWeatherService;
 import fr.eriniumgroup.space.config.SpaceConfig;
@@ -48,16 +49,18 @@ public final class SolarLayer implements EnvironmentLayer {
         if (light == null) {
             return;
         }
-        double active = activity.applyAsDouble(light.star());
+        double active = activity.applyAsDouble(light.star().id());
         if (!(active > 0)) {
             return;
         }
         out.value(SpaceWeatherService.SOLAR_ACTIVITY, active);
-        double storm = light.quiet() * RadiationModel.STORM_GAIN * SpaceConfig.SOLAR_RADIATION_GAIN.get() * active;
+        // Ce que l'étoile envoie : ses réglages, sauf là où le monde a les siens.
+        SettingPlace from = new SettingPlace(light.dimension(), light.star());
+        double storm = light.quiet() * RadiationModel.STORM_GAIN * SpaceConfig.SOLAR_RADIATION_GAIN.at(from) * active;
         if (!Double.isNaN(out.radiation()) && storm > 0) {
             out.radiation(out.radiation() + storm);
         }
-        double kelvins = SpaceConfig.SOLAR_TEMPERATURE.get() * active;
+        double kelvins = SpaceConfig.SOLAR_TEMPERATURE.at(from) * active;
         if (!Double.isNaN(out.temperature()) && kelvins != 0) {
             out.temperature(Math.max(0, out.temperature() + kelvins));
         }

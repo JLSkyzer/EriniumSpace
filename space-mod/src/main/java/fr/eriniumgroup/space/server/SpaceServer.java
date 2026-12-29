@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.config.SettingOverrides;
 import java.util.Map;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.fleet.Passage;
@@ -1005,6 +1006,7 @@ public final class SpaceServer {
             // Ce qu'un mod a changé en jeu ne passe pas au monde suivant.
             Definitions.flightZones.forgetChanges();
             Definitions.spaces.forgetChanges();
+            SettingOverrides.forgetChanges();
             SpaceServer stopped = current;
             current = null;
             ChunkHolds.forget();

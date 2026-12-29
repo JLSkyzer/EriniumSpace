@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.environment.Environment;
@@ -232,6 +233,12 @@ final class MeteorFlight implements Meteor {
         return level.getServer().getTickCount() - waitingSince >= ticks;
     }
 
+    /** Le lieu où elle est, pour les réglages. */
+    SettingPlace place() {
+        return service.space().environment().place(level,
+                BlockPos.containing(position.x(), position.y(), position.z()));
+    }
+
     // Le vol
 
     void tick() {
@@ -242,17 +249,18 @@ final class MeteorFlight implements Meteor {
             end(State.CANCELLED);
             return;
         }
-        if (++age > SpaceConfig.METEOR_FLIGHT_SECONDS.get() * 20L) {
+        SettingPlace here = place();
+        if (++age > SpaceConfig.METEOR_FLIGHT_SECONDS.at(here) * 20L) {
             end(State.ABANDONED);
             return;
         }
         Environment environment = service.space().environment().at(level,
                 BlockPos.containing(position.x(), position.y(), position.z()));
         double gravity = environment.says(Contribution.GRAVITY) ? environment.gravity()
-                : SpaceConfig.METEOR_UNSAID_GRAVITY.get();
+                : SpaceConfig.METEOR_UNSAID_GRAVITY.at(here);
         double pressure = environment.says(Contribution.PRESSURE) ? environment.pressure()
-                : SpaceConfig.METEOR_UNSAID_PRESSURE.get();
-        double density = pressure * SpaceConfig.METEOR_DENSITY_PER_KPA.get();
+                : SpaceConfig.METEOR_UNSAID_PRESSURE.at(here);
+        double density = pressure * SpaceConfig.METEOR_DENSITY_PER_KPA.at(here);
         MeteorStep step = service.step(new MeteorMoment(level, id, spec, position, velocity, mass, environment, gravity,
                 density, SECONDS, age - 1));
         // Une loi (ou une couche d'environnement) peut l'avoir annulée en répondant.
@@ -263,7 +271,7 @@ final class MeteorFlight implements Meteor {
             end(State.ABANDONED);
             return;
         }
-        double maxSpeed = SpaceConfig.METEOR_MAX_SPEED.get();
+        double maxSpeed = SpaceConfig.METEOR_MAX_SPEED.at(here);
         Vec3d next = step.position();
         // Une loi qui saute plus loin qu'aucune vitesse permise : regarder un tel trajet gèlerait le serveur.
         if (next.minus(position).length() > maxSpeed * SECONDS * 2 + 1) {
@@ -278,7 +286,7 @@ final class MeteorFlight implements Meteor {
         if (state == State.ENTERING && (density > 0 || next.y() < level.getMaxBuildHeight())) {
             state = State.FALLING;
         }
-        if (mass < SpaceConfig.METEOR_BURNED_BELOW.get()) {
+        if (mass < SpaceConfig.METEOR_BURNED_BELOW.at(here)) {
             end(State.BURNED);
             return;
         }
@@ -351,7 +359,7 @@ final class MeteorFlight implements Meteor {
 
     /** Vrai si un engin arrête la météorite sur ce trajet. */
     private boolean hitVehicle(Vec3d from, Vec3d to) {
-        double radius = SpaceConfig.METEOR_CRAFT_HIT_RADIUS.get();
+        double radius = SpaceConfig.METEOR_CRAFT_HIT_RADIUS.at(place());
         if (radius <= 0) {
             return false;
         }
@@ -369,7 +377,7 @@ final class MeteorFlight implements Meteor {
                 continue;
             }
             struck.add(entry.getKey());
-            Vec3d impulse = velocity.scale(mass * SpaceConfig.METEOR_IMPULSE_EFFICIENCY.get());
+            Vec3d impulse = velocity.scale(mass * SpaceConfig.METEOR_IMPULSE_EFFICIENCY.at(place()));
             MeteorVehicleHitEvent event = new MeteorVehicleHitEvent(this, level, entry.getKey(), body, closest, impulse);
             boolean accepted = MeteorServiceImpl.accepted(event);
             // Annulée par un écouteur : elle ne pousse plus rien et ne vole plus.
@@ -531,7 +539,8 @@ final class MeteorFlight implements Meteor {
 
     /** Dit aux joueurs de son monde où elle est : tout à qui ne la connaît pas, sa place de temps en temps aux autres. */
     void announce() {
-        if (!spec.announced() || !SpaceConfig.METEOR_ANNOUNCE.get()) {
+        SettingPlace here = place();
+        if (!spec.announced() || !SpaceConfig.METEOR_ANNOUNCE.at(here)) {
             told.values().forEach(player -> send(player, MeteorCodec.gone(id)));
             told.clear();
             return;
@@ -539,7 +548,7 @@ final class MeteorFlight implements Meteor {
         long now = level.getGameTime();
         byte[] appear = null;
         byte[] move = null;
-        boolean due = age > 0 && age % SpaceConfig.METEOR_ANNOUNCE_TICKS.get() == 0;
+        boolean due = age > 0 && age % SpaceConfig.METEOR_ANNOUNCE_TICKS.at(here) == 0;
         for (ServerPlayer player : level.players()) {
             if (told.get(player.getUUID()) != player) {
                 if (appear == null) {

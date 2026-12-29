@@ -1,12 +1,13 @@
 package fr.eriniumgroup.space.gametest;
 
 import com.electronwill.nightconfig.core.io.WritingException;
+import fr.eriniumgroup.space.config.Setting;
+import fr.eriniumgroup.space.config.SettingOverrides;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.LockSupport;
-import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -21,7 +22,7 @@ import net.minecraftforge.eventbus.api.EventPriority;
  * tomber pendant la sienne et lever {@link WritingException}. Elle est alors refaite.
  */
 public final class Settings {
-    private static final List<ForgeConfigSpec.ConfigValue<?>> TOUCHED = List.of(SpaceConfig.METEOR_MAX_ACTIVE,
+    private static final List<Setting<?>> TOUCHED = List.of(SpaceConfig.METEOR_MAX_ACTIVE,
             SpaceConfig.METEOR_MAX_PER_AREA, SpaceConfig.METEOR_IMPULSE_EFFICIENCY, SpaceConfig.METEOR_ANNOUNCE,
             SpaceConfig.METEOR_CRATER_BLOCKS_PER_TICK,SpaceConfig.JOIN_DISTANCE,
             SpaceConfig.SPLIT_DISTANCE, SpaceConfig.RECENTER_RADIUS, SpaceConfig.RECENTER_HEIGHT,
@@ -54,7 +55,7 @@ public final class Settings {
             SpaceConfig.EVENT_RESTART_GRACE, SpaceConfig.EVENT_SCENARIO_RETRY, SpaceConfig.AXION_RADIAL_SAMPLE_TICKS,
             SpaceConfig.SOLAR_LAW, SpaceConfig.SOLAR_ACTIVITY, SpaceConfig.SOLAR_PERIOD, SpaceConfig.SOLAR_STARS,
             SpaceConfig.SOLAR_RADIATION_GAIN, SpaceConfig.SOLAR_TEMPERATURE, SpaceConfig.WEATHER_AXION);
-    private static final Map<ForgeConfigSpec.ConfigValue<?>, Object> WANTED = new LinkedHashMap<>();
+    private static final Map<Setting<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean listening;
 
     private Settings() {
@@ -63,25 +64,26 @@ public final class Settings {
     /** Tous les réglages d'essai à leur valeur d'origine : un essai tombé ne laisse rien au suivant. */
     public static void reset() {
         WANTED.clear();
+        SettingOverrides.forgetChanges();
         TOUCHED.forEach(value -> WANTED.put(value, value.getDefault()));
         enforce();
         listen();
     }
 
-    public static void hold(ForgeConfigSpec.DoubleValue value, double wanted) {
+    public static void hold(Setting<Double> value, double wanted) {
         WANTED.put(value, wanted);
         enforce();
         listen();
     }
 
     /** Un réglage entier ou booléen. */
-    public static <T> void hold(ForgeConfigSpec.ConfigValue<T> value, T wanted) {
+    public static <T> void hold(Setting<T> value, T wanted) {
         WANTED.put(value, wanted);
         enforce();
         listen();
     }
 
-    public static <T> void release(ForgeConfigSpec.ConfigValue<T> value) {
+    public static <T> void release(Setting<T> value) {
         hold(value, value.getDefault());
     }
 
@@ -90,20 +92,20 @@ public final class Settings {
      * agir dans le tick même du changement, c'est risquer la relecture qui redonne l'ancienne valeur.
      */
     public static boolean settled() {
-        return WANTED.entrySet().stream().allMatch(entry -> entry.getValue().equals(entry.getKey().get()));
+        return WANTED.entrySet().stream().allMatch(entry -> entry.getValue().equals(entry.getKey().stored()));
     }
 
     @SuppressWarnings("unchecked")
     private static void enforce() {
         WANTED.forEach((value, wanted) -> {
-            if (!wanted.equals(value.get())) {
-                write((ForgeConfigSpec.ConfigValue<Object>) value, wanted);
+            if (!wanted.equals(value.stored())) {
+                write((Setting<Object>) value, wanted);
             }
         });
     }
 
     /** Écrit un réglage, en recommençant tant que le fil de relecture tient le fichier (une seconde au plus). */
-    private static void write(ForgeConfigSpec.ConfigValue<Object> value, Object wanted) {
+    private static void write(Setting<Object> value, Object wanted) {
         for (int attempt = 1; ; attempt++) {
             try {
                 value.set(wanted);

@@ -1,5 +1,9 @@
 package fr.eriniumgroup.space.server;
 
+import java.util.List;
+import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.config.SettingOverrides;
+import fr.eriniumgroup.space.api.settings.SettingsService;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.SpaceService;
@@ -171,6 +175,67 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     public OwnershipService ownership() {
         onServerThread();
         return space.ownership();
+    }
+
+    @Override
+    public SettingsService settings() {
+        onServerThread();
+        return new Settings();
+    }
+
+    /** Les réglages du moteur et ce que les mods posent par-dessus. */
+    private final class Settings implements SettingsService {
+        @Override
+        public List<String> paths() {
+            return SpaceConfig.paths();
+        }
+
+        @Override
+        public boolean byPlace(String path) {
+            return SpaceConfig.setting(path).byPlace();
+        }
+
+        @Override
+        public Object get(String path) {
+            onServerThread();
+            return seen(SpaceConfig.setting(path).get());
+        }
+
+        @Override
+        public Object get(String path, Id dimension) {
+            onServerThread();
+            Objects.requireNonNull(dimension, "dimension");
+            return seen(SpaceConfig.setting(path).at(space.environment().place(dimension)));
+        }
+
+        /** Un choix parmi des noms se lit comme il s'écrit : par son nom. */
+        private Object seen(Object value) {
+            return value instanceof Enum<?> named ? named.name() : value;
+        }
+
+        @Override
+        public void set(String path, Object value) {
+            onServerThread();
+            SettingOverrides.set(false, path, null, value);
+        }
+
+        @Override
+        public void set(String path, Id dimension, Object value) {
+            onServerThread();
+            SettingOverrides.set(false, path, Objects.requireNonNull(dimension, "dimension"), value);
+        }
+
+        @Override
+        public void reset(String path) {
+            onServerThread();
+            SettingOverrides.reset(path, null);
+        }
+
+        @Override
+        public void reset(String path, Id dimension) {
+            onServerThread();
+            SettingOverrides.reset(path, Objects.requireNonNull(dimension, "dimension"));
+        }
     }
 
     @Override

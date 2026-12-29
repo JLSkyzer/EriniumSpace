@@ -82,6 +82,7 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 
 **Environnement**
 18. Un seul fichier de réglages serveur pour tous les mods et tous les mondes, sans API. `M\config\SpaceConfig.java`. Surcharges par astre ou monde. M
+    - **Levé (29/12).** Tout réglage se pose par un mod (`RegisterSpaceEvent.setting`, `SpaceService.settings()`), sans toucher au fichier ; l'environnement, la météo, les étoiles et les météorites peuvent en plus différer par monde ou par astre (composant `eriniumspace:settings`). Les limites et budgets de performance restent communs au serveur.
 19. Plafonds en dur dans ces réglages (météorite 20 000 m/s, cratère 64, volume 1 000 000, préchargement 512 blocs) et quotas partagés entre mods (8 météorites, 16 événements). `SpaceConfig.java:542,590,605`, `S\Flights.java:69`. Relever les bornes, quotas par mod. P
 20. En mode automatique, un seul astre d'un mod qui déclare un environnement active la gravité de tous. `S\EnvironmentServiceImpl.java:157`. Juger astre par astre. P
 21. Loi solaire d'un mod activable seulement par le réglage serveur. `S\SolarChoices.java:24`. API par étoile. P

@@ -110,6 +110,7 @@ public final class TestDeclarations {
 
     @SubscribeEvent
     public static void declare(RegisterSpaceEvent event) {
+        event.setting("environment.thermal.coldBelowKelvin", SettingsGameTests.DECLARED_WORLD, 1.5);
         event.flightArrangement(LANE, (zone, units, limits) -> units.stream().collect(java.util.stream.Collectors.toMap(
                 fr.eriniumgroup.space.core.flight.FlightGroups.Unit::id,
                 unit -> new fr.eriniumgroup.space.core.coordinates.Vec3d(40, zone.height(), 24))));

@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server.environment;
 
+import java.util.function.ToDoubleFunction;
 import fr.eriniumgroup.space.api.environment.EnvironmentTags;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import java.util.Collections;
@@ -144,6 +145,18 @@ public final class GravityApplier {
      * @return combien ont été regardées
      */
     public int sweep(int budget, Function<Entity, OptionalDouble> ratio) {
+        return sweep(budget, ratio, entity -> SpaceConfig.GRAVITY_MAX_SPEED.get());
+    }
+
+    /**
+     * La même, la vitesse bornée selon le lieu de chaque chose.
+     *
+     * @param budget   les choses regardées au plus
+     * @param ratio    la part de la pesanteur terrestre où est une chose, vide si rien ne s'applique
+     * @param maxSpeed la vitesse au-delà de laquelle la correction ne pousse plus, en blocs par tick
+     * @return combien ont été regardées
+     */
+    public int sweep(int budget, Function<Entity, OptionalDouble> ratio, ToDoubleFunction<Entity> maxSpeed) {
         int visits = Math.min(budget, falling.size());
         Falling[] turn = new Falling[visits];
         Iterator<Falling> next = falling.values().iterator();
@@ -154,13 +167,14 @@ public final class GravityApplier {
         for (Falling one : turn) {
             if (!one.entity.isRemoved()) {
                 falling.put(one.entity, one);
-                correct(one, ratio);
+                correct(one, ratio, maxSpeed);
             }
         }
         return visits;
     }
 
-    private static void correct(Falling one, Function<Entity, OptionalDouble> ratios) {
+    private static void correct(Falling one, Function<Entity, OptionalDouble> ratios,
+            ToDoubleFunction<Entity> maxSpeed) {
         Entity entity = one.entity;
         int now = entity.tickCount;
         // La première fois avant son premier tick ; ensuite seulement pour les ticks qu'elle a vécus : une chose d'un
@@ -187,7 +201,7 @@ public final class GravityApplier {
                 || entity.onGround() && ratio.getAsDouble() >= 0) {
             return;
         }
-        push(entity, pull(entity) * (1 - ratio.getAsDouble()) * elapsed);
+        push(entity, pull(entity) * (1 - ratio.getAsDouble()) * elapsed, maxSpeed.applyAsDouble(entity));
         // Depuis le dernier envoi, et non un tick rond : passée toutes les quelques ticks, elle n'en verrait jamais.
         if (now - one.told >= SEND_EVERY) {
             one.told = now;
@@ -200,8 +214,7 @@ public final class GravityApplier {
      * à des millions de blocs par tick, et le serveur passerait sa vie à en calculer les collisions. Une vitesse déjà
      * plus grande, qui vient d'ailleurs, est laissée.
      */
-    private static void push(Entity entity, double push) {
-        double bound = SpaceConfig.GRAVITY_MAX_SPEED.get();
+    private static void push(Entity entity, double push, double bound) {
         Vec3 motion = entity.getDeltaMovement();
         double speed = push < 0 ? Math.max(motion.y + push, Math.min(motion.y, -bound))
                 : Math.min(motion.y + push, Math.max(motion.y, bound));

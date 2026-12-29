@@ -63,8 +63,7 @@ final class AtmosphereBrake {
      * @return les zones d'air que chaque monde de vol doit avoir
      */
     Map<Id, List<EnvironmentPush.Zone>> apply() {
-        boolean on = SpaceConfig.AXION_PUSH.get() && SpaceConfig.AXION_ATMOSPHERE_DRAG.get()
-                && space.environment() != null;
+        boolean on = space.environment() != null;
         Map<Place, List<Craft>> cells = new LinkedHashMap<>();
         for (FleetVessel vessel : List.copyOf(space.vessels().records())) {
             // Un engin en passage change de monde : le passage suivant s'en occupe.
@@ -74,7 +73,7 @@ final class AtmosphereBrake {
                     if (body == null || !AxionBridge.draggable(body)) {
                         return;
                     }
-                    if (!(on && vessel.state() instanceof VesselState.Flying state
+                    if (!(on && vessel.state() instanceof VesselState.Flying state && braked(state.at().dimension())
                             && collect(cells, vessel, state.at().dimension(), body))) {
                         AxionBridge.drag(body, 1);
                     }
@@ -84,6 +83,12 @@ final class AtmosphereBrake {
         Map<Id, List<EnvironmentPush.Zone>> air = new LinkedHashMap<>();
         cells.forEach((place, craft) -> give(air, place, craft));
         return air;
+    }
+
+    /** Vrai si ce monde veut le frein de l'air. */
+    private boolean braked(Id dimension) {
+        fr.eriniumgroup.space.config.SettingPlace world = space.environment().place(dimension);
+        return SpaceConfig.AXION_PUSH.at(world) && SpaceConfig.AXION_ATMOSPHERE_DRAG.at(world);
     }
 
     /** Le serveur s'arrête : aucun engin ne garde notre part de traînée. */
@@ -109,15 +114,16 @@ final class AtmosphereBrake {
         }
         // La même lecture que l'environnement : l'astre, son altitude, les lois et les fournisseurs des mods.
         Reading here = space.environment().open(pose);
+        fr.eriniumgroup.space.config.SettingPlace spot = new fr.eriniumgroup.space.config.SettingPlace(dimension, around);
         double density = here.declared().contains(Contribution.PRESSURE)
-                ? AxionEnvironments.density(here.environment().pressure()) : 0;
+                ? AxionEnvironments.density(spot, here.environment().pressure()) : 0;
         Vessel craft = space.vessels().get(vessel.id()).orElse(null);
         double share = craft == null ? 1 : AxionEnvironments.factors(
                 EriniumSpace.registrations().atmosphereDragRules.all(), AtmosphereDragRule::id,
                 rule -> rule.factor(craft, around), failedRules, "atmosphere drag");
         cells.computeIfAbsent(new Place(dimension, FlightGrid.at(zone, body.location().position())),
                         ignored -> new ArrayList<>())
-                .add(new Craft(body, density, AxionEnvironments.temperature(here), share));
+                .add(new Craft(body, density, AxionEnvironments.temperature(spot, here), share));
         return true;
     }
 

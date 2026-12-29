@@ -1,5 +1,7 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.config.SettingPlace;
+import fr.eriniumgroup.space.config.Setting;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.environment.Environment;
@@ -94,30 +96,31 @@ final class EnvironmentEffects {
     void tick() {
         MinecraftServer server = space.server();
         long now = server.getTickCount();
-        ApplyMode weight = SpaceConfig.APPLY_GRAVITY.get();
-        ApplyMode air = SpaceConfig.APPLY_BREATHING.get();
-        ApplyMode heat = SpaceConfig.APPLY_TEMPERATURE.get();
+        // Un réglage coupé pour le serveur peut être mis pour un monde ou un astre : il faut alors regarder.
+        boolean weight = applied(SpaceConfig.APPLY_GRAVITY);
+        boolean air = applied(SpaceConfig.APPLY_BREATHING);
+        boolean heat = applied(SpaceConfig.APPLY_TEMPERATURE);
         ApplyMode rays = SpaceConfig.APPLY_RADIATION.get();
         if (rays != radiationBefore) {
             // Le temps où rien n'était compté ne se compte pas après coup.
             sampled.clear();
             radiationBefore = rays;
         }
-        if (weight == ApplyMode.OFF) {
+        if (!weight) {
             gravity.liftAll();
         }
         int interval = SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get();
         int budget = SpaceConfig.MAX_SUBJECTS_PER_TICK.get();
         int used = 0;
-        if (weight != ApplyMode.OFF || air != ApplyMode.OFF || heat != ApplyMode.OFF || rays != ApplyMode.OFF
-                || !listeners.isEmpty()) {
+        if (weight || air || heat || applied(SpaceConfig.APPLY_RADIATION) || !listeners.isEmpty()) {
             used = subjects.run(now, interval, budget, this::everyone, this::sample);
         }
         swept = 0;
-        if (weight != ApplyMode.OFF) {
+        if (weight) {
             // Au moins une par tick : un serveur plein de joueurs ne les oublie pas pour toujours.
             creatures.run(now, interval, Math.max(1, budget - used), () -> List.copyOf(living), this::weigh);
-            swept = gravity.sweep(SpaceConfig.MAX_ENTITIES_PER_TICK.get(), this::ratio);
+            swept = gravity.sweep(SpaceConfig.MAX_ENTITIES_PER_TICK.get(), this::ratio,
+                    entity -> SpaceConfig.GRAVITY_MAX_SPEED.at(place(entity)));
         }
         double decay = SpaceConfig.DOSE_DECAY_PER_HOUR.get();
         if (decay > 0 && now % DECAY_TICKS == 0) {
@@ -157,15 +160,16 @@ final class EnvironmentEffects {
             return;
         }
         Reading here = reading(player.serverLevel(), player.blockPosition());
-        if (SpaceConfig.APPLY_GRAVITY.get() != ApplyMode.OFF) {
-            gravity.weigh(player, ratio(here, SpaceConfig.APPLY_GRAVITY.get()));
+        SettingPlace place = place(player);
+        if (applied(SpaceConfig.APPLY_GRAVITY)) {
+            gravity.weigh(player, ratio(here, SpaceConfig.APPLY_GRAVITY.at(place)));
         }
-        tellPressure(player, here);
+        tellPressure(player, here, place);
         if (player.getAbilities().invulnerable) {
             sampled.put(id, (long) space.server().getTickCount());
             return;
         }
-        expose(new Subject(SubjectKind.PLAYER, id, Optional.of(player)), here, player::isAlive);
+        expose(new Subject(SubjectKind.PLAYER, id, Optional.of(player)), here, place, player::isAlive);
     }
 
     private void vessel(UUID id) {
@@ -175,7 +179,30 @@ final class EnvironmentEffects {
             sampled.remove(id);
             return;
         }
-        expose(new Subject(SubjectKind.VESSEL, id, Optional.empty()), here, () -> true);
+        expose(new Subject(SubjectKind.VESSEL, id, Optional.empty()), here, place(vessel), () -> true);
+    }
+
+    private boolean applied(Setting<ApplyMode> setting) {
+        return setting.anywhere(space.universe().universe(), mode -> mode != ApplyMode.OFF);
+    }
+
+    /** Le lieu d'une entité, pour les réglages. */
+    private SettingPlace place(Entity entity) {
+        return entity.level() instanceof ServerLevel level ? space.environment().place(level, entity.blockPosition())
+                : SettingPlace.NOWHERE;
+    }
+
+    /** Le lieu d'un véhicule, pour les réglages : celui que lit {@link #reading(Vessel)}. */
+    private SettingPlace place(Vessel vessel) {
+        WorldPos at = vessel.state() instanceof VesselState.Landed landed ? landed.at()
+                : vessel.state() instanceof VesselState.Flying flying ? flying.at() : null;
+        if (at != null) {
+            ServerLevel level = space.server().getLevel(Convert.levelKey(at.dimension()));
+            return level == null ? SettingPlace.NOWHERE : space.environment().place(level,
+                    BlockPos.containing(at.position().x(), at.position().y(), at.position().z()));
+        }
+        return space.places().context(space.simulation().clock().time()).poseOf(Ref.vessel(vessel.id()))
+                .map(pose -> space.environment().place(pose)).orElse(SettingPlace.NOWHERE);
     }
 
     /** Dans le monde où il est posé ou en vol, sinon à sa place dans l'espace. */
@@ -196,9 +223,8 @@ final class EnvironmentEffects {
     }
 
     private OptionalDouble ratio(Entity entity) {
-        ApplyMode mode = SpaceConfig.APPLY_GRAVITY.get();
-        return entity.level() instanceof ServerLevel level ? ratio(reading(level, entity.blockPosition()), mode)
-                : OptionalDouble.empty();
+        return entity.level() instanceof ServerLevel level ? ratio(reading(level, entity.blockPosition()),
+                SpaceConfig.APPLY_GRAVITY.at(place(entity))) : OptionalDouble.empty();
     }
 
     private static OptionalDouble ratio(Reading here, ApplyMode mode) {
@@ -206,25 +232,26 @@ final class EnvironmentEffects {
                 ? OptionalDouble.of(here.environment().gravity() / EARTH_GRAVITY) : OptionalDouble.empty();
     }
 
-    private void expose(Subject subject, Reading here, BooleanSupplier alive) {
+    private void expose(Subject subject, Reading here, SettingPlace place, BooleanSupplier alive) {
         long now = space.server().getTickCount();
         Long before = sampled.put(subject.id(), now);
         double seconds = before == null ? 0 : (now - before) / 20.0;
         Environment environment = here.environment();
-        if (here.applies(SpaceConfig.APPLY_RADIATION.get(), Contribution.RADIATION)) {
-            expose(subject, environment, Hazard.RADIATION, environment.radiation(), seconds, alive);
+        double most = SpaceConfig.MAX_DOSE.at(place);
+        if (here.applies(SpaceConfig.APPLY_RADIATION.at(place), Contribution.RADIATION)) {
+            expose(subject, environment, Hazard.RADIATION, environment.radiation(), seconds, most, alive);
         }
-        ThermalApplier.expose(here, SpaceConfig.APPLY_TEMPERATURE.get(), SpaceConfig.COLD_BELOW_KELVIN.get(),
-                SpaceConfig.HEAT_ABOVE_KELVIN.get(),
-                (hazard, raw) -> expose(subject, environment, hazard, raw, seconds, alive));
-        if (here.applies(SpaceConfig.APPLY_BREATHING.get(), Contribution.PRESSURE)) {
+        ThermalApplier.expose(here, SpaceConfig.APPLY_TEMPERATURE.at(place), SpaceConfig.COLD_BELOW_KELVIN.at(place),
+                SpaceConfig.HEAT_ABOVE_KELVIN.at(place),
+                (hazard, raw) -> expose(subject, environment, hazard, raw, seconds, most, alive));
+        if (here.applies(SpaceConfig.APPLY_BREATHING.at(place), Contribution.PRESSURE)) {
             expose(subject, environment, Hazard.VACUUM,
-                    SpaceConfig.VACUUM_BELOW_KPA.get() - environment.pressure(), seconds, alive);
+                    SpaceConfig.VACUUM_BELOW_KPA.at(place) - environment.pressure(), seconds, most, alive);
         }
     }
 
     private void expose(Subject subject, Environment environment, Hazard hazard, double raw, double seconds,
-            BooleanSupplier alive) {
+            double maxDose, BooleanSupplier alive) {
         if (!(raw > 0) || !alive.getAsBoolean()) {
             return;
         }
@@ -236,7 +263,7 @@ final class EnvironmentEffects {
         double added = 0;
         double dose = 0;
         if (hazard == Hazard.RADIATION) {
-            added = radiation.increment(subject.id(), value, seconds, SpaceConfig.MAX_DOSE.get());
+            added = radiation.increment(subject.id(), value, seconds, maxDose);
             dose = radiation.dose(subject.id()) + added;
         }
         Exposure exposure = new Exposure(hazard, value, dose, seconds);
@@ -274,10 +301,9 @@ final class EnvironmentEffects {
     // Le souffle
 
     void breathe(LivingBreatheEvent event) {
-        ApplyMode mode = SpaceConfig.APPLY_BREATHING.get();
-        if (mode != ApplyMode.OFF) {
+        if (applied(SpaceConfig.APPLY_BREATHING)) {
             breath.apply(event, space.server().getTickCount(), SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get(),
-                    SpaceConfig.MAX_SUBJECTS_PER_TICK.get(), entity -> suffocates(entity, mode));
+                    SpaceConfig.MAX_SUBJECTS_PER_TICK.get(), this::suffocates);
         }
     }
 
@@ -285,16 +311,22 @@ final class EnvironmentEffects {
      * Vrai seulement quand c'est certain : la pression est dite, et le gaz respirable n'y atteint pas le minimum. Sans
      * gaz connu ou sans composition dite, la pression totale est le plus qu'il puisse y en avoir.
      */
-    private boolean suffocates(LivingEntity entity, ApplyMode mode) {
+    private boolean suffocates(LivingEntity entity) {
         if (!(entity.level() instanceof ServerLevel level)) {
             return false;
         }
-        Reading here = reading(level, BlockPos.containing(entity.getEyePosition()));
+        BlockPos eyes = BlockPos.containing(entity.getEyePosition());
+        SettingPlace place = space.environment().place(level, eyes);
+        ApplyMode mode = SpaceConfig.APPLY_BREATHING.at(place);
+        if (mode == ApplyMode.OFF) {
+            return false;
+        }
+        Reading here = reading(level, eyes);
         if (!here.applies(mode, Contribution.PRESSURE)) {
             return false;
         }
         double available = here.environment().pressure();
-        Set<Id> gases = breathable();
+        Set<Id> gases = breathable(place);
         if (!gases.isEmpty() && here.applies(mode, Contribution.COMPOSITION)) {
             double share = 0;
             for (Map.Entry<Id, Double> gas : here.environment().composition().entrySet()) {
@@ -304,12 +336,12 @@ final class EnvironmentEffects {
             }
             available *= share;
         }
-        return available < SpaceConfig.MIN_OXYGEN_KPA.get();
+        return available < SpaceConfig.MIN_OXYGEN_KPA.at(place);
     }
 
-    private static Set<Id> breathable() {
+    private static Set<Id> breathable(SettingPlace place) {
         Set<Id> gases = new HashSet<>(EriniumSpace.registrations().breathableGases.all());
-        for (String named : SpaceConfig.BREATH_GASES.get()) {
+        for (String named : SpaceConfig.BREATH_GASES.at(place)) {
             int colon = named.indexOf(':');
             if (colon > 0) {
                 try {
@@ -325,7 +357,7 @@ final class EnvironmentEffects {
     // La chute
 
     void fall(LivingFallEvent event) {
-        if (SpaceConfig.GRAVITY_FALL_DAMAGE.get()) {
+        if (SpaceConfig.GRAVITY_FALL_DAMAGE.at(place(event.getEntity()))) {
             gravity.ratio(event.getEntity())
                     .ifPresent(ratio -> event.setDistance((float) (event.getDistance() * Math.max(0, ratio))));
         }
@@ -372,7 +404,7 @@ final class EnvironmentEffects {
 
     /** Il revient de la mort : sa dose repart de zéro si le réglage le veut. */
     void returned(ServerPlayer player) {
-        if (SpaceConfig.RADIATION_RESET_ON_RESPAWN.get()) {
+        if (SpaceConfig.RADIATION_RESET_ON_RESPAWN.at(place(player))) {
             setDose(player.getUUID(), 0);
         }
     }
@@ -412,14 +444,14 @@ final class EnvironmentEffects {
         }
     }
 
-    private void tellPressure(ServerPlayer player, Reading here) {
+    private void tellPressure(ServerPlayer player, Reading here, SettingPlace place) {
         Listener listener = listeners.get(player.getUUID());
         if (listener == null) {
             return;
         }
         boolean said = here.applies(ApplyMode.AUTO, Contribution.PRESSURE);
         float kpa = said ? Math.round(here.environment().pressure() * 10) / 10f : Float.NaN;
-        boolean vacuum = said && here.environment().pressure() < SpaceConfig.VACUUM_BELOW_KPA.get();
+        boolean vacuum = said && here.environment().pressure() < SpaceConfig.VACUUM_BELOW_KPA.at(place);
         if (listener.told == null || Float.compare(listener.told, kpa) != 0 || listener.vacuum != vacuum) {
             listener.told = kpa;
             listener.vacuum = vacuum;

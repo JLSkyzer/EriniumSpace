@@ -158,7 +158,7 @@ public final class EnvironmentApplyGameTests {
     // Outils
 
     /** Une exception dans une séquence ferait tomber le serveur : tout devient un échec de l'essai. */
-    private static Runnable guard(Runnable action) {
+    static Runnable guard(Runnable action) {
         return () -> {
             try {
                 action.run();
@@ -171,19 +171,19 @@ public final class EnvironmentApplyGameTests {
         };
     }
 
-    private static MinecraftServer server(GameTestHelper helper) {
+    static MinecraftServer server(GameTestHelper helper) {
         return helper.getLevel().getServer();
     }
 
-    private static SpaceService space(GameTestHelper helper) {
+    static SpaceService space(GameTestHelper helper) {
         return SpaceApi.require(server(helper));
     }
 
-    private static ServerLevel overworld(GameTestHelper helper) {
+    static ServerLevel overworld(GameTestHelper helper) {
         return server(helper).overworld();
     }
 
-    private static CompoundTag data(String key, double value) {
+    static CompoundTag data(String key, double value) {
         CompoundTag data = new CompoundTag();
         data.putDouble(key, value);
         return data;
@@ -199,11 +199,11 @@ public final class EnvironmentApplyGameTests {
         return data;
     }
 
-    private static CompoundTag vacuum() {
+    static CompoundTag vacuum() {
         return air(0, null, 0);
     }
 
-    private static Anchor inWorld(Vec3 at) {
+    static Anchor inWorld(Vec3 at) {
         return new Anchor(Ref.level(OVERWORLD), Motion.fixed(at.x, at.y, at.z));
     }
 
@@ -212,13 +212,13 @@ public final class EnvironmentApplyGameTests {
     }
 
     /** Une zone de conditions propres de ces côtés, centrée ici, dans l'Overworld. */
-    private static Zone zone(GameTestHelper helper, Vec3 at, double sizeX, double sizeY, double sizeZ,
+    static Zone zone(GameTestHelper helper, Vec3 at, double sizeX, double sizeY, double sizeZ,
             CompoundTag data) {
         return space(helper).zones().create(EnvironmentOverride.TYPE, inWorld(at),
                 ZoneShapes.box(sizeX, sizeY, sizeZ), data);
     }
 
-    private static void remove(GameTestHelper helper, Zone... zones) {
+    static void remove(GameTestHelper helper, Zone... zones) {
         for (Zone zone : zones) {
             if (zone != null && space(helper).zones().get(zone.id()).isPresent()) {
                 space(helper).zones().remove(zone.id());
@@ -227,7 +227,7 @@ public final class EnvironmentApplyGameTests {
     }
 
     /** Une place à soi, loin de tout, en plein ciel : ni eau ni roche. */
-    private static Vec3 spot(GameTestHelper helper, int test) {
+    static Vec3 spot(GameTestHelper helper, int test) {
         return new Vec3(FAR_X + test * 1000 + 0.5, 200, 0.5);
     }
 
@@ -245,7 +245,7 @@ public final class EnvironmentApplyGameTests {
     }
 
     /** Un joueur d'essai en survie, qui reste où on le pose : {@code doTick} le ferait tomber hors de sa zone. */
-    private static ServerPlayer survivor(GameTestHelper helper, ServerLevel level, Vec3 at) {
+    static ServerPlayer survivor(GameTestHelper helper, ServerLevel level, Vec3 at) {
         ServerPlayer player = TestPlayers.connected(helper);
         player.setGameMode(GameType.SURVIVAL);
         player.setNoGravity(true);
@@ -253,7 +253,7 @@ public final class EnvironmentApplyGameTests {
         return player;
     }
 
-    private static void leave(ServerPlayer... players) {
+    static void leave(ServerPlayer... players) {
         for (ServerPlayer player : players) {
             if (player != null && player.server.getPlayerList().getPlayer(player.getUUID()) == player) {
                 player.server.getPlayerList().remove(player);
@@ -269,20 +269,20 @@ public final class EnvironmentApplyGameTests {
         return mob;
     }
 
-    private static double weight(LivingEntity entity) {
+    static double weight(LivingEntity entity) {
         return entity.getAttribute(ForgeMod.ENTITY_GRAVITY.get()).getValue();
     }
 
-    private static boolean weighsAsOnTheMoon(LivingEntity entity) {
+    static boolean weighsAsOnTheMoon(LivingEntity entity) {
         return Math.abs(weight(entity) - BASE * LUNAR / EARTH) < 1e-6;
     }
 
-    private static boolean weighsAsUsual(LivingEntity entity) {
+    static boolean weighsAsUsual(LivingEntity entity) {
         return Math.abs(weight(entity) - BASE) < 1e-9
                 && entity.getAttribute(ForgeMod.ENTITY_GRAVITY.get()).getModifiers().isEmpty();
     }
 
-    private static double dose(GameTestHelper helper, UUID who) {
+    static double dose(GameTestHelper helper, UUID who) {
         return space(helper).environment().dose(who);
     }
 
@@ -1158,7 +1158,8 @@ public final class EnvironmentApplyGameTests {
                     zone[0] = zone(helper, at, 9, 9, 9, data("radiation", 36000));
                     player[0] = survivor(helper, overworld(helper), at);
                 }))
-                .thenIdle(410)
+                // Sous 400 ticks : la décroissance passe une ou deux fois, jamais trois (elle vient tous les 200).
+                .thenIdle(390)
                 .thenExecute(guard(() -> {
                     double decayed = dose(helper, healing);
                     double capped = dose(helper, player[0].getUUID());

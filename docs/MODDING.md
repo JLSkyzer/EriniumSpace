@@ -247,6 +247,34 @@ Conditions of a data pack: `players_online` (number), `body_exists`, `in_dimensi
 
 Two files for the same type: the first by id is used and the other reported.
 
+## Settings (Java and data packs)
+
+Every key of [CONFIGURATION.md](CONFIGURATION.md) can be set by a mod; what a mod sets wins over the server file, which
+is never written.
+
+```java
+// Before the server starts, for the whole server or for one world.
+event.setting("environment.thermal.coldBelowKelvin", 150);
+event.setting("environment.apply.gravity", new Id("mymod", "cavern"), "ON");
+
+// While it runs (server thread).
+SettingsService settings = space.settings();
+settings.set("meteors.maxActive", 40);
+settings.set("environment.apply.breathing", new Id("mymod", "cavern"), "OFF");
+settings.reset("meteors.maxActive");
+```
+
+A body carries its own values in the `eriniumspace:settings` component, valid on its surface and in the space it
+dominates:
+
+```json
+"components": {"eriniumspace:settings": {"environment.apply.gravity": "ON", "environment.deepSpaceKelvin": 40}}
+```
+
+Only the settings [by place](CONFIGURATION.md#what-mods-set-on-top) can differ from one world or body to another;
+`settings.byPlace(key)` says which. An unknown key or a value out of range is refused by the calls, and ignored with a
+warning in a component.
+
 ## Environment and providers (Java)
 
 `SpaceService.environment()` answers what a block or a point of space is like: gravity (m/s²), pressure (kPa), gas

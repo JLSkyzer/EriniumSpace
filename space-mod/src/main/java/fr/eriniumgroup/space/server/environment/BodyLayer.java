@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server.environment;
 
+import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.config.SpaceConfig;
@@ -44,8 +45,8 @@ public final class BodyLayer implements EnvironmentLayer {
     private Universe shiningIn;
     private List<Body> shining = List.of();
 
-    /** L'étoile qui éclaire un lieu et le rayonnement qu'elle y envoie quand elle est calme, en Sv/h. */
-    record Light(Id star, double quiet) {
+    /** L'étoile qui éclaire un lieu, son monde, et le rayonnement qu'elle y envoie quand elle est calme, en Sv/h. */
+    record Light(Body star, Id dimension, double quiet) {
     }
 
     /**
@@ -76,7 +77,7 @@ public final class BodyLayer implements EnvironmentLayer {
     public void apply(EnvironmentQuery query, EnvironmentField out) {
         Universe now = universe.get();
         if (query.pose().isPresent()) {
-            space(now, query.pose().get().position(), time.getAsDouble(), out);
+            space(now, query.dimension().orElse(null), query.pose().get().position(), time.getAsDouble(), out);
         } else if (query.dimension().isPresent()) {
             surface(now, query, out);
         }
@@ -94,7 +95,8 @@ public final class BodyLayer implements EnvironmentLayer {
                 : environment.zeroY().getAsDouble();
         double height = query.y() - zero;
         double altitude = environment == null ? height : altitudes.altitude(environment.altitude(), height);
-        out.gravity(gravity(body, altitude));
+        SettingPlace here = new SettingPlace(dimension, body);
+        out.gravity(gravity(here, body, altitude));
         if (environment == null) {
             return;
         }
@@ -108,17 +110,18 @@ public final class BodyLayer implements EnvironmentLayer {
         // Le soleil se lève à 0 et culmine à 6000.
         double sun = Math.max(0, Math.sin(2 * Math.PI * Math.floorMod(level.getDayTime(), (long) TICKS_PER_DAY)
                 / TICKS_PER_DAY));
-        out.temperature(ThermalModel.local(mean(environment, star, distance), sun, pressure));
-        out.radiation(environment.backgroundRadiation() + flux(star, distance, environment.magneticShield()));
+        out.temperature(ThermalModel.local(mean(here, environment, star, distance), sun, pressure));
+        out.radiation(environment.backgroundRadiation() + flux(here, star, distance, environment.magneticShield()));
     }
 
-    private void space(Universe now, SpacePos at, double seconds, EnvironmentField out) {
+    private void space(Universe now, Id dimension, SpacePos at, double seconds, EnvironmentField out) {
         Body around = now.dominantBodyAt(at, seconds).orElse(null);
+        SettingPlace here = new SettingPlace(dimension, around);
         Body star = star(now, at, null, seconds).orElse(null);
         double gravity = 0;
         double pressure = 0;
         Map<Id, Double> composition = Map.of();
-        double temperature = SpaceConfig.DEEP_SPACE_KELVIN.get();
+        double temperature = SpaceConfig.DEEP_SPACE_KELVIN.at(here);
         double background;
         double shield = 0;
         if (around == null) {
@@ -126,7 +129,7 @@ public final class BodyLayer implements EnvironmentLayer {
         } else {
             SpacePos centre = position(now, around, seconds).orElseThrow();
             double altitude = centre.distanceTo(at) - around.radius();
-            gravity = gravity(around, altitude);
+            gravity = gravity(here, around, altitude);
             BodyEnvironment environment = altitudes.read(around).orElse(null);
             background = environment == null ? 0 : environment.backgroundRadiation();
             if (environment != null) {
@@ -135,7 +138,7 @@ public final class BodyLayer implements EnvironmentLayer {
                 if (pressure > 0) {
                     composition = environment.atmosphere().composition();
                     Body light = star(now, centre, around.id(), seconds).orElse(null);
-                    double mean = mean(environment, light,
+                    double mean = mean(here, environment, light,
                             light == null ? Double.NaN : distance(now, light, centre, seconds));
                     double local = ThermalModel.local(mean, Double.NaN, pressure);
                     temperature = Double.isNaN(local) ? temperature : local;
@@ -144,7 +147,7 @@ public final class BodyLayer implements EnvironmentLayer {
         }
         double distance = star == null ? Double.NaN : distance(now, star, at, seconds);
         out.gravity(gravity).pressure(pressure).composition(composition).temperature(temperature)
-                .radiation(background + flux(star, distance, shield));
+                .radiation(background + flux(here, star, distance, shield));
     }
 
     /**
@@ -157,10 +160,12 @@ public final class BodyLayer implements EnvironmentLayer {
         SpacePos at;
         Id except = null;
         double shield = 0;
+        SettingPlace here;
         if (query.pose().isPresent()) {
             at = query.pose().get().position();
-            shield = now.dominantBodyAt(at, seconds).flatMap(altitudes::read).map(BodyEnvironment::magneticShield)
-                    .orElse(0.0);
+            Body around = now.dominantBodyAt(at, seconds).orElse(null);
+            here = new SettingPlace(query.dimension().orElse(null), around);
+            shield = around == null ? 0 : altitudes.read(around).map(BodyEnvironment::magneticShield).orElse(0.0);
         } else {
             Id dimension = query.dimension().orElse(null);
             Body body = dimension == null || levels.apply(dimension) == null ? null
@@ -171,34 +176,35 @@ public final class BodyLayer implements EnvironmentLayer {
                 return Optional.empty();
             }
             except = body.id();
+            here = new SettingPlace(dimension, body);
             shield = environment.magneticShield();
         }
         Body star = star(now, at, except, seconds).orElse(null);
         if (star == null) {
             return Optional.empty();
         }
-        return Optional.of(new Light(star.id(), flux(star, distance(now, star, at, seconds), shield)));
+        return Optional.of(new Light(star, here.dimension(), flux(here, star, distance(now, star, at, seconds), shield)));
     }
 
-    private static double gravity(Body body, double altitude) {
-        return GravityLaw.at(body.gravity(), body.radius(), altitude, SpaceConfig.GRAVITY_FALLOFF.get());
+    private static double gravity(SettingPlace here, Body body, double altitude) {
+        return GravityLaw.at(body.gravity(), body.radius(), altitude, SpaceConfig.GRAVITY_FALLOFF.at(here));
     }
 
     /** La température moyenne : celle que l'astre déclare, sinon celle de la lumière qu'il reçoit. */
-    private static double mean(BodyEnvironment environment, Body star, double distance) {
+    private static double mean(SettingPlace here, BodyEnvironment environment, Body star, double distance) {
         double declared = environment.atmosphere().surfaceTemperatureK();
         if (!Double.isNaN(declared) || star == null) {
             return declared;
         }
-        double watts = star.luminosity() * SpaceConfig.LUMINOSITY_SCALE.get() * SOLAR_WATTS;
+        double watts = star.luminosity() * SpaceConfig.LUMINOSITY_SCALE.at(here) * SOLAR_WATTS;
         return ThermalModel.equilibrium(watts, distance, environment.albedo(), environment.greenhouse());
     }
 
-    private static double flux(Body star, double distance, double shield) {
+    private static double flux(SettingPlace here, Body star, double distance, double shield) {
         if (star == null) {
             return 0;
         }
-        double flux = RadiationModel.flux(SpaceConfig.STAR_DOSE.get() * star.luminosity(), distance, 0, shield);
+        double flux = RadiationModel.flux(SpaceConfig.STAR_DOSE.at(here) * star.luminosity(), distance, 0, shield);
         return Double.isNaN(flux) ? 0 : flux;
     }
 

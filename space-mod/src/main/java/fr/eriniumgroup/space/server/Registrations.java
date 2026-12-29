@@ -1,5 +1,8 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.api.settings.BodySettings;
+import java.util.Objects;
+import fr.eriniumgroup.space.config.SettingOverrides;
 import fr.eriniumgroup.space.api.vessels.AtmosphereDragRule;
 import fr.eriniumgroup.space.api.vessels.RadialGravityRule;
 import fr.eriniumgroup.space.EriniumSpace;
@@ -151,6 +154,7 @@ public final class Registrations extends RegisterSpaceEvent {
         components.add(LowOrbits.KEY.id(), LowOrbits.KEY, EriniumSpace.ID);
         components.add(AxialTilts.KEY.id(), AxialTilts.KEY, EriniumSpace.ID);
         components.add(Dominances.KEY.id(), Dominances.KEY, EriniumSpace.ID);
+        components.add(BodySettings.KEY.id(), BodySettings.KEY, EriniumSpace.ID);
         altitudeLaws.add(BuiltinAltitudeLaws.EXPONENTIAL_FADE, exponentialFade(), EriniumSpace.ID);
         skyLaws.add(BuiltinSkyVisibility.DAYLIGHT, daylight(), EriniumSpace.ID);
     }
@@ -299,6 +303,16 @@ public final class Registrations extends RegisterSpaceEvent {
             throw new IllegalStateException("environment provider " + id + " is a layer of the engine");
         }
         environmentProviders.add(id, provider, mod());
+    }
+
+    @Override
+    public void setting(String path, Object value) {
+        SettingOverrides.set(true, path, null, value);
+    }
+
+    @Override
+    public void setting(String path, Id dimension, Object value) {
+        SettingOverrides.set(true, path, Objects.requireNonNull(dimension, "dimension"), value);
     }
 
     @Override

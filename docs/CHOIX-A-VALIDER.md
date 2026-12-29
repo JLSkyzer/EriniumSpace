@@ -15,3 +15,5 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 18 | Quand on fait sauter l'heure, les événements de l'espace « sautés » sont rangés comme passés sans rien annoncer ; en revenant en arrière, ceux déjà vécus ne sont pas rejoués | tous les jouer d'un coup, ou les rejouer |
 | 19 | Si un data pack change le jour ou la météo d'une planète, le monde suit ; si un opérateur ou un mod avait réglé autre chose, son réglage reste | le data pack l'emporte toujours |
 | 20 | La bordure, les règles de jeu et la difficulté par monde se règlent par le code d'un mod, pas encore par une commande | ajouter des commandes pour les opérateurs |
+| 21 | Un réglage posé par un mod passe avant le fichier du serveur : l'administrateur ne peut pas le reprendre par ce fichier | le fichier de l'administrateur gagne quand il a été changé |
+| 22 | Par monde ou par astre : pesanteur, air, température, radiations, vent, étoiles et météorites ; les limites et les réglages de performance valent pour tout le serveur | tous les réglages par monde |

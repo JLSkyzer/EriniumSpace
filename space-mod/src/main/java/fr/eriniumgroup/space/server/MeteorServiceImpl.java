@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.config.SettingPlace;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import fr.eriniumgroup.space.EriniumSpace;
@@ -90,7 +91,9 @@ final class MeteorServiceImpl implements MeteorService {
         if (space.server().getLevel(level.dimension()) != level) {
             throw new SpaceRefusedException(SpaceRefusedException.UNREACHABLE, "this world is not open");
         }
-        double maxSpeed = SpaceConfig.METEOR_MAX_SPEED.get();
+        SettingPlace from = space.environment().place(level,
+                BlockPos.containing(spec.entry().x(), spec.entry().y(), spec.entry().z()));
+        double maxSpeed = SpaceConfig.METEOR_MAX_SPEED.at(from);
         if (spec.velocity().length() > maxSpeed) {
             throw new IllegalArgumentException("a meteor at " + spec.velocity().length()
                     + " m/s is faster than meteors.maxSpeed (" + maxSpeed + ")");
@@ -111,7 +114,7 @@ final class MeteorServiceImpl implements MeteorService {
                     + MeteorSpec.MAX_DATA_BYTES);
         }
         Id dimension = Convert.dimension(level);
-        limits(dimension, spec.entry());
+        limits(from, dimension, spec.entry());
         Vec3d entry = spec.entry();
         if (entry.y() < level.getMaxBuildHeight() && level.getChunkSource()
                 .getChunkNow(BlockPos.containing(entry.x(), entry.y(), entry.z()).getX() >> 4,
@@ -127,13 +130,13 @@ final class MeteorServiceImpl implements MeteorService {
         return flight;
     }
 
-    private void limits(Id dimension, Vec3d entry) {
+    private void limits(SettingPlace from, Id dimension, Vec3d entry) {
         int max = SpaceConfig.METEOR_MAX_ACTIVE.get();
         if (flights.size() >= max) {
             throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED, "meteors.maxActive is " + max);
         }
-        double near = SpaceConfig.METEOR_AREA_CHUNKS.get() * 16.0;
-        int here = SpaceConfig.METEOR_MAX_PER_AREA.get();
+        double near = SpaceConfig.METEOR_AREA_CHUNKS.at(from) * 16.0;
+        int here = SpaceConfig.METEOR_MAX_PER_AREA.at(from);
         long crowd = flights.values().stream().filter(flight -> flight.dimension().equals(dimension)
                 && Math.hypot(flight.position().x() - entry.x(), flight.position().z() - entry.z()) <= near).count();
         if (crowd >= here) {
@@ -216,14 +219,16 @@ final class MeteorServiceImpl implements MeteorService {
         }
     }
 
-    private static MeteorStep ballistic(MeteorMoment moment) {
+    private MeteorStep ballistic(MeteorMoment moment) {
+        SettingPlace at = space.environment().place(moment.level(), BlockPos.containing(moment.position().x(),
+                moment.position().y(), moment.position().z()));
         // Le rayon rétrécit avec la masse : la densité du corps reste la même.
         double radius = moment.spec().radius() * Math.cbrt(moment.mass() / moment.spec().mass());
-        double area = SpaceConfig.METEOR_DRAG.get() * Math.PI * radius * radius;
+        double area = SpaceConfig.METEOR_DRAG.at(at) * Math.PI * radius * radius;
         Trajectory.State next = Trajectory.step(moment.position(), moment.velocity(), moment.gravity(),
                 moment.airDensity(), area, moment.mass(), moment.seconds());
         double mass = Ablation.massAfter(moment.mass(), moment.velocity().length(), moment.airDensity(), area,
-                SpaceConfig.METEOR_ABLATION.get(), moment.seconds());
+                SpaceConfig.METEOR_ABLATION.at(at), moment.seconds());
         return new MeteorStep(next.position(), next.velocity(), mass);
     }
 
@@ -305,7 +310,8 @@ final class MeteorServiceImpl implements MeteorService {
         String later = filtered.busy() ? "another construction holds the place" : null;
         if (later == null && filtered.crater().isPresent()) {
             MeteorCrater sorted = filtered.crater().get();
-            int perTick = SpaceConfig.METEOR_CRATER_BLOCKS_PER_TICK.get();
+            int perTick = SpaceConfig.METEOR_CRATER_BLOCKS_PER_TICK.at(space.environment().place(level,
+                    sorted.origin()));
             try {
                 StructureJob<StructureResult> job = space.structures().place(sorted.plan())
                         .at(flight.dimension(), sorted.origin()).replaceNonAir(true).pace(perTick * 20).submit();
@@ -339,7 +345,7 @@ final class MeteorServiceImpl implements MeteorService {
             // Il ne reste rien à écrire.
             flight.placed(null);
             waiting.remove(flight);
-        } else if (flight.expired(SpaceConfig.METEOR_CRATER_RETRY_SECONDS.get() * 20L)) {
+        } else if (flight.expired(SpaceConfig.METEOR_CRATER_RETRY_SECONDS.at(flight.place()) * 20L)) {
             flight.failed(later);
             waiting.remove(flight);
         } else {
