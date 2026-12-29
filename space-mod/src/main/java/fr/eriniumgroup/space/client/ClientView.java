@@ -1,5 +1,8 @@
 package fr.eriniumgroup.space.client;
 
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
+import fr.eriniumgroup.space.api.client.LocalEnvironment;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.client.ClientSpace;
 import fr.eriniumgroup.space.api.client.DestinationsReply;
@@ -260,12 +263,40 @@ public final class ClientView implements ClientSpace {
     }
 
     private float pressure = Float.NaN;
+    private LocalEnvironment surroundings;
+    /** Combien de demandes de conditions sont ouvertes. */
+    private final AtomicInteger watching = new AtomicInteger();
     private boolean vacuum;
 
     /** La pression que dit le serveur. */
     public void pressure(float kpa, boolean isVacuum) {
         pressure = kpa;
         vacuum = isVacuum;
+    }
+
+    public void environment(LocalEnvironment here) {
+        surroundings = here;
+    }
+
+    @Override
+    public Optional<LocalEnvironment> localEnvironment() {
+        return watching.get() > 0 ? Optional.ofNullable(surroundings) : Optional.empty();
+    }
+
+    @Override
+    public Runnable watchEnvironment() {
+        watching.incrementAndGet();
+        AtomicBoolean open = new AtomicBoolean(true);
+        return () -> {
+            if (open.getAndSet(false) && watching.decrementAndGet() == 0) {
+                surroundings = null;
+            }
+        };
+    }
+
+    /** {@return vrai si un mod demande les conditions} */
+    boolean watchingEnvironment() {
+        return watching.get() > 0;
     }
 
     @Override
@@ -390,6 +421,7 @@ public final class ClientView implements ClientSpace {
         resetting = false;
         received = false;
         pressure = Float.NaN;
+        surroundings = null;
         vacuum = false;
         meteors.clear();
         clearContents();

@@ -503,6 +503,11 @@ objects, regions, events and viewpoint it may see. On the client, `SpaceClientAp
 poses are computed there at the estimated server time, `listen` is told when something changed, and
 `requestDestinations` / `requestTravel` are checked again by the server.
 
+**What is around the player** (a helmet display): `watchEnvironment()` asks the server for it, and returns how to stop;
+`localEnvironment()` then gives gravity, pressure, composition, temperature, radiation, the accumulated dose and mods'
+values where the player is, at the server's sample rate, sent when they change (`NaN`: nothing says it). Nothing is sent
+while no mod watches. The engine draws nothing.
+
 What is sent is decided on the server:
 
 - `visibleTo` of the vehicle, object, region and event types, and of every registered `VisibilityFilter` for systems,

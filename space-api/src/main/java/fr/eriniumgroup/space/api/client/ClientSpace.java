@@ -106,6 +106,25 @@ public interface ClientSpace {
      * ou tant que le client ne l'a pas demandée : le serveur ne l'envoie que si le réglage
      * {@code environment.client.vacuumSound} du client est vrai.
      */
+    /**
+     * {@return les conditions autour du joueur} Vide tant que rien ne les a demandées ({@link #watchEnvironment}), ou
+     * que le serveur n'a pas encore répondu.
+     */
+    default Optional<LocalEnvironment> localEnvironment() {
+        return Optional.empty();
+    }
+
+    /**
+     * Demande au serveur les conditions autour du joueur, pour {@link #localEnvironment}, tant que la poignée rendue
+     * n'est pas exécutée : sans personne qui le demande, rien n'est envoyé.
+     *
+     * @return de quoi ne plus les demander
+     */
+    default Runnable watchEnvironment() {
+        return () -> {
+        };
+    }
+
     default OptionalDouble localPressure() {
         return OptionalDouble.empty();
     }

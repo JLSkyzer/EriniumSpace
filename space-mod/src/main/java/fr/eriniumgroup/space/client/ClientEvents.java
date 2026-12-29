@@ -15,19 +15,25 @@ import net.minecraftforge.fml.common.Mod;
 public final class ClientEvents {
     /** Ce que ce client a demandé à ce serveur pour la pression. */
     private static boolean asked;
+    private static boolean askedEnvironment;
 
     private ClientEvents() {
     }
 
-    /** La pression n'est demandée que si le réglage la veut, et redemandée quand il change. */
+    /**
+     * La pression n'est demandée que si le réglage la veut, les conditions que si un mod les regarde, et redemandées
+     * quand l'un change.
+     */
     @SubscribeEvent
     public static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase == TickEvent.Phase.END && Minecraft.getInstance().player != null
                 && Minecraft.getInstance().getConnection() != null) {
             boolean wanted = SpaceClientConfig.VACUUM_SOUND.get();
-            if (wanted != asked) {
+            boolean environment = ClientView.INSTANCE.watchingEnvironment();
+            if (wanted != asked || environment != askedEnvironment) {
                 asked = wanted;
-                SpaceNetwork.sendListen(wanted);
+                askedEnvironment = environment;
+                SpaceNetwork.sendListen(wanted, environment);
             }
         }
     }
@@ -47,6 +53,7 @@ public final class ClientEvents {
     @SubscribeEvent
     public static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
         asked = false;
+        askedEnvironment = false;
         ClientClock.reset();
         ClientView.INSTANCE.reset();
     }

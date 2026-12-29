@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.server;
 
 import java.util.LinkedHashMap;
 import java.util.function.Predicate;
+import fr.eriniumgroup.space.api.client.LocalEnvironment;
 import fr.eriniumgroup.space.api.environment.EnvironmentTags;
 import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.config.Setting;
@@ -68,6 +69,11 @@ final class EnvironmentEffects {
     private record Target(SubjectKind kind, UUID id) {
     }
 
+    /** Les dernières conditions dites à un client qui les demande, {@code null} tant qu'aucune ne l'a été. */
+    private static final class Watcher {
+        private LocalEnvironment told;
+    }
+
     /** La dernière pression dite à un client, {@code null} tant qu'aucune ne l'a été. */
     private static final class Listener {
         private Float told;
@@ -87,6 +93,7 @@ final class EnvironmentEffects {
     /** Le tick du dernier relevé de chaque sujet : la durée que couvre le suivant. */
     private final Map<UUID, Long> sampled = new HashMap<>();
     private final Map<UUID, Listener> listeners = new HashMap<>();
+    private final Map<UUID, Watcher> watchers = new HashMap<>();
     private final Map<Id, Integer> reports = new HashMap<>();
     private ApplyMode radiationBefore = ApplyMode.OFF;
     private int swept;
@@ -120,7 +127,7 @@ final class EnvironmentEffects {
         int interval = SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get();
         int budget = SpaceConfig.MAX_SUBJECTS_PER_TICK.get();
         int used = 0;
-        if (weight || air || heat || applied(SpaceConfig.APPLY_RADIATION) || !listeners.isEmpty()
+        if (weight || air || heat || applied(SpaceConfig.APPLY_RADIATION) || !listeners.isEmpty() || !watchers.isEmpty()
                 || !EriniumSpace.registrations().hazards.all().isEmpty()) {
             used = subjects.run(now, interval, budget, this::everyone, this::sample);
         }
@@ -213,6 +220,7 @@ final class EnvironmentEffects {
             gravity.weigh(player, ratio(here, SpaceConfig.APPLY_GRAVITY.at(place)));
         }
         tellPressure(player, here, place);
+        tellSurroundings(player, here);
         if (player.getAbilities().invulnerable) {
             sampled.put(id, (long) space.server().getTickCount());
             return;
@@ -505,17 +513,23 @@ final class EnvironmentEffects {
         if (listener != null) {
             listener.told = null;
         }
+        Watcher watcher = watchers.get(player.getUUID());
+        if (watcher != null) {
+            watcher.told = null;
+        }
     }
 
     void forget(ServerPlayer player) {
         release(player);
         listeners.remove(player.getUUID());
+        watchers.remove(player.getUUID());
         sampled.remove(player.getUUID());
     }
 
     void stop() {
         gravity.liftAll();
         listeners.clear();
+        watchers.clear();
     }
 
     // Le son du vide
@@ -526,6 +540,38 @@ final class EnvironmentEffects {
         } else {
             listeners.remove(player.getUUID());
         }
+    }
+
+    void listenToEnvironment(ServerPlayer player, boolean environment) {
+        if (environment) {
+            watchers.putIfAbsent(player.getUUID(), new Watcher());
+        } else {
+            watchers.remove(player.getUUID());
+        }
+    }
+
+    /** Ce qui est là, appliqué ou non aux êtres ; ce que personne ne dit vaut {@code NaN}. */
+    private void tellSurroundings(ServerPlayer player, Reading reading) {
+        Watcher watcher = watchers.get(player.getUUID());
+        if (watcher == null) {
+            return;
+        }
+        Environment here = reading.environment();
+        Map<Id, Double> values = new LinkedHashMap<>();
+        here.valueKeys().forEach(key -> here.value(key).ifPresent(value -> values.put(key, value)));
+        LocalEnvironment now = new LocalEnvironment(said(here, Contribution.GRAVITY, here.gravity()),
+                said(here, Contribution.PRESSURE, here.pressure()),
+                said(here, Contribution.TEMPERATURE, here.temperature()),
+                said(here, Contribution.RADIATION, here.radiation()), radiation.dose(player.getUUID()),
+                here.says(Contribution.COMPOSITION) ? here.composition() : Map.of(), values);
+        if (!now.equals(watcher.told)) {
+            watcher.told = now;
+            SpaceNetwork.sendSurroundings(player, now);
+        }
+    }
+
+    private static double said(Environment here, Id quantity, double value) {
+        return here.says(quantity) ? value : Double.NaN;
     }
 
     private void tellPressure(ServerPlayer player, Reading here, SettingPlace place) {

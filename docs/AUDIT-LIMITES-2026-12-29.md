@@ -98,6 +98,7 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 25. Un protecteur ne peut que réduire un danger ; seuils et air respirable globaux ; les morts-vivants ne suffoquent jamais. `S\environment\Protections.java:26`, `S\environment\BreathApplier.java:66`. P
     - **Levé (29/12).** Un facteur au-delà de 1 aggrave ; les seuils et les gaz se règlent par monde et par astre (A18) ; `BreathRule` dit qui respire, quoi et à quelle pression ; l'étiquette `eriniumspace:needs_air` fait suffoquer un mort-vivant.
 26. Le client ne reçoit que pression, altitude et ciel : pas de HUD de température ou de radiation. `A\client\ClientSpace.java:105-125`. M
+    - **Levé (29/12).** `ClientSpace.watchEnvironment()` / `localEnvironment()` : pesanteur, pression, composition, température, rayonnement, dose et grandeurs des mods, envoyés seulement à qui les demande (protocole réseau 8).
 27. Bateaux, wagonnets et entités de mods gardent la gravité terrestre ; objets et flèches corrigés par à-coups côté client. `S\environment\GravityApplier.java:211`. Enregistrement par type, calcul aussi chez le client. P à M
 28. Les engins ne sentent ni les régions, ni les zones attachées à un engin ou à un point, ni plus de 64 zones ; la gravité de surface ne baisse pas avec l'altitude ; l'air est approché ; le contrôleur lit une gravité nulle. MODDING.md:1235-1262, CONFIGURATION.md:440-470. Détour : le moteur pousse lui-même des forces, comme pour la gravité radiale. M
 

@@ -4,6 +4,7 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.RegisterSpaceEvent;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.client.LocalEnvironment;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.environment.BreathRule;
 import fr.eriniumgroup.space.api.environment.Respiration;
@@ -1406,6 +1407,50 @@ public final class EnvironmentApplyGameTests {
                     helper.assertTrue(other.isEmpty(), "sent without being asked: " + other);
                 }))
                 .thenSucceed();
+    }
+
+    /** Les conditions complètes, pour un affichage de casque, ne partent que vers qui les a demandées. */
+    @GameTest(template = "empty", batch = "envApplySurroundings", timeoutTicks = 300)
+    public static void theSurroundingsAreSentOnlyToWhoAsks(GameTestHelper helper) {
+        fresh();
+        Vec3 at = spot(helper, 16);
+        Zone[] zone = new Zone[1];
+        ServerPlayer[] player = new ServerPlayer[2];
+        List<LocalEnvironment> asked = new ArrayList<>();
+        List<LocalEnvironment> other = new ArrayList<>();
+        CompoundTag hot = data("temperature", 400);
+        hot.putDouble("radiation", 3600);
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, at, 9, 9, 9, hot);
+                    player[0] = survivor(helper, overworld(helper), at);
+                    player[1] = survivor(helper, overworld(helper), at.add(1, 0, 0));
+                    SpaceServer.get().listenToEnvironment(player[0], true);
+                }))
+                .thenIdle(45)
+                .thenExecute(guard(() -> {
+                    surroundings(player[0], asked);
+                    surroundings(player[1], other);
+                    leave(player);
+                    remove(helper, zone[0]);
+                    helper.assertTrue(!asked.isEmpty(), "nothing sent");
+                    LocalEnvironment last = asked.get(asked.size() - 1);
+                    helper.assertTrue(last.temperature() == 400 && last.radiation() == 3600 && last.dose() > 0
+                            && Double.isNaN(last.pressureKpa()), "sent " + last);
+                    helper.assertTrue(other.isEmpty(), "sent without being asked: " + other);
+                }))
+                .thenSucceed();
+    }
+
+    private static void surroundings(ServerPlayer player, List<LocalEnvironment> into) {
+        EmbeddedChannel channel = (EmbeddedChannel) player.connection.connection.channel();
+        channel.runPendingTasks();
+        Object message;
+        while ((message = channel.readOutbound()) != null) {
+            if (message instanceof ClientboundCustomPayloadPacket payload) {
+                SpaceNetwork.surroundings(payload.getIdentifier(), payload.getData()).ifPresent(into::add);
+            }
+        }
     }
 
     private static void drain(ServerPlayer player, List<SpaceNetwork.Pressure> into) {

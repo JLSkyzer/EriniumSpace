@@ -228,6 +228,11 @@ public final class SpaceServer {
         effects.listen(player, pressure);
     }
 
+    /** Le client de ce joueur veut, ou ne veut plus, connaître les conditions autour de lui. */
+    public void listenToEnvironment(ServerPlayer player, boolean environment) {
+        effects.listenToEnvironment(player, environment);
+    }
+
     /** Les mondes des surfaces d'astres : leur état, leur création à la demande, leur déchargement au repos. */
     Surfaces surfaces() {
         return surfaces;

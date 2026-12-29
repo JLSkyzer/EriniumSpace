@@ -1,5 +1,9 @@
 package fr.eriniumgroup.space.network;
 
+import java.util.Map;
+import java.util.List;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.api.client.LocalEnvironment;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.client.ClientClock;
 import fr.eriniumgroup.space.client.ClientView;
@@ -26,7 +30,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
  * serveur.
  */
 public final class SpaceNetwork {
-    private static final String PROTOCOL = "7";
+    private static final String PROTOCOL = "8";
     private static final ResourceLocation NAME = ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "main");
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(NAME, () -> PROTOCOL,
             PROTOCOL::equals, PROTOCOL::equals);
@@ -37,6 +41,7 @@ public final class SpaceNetwork {
     private static int transitIndex;
     private static int pressureIndex;
     private static int meteorIndex;
+    private static int surroundingsIndex;
 
     public record Clock(long sequence, double time, double rate) {
     }
@@ -64,8 +69,15 @@ public final class SpaceNetwork {
     public record Reply(byte[] reply) {
     }
 
-    /** Du client vers le serveur : veut-il connaître la pression autour de lui (son du vide). */
-    public record Listen(boolean pressure) {
+    /**
+     * Du client vers le serveur : veut-il connaître la pression autour de lui (son du vide), ou toutes les conditions
+     * (affichage d'un mod).
+     */
+    public record Listen(boolean pressure, boolean environment) {
+    }
+
+    /** Les conditions autour du joueur, à qui les a demandées. */
+    public record Surroundings(LocalEnvironment environment) {
     }
 
     /**
@@ -135,12 +147,16 @@ public final class SpaceNetwork {
                 }))
                 .add();
         CHANNEL.messageBuilder(Listen.class, id++, NetworkDirection.PLAY_TO_SERVER)
-                .encoder((message, buffer) -> buffer.writeBoolean(message.pressure))
-                .decoder(buffer -> new Listen(buffer.readBoolean()))
+                .encoder((message, buffer) -> {
+                    buffer.writeBoolean(message.pressure);
+                    buffer.writeBoolean(message.environment);
+                })
+                .decoder(buffer -> new Listen(buffer.readBoolean(), buffer.readBoolean()))
                 .consumerMainThread((message, context) -> handled(context, () -> {
                     ServerPlayer sender = context.get().getSender();
                     if (sender != null && SpaceServer.get() != null) {
                         SpaceServer.get().listenToPressure(sender, message.pressure);
+                        SpaceServer.get().listenToEnvironment(sender, message.environment);
                     }
                 }))
                 .add();
@@ -153,6 +169,13 @@ public final class SpaceNetwork {
                 .decoder(buffer -> new Pressure(buffer.readFloat(), buffer.readBoolean()))
                 .consumerMainThread((message, context) -> handled(context,
                         () -> ClientView.INSTANCE.pressure(message.kpa, message.vacuum)))
+                .add();
+        surroundingsIndex = id;
+        CHANNEL.messageBuilder(Surroundings.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((message, buffer) -> write(buffer, message.environment))
+                .decoder(buffer -> new Surroundings(read(buffer)))
+                .consumerMainThread((message, context) -> handled(context,
+                        () -> ClientView.INSTANCE.environment(message.environment)))
                 .add();
         meteorIndex = id;
         CHANNEL.messageBuilder(MeteorMessage.class, id, NetworkDirection.PLAY_TO_CLIENT)
@@ -216,8 +239,39 @@ public final class SpaceNetwork {
         CHANNEL.sendToServer(new Request(request));
     }
 
-    public static void sendListen(boolean pressure) {
-        CHANNEL.sendToServer(new Listen(pressure));
+    /** L'annonce des conditions que porte ce paquet, s'il en est une ; pour les essais. */
+    public static Optional<LocalEnvironment> surroundings(ResourceLocation channel, FriendlyByteBuf data) {
+        FriendlyByteBuf copy = new FriendlyByteBuf(data.copy());
+        return channel.equals(NAME) && copy.readableBytes() > 1 && copy.readUnsignedByte() == surroundingsIndex
+                ? Optional.of(read(copy)) : Optional.empty();
+    }
+
+    private static void write(FriendlyByteBuf buffer, LocalEnvironment here) {
+        buffer.writeDouble(here.gravity());
+        buffer.writeDouble(here.pressureKpa());
+        buffer.writeDouble(here.temperature());
+        buffer.writeDouble(here.radiation());
+        buffer.writeDouble(here.dose());
+        for (Map<Id, Double> numbers : List.of(here.composition(), here.values())) {
+            buffer.writeMap(numbers, (out, key) -> out.writeUtf(key.toString()), FriendlyByteBuf::writeDouble);
+        }
+    }
+
+    private static LocalEnvironment read(FriendlyByteBuf buffer) {
+        return new LocalEnvironment(buffer.readDouble(), buffer.readDouble(), buffer.readDouble(), buffer.readDouble(),
+                buffer.readDouble(), numbers(buffer), numbers(buffer));
+    }
+
+    private static Map<Id, Double> numbers(FriendlyByteBuf buffer) {
+        return buffer.readMap(in -> Id.parse(in.readUtf()), FriendlyByteBuf::readDouble);
+    }
+
+    public static void sendListen(boolean pressure, boolean environment) {
+        CHANNEL.sendToServer(new Listen(pressure, environment));
+    }
+
+    public static void sendSurroundings(ServerPlayer player, LocalEnvironment here) {
+        send(player, new Surroundings(here));
     }
 
     public static void sendPressure(ServerPlayer player, float kpa, boolean vacuum) {
