@@ -15,7 +15,6 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 6 | Une surface posée sur l'Overworld qui écrit son jour ou sa météo dans un data pack les applique maintenant (avant : refusé, avec un avertissement) | continuer à refuser, et n'accepter que la demande par le code ou la commande |
 | 7 | Un opérateur peut toujours envoyer un véhicule où il veut : les règles d'un mod ne lui sont pas demandées | laisser un mod refuser aussi un opérateur |
 | 8 | Un engin venu du vol descend sur la surface que l'astre nomme, sinon « main », sinon la première qui existe | choisir autrement la surface quand l'astre ne dit rien |
-
 | 9 | Ce qu'un mod change en cours de partie aux zones de vol et aux espaces à parcelles n'est pas sauvegardé : il le redit à chaque démarrage | le moteur le sauvegarde avec le monde |
 | 10 | Un mod qui range lui-même les vaisseaux d'une zone de vol n'est plus tenu aux règles de distance du moteur (seules les places impossibles sont ignorées) | garder les mêmes vérifications pour lui aussi |
 | 11 | Un corps d'engin qui ne dure pas n'emmène son équipage en trajet que si le mod le demande ; sinon il est retiré au départ, comme avant | l'emmener pour tout le monde |
