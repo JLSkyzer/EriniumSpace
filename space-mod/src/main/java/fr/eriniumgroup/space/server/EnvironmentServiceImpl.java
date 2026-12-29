@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.environment.Environment;
+import fr.eriniumgroup.space.api.environment.LeakLaw;
 import fr.eriniumgroup.space.api.environment.EnvironmentService;
 import fr.eriniumgroup.space.api.zones.Zone;
 import fr.eriniumgroup.space.config.SpaceConfig;
@@ -21,6 +22,7 @@ import fr.eriniumgroup.space.core.environment.EnvironmentQuery;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.server.environment.Altitudes;
 import fr.eriniumgroup.space.server.environment.BodyLayer;
+import fr.eriniumgroup.space.server.environment.Laws;
 import fr.eriniumgroup.space.server.environment.EnvironmentCache;
 import fr.eriniumgroup.space.server.environment.ProviderLayer;
 import fr.eriniumgroup.space.server.environment.Reading;
@@ -50,7 +52,7 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     /** Ce dont dépendent les réponses gardées. */
     private record Stamp(Universe universe, long regions, ZoneServiceImpl zones, long zoneRevision, List<?> disabled,
             long overrides, boolean falloff, double deepSpace, double luminosity, double dose, double leak,
-            List<?> solar) {
+            List<?> solar, List<?> laws) {
     }
 
     /** Un fournisseur peut regarder à côté, pas sans fin : au-delà, sa demande est refusée. */
@@ -74,14 +76,21 @@ final class EnvironmentServiceImpl implements EnvironmentService {
         Registrations declared = EriniumSpace.registrations();
         List<EnvironmentLayer> layers = new ArrayList<>();
         this.altitudes = new Altitudes(declared.altitudeLaws::get, this::report);
+        Laws laws = new Laws(id -> declared.temperatureLaws.get(id).orElse(null),
+                id -> declared.sunlightLaws.get(id).orElse(null), id -> declared.starlightLaws.get(id).orElse(null),
+                id -> declared.leakLaws.get(id).orElse(null), this::report);
         BodyLayer bodies = new BodyLayer(() -> space.universe().universe(), () -> space.simulation().clock().time(),
-                this::level, altitudes);
+                this::level, altitudes, laws);
         layers.add(bodies);
         layers.add(new SolarLayer(bodies, star -> space.weather().solarActivity(star)));
         layers.add(new RegionLayer(this::level, (level, pos) -> space.regions().allAt(level, pos),
                 declared.regionTypes::get, this::report));
         layers.add(new ZoneLayer(this::zones, () -> space.server().overworld().getGameTime(),
-                query -> SpaceConfig.VOLUME_LEAK_PER_SECOND.at(place(query))));
+                (query, inside, outside, seconds) -> {
+                    SettingPlace here = place(query);
+                    return laws.leak(here, new LeakLaw.Leak(query, inside, outside, seconds,
+                            SpaceConfig.VOLUME_LEAK_PER_SECOND.at(here)));
+                }));
         declared.environmentProviders.all().forEach(provider -> layers.add(new ProviderLayer(provider.id(), provider,
                 this::level, this::report)));
         this.chain = chain(layers);
@@ -279,7 +288,8 @@ final class EnvironmentServiceImpl implements EnvironmentService {
                 space.zones().revision(), List.copyOf(SpaceConfig.ENVIRONMENT_DISABLED.get()), SettingOverrides.revision(),
                 SpaceConfig.GRAVITY_FALLOFF.get(), SpaceConfig.DEEP_SPACE_KELVIN.get(),
                 SpaceConfig.LUMINOSITY_SCALE.get(), SpaceConfig.STAR_DOSE.get(),
-                SpaceConfig.VOLUME_LEAK_PER_SECOND.get(), SolarChoices.stamp());
+                SpaceConfig.VOLUME_LEAK_PER_SECOND.get(), SolarChoices.stamp(), List.of(SpaceConfig.TEMPERATURE_LAW.get(),
+                        SpaceConfig.SUNLIGHT_LAW.get(), SpaceConfig.STARLIGHT_LAW.get(), SpaceConfig.LEAK_LAW.get()));
         return cache.get(dimension, pos, space.server().getTickCount(), SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get(),
                 stamp, () -> sample(chain, new EnvironmentQuery(Optional.of(dimension), pos.getX(), pos.getY(), pos.getZ(),
                         inSpace(level, pos), (long) space.simulation().clock().time())));

@@ -3,6 +3,8 @@ package fr.eriniumgroup.space.server.environment;
 import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
+import fr.eriniumgroup.space.api.environment.StarlightLaw;
+import fr.eriniumgroup.space.api.environment.TemperatureLaw;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
@@ -17,6 +19,7 @@ import fr.eriniumgroup.space.core.environment.GravityLaw;
 import fr.eriniumgroup.space.core.environment.RadiationModel;
 import fr.eriniumgroup.space.core.environment.ThermalModel;
 import fr.eriniumgroup.space.core.motion.Ref;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -35,18 +38,21 @@ public final class BodyLayer implements EnvironmentLayer {
     /** Avant les régions et les fournisseurs des mods. */
     private static final int PRIORITY = -1000;
     private static final double SOLAR_WATTS = 3.828e26;
-    private static final double TICKS_PER_DAY = 24_000;
 
     private final Supplier<Universe> universe;
     private final DoubleSupplier time;
     private final Function<Id, ServerLevel> levels;
     private final Altitudes altitudes;
+    private final Laws laws;
     /** Les astres qui brillent, et l'univers pour lequel ils valent : chercher l'étoile d'un lieu ne relit pas tout. */
     private Universe shiningIn;
     private List<Body> shining = List.of();
 
-    /** L'étoile qui éclaire un lieu, son monde, et le rayonnement qu'elle y envoie quand elle est calme, en Sv/h. */
-    record Light(Body star, Id dimension, double quiet) {
+    /**
+     * Une étoile qui éclaire un lieu, son monde, le rayonnement qu'elle y envoie quand elle est calme, en Sv/h, et la
+     * part d'elle qui compte.
+     */
+    record Light(Body star, Id dimension, double quiet, double share) {
     }
 
     /**
@@ -54,13 +60,15 @@ public final class BodyLayer implements EnvironmentLayer {
      * @param time      son heure, en secondes
      * @param levels    le monde d'un identifiant, ou {@code null}
      * @param altitudes ce que les astres disent de leur altitude
+     * @param laws      les lois du jour, du soleil et des étoiles
      */
     public BodyLayer(Supplier<Universe> universe, DoubleSupplier time, Function<Id, ServerLevel> levels,
-            Altitudes altitudes) {
+            Altitudes altitudes, Laws laws) {
         this.universe = universe;
         this.time = time;
         this.levels = levels;
         this.altitudes = altitudes;
+        this.laws = laws;
     }
 
     @Override
@@ -77,7 +85,7 @@ public final class BodyLayer implements EnvironmentLayer {
     public void apply(EnvironmentQuery query, EnvironmentField out) {
         Universe now = universe.get();
         if (query.pose().isPresent()) {
-            space(now, query.dimension().orElse(null), query.pose().get().position(), time.getAsDouble(), out);
+            space(now, query, query.pose().get().position(), time.getAsDouble(), out);
         } else if (query.dimension().isPresent()) {
             surface(now, query, out);
         }
@@ -102,21 +110,20 @@ public final class BodyLayer implements EnvironmentLayer {
         }
         double seconds = time.getAsDouble();
         SpacePos position = position(now, body, seconds).orElse(null);
-        Body star = position == null ? null : star(now, position, body.id(), seconds).orElse(null);
-        double distance = star == null ? Double.NaN : distance(now, star, position, seconds);
+        List<StarlightLaw.StarLight> lights = position == null ? List.of()
+                : lights(now, here, query, position, body.id(), seconds);
         AtmosphereProfile air = environment.atmosphere();
         double pressure = air.pressureAt(altitude);
         out.pressure(pressure).composition(pressure > 0 ? air.composition() : Map.of());
-        // Le soleil se lève à 0 et culmine à 6000.
-        double sun = Math.max(0, Math.sin(2 * Math.PI * Math.floorMod(level.getDayTime(), (long) TICKS_PER_DAY)
-                / TICKS_PER_DAY));
-        out.temperature(ThermalModel.local(mean(here, environment, star, distance), sun, pressure));
-        out.radiation(environment.backgroundRadiation() + flux(here, star, distance, environment.magneticShield()));
+        double sun = laws.sunlight(here, level, query, body);
+        out.temperature(laws.temperature(here, new TemperatureLaw.Point(query, Optional.of(body),
+                mean(here, environment, lights), sun, pressure)));
+        out.radiation(environment.backgroundRadiation() + flux(here, lights, environment.magneticShield()));
     }
 
-    private void space(Universe now, Id dimension, SpacePos at, double seconds, EnvironmentField out) {
+    private void space(Universe now, EnvironmentQuery query, SpacePos at, double seconds, EnvironmentField out) {
         Body around = now.dominantBodyAt(at, seconds).orElse(null);
-        SettingPlace here = new SettingPlace(dimension, around);
+        SettingPlace here = new SettingPlace(query.dimension().orElse(null), around);
         Body star = star(now, at, null, seconds).orElse(null);
         double gravity = 0;
         double pressure = 0;
@@ -137,24 +144,23 @@ public final class BodyLayer implements EnvironmentLayer {
                 pressure = environment.atmosphere().pressureAt(altitude);
                 if (pressure > 0) {
                     composition = environment.atmosphere().composition();
-                    Body light = star(now, centre, around.id(), seconds).orElse(null);
-                    double mean = mean(here, environment, light,
-                            light == null ? Double.NaN : distance(now, light, centre, seconds));
-                    double local = ThermalModel.local(mean, Double.NaN, pressure);
+                    double mean = mean(here, environment,
+                            lights(now, here, query, centre, around.id(), seconds));
+                    double local = laws.temperature(here, new TemperatureLaw.Point(query, Optional.of(around), mean,
+                            Double.NaN, pressure));
                     temperature = Double.isNaN(local) ? temperature : local;
                 }
             }
         }
-        double distance = star == null ? Double.NaN : distance(now, star, at, seconds);
         out.gravity(gravity).pressure(pressure).composition(composition).temperature(temperature)
-                .radiation(background + flux(here, star, distance, shield));
+                .radiation(background + flux(here, lights(now, here, query, at, null, seconds), shield));
     }
 
     /**
-     * {@return l'étoile qui éclaire ce lieu, là où cette couche a dit son rayonnement : un point de l'espace, ou la
+     * {@return les étoiles qui éclairent ce lieu, là où cette couche a dit son rayonnement : un point de l'espace, ou la
      * surface d'un astre qui déclare un {@link BodyEnvironment}}
      */
-    Optional<Light> light(EnvironmentQuery query) {
+    List<Light> light(EnvironmentQuery query) {
         Universe now = universe.get();
         double seconds = time.getAsDouble();
         SpacePos at;
@@ -173,17 +179,33 @@ public final class BodyLayer implements EnvironmentLayer {
             BodyEnvironment environment = body == null ? null : altitudes.read(body).orElse(null);
             at = environment == null ? null : position(now, body, seconds).orElse(null);
             if (at == null) {
-                return Optional.empty();
+                return List.of();
             }
             except = body.id();
             here = new SettingPlace(dimension, body);
             shield = environment.magneticShield();
         }
-        Body star = star(now, at, except, seconds).orElse(null);
-        if (star == null) {
-            return Optional.empty();
+        double behind = shield;
+        SettingPlace place = here;
+        return lights(now, place, query, at, except, seconds).stream()
+                .map(light -> new Light(light.star(), place.dimension(), flux(place, light, behind), light.share()))
+                .toList();
+    }
+
+    /** Les étoiles qui éclairent ce point, chacune à sa distance et pour sa part. */
+    private List<StarlightLaw.StarLight> lights(Universe now, SettingPlace here, EnvironmentQuery query, SpacePos at,
+            Id except, double seconds) {
+        if (laws.nearestOnly(here)) {
+            return star(now, at, except, seconds)
+                    .map(star -> List.of(new StarlightLaw.StarLight(star, distance(now, star, at, seconds), 1)))
+                    .orElse(List.of());
         }
-        return Optional.of(new Light(star, here.dimension(), flux(here, star, distance(now, star, at, seconds), shield)));
+        List<StarlightLaw.StarLight> seen = shining(now).stream()
+                .filter(body -> body.system().equals(at.system()) && !body.id().equals(except))
+                .map(body -> new StarlightLaw.StarLight(body, distance(now, body, at, seconds), 1))
+                .sorted(Comparator.comparingDouble(StarlightLaw.StarLight::distance))
+                .toList();
+        return seen.isEmpty() ? List.of() : laws.starlight(here, query, seen);
     }
 
     private static double gravity(SettingPlace here, Body body, double altitude) {
@@ -191,21 +213,37 @@ public final class BodyLayer implements EnvironmentLayer {
     }
 
     /** La température moyenne : celle que l'astre déclare, sinon celle de la lumière qu'il reçoit. */
-    private static double mean(SettingPlace here, BodyEnvironment environment, Body star, double distance) {
+    private static double mean(SettingPlace here, BodyEnvironment environment, List<StarlightLaw.StarLight> lights) {
         double declared = environment.atmosphere().surfaceTemperatureK();
-        if (!Double.isNaN(declared) || star == null) {
+        if (!Double.isNaN(declared) || lights.isEmpty()) {
             return declared;
         }
-        double watts = star.luminosity() * SpaceConfig.LUMINOSITY_SCALE.at(here) * SOLAR_WATTS;
-        return ThermalModel.equilibrium(watts, distance, environment.albedo(), environment.greenhouse());
+        double watt = SpaceConfig.LUMINOSITY_SCALE.at(here) * SOLAR_WATTS;
+        StarlightLaw.StarLight first = lights.get(0);
+        if (lights.size() == 1 && first.share() == 1) {
+            return ThermalModel.equilibrium(first.star().luminosity() * watt, first.distance(), environment.albedo(),
+                    environment.greenhouse());
+        }
+        // Plusieurs : la puissance qui, à un mètre, donne la même lumière qu'elles toutes.
+        double together = 0;
+        for (StarlightLaw.StarLight light : lights) {
+            together += light.share() * light.star().luminosity() * watt / (light.distance() * light.distance());
+        }
+        return ThermalModel.equilibrium(together, 1, environment.albedo(), environment.greenhouse());
     }
 
-    private static double flux(SettingPlace here, Body star, double distance, double shield) {
-        if (star == null) {
-            return 0;
+    private static double flux(SettingPlace here, List<StarlightLaw.StarLight> lights, double shield) {
+        double total = 0;
+        for (StarlightLaw.StarLight light : lights) {
+            total += flux(here, light, shield);
         }
-        double flux = RadiationModel.flux(SpaceConfig.STAR_DOSE.at(here) * star.luminosity(), distance, 0, shield);
-        return Double.isNaN(flux) ? 0 : flux;
+        return total;
+    }
+
+    private static double flux(SettingPlace here, StarlightLaw.StarLight light, double shield) {
+        double flux = RadiationModel.flux(SpaceConfig.STAR_DOSE.at(here) * light.star().luminosity(),
+                light.distance(), 0, shield);
+        return Double.isNaN(flux) ? 0 : light.share() * flux;
     }
 
     private static Optional<SpacePos> position(Universe now, Body body, double seconds) {
@@ -218,13 +256,9 @@ public final class BodyLayer implements EnvironmentLayer {
 
     /** L'astre qui éclaire, le plus proche de ce point dans son système. */
     private Optional<Body> star(Universe now, SpacePos at, Id except, double seconds) {
-        if (now != shiningIn) {
-            shiningIn = now;
-            shining = now.bodies().stream().filter(body -> body.luminosity() > 0).<Body>map(body -> body).toList();
-        }
         Body nearest = null;
         double best = Double.POSITIVE_INFINITY;
-        for (Body body : shining) {
+        for (Body body : shining(now)) {
             if (body.system().equals(at.system()) && !body.id().equals(except)) {
                 double distance = distance(now, body, at, seconds);
                 if (distance < best) {
@@ -234,5 +268,13 @@ public final class BodyLayer implements EnvironmentLayer {
             }
         }
         return Optional.ofNullable(nearest);
+    }
+
+    private List<Body> shining(Universe now) {
+        if (now != shiningIn) {
+            shiningIn = now;
+            shining = now.bodies().stream().filter(body -> body.luminosity() > 0).<Body>map(body -> body).toList();
+        }
+        return shining;
     }
 }

@@ -45,22 +45,27 @@ public final class SolarLayer implements EnvironmentLayer {
 
     @Override
     public void apply(EnvironmentQuery query, EnvironmentField out) {
-        BodyLayer.Light light = bodies.light(query).orElse(null);
-        if (light == null) {
+        double most = 0;
+        double storm = 0;
+        double kelvins = 0;
+        for (BodyLayer.Light light : bodies.light(query)) {
+            double active = activity.applyAsDouble(light.star().id());
+            if (!(active > 0)) {
+                continue;
+            }
+            // Ce que l'étoile envoie : ses réglages, sauf là où le monde a les siens.
+            SettingPlace from = new SettingPlace(light.dimension(), light.star());
+            most = Math.max(most, active);
+            storm += light.quiet() * RadiationModel.STORM_GAIN * SpaceConfig.SOLAR_RADIATION_GAIN.at(from) * active;
+            kelvins += light.share() * SpaceConfig.SOLAR_TEMPERATURE.at(from) * active;
+        }
+        if (!(most > 0)) {
             return;
         }
-        double active = activity.applyAsDouble(light.star().id());
-        if (!(active > 0)) {
-            return;
-        }
-        out.value(SpaceWeatherService.SOLAR_ACTIVITY, active);
-        // Ce que l'étoile envoie : ses réglages, sauf là où le monde a les siens.
-        SettingPlace from = new SettingPlace(light.dimension(), light.star());
-        double storm = light.quiet() * RadiationModel.STORM_GAIN * SpaceConfig.SOLAR_RADIATION_GAIN.at(from) * active;
+        out.value(SpaceWeatherService.SOLAR_ACTIVITY, most);
         if (!Double.isNaN(out.radiation()) && storm > 0) {
             out.radiation(out.radiation() + storm);
         }
-        double kelvins = SpaceConfig.SOLAR_TEMPERATURE.at(from) * active;
         if (!Double.isNaN(out.temperature()) && kelvins != 0) {
             out.temperature(Math.max(0, out.temperature() + kelvins));
         }

@@ -316,6 +316,23 @@ event.environmentProvider(new EnvironmentProvider() {
   changes at once. A provider that throws is skipped and reported once.
 - `environment.disabledProviders` turns off any layer, those of the engine included.
 
+**One law at a time.** A provider replaces a result; a law replaces how the engine works one out, and is chosen per
+server, world or body by a setting (`environment.laws.*`, *Settings*):
+
+| Declared on `RegisterSpaceEvent` | Setting | The engine's |
+|---|---|---|
+| `temperatureLaw(id, point -> kelvins)` | `environment.laws.temperature` | day and night around the mean, damped by air |
+| `sunlightLaw(id, (level, query, body) -> 0..1)` | `environment.laws.sunlight` | the hour of the world, no latitude |
+| `starlightLaw(id, (query, stars) -> stars)` | `environment.laws.starlight` | the closest star alone |
+| `leakLaw(id, leak -> kPa)` | `environment.laws.leak` | linear, `environment.volume.leakPerSecond` |
+
+```java
+event.sunlightLaw(new Id("mymod", "latitude"), (level, query, body) ->
+        Math.max(0, Math.cos(query.z() / 20_000.0)) * Math.max(0, Math.sin(2 * Math.PI * (level.getDayTime() % 24_000) / 24_000.0)));
+event.starlightLaw(new Id("mymod", "binary"), (query, stars) -> stars);  // every star of the system lights
+event.setting("environment.laws.sunlight", Id.parse("minecraft:overworld"), "mymod:latitude");
+```
+
 ## Zones (Java and data packs)
 
 A zone is a shape anchored to something (a body, a craft, a region, a point of space or a world) that does something

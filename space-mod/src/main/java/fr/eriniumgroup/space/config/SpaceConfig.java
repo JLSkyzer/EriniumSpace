@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.config;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.eventbus.api.EventPriority;
 
@@ -175,6 +176,10 @@ public final class SpaceConfig {
     public static final Setting<java.util.List<? extends String>> ENVIRONMENT_DISABLED;
     public static final Setting<Boolean> GRAVITY_FALLOFF;
     public static final Setting<Double> DEEP_SPACE_KELVIN;
+    public static final Setting<String> TEMPERATURE_LAW;
+    public static final Setting<String> SUNLIGHT_LAW;
+    public static final Setting<String> STARLIGHT_LAW;
+    public static final Setting<String> LEAK_LAW;
     public static final Setting<Double> LUMINOSITY_SCALE;
     public static final Setting<Double> STAR_DOSE;
     public static final Setting<Integer> ZONES_PER_OWNER;
@@ -535,6 +540,16 @@ public final class SpaceConfig {
         builder.pop();
         DEEP_SPACE_KELVIN = placed(builder.comment("Temperature of a place in space that is in no atmosphere, in kelvins.")
                 .defineInRange("deepSpaceKelvin", 2.7, 0, 1e9));
+        builder.push("laws");
+        TEMPERATURE_LAW = law(builder, "temperature", "eriniumspace:diurnal",
+                "The law of day and night: eriniumspace:diurnal or one a mod registers.");
+        SUNLIGHT_LAW = law(builder, "sunlight", "eriniumspace:day",
+                "The sun a place of a surface gets: eriniumspace:day (the hour of the world) or one a mod registers.");
+        STARLIGHT_LAW = law(builder, "starlight", "eriniumspace:nearest",
+                "Which stars light a place: eriniumspace:nearest (the closest one) or one a mod registers.");
+        LEAK_LAW = law(builder, "leak", "eriniumspace:linear",
+                "How a pierced volume loses its air: eriniumspace:linear or one a mod registers.");
+        builder.pop();
         builder.push("thermal");
         LUMINOSITY_SCALE = placed(builder.comment("Power of a body of luminosity 1, as a share of that of the Sun (3.828e26 W). It drives the",
                 "temperature of the bodies that declare none. A universe with compressed distances lowers it.")
@@ -669,6 +684,12 @@ public final class SpaceConfig {
     }
 
     /** Un réglage qui vaut pour tout le serveur. */
+    /** Le choix d'une loi par son identifiant, par monde ou par astre. */
+    private static Setting<String> law(ForgeConfigSpec.Builder builder, String key, String fallback, String comment) {
+        return placed(builder.comment(comment).define(key, fallback,
+                value -> value instanceof String text && ResourceLocation.tryParse(text) != null));
+    }
+
     private static <T> Setting<T> global(ForgeConfigSpec.ConfigValue<T> value) {
         return register(new Setting<>(value, false));
     }

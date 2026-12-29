@@ -393,6 +393,38 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
     public abstract void breathRule(fr.eriniumgroup.space.api.environment.BreathRule rule);
 
     /**
+     * Déclare une loi du jour et de la nuit, choisie par {@code environment.laws.temperature}.
+     *
+     * @param id  son identifiant
+     * @param law la loi
+     */
+    public abstract void temperatureLaw(Id id, fr.eriniumgroup.space.api.environment.TemperatureLaw law);
+
+    /**
+     * Déclare une loi du soleil, choisie par {@code environment.laws.sunlight} : la latitude, par exemple.
+     *
+     * @param id  son identifiant
+     * @param law la loi
+     */
+    public abstract void sunlightLaw(Id id, fr.eriniumgroup.space.api.environment.SunlightLaw law);
+
+    /**
+     * Déclare une loi des étoiles qui éclairent, choisie par {@code environment.laws.starlight}.
+     *
+     * @param id  son identifiant
+     * @param law la loi
+     */
+    public abstract void starlightLaw(Id id, fr.eriniumgroup.space.api.environment.StarlightLaw law);
+
+    /**
+     * Déclare une loi de fuite des volumes percés, choisie par {@code environment.laws.leak}.
+     *
+     * @param id  son identifiant
+     * @param law la loi
+     */
+    public abstract void leakLaw(Id id, fr.eriniumgroup.space.api.environment.LeakLaw law);
+
+    /**
      * Donne à un espace de noms son propre quota de météorites en vol : celles dont le genre
      * ({@code MeteorSpec.kind}) est dans cet espace ne comptent plus dans {@code meteors.maxActive}, seulement dans ce
      * quota. {@code meteors.maxActive} à 0 arrête tout de même toutes les météorites ; la limite par lieu

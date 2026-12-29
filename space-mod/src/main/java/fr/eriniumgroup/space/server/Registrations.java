@@ -122,6 +122,11 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<EnvironmentRule> environmentRules = new Registry<>("environment rule");
     final Registry<EnvironmentProtection> environmentProtections = new Registry<>("environment protection");
     final Registry<Id> breathableGases = new Registry<>("breathable gas");
+    final Registry<fr.eriniumgroup.space.api.environment.TemperatureLaw> temperatureLaws =
+            new Registry<>("temperature law");
+    final Registry<fr.eriniumgroup.space.api.environment.SunlightLaw> sunlightLaws = new Registry<>("sunlight law");
+    final Registry<fr.eriniumgroup.space.api.environment.StarlightLaw> starlightLaws = new Registry<>("starlight law");
+    final Registry<fr.eriniumgroup.space.api.environment.LeakLaw> leakLaws = new Registry<>("leak law");
     /** Le quota propre d'un espace de noms : ses météorites et ses événements ne prennent pas sur ceux des autres. */
     final Map<String, Integer> meteorQuotas = new LinkedHashMap<>();
     final Map<String, Integer> eventQuotas = new LinkedHashMap<>();
@@ -255,7 +260,8 @@ public final class Registrations extends RegisterSpaceEvent {
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, scenarios, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
-                airtightRules, environmentRules, environmentProtections, breathableGases, breathRules, solarLaws, meteorTrajectories,
+                airtightRules, environmentRules, environmentProtections, breathableGases, breathRules, temperatureLaws, sunlightLaws,
+                starlightLaws, leakLaws, solarLaws, meteorTrajectories,
                 meteorCraters, radialGravityRules, atmosphereDragRules, flightZones, cellSpaces, flightArrangements, bodyDecorators,
                 dominanceRules));
     }
@@ -315,6 +321,26 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void breathRule(fr.eriniumgroup.space.api.environment.BreathRule rule) {
         breathRules.add(rule.id(), rule, mod());
+    }
+
+    @Override
+    public void temperatureLaw(Id id, fr.eriniumgroup.space.api.environment.TemperatureLaw law) {
+        temperatureLaws.add(id, law, mod());
+    }
+
+    @Override
+    public void sunlightLaw(Id id, fr.eriniumgroup.space.api.environment.SunlightLaw law) {
+        sunlightLaws.add(id, law, mod());
+    }
+
+    @Override
+    public void starlightLaw(Id id, fr.eriniumgroup.space.api.environment.StarlightLaw law) {
+        starlightLaws.add(id, law, mod());
+    }
+
+    @Override
+    public void leakLaw(Id id, fr.eriniumgroup.space.api.environment.LeakLaw law) {
+        leakLaws.add(id, law, mod());
     }
 
     @Override

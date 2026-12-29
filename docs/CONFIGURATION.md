@@ -21,7 +21,7 @@ by a body as the `eriniumspace:settings` component (data pack or code). The most
 |---|
 | `environment.apply.*`, `environment.gravity.altitudeFalloff`, `fallDamage`, `maxSpeed` |
 | `environment.breath.minOxygenKpa`, `gases`, `environment.vacuum.belowKpa`, `environment.deepSpaceKelvin` |
-| `environment.thermal.*`, `environment.radiation.starDoseAtOneMetre`, `maxDose`, `resetOnRespawn`, `environment.volume.leakPerSecond` |
+| `environment.thermal.*`, `environment.radiation.starDoseAtOneMetre`, `maxDose`, `resetOnRespawn`, `environment.volume.leakPerSecond`, `environment.laws.*` |
 | `environment.axion.push`, `densityPerKpa`, `atmosphereDrag`, `radialGravity`, `weather.axionEngine` |
 | `weather.solar.law`, `activity`, `period`, `radiationGain`, `temperatureKelvins` (a star's own body carries its values; a line of `weather.solar.stars` still wins) |
 | `meteors.*`, except `maxActive` |
@@ -375,6 +375,10 @@ component `eriniumspace:environment`, written by a data pack or a mod.
 | `environment.disabledProviders` | `[]` | Layers that are skipped: identifiers of environment providers of mods, and `eriniumspace:body`, `eriniumspace:solar`, `eriniumspace:region` or `eriniumspace:zone` for those of the engine. Identifiers of mods that are no longer installed are kept and ignored |
 | `environment.gravity.altitudeFalloff` | `true` | Gravity falls with the square of the distance to the centre of the body; `false`: the surface gravity at every altitude |
 | `environment.deepSpaceKelvin` | `2.7` | Temperature of a place in space that is in no atmosphere |
+| `environment.laws.temperature` | `eriniumspace:diurnal` | The law of day and night from the mean temperature of a body; a mod may register another (`TemperatureLaw`) |
+| `environment.laws.sunlight` | `eriniumspace:day` | The sun a place of a surface gets (the hour of the world; a mod's `SunlightLaw` may add latitude) |
+| `environment.laws.starlight` | `eriniumspace:nearest` | Which stars light a place (`StarlightLaw`): only the closest one by default |
+| `environment.laws.leak` | `eriniumspace:linear` | How a pierced volume loses its air (`LeakLaw`). Like the others, per world or body (see above); a law that does not exist: the engine's, the setting is kept |
 | `environment.thermal.luminosityScale` | `1.0` | Power of a body of luminosity 1, as a share of that of the Sun (3.828e26 W). Only for bodies that declare no `surface_temperature`. A universe with compressed distances lowers it, or declares temperatures: at real power and a few thousand kilometres from a star, derived temperatures are tens of thousands of kelvins |
 | `environment.radiation.starDoseAtOneMetre` | `0.0` | Dose rate a star of luminosity 1 gives at one metre, in Sv/h; it falls with the square of the distance. `0`: stars send nothing, only declared `background_radiation` counts |
 

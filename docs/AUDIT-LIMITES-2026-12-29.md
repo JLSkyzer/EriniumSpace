@@ -92,6 +92,7 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 22. Liste des dangers fermée (radiation, froid, chaud, vide). `A\environment\Hazard.java:9`. Dangers déclarables. M
 23. Les créatures ne sont jamais exposées ; les zones les ignorent. `S\EnvironmentEffects.java:128`, `A\zones\SubjectKind.java:4`. M
 24. Température jour/nuit, soleil sans latitude, une seule étoile, fuite linéaire : lois non remplaçables une à une. `C\environment\ThermalModel.java:11-13`, `S\environment\BodyLayer.java:109,219`. M
+    - **Levé (29/12).** `TemperatureLaw`, `SunlightLaw` (latitude), `StarlightLaw` (plusieurs étoiles) et `LeakLaw`, chacune choisie par monde ou par astre (`environment.laws.*`) ; les lois du moteur restent par défaut.
 25. Un protecteur ne peut que réduire un danger ; seuils et air respirable globaux ; les morts-vivants ne suffoquent jamais. `S\environment\Protections.java:26`, `S\environment\BreathApplier.java:66`. P
     - **Levé (29/12).** Un facteur au-delà de 1 aggrave ; les seuils et les gaz se règlent par monde et par astre (A18) ; `BreathRule` dit qui respire, quoi et à quelle pression ; l'étiquette `eriniumspace:needs_air` fait suffoquer un mort-vivant.
 26. Le client ne reçoit que pression, altitude et ciel : pas de HUD de température ou de radiation. `A\client\ClientSpace.java:105-125`. M

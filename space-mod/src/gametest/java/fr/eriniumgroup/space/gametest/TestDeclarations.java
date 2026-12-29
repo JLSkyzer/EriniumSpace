@@ -211,6 +211,7 @@ public final class TestDeclarations {
         EnvironmentApplyGameTests.declare(event);
         SkyGameTests.declare(event);
         SpaceWeatherGameTests.declare(event);
+        EnvironmentLawGameTests.declare(event);
         MeteorGameTests.declare(event);
         event.levelClock(LevelLawGameTests.clock());
         event.levelClock(LevelLawGameTests.brokenClock());
