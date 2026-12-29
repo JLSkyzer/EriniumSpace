@@ -553,7 +553,11 @@ public final class EnvironmentApplyGameTests {
     public static void negativeGravityLiftsWhatRestsOnTheGround(GameTestHelper helper) {
         fresh();
         ServerLevel level = helper.getLevel();
-        Vec3 ground = surface(helper);
+        // Un sol à lui, en l'air : ce que d'autres essais ont creusé ou mouillé en bas n'y change rien.
+        Vec3 ground = surface(helper).add(0, 24, 0);
+        List<BlockPos> floor = BlockPos.betweenClosedStream(BlockPos.containing(ground).offset(-3, -1, -3),
+                BlockPos.containing(ground).offset(3, -1, 3)).map(BlockPos::immutable).toList();
+        floor.forEach(pos -> level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState()));
         Zone[] zone = new Zone[1];
         Entity[] things = new Entity[2];
         double[] rest = new double[2];
@@ -581,6 +585,7 @@ public final class EnvironmentApplyGameTests {
                     remove(helper, zone[0]);
                     things[0].discard();
                     things[1].discard();
+                    floor.forEach(pos -> level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState()));
                     helper.assertTrue(item > 1 && pig > 1, "the item rose " + item + " from " + (rest[0] - ground.y)
                             + " and the pig " + pig + " from " + (rest[1] - ground.y));
                 }))

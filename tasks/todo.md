@@ -579,4 +579,8 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   taille G, chez nous ; `VesselState` reste fermée). États et preuves : `docs/AUDIT-LIMITES-2026-12-29.md`.
 - [x] Passes du 29/12 : moteur avec AxionEngine (un essai périmé, corrigé ensuite), `-PaxionOff` 578/578, `-Palone`
   6/6, exemple 43/43.
-- [ ] Les autres lignes du groupe A de l'audit (A12 et suite).
+- [x] A12 à A17 (« Univers ») levées le 29/12 ; états et preuves : `docs/AUDIT-LIMITES-2026-12-29.md`. A17 en partie
+  autrement : `LEVEL_STEM` n'est pas rempli (registre figé, écrit dans level.dat), `DimensionService.stem` à la place.
+- [x] Passes du 29/12 après A17 (mini PC) : moteur avec AxionEngine 587/587, `-PaxionOff` 587/587, `-Palone` 6/6, exemple 43/43,
+  `build listTemporary` vert (5 `@Temporary`).
+- [ ] Les autres lignes du groupe A de l'audit (A18 et suite).
