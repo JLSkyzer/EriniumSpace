@@ -26,6 +26,9 @@ public interface StarlightLaw {
         /**
          * Vérifie les valeurs.
          *
+         * @param star     l'astre
+         * @param distance la distance
+         * @param share    la part
          * @throws IllegalArgumentException si la part est négative ou n'est pas un nombre fini
          */
         public StarLight {

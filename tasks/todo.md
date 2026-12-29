@@ -583,4 +583,9 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   autrement : `LEVEL_STEM` n'est pas rempli (registre figé, écrit dans level.dat), `DimensionService.stem` à la place.
 - [x] Passes du 29/12 après A17 (mini PC) : moteur avec AxionEngine 587/587, `-PaxionOff` 587/587, `-Palone` 6/6, exemple 43/43,
   `build listTemporary` vert (5 `@Temporary`).
-- [ ] Les autres lignes du groupe A de l'audit (A18 et suite).
+- [x] A18 à A28 (« Environnement ») levées le 29/12 ; états et preuves : `docs/AUDIT-LIMITES-2026-12-29.md`. A28 pour la
+  pesanteur seulement (`environment.axion.localGravity`, désactivé par défaut) : l'air des engins et la pesanteur lue par un
+  contrôleur restent chez AxionEngine (D11, D13).
+- [x] Passes du 29/12 après A28 (mini PC) : moteur avec AxionEngine 605/605, `-PaxionOff` 605/605, `-Palone` 6/6,
+  exemple 43/43, `build listTemporary` vert (5 `@Temporary`) après correction de deux oublis de javadoc.
+- [ ] Les autres lignes du groupe A de l'audit (A29 et suite).

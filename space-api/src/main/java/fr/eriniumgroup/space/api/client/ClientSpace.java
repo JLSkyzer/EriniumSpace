@@ -102,11 +102,6 @@ public interface ClientSpace {
     CompletionStage<TravelReply> requestTravel(UUID vessel, Destination to);
 
     /**
-     * {@return la pression autour du joueur, en kilopascals, telle que le serveur la dit} Vide quand personne ne la dit,
-     * ou tant que le client ne l'a pas demandée : le serveur ne l'envoie que si le réglage
-     * {@code environment.client.vacuumSound} du client est vrai.
-     */
-    /**
      * {@return les conditions autour du joueur} Vide tant que rien ne les a demandées ({@link #watchEnvironment}), ou
      * que le serveur n'a pas encore répondu.
      */
@@ -125,6 +120,11 @@ public interface ClientSpace {
         };
     }
 
+    /**
+     * {@return la pression autour du joueur, en kilopascals, telle que le serveur la dit} Vide quand personne ne la dit,
+     * ou tant que le client ne l'a pas demandée : le serveur ne l'envoie que si le réglage
+     * {@code environment.client.vacuumSound} du client est vrai.
+     */
     default OptionalDouble localPressure() {
         return OptionalDouble.empty();
     }
