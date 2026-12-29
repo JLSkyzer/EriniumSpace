@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalDouble;
 
 /**
  * Combien de temps dure un trajet et où se trouve le véhicule pendant ce temps : propulsion, saut, voile solaire.
@@ -74,8 +75,18 @@ public interface TrajectoryPlanner {
     }
 
     /**
+     * {@return la durée la plus courte d'un trajet de ce véhicule, en secondes d'univers ; vide : celle du serveur,
+     * {@code travel.minimumSeconds}} Zéro pour un saut : le véhicule arrive au tick suivant. Fil du serveur.
+     *
+     * @param vessel le véhicule
+     */
+    default OptionalDouble minimumDuration(Vessel vessel) {
+        return OptionalDouble.empty();
+    }
+
+    /**
      * {@return le trajet : sa durée et ce qu'il faut retenir} Fil du serveur. Ne change rien : le moteur l'appelle aussi
-     * pour annoncer une durée sur une carte. Le moteur ramène la durée au minimum configuré.
+     * pour annoncer une durée sur une carte. Le moteur ramène la durée au minimum, {@link #minimumDuration}.
      *
      * @param vessel  le véhicule, avec ses données, ses attaches et son équipage
      * @param from    sa pose au départ

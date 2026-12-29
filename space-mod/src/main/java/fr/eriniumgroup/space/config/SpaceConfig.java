@@ -28,6 +28,7 @@ public final class SpaceConfig {
 
     public static final ForgeConfigSpec.IntValue DEFAULT_SPEED;
     public static final ForgeConfigSpec.IntValue MINIMUM_VOYAGE_SECONDS;
+    public static final ForgeConfigSpec.IntValue PLAYER_TRANSIT_TICKS;
     public static final ForgeConfigSpec.IntValue OPERATOR_LEVEL;
     public static final ForgeConfigSpec.ConfigValue<String> DEFAULT_OWNER;
 
@@ -217,7 +218,13 @@ public final class SpaceConfig {
         DEFAULT_SPEED = builder.comment("Metres per universe second of a voyage.")
                 .defineInRange("defaultSpeed", 8000, 1, 1_000_000_000);
         MINIMUM_VOYAGE_SECONDS = builder.comment("Duration of the shortest voyage, in universe seconds.")
-                .defineInRange("minimumSeconds", 30, 1, 86_400);
+                .defineInRange("minimumSeconds", 30, 0, 86_400);
+        builder.pop();
+
+        builder.push("transit");
+        PLAYER_TRANSIT_TICKS = builder.comment("Server ticks a change of world with a player waits at least, the time the",
+                "client veil takes to cover the screen. A mod can ask for more or less for one passage.")
+                .defineInRange("playerMinimumTicks", 44, 0, 72_000);
         builder.pop();
 
         builder.push("vessels");

@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.DataType;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.event.TravelPermissionEvent;
 import fr.eriniumgroup.space.api.event.VesselArriveEvent;
 import fr.eriniumgroup.space.api.event.VesselBoardEvent;
 import fr.eriniumgroup.space.api.event.VesselBodyAttachedEvent;
@@ -542,7 +543,10 @@ final class VesselServiceImpl implements VesselService {
             EriniumSpace.LOGGER.error("Planner {} failed", chosen, e);
             throw unreachable("the planner " + chosen + " failed");
         }
-        double minimum = SpaceConfig.MINIMUM_VOYAGE_SECONDS.get();
+        double server = SpaceConfig.MINIMUM_VOYAGE_SECONDS.get();
+        OptionalDouble own = ModCalls.ask("shortest voyage of " + chosen, OptionalDouble.empty(),
+                () -> planner.minimumDuration(view(vessel)));
+        double minimum = own != null && own.isPresent() && own.getAsDouble() >= 0 ? own.getAsDouble() : server;
         return plan.duration() >= minimum ? plan : new TrajectoryPlanner.Plan(minimum, plan.params());
     }
 
@@ -1631,8 +1635,16 @@ final class VesselServiceImpl implements VesselService {
             return true;
         }
         DestinationType type = types.destinationTypes.get(to.type()).orElse(null);
-        return type != null && ModCalls.allows("access rule of " + to.type(),
-                () -> type.allowed(player, view(require(id)), to.key()));
+        if (type == null || !ModCalls.allows("access rule of " + to.type(),
+                () -> type.allowed(player, view(require(id)), to.key()))) {
+            return false;
+        }
+        // Puis la règle du véhicule et celle de n'importe quel mod, qui valent aussi pour les lieux du moteur.
+        Vessel vessel = view(require(id));
+        VesselType kind = types.vesselTypes.get(vessel.type()).orElse(null);
+        return kind != null && ModCalls.allows("travel rule of " + vessel.type(),
+                () -> kind.mayTravel(player, vessel, to))
+                && ModCalls.accepted(new TravelPermissionEvent(player, vessel, to));
     }
 
     @Override

@@ -5,6 +5,7 @@ import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.ownership.Actions;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
+import fr.eriniumgroup.space.core.vessels.Destination;
 import java.util.Optional;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
@@ -42,6 +43,21 @@ public interface VesselType extends DataType {
      */
     default boolean mayCommand(ServerPlayer player, Vessel vessel) {
         return SpaceApi.require(player.server).ownership().allows(player, vessel.owner(), Actions.PILOT);
+    }
+
+    /**
+     * {@return {@code true} si ce joueur peut envoyer ce véhicule en ce lieu} {@code true} par défaut. Vaut pour toute
+     * destination, celles du moteur comprises (orbite, surface, véhicule, objet, région). Demandé après
+     * {@link #mayCommand} et la règle du type de lieu ({@link DestinationType#allowed}), par
+     * {@code VesselService.mayTravel} et {@code travel(player, ...)}. Un autre mod refuse par
+     * {@code TravelPermissionEvent}.
+     *
+     * @param player      le joueur
+     * @param vessel      le véhicule
+     * @param destination le lieu
+     */
+    default boolean mayTravel(ServerPlayer player, Vessel vessel, Destination destination) {
+        return true;
     }
 
     /**

@@ -48,7 +48,9 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 2. Impossible de choisir la vitesse, l'orientation ou la surface d'une entrée d'atmosphère : chute verticale imposée. Seuils globaux. `S\Atmospheres.java:184-191, 245-257`. Accesseurs sur l'événement, réglage par astre. P
 3. Deux mods ne peuvent pas habiller l'entrée d'atmosphère : un seul voile par effet. `M\client\PassageVeils.java:24`, `S\Atmospheres.java:114,441`. Effet choisi par événement ou par astre. P
 4. Aucun passage de moins de 44 ticks, aucun trajet plus court que le minimum global. `S\Transits.java:45`, `S\VesselServiceImpl.java:546`. P
+   - **Levé (29/12).** `TransitRequest.minimumTicks`, réglage `transit.playerMinimumTicks`, `TrajectoryPlanner.minimumDuration` et `travel.minimumSeconds` à `0`. Les passages d'atmosphère se règlent aussi par événement et par astre (ligne 2).
 5. Impossible d'interdire à un joueur une destination du moteur (orbite, surface, véhicule, objet, région). `A\vessels\DestinationType.java:77`, `S\EngineTypes.java`. `VesselType.mayTravel`. P
+   - **Levé (29/12).** `VesselType.mayTravel` et l'événement annulable `TravelPermissionEvent`, pour toute destination. Les opérateurs passent toujours, comme ailleurs.
 6. Zones de vol et espaces à parcelles seulement par data pack. Sans zone de vol, un engin ne quitte pas son monde. `S\Flights.java:169`. Déclaration par code, aussi en cours de partie. M
 7. Vol groupé fermé : distances globales, algorithme non remplaçable, engin ramené à sa case. `S\Flights.java:203,474`. M
 8. Orbite basse figée à 2,5 rayons. `C\fleet\Flight.java:27,103`. Donnée d'astre. P

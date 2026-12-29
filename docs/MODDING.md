@@ -422,6 +422,16 @@ A passage between worlds is hidden only if asked for: declare a `PassageVeil` in
 client only) and name it in `TransitRequest.effect`. The engine asks for `eriniumspace:atmosphere` when entering or
 leaving an atmosphere.
 
+A passage with a player waits `transit.playerMinimumTicks` (44) before it moves anyone, the time a veil takes to cover
+the screen; `TransitRequest.minimumTicks(n)` asks for more, or for less (the player then sees the change of world: your
+call).
+
+**Who may go where.** `VesselType.mayTravel(player, vessel, destination)` and the cancelable `TravelPermissionEvent`
+refuse any destination to a player, the engine's own included (orbit, surface, vessel, object, region);
+`DestinationType.allowed` does it for your own places. Operators are not asked. **How long it takes** is the
+`TrajectoryPlanner`'s: `minimumDuration(vessel)` goes under the server's `travel.minimumSeconds` (zero for a jump), and
+`VesselDepartEvent.setDuration` is not bound by either.
+
 ## Space weather: storms, wind and rain (Java)
 
 `SpaceService.weather()`:

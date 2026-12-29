@@ -22,6 +22,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import fr.eriniumgroup.space.config.SpaceConfig;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -41,8 +42,6 @@ import net.minecraft.world.level.Level;
  * ne part.
  */
 final class Transits implements TransitService {
-    /** Le temps que le client arrive au blanc : un passage de joueur plus tôt se verrait. */
-    private static final int MINIMUM_TICKS = 44;
     /** Au-delà, l'arrivée ne se chargera pas : on renonce. En temps réel, les tests tournent plus vite que 20 Hz. */
     private static final long MAXIMUM_NANOS = 30_000_000_000L;
     /** Une clé par passage : à clé égale, deux passages vers le même lieu partageraient un seul ticket. */
@@ -112,6 +111,8 @@ final class Transits implements TransitService {
         private Predicate<Entity> valid = Entity::isAlive;
         private Consumer<List<Entity>> move;
         private int radius = 1;
+        /** Les ticks d'attente demandés, ou -1 : ceux du serveur. */
+        private int minimumTicks = -1;
         private ResourceLocation effect;
         private CompoundTag effectData = new CompoundTag();
         private boolean used;
@@ -158,6 +159,15 @@ final class Transits implements TransitService {
         }
 
         @Override
+        public TransitRequest minimumTicks(int ticks) {
+            if (ticks < 0) {
+                throw new IllegalArgumentException("negative minimum ticks " + ticks);
+            }
+            minimumTicks = ticks;
+            return this;
+        }
+
+        @Override
         public CompletionStage<List<Entity>> start() {
             onServerThread();
             if (used) {
@@ -184,8 +194,10 @@ final class Transits implements TransitService {
             transit.effectData = effectData;
             transit.valid = valid;
             transit.move = move != null ? move : who -> who.forEach(entity -> teleport(entity, to, at));
-            transit.minimumTicks =
-                    passengers.stream().anyMatch(ServerPlayer.class::isInstance) ? MINIMUM_TICKS : 1;
+            // Le temps que le client arrive au blanc : un passage de joueur plus tôt se verrait.
+            transit.minimumTicks = minimumTicks >= 0 ? minimumTicks
+                    : passengers.stream().anyMatch(ServerPlayer.class::isInstance)
+                            ? SpaceConfig.PLAYER_TRANSIT_TICKS.get() : 1;
             to.getChunkSource().addRegionTicket(TICKET, transit.at(), radius + 2, transit.ticket);
             transits.add(transit);
             passengers.forEach(entity -> announce(entity, SpaceNetwork.TRANSIT_START, to, transit));
@@ -272,9 +284,10 @@ final class Transits implements TransitService {
                 abort(entity, transit);
             }
         }
-        if (transit.ticks >= transit.minimumTicks && loaded(transit)) {
+        boolean loaded = loaded(transit);
+        if (transit.ticks >= transit.minimumTicks && loaded) {
             depart(transit);
-        } else if (System.nanoTime() - transit.started > MAXIMUM_NANOS) {
+        } else if (!loaded && System.nanoTime() - transit.started > MAXIMUM_NANOS) {
             cancel(transit, "arrival chunks not loaded in time");
         }
     }

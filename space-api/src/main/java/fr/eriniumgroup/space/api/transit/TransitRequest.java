@@ -52,6 +52,16 @@ public interface TransitRequest {
     TransitRequest preload(int chunkRadius);
 
     /**
+     * {@return cette demande} Le départ attend au moins ce nombre de ticks, le temps que le voile du client couvre
+     * l'écran. Sans demande : {@code transit.playerMinimumTicks} (44) si un joueur est du voyage, un sinon. Plus court
+     * que le voile, le joueur voit le changement de monde : c'est au mod d'en décider.
+     *
+     * @param ticks les ticks d'attente, zéro ou un pour partir dès que l'arrivée est chargée
+     * @throws IllegalArgumentException s'il est négatif
+     */
+    TransitRequest minimumTicks(int ticks);
+
+    /**
      * {@return ceux qui ont été emmenés, une fois le passage fait ; liste vide s'il est abandonné} Se complète sur le fil
      * du serveur. Le passage est abandonné si la première entité ne peut plus partir ou si le terrain ne se charge pas ;
      * une autre entité qui ne le peut plus est seulement laissée.

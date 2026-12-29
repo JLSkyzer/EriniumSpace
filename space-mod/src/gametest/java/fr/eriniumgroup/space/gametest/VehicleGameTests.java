@@ -8,6 +8,7 @@ import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.event.AtmosphereExitEvent;
+import fr.eriniumgroup.space.api.event.TravelPermissionEvent;
 import fr.eriniumgroup.space.api.event.VesselArriveEvent;
 import fr.eriniumgroup.space.api.event.VesselDepartEvent;
 import fr.eriniumgroup.space.api.event.VesselLeaveEvent;
@@ -190,6 +191,84 @@ public final class VehicleGameTests {
         vessels.travel(mine.id(), gate);
         vessels.remove(mine.id());
         vessels.remove(cargo.id());
+        helper.getLevel().getServer().getPlayerList().remove(player);
+        helper.succeed();
+    }
+
+    /** Un passage de joueur dure ce que son voile demande, mais un mod qui n'en veut pas peut demander plus court. */
+    @GameTest(template = "empty", batch = "vehicles_short_passage", timeoutTicks = 200)
+    public static void aModMayAskForAPassageShorterThanTheVeil(GameTestHelper helper) {
+        SpaceService space = space(helper);
+        ServerPlayer quick = TestPlayers.connected(helper);
+        ServerPlayer slow = TestPlayers.connected(helper);
+        BlockPos from = helper.absolutePos(new BlockPos(0, 2, 0));
+        for (ServerPlayer player : List.of(quick, slow)) {
+            player.teleportTo(from.getX() + 0.5, from.getY(), from.getZ() + 0.5);
+        }
+        helper.startSequence()
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    space.transits().request(helper.getLevel(), from.offset(4, 0, 0)).passengers(List.of(quick))
+                            .minimumTicks(2).start();
+                    space.transits().request(helper.getLevel(), from.offset(4, 0, 0)).passengers(List.of(slow)).start();
+                })
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    helper.assertTrue(!space.transits().pending(quick.getUUID()), "the short passage still waits");
+                    helper.assertTrue(space.transits().pending(slow.getUUID()), "the default passage no longer waits");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(!space.transits().pending(slow.getUUID()), "in transit"))
+                .thenExecute(() -> {
+                    helper.getLevel().getServer().getPlayerList().remove(quick);
+                    helper.getLevel().getServer().getPlayerList().remove(slow);
+                })
+                .thenSucceed();
+    }
+
+    /** Le minimum d'un trajet est celui du serveur, sauf pour un planificateur qui dit le sien. */
+    @GameTest(template = "empty", batch = "vehicles")
+    public static void aPlannerMaySetItsOwnShortestVoyage(GameTestHelper helper) {
+        VesselService vessels = space(helper).vessels();
+        CompoundTag data = new CompoundTag();
+        data.putBoolean("Hop", true);
+        Vessel hop = vessels.request(TestDeclarations.SHIP).at(Destination.orbit(HOME)).data(data).create();
+        helper.assertTrue(vessels.estimate(hop.id(), Destination.orbit(MOON)).orElseThrow() == 2, "estimate "
+                + vessels.estimate(hop.id(), Destination.orbit(MOON)));
+        vessels.travel(hop.id(), Destination.orbit(MOON));
+        VesselState.Travelling leg = (VesselState.Travelling) vessels.get(hop.id()).orElseThrow().state();
+        helper.assertTrue(Math.abs(leg.arrival() - leg.departure() - 2) < 1e-6, "a voyage of " + leg);
+        vessels.remove(hop.id());
+        helper.succeed();
+    }
+
+    /** Une destination du moteur se refuse à un joueur : par la règle du type de véhicule, ou par n'importe quel mod. */
+    @GameTest(template = "empty", batch = "vehicles")
+    public static void aModMayForbidAnEngineDestinationToAPlayer(GameTestHelper helper) {
+        VesselService vessels = space(helper).vessels();
+        ServerPlayer player = TestPlayers.connected(helper);
+        Owner owner = Owner.player(player.getUUID());
+        Destination moon = Destination.orbit(MOON);
+        CompoundTag data = new CompoundTag();
+        data.putBoolean("Grounded", true);
+        Vessel grounded = vessels.request(TestDeclarations.SHIP).owner(owner).at(Destination.orbit(HOME)).data(data)
+                .create();
+        helper.assertTrue(!vessels.mayTravel(player, grounded.id(), moon), "the type rule is not asked");
+        helper.assertTrue(vessels.mayTravel(player, grounded.id(), Destination.orbit(HOME)), "all is refused");
+
+        Vessel free = ship(space(helper), TestDeclarations.SHIP, owner);
+        helper.assertTrue(vessels.mayTravel(player, free.id(), moon), "refused by default");
+        Consumer<TravelPermissionEvent> no = listen(TravelPermissionEvent.class, e -> {
+            if (e.vessel().id().equals(free.id()) && e.player() == player && e.destination().equals(moon)) {
+                e.setCanceled(true);
+            }
+        });
+        helper.assertTrue(!vessels.mayTravel(player, free.id(), moon), "the listener is not asked");
+        helper.assertTrue(refusal(helper, () -> vessels.travel(player, free.id(), moon)).equals("not_allowed"),
+                "travelled anyway");
+        MinecraftForge.EVENT_BUS.unregister(no);
+        helper.assertTrue(vessels.mayTravel(player, free.id(), moon), "still refused");
+        vessels.remove(free.id());
+        vessels.remove(grounded.id());
         helper.getLevel().getServer().getPlayerList().remove(player);
         helper.succeed();
     }

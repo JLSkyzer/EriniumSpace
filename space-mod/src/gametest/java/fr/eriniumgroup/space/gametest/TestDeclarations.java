@@ -37,6 +37,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.UUID;
 import com.google.gson.GsonBuilder;
@@ -62,6 +63,8 @@ import net.minecraftforge.fml.event.lifecycle.InterModEnqueueEvent;
 public final class TestDeclarations {
     static final Id SHIP = new Id(EriniumSpace.ID, "test_ship");
     static final Id SLOW = new Id(EriniumSpace.ID, "test_slow");
+    /** Un planificateur de sauts : deux secondes, sous le minimum du serveur. */
+    static final Id HOP = new Id(EriniumSpace.ID, "test_hop");
     static final Id GATE = new Id(EriniumSpace.ID, "test_gate");
     static final Id HULL = new Id(EriniumSpace.ID, "test_hull");
     static final Id BROKEN = new Id(EriniumSpace.ID, "test_broken_owner");
@@ -132,6 +135,7 @@ public final class TestDeclarations {
         event.visibilityFilter(SyncGameTests.filter());
         event.regionType(SyncGameTests.mirroredType());
         event.trajectoryPlanner(slow());
+        event.trajectoryPlanner(hop());
         event.destinationType(gate());
         event.vesselType(craft(CRAFT, new Id("axion", "example/buggy")));
         event.vesselType(craft(NO_CRAFT, new Id(EriniumSpace.ID, "nothing")));
@@ -231,6 +235,25 @@ public final class TestDeclarations {
         };
     }
 
+    private static TrajectoryPlanner hop() {
+        return new TrajectoryPlanner() {
+            @Override
+            public Id id() {
+                return HOP;
+            }
+
+            @Override
+            public OptionalDouble minimumDuration(Vessel vessel) {
+                return OptionalDouble.of(0);
+            }
+
+            @Override
+            public Plan plan(Vessel vessel, Pose from, Destination to, MotionContext context) {
+                return Plan.of(2);
+            }
+        };
+    }
+
     private static VesselType ship(Id id) {
         return new VesselType() {
             @Override
@@ -255,7 +278,15 @@ public final class TestDeclarations {
 
             @Override
             public Id planner(Vessel vessel) {
-                return vessel.data().contains("Mass") ? SLOW : TrajectoryPlanner.DIRECT;
+                return vessel.data().contains("Mass") ? SLOW
+                        : vessel.data().contains("Hop") ? HOP : TrajectoryPlanner.DIRECT;
+            }
+
+            /** Un véhicule cloué à son système : la lune lui est refusée. */
+            @Override
+            public boolean mayTravel(ServerPlayer player, Vessel vessel, Destination to) {
+                return !(vessel.data().contains("Grounded")
+                        && to.equals(Destination.orbit(Id.parse("eriniumspace:moon"))));
             }
         };
     }
