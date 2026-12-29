@@ -1,5 +1,7 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.api.vessels.RadialGravityRule;
+import fr.eriniumgroup.space.api.vessels.Vessel;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -95,6 +97,8 @@ final class AxionEnvironments {
     /** Les zones d'un monde qui attendent d'être envoyées, la plus ancienne d'abord. */
     private final Map<Id, Set<String>> waiting = new HashMap<>();
     private final Map<UUID, Radial> radial = new HashMap<>();
+    /** Les règles de mods dont la panne a été dite. */
+    private final Set<Id> failedRules = new HashSet<>();
     private long pullNanos;
     private long pullTicks;
     private long pullComputations;
@@ -559,6 +563,11 @@ final class AxionEnvironments {
         if (!here.applies(SpaceConfig.APPLY_GRAVITY.get(), Contribution.GRAVITY) || !(gravity > 0)) {
             return null;
         }
+        // La part que les règles des mods laissent à cet engin-ci.
+        gravity *= share(vessel, around);
+        if (!(gravity > 0) || Double.isInfinite(gravity)) {
+            return null;
+        }
         Vec3d toward = context.poseOf(Ref.body(around.id())).orElseThrow().position().relativeTo(pose.position());
         double distance = toward.length();
         Vec3d at = body.location().position();
@@ -567,6 +576,28 @@ final class AxionEnvironments {
             return null;
         }
         return new EnvironmentPush.Radial(around.id(), toward.scale(gravity / distance));
+    }
+
+    /** {@return le produit des facteurs des règles de pesanteur radiale pour cet engin} */
+    private double share(UUID vessel, Body around) {
+        Vessel craft = space.vessels().get(vessel).orElse(null);
+        if (craft == null) {
+            return 1;
+        }
+        double share = 1;
+        for (RadialGravityRule rule : EriniumSpace.registrations().radialGravityRules.all()) {
+            try {
+                double factor = rule.factor(craft, around);
+                if (Double.isFinite(factor)) {
+                    share *= Math.max(0, factor);
+                }
+            } catch (RuntimeException | LinkageError error) {
+                if (failedRules.add(rule.id())) {
+                    EriniumSpace.LOGGER.error("The radial gravity ignores {}, which failed; said once", rule.id(), error);
+                }
+            }
+        }
+        return share;
     }
 
     /**

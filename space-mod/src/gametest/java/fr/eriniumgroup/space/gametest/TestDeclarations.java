@@ -91,12 +91,26 @@ public final class TestDeclarations {
     /** Les véhicules dont le corps est en place. */
     static final Set<UUID> EMBODIED = new HashSet<>();
 
+    /** Le facteur de la pesanteur radiale que la règle d'essai donne à un véhicule ; absent : 1. */
+    static final java.util.Map<UUID, Double> PULL = new java.util.concurrent.ConcurrentHashMap<>();
+
     private TestDeclarations() {
     }
 
     @SubscribeEvent
     public static void declare(RegisterSpaceEvent event) {
         event.vesselType(ship(SHIP));
+        event.radialGravityRule(new fr.eriniumgroup.space.api.vessels.RadialGravityRule() {
+            @Override
+            public Id id() {
+                return new Id(EriniumSpace.ID, "test_hover");
+            }
+
+            @Override
+            public double factor(Vessel vessel, fr.eriniumgroup.space.core.bodies.Body around) {
+                return PULL.getOrDefault(vessel.id(), 1.0);
+            }
+        });
         event.vesselType(ship(HULL));
         event.vesselType(SyncGameTests.secretType());
         event.visibilityFilter(SyncGameTests.filter());

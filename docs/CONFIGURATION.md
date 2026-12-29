@@ -479,7 +479,7 @@ AxionEngine does not ask the engine: the engine pushes what its chain says, ever
 | `environment.axion.maxChangesPerRefresh` | `16` | Most zones sent in one refresh of a world (starting value, not measured). New zones go first, then those that have waited longest; `/space environment` says how many wait |
 | `environment.axion.hiddenZones` | `false` | Zones hidden from players (data `visible` not `true`) are not given: AxionEngine sends its zones to clients, where a modified client could read their place and gravity. Zones made of cells are never given, even with `true` |
 | `environment.axion.densityPerKpa` | `0.01209` | Air density (kg/m³) of one kilopascal: 1.225 kg/m³ at 101.325 kPa |
-| `environment.axion.radialGravity` | `true` | The pull toward the dominating body in flight worlds |
+| `environment.axion.radialGravity` | `true` | The pull toward the dominating body in flight worlds. A mod decides it craft by craft with `RegisterSpaceEvent.radialGravityRule` |
 | `environment.axion.radialSampleTicks` | `5` | Ticks between two computations of that pull for a craft (1 to 200); the force is given every tick |
 
 ## Space and planetary weather

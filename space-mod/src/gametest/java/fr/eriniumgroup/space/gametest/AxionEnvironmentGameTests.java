@@ -599,6 +599,85 @@ public final class AxionEnvironmentGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * La règle d'un mod décide engin par engin : le sien fait du vol stationnaire ou tombe à moitié, l'autre, du côté
+     * opposé de Terra, tombe comme avant.
+     */
+    @GameTest(template = "empty", batch = "axionEnvironmentRule", timeoutTicks = 900)
+    public static void aModDecidesTheRadialPullOfItsOwnCraft(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        World world = new World(helper);
+        FlightGameTests.Sky sky = new FlightGameTests.Sky(helper, 0);
+        world.sky = sky;
+        world.declare(air());
+        UUID mine = sky.craft(TestDeclarations.CRAFT);
+        UUID other = sky.craft(TestDeclarations.CRAFT);
+        double[] from = new double[2];
+        double full = 9.81 * Math.pow(10_000.0 / 13_000, 2) * 2;
+        Runnable still = () -> {
+            sky.body(mine).setMotion(Vec3d.ZERO, Vec3d.ZERO);
+            sky.body(other).setMotion(Vec3d.ZERO, Vec3d.ZERO);
+        };
+        Runnable mark = () -> {
+            from[0] = sky.body(mine).velocity().length();
+            from[1] = sky.body(other).velocity().length();
+        };
+        helper.startSequence()
+                .thenExecute(world.step(() -> {
+                    sky.fly(mine, new Vec3d(0, 13_000, 0));
+                    sky.fly(other, new Vec3d(0, 0, 13_000));
+                }))
+                .thenWaitUntil(() -> {
+                    sky.ready(mine);
+                    sky.ready(other);
+                })
+                .thenExecute(world.step(() -> {
+                    sky.pilot(mine, GameType.CREATIVE);
+                    sky.pilot(other, GameType.CREATIVE);
+                    TestDeclarations.PULL.put(mine, 0.0);
+                }))
+                .thenIdle(20)
+                .thenExecute(world.step(still))
+                .thenIdle(2)
+                .thenExecute(world.step(mark))
+                .thenIdle(40)
+                .thenExecute(world.step(() -> {
+                    double hovering = sky.body(mine).velocity().length() - from[0];
+                    double falling = sky.body(other).velocity().length() - from[1];
+                    EriniumSpace.LOGGER.info("axion environment: radial rule, hovering gained {} m/s, the other {} m/s",
+                            hovering, falling);
+                    helper.assertTrue(Math.abs(hovering) < 0.5 && SpaceServer.get().axionRadialPull(mine).isEmpty(),
+                            "the hovering craft gained " + hovering);
+                    helper.assertTrue(falling > full * 0.85 && falling < full * 1.1, "the other gained " + falling);
+                    TestDeclarations.PULL.put(mine, 0.5);
+                }))
+                .thenIdle(8)
+                .thenExecute(world.step(still))
+                .thenIdle(2)
+                .thenExecute(world.step(mark))
+                .thenIdle(40)
+                .thenExecute(world.step(() -> {
+                    double half = sky.body(mine).velocity().length() - from[0];
+                    helper.assertTrue(half > full * 0.5 * 0.85 && half < full * 0.5 * 1.1, "half the pull: " + half);
+                    // Ce qui n'est pas un nombre compte pour 1.
+                    TestDeclarations.PULL.put(mine, Double.NaN);
+                }))
+                .thenIdle(8)
+                .thenExecute(world.step(still))
+                .thenIdle(2)
+                .thenExecute(world.step(mark))
+                .thenIdle(40)
+                .thenExecute(world.step(() -> {
+                    double whole = sky.body(mine).velocity().length() - from[0];
+                    helper.assertTrue(whole > full * 0.85 && whole < full * 1.1, "not a number: " + whole);
+                    TestDeclarations.PULL.clear();
+                    world.close();
+                }))
+                .thenSucceed();
+    }
+
     @GameTest(template = "empty", batch = "axionEnvironmentOutside", timeoutTicks = 900)
     public static void radialGravityStopsOutsideTheInfluence(GameTestHelper helper) {
         if (AxionBodyGameTests.skipped(helper)) {
