@@ -21,14 +21,22 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ClientboundInitializeBorderPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.border.BorderChangeListener;
+import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.storage.DerivedLevelData;
 import net.minecraft.world.level.storage.ServerLevelData;
 
@@ -83,6 +91,7 @@ final class Levels {
     private final SpaceServer space;
     private final MinecraftServer server;
     private DimensionRegistry registry;
+    private boolean overworldWatched;
     private final Map<Id, Pilot> pilots = new HashMap<>();
     /** Le nom de chaque monde en {@link Id}, écrit une fois : un {@code Id} se vérifie à la construction, et on le lit à chaque tick. */
     private final Map<ResourceKey<Level>, Id> ids = new HashMap<>();
@@ -141,25 +150,48 @@ final class Levels {
     }
 
     /**
-     * Pose la loi du jour qu'une surface déclare à son monde, si le monde n'en a pas : celle qu'un opérateur ou un mod lui a
+     * Pose la loi du jour qu'une surface déclare à son monde, ou retire celle qu'elle ne déclare plus, si le monde n'en a
+     * pas ou porte celle que la déclaration d'avant ({@code before}) avait posée : celle qu'un opérateur ou un mod lui a
      * donnée d'une autre main n'est pas écrasée.
      *
      * @throws IllegalArgumentException si le monde n'est pas chargé, ou si la loi n'est pas déclarée
      */
-    void applyClock(ResourceKey<Level> key, LawRef law) {
+    void applyClock(ResourceKey<Level> key, @Nullable LawRef law, @Nullable LawRef before) {
         ServerLevel level = loaded(key);
-        DimensionRecord record = registry.get(id(level)).orElse(null);
-        if (record == null || record.clock() == null) {
+        Law current = registry.get(id(level)).map(DimensionRecord::clock).orElse(null);
+        if (current != null && !laid(current, before)) {
+            return;
+        }
+        if (law != null) {
             setClock(key, law.id(), params(law));
+        } else if (current != null) {
+            setClock(key, null, new CompoundTag());
         }
     }
 
     /** Comme {@link #applyClock} pour la météo. */
-    void applyWeather(ResourceKey<Level> key, LawRef law) {
+    void applyWeather(ResourceKey<Level> key, @Nullable LawRef law, @Nullable LawRef before) {
         ServerLevel level = loaded(key);
-        DimensionRecord record = registry.get(id(level)).orElse(null);
-        if (record == null || record.weather() == null) {
+        Law current = registry.get(id(level)).map(DimensionRecord::weather).orElse(null);
+        if (current != null && !laid(current, before)) {
+            return;
+        }
+        if (law != null) {
             setWeather(key, law.id(), params(law));
+        } else if (current != null) {
+            setWeather(key, null, new CompoundTag());
+        }
+    }
+
+    /** Vrai si la loi que le monde porte est celle qu'une déclaration avait posée, avec les mêmes paramètres. */
+    private static boolean laid(Law current, @Nullable LawRef declared) {
+        if (declared == null || !current.id().equals(declared.id())) {
+            return false;
+        }
+        try {
+            return Convert.tag(current.params()).equals(params(declared));
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 
@@ -301,6 +333,13 @@ final class Levels {
             pilot.nextWeather = 0;
         }
         EngineLevelData data = level.dimension() == Level.OVERWORLD ? null : adopt(level, record);
+        if (data != null) {
+            install(level, data);
+            if (data.ownDifficulty() != null) {
+                // Changer la difficulté du serveur repose les réapparitions de tous les mondes : on les repose ici.
+                spawning(level);
+            }
+        }
         double universeTime = space.simulation().clock().time();
         if (pilot.clock == null) {
             clocked(pilot, data, false);
@@ -503,6 +542,155 @@ final class Levels {
         return data;
     }
 
+    // Bordure, règles de jeu et difficulté d'un monde
+
+    WorldBorder ownBorder(ResourceKey<Level> key) {
+        ServerLevel level = notOverworld(key);
+        EngineLevelData data = adopt(level, recordOf(level));
+        if (data.border() == null) {
+            WorldBorder own = new WorldBorder();
+            own.applySettings(level.getWorldBorder().createSettings());
+            data.border(own);
+        }
+        install(level, data);
+        keep(level);
+        return data.border();
+    }
+
+    void shareBorder(ResourceKey<Level> key) {
+        ServerLevel level = notOverworld(key);
+        if (level.serverLevelData instanceof EngineLevelData data && data.border() != null) {
+            uninstall(level, data);
+            data.border(null);
+            keep(level);
+            level.players().forEach(player -> send(player, level.getWorldBorder()));
+        }
+    }
+
+    void setGameRule(ResourceKey<Level> key, GameRules.Key<?> rule, @Nullable String value) {
+        ServerLevel level = notOverworld(key);
+        Objects.requireNonNull(rule, "rule");
+        if (value != null) {
+            OwnRules.check(rule, value);
+        } else if (!(level.serverLevelData instanceof EngineLevelData)) {
+            return;
+        }
+        adopt(level, recordOf(level)).rule(rule.getId(), value);
+        keep(level);
+    }
+
+    void setDifficulty(ResourceKey<Level> key, @Nullable Difficulty difficulty) {
+        ServerLevel level = notOverworld(key);
+        if (difficulty == null && !(level.serverLevelData instanceof EngineLevelData)) {
+            return;
+        }
+        adopt(level, recordOf(level)).difficulty(difficulty);
+        keep(level);
+        spawning(level);
+    }
+
+    /** Ce que {@code MinecraftServer.updateMobSpawningFlags} fait pour la difficulté du serveur, pour celle de ce monde. */
+    private void spawning(ServerLevel level) {
+        boolean wanted = !(server instanceof DedicatedServer dedicated) || dedicated.getProperties().spawnMonsters;
+        level.setSpawnSettings(wanted && level.getDifficulty() != Difficulty.PEACEFUL, server.isSpawningAnimals());
+    }
+
+    private ServerLevel notOverworld(ResourceKey<Level> key) {
+        ServerLevel level = loaded(key);
+        if (key == Level.OVERWORLD) {
+            throw new IllegalArgumentException("the Overworld keeps the border, rules and difficulty of the game");
+        }
+        return level;
+    }
+
+    /** L'enregistrement et l'état propre du monde, écrits tout de suite. */
+    private void keep(ServerLevel level) {
+        registry.put(recordOf(level));
+        saved(level);
+    }
+
+    /** Met la bordure à lui à sa place dans le monde, et la fait suivre à ses joueurs. */
+    private void install(ServerLevel level, EngineLevelData data) {
+        WorldBorder own = data.border();
+        if (own == null || level.getWorldBorder() == own) {
+            return;
+        }
+        data.shared(level.getWorldBorder());
+        own.setAbsoluteMaxSize(server.getAbsoluteMaxWorldSize());
+        level.worldBorder = own;
+        own.addListener(changes(() -> {
+            if (level.getWorldBorder() == own) {
+                keep(level);
+                level.players().forEach(player -> send(player, own));
+            }
+        }));
+        if (!overworldWatched) {
+            overworldWatched = true;
+            // Minecraft envoie la bordure de l'Overworld à tous les joueurs quand elle change : ceux d'un monde qui a la
+            // sienne la reçoivent de nouveau, après.
+            server.overworld().getWorldBorder().addListener(changes(() -> server.getPlayerList().getPlayers()
+                    .forEach(this::sendBorder)));
+        }
+        level.players().forEach(player -> send(player, own));
+    }
+
+    private void uninstall(ServerLevel level, EngineLevelData data) {
+        if (data.border() != null && level.getWorldBorder() == data.border()) {
+            level.worldBorder = data.shared();
+        }
+    }
+
+    /** La bordure du monde du joueur, si elle est à lui (Minecraft n'envoie que celle de l'Overworld). */
+    void sendBorder(ServerPlayer player) {
+        ServerLevel level = player.serverLevel();
+        if (level.serverLevelData instanceof EngineLevelData data && data.border() != null) {
+            send(player, level.getWorldBorder());
+        }
+    }
+
+    private static void send(ServerPlayer player, WorldBorder border) {
+        player.connection.send(new ClientboundInitializeBorderPacket(border));
+    }
+
+    private static BorderChangeListener changes(Runnable changed) {
+        return new BorderChangeListener() {
+            @Override
+            public void onBorderSizeSet(WorldBorder border, double size) {
+                changed.run();
+            }
+
+            @Override
+            public void onBorderSizeLerping(WorldBorder border, double from, double to, long time) {
+                changed.run();
+            }
+
+            @Override
+            public void onBorderCenterSet(WorldBorder border, double x, double z) {
+                changed.run();
+            }
+
+            @Override
+            public void onBorderSetWarningTime(WorldBorder border, int seconds) {
+                changed.run();
+            }
+
+            @Override
+            public void onBorderSetWarningBlocks(WorldBorder border, int blocks) {
+                changed.run();
+            }
+
+            @Override
+            public void onBorderSetDamagePerBlock(WorldBorder border, double damage) {
+                changed.run();
+            }
+
+            @Override
+            public void onBorderSetDamageSafeZOne(WorldBorder border, double blocks) {
+                changed.run();
+            }
+        };
+    }
+
     // Pour les essais
 
     /**
@@ -511,7 +699,11 @@ final class Levels {
      */
     void restart() {
         for (ServerLevel level : server.getAllLevels()) {
-            if (level.serverLevelData instanceof EngineLevelData) {
+            if (level.serverLevelData instanceof EngineLevelData data) {
+                uninstall(level, data);
+                if (data.ownDifficulty() != null) {
+                    level.setSpawnSettings(server.isSpawningMonsters(), server.isSpawningAnimals());
+                }
                 ServerLevelData plain = new DerivedLevelData(server.getWorldData(), server.getWorldData().overworldData());
                 level.serverLevelData = plain;
                 level.levelData = plain;

@@ -36,6 +36,20 @@ public interface SpaceService {
     double timeRate();
 
     /**
+     * Pose l'heure de l'univers, en avant ou en arrière, et la sauvegarde : {@code setTime(time() + d)} fait sauter du
+     * temps. Les clients la reçoivent aussitôt et {@code UniverseTimeSetEvent} est publié.
+     *
+     * <p>Tout ce qui est daté en heure d'univers suit : un trajet, la fin d'un objet ou d'une région arrivent plus tôt ou
+     * plus tard. Les événements spatiaux sautés par un bond en avant entrent dans l'historique sans qu'on en soit prévenu,
+     * comme ceux d'un arrêt du serveur ; après un retour en arrière, ceux déjà passés ne sont pas refaits tant que
+     * l'historique les garde.
+     *
+     * @param seconds l'heure en secondes d'univers
+     * @throws IllegalArgumentException si elle n'est pas finie
+     */
+    void setTime(double seconds);
+
+    /**
      * Change la vitesse de l'heure de l'univers, et la sauvegarde.
      *
      * @param rate secondes d'univers par seconde réelle, zéro pour l'arrêter

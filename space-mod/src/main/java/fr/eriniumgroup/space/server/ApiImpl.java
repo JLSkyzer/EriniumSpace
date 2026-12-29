@@ -89,6 +89,12 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
+    public void setTime(double seconds) {
+        onServerThread();
+        space.setTime(seconds);
+    }
+
+    @Override
     public void setTimeRate(double rate) {
         onServerThread();
         space.setTimeRate(rate);

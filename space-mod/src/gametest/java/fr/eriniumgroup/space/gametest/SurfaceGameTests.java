@@ -641,6 +641,57 @@ public final class SurfaceGameTests {
     // Data pack
 
     /** Une surface dont le monde est de data pack : état connu, rien à créer, rien à décharger, comme avant. */
+    /** Une loi déclarée qui change remplace celle qu'elle avait posée ; celle qu'un opérateur a mise reste. */
+    @GameTest(template = "empty", batch = "surfaceIdleNever", timeoutTicks = 900)
+    public static void aChangedDeclaredLawReplacesTheOneItLaid(GameTestHelper helper) {
+        SpaceService service = service(helper);
+        Id fixed = new Id(EriniumSpace.ID, "fixed");
+        Id still = new Id(EriniumSpace.ID, "fixed_weather");
+        java.util.function.LongFunction<Body> noon = time -> rock("laws", surface -> surface
+                .clock(new fr.eriniumgroup.space.core.bodies.LawRef(fixed, "{\"time\":" + time + "}")));
+        CompletableFuture<ServerLevel>[] made = new CompletableFuture[1];
+        start(helper, 0)
+                .thenExecute(guard(() -> {
+                    service.bodies().put(List.of(noon.apply(1_000)));
+                    made[0] = service.surfaces().prepare(rockId("laws"), Surface.MAIN);
+                }))
+                .thenWaitUntil(guard(() -> done(made[0], "the preparation")))
+                .thenExecute(guard(() -> {
+                    check(get(made[0]).getDayTime() == 1_000, "the declared day is " + get(made[0]).getDayTime());
+                    service.bodies().put(List.of(noon.apply(2_000)));
+                }))
+                .thenWaitUntil(guard(() -> check(get(made[0]).getDayTime() == 2_000,
+                        "the changed declaration is ignored: " + get(made[0]).getDayTime())))
+                .thenExecute(guard(() -> {
+                    net.minecraft.nbt.CompoundTag params = new net.minecraft.nbt.CompoundTag();
+                    params.putLong("time", 5_000);
+                    service.dimensions().setClock(key("laws"), fixed, params);
+                    service.bodies().put(List.of(noon.apply(3_000)));
+                }))
+                .thenIdle(60)
+                .thenExecute(guard(() -> {
+                    check(get(made[0]).getDayTime() == 5_000, "the operator's clock was replaced: " + get(made[0]).getDayTime());
+                    // L'opérateur le retire : la déclaration suivante reprend la main, puis disparaît avec sa loi.
+                    service.dimensions().setClock(key("laws"), null, new net.minecraft.nbt.CompoundTag());
+                    service.bodies().put(List.of(noon.apply(4_000)));
+                }))
+                .thenWaitUntil(guard(() -> check(get(made[0]).getDayTime() == 4_000, "not laid again")))
+                .thenExecute(guard(() -> service.bodies().put(List.of(rock("laws", surface -> surface
+                        .weather(new fr.eriniumgroup.space.core.bodies.LawRef(still, "{}")))))))
+                .thenWaitUntil(guard(() -> {
+                    var info = service.dimensions().info(key("laws")).orElseThrow();
+                    check(info.clock().isEmpty(), "the removed declaration left its clock: " + info.clock());
+                    check(info.weather().equals(java.util.Optional.of(still)), "the weather is " + info.weather());
+                }))
+                .thenExecute(guard(() -> service.bodies().put(List.of(rock("laws", surface -> {
+                })))))
+                .thenWaitUntil(guard(() -> check(service.dimensions().info(key("laws")).orElseThrow().weather().isEmpty(),
+                        "the removed declaration left its weather")))
+                .thenExecute(guard(() -> clean(service, "laws")))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
     @GameTest(template = "empty", batch = "surfaceIdleNever", timeoutTicks = 200)
     public static void anExistingDatapackSurfaceBehavesAsBefore(GameTestHelper helper) {
         SpaceService service = service(helper);

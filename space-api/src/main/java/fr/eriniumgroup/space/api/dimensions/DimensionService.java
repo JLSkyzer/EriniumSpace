@@ -6,6 +6,9 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
@@ -81,6 +84,57 @@ public interface DimensionService {
      *                                  pas déclarée
      */
     void setWeather(ResourceKey<Level> key, @Nullable Id weather, CompoundTag params);
+
+    /**
+     * Donne à un monde chargé sa propre bordure. Elle part de celle que le monde avait et se règle par l'API de Minecraft
+     * ({@code WorldBorder}) : taille, centre, rétrécissement, dégâts, avertissements. Le moteur la sauvegarde et l'envoie aux
+     * joueurs de ce monde. Rappelé, il rend la même. Pas l'Overworld, dont la bordure se règle déjà par Minecraft.
+     *
+     * @param key le monde
+     * @return sa bordure à lui
+     * @throws IllegalArgumentException si le monde n'est pas chargé, ou si c'est l'Overworld
+     */
+    WorldBorder ownBorder(ResourceKey<Level> key);
+
+    /**
+     * Rend à un monde la bordure de l'Overworld, et oublie la sienne. Sans effet s'il n'en avait pas.
+     *
+     * @param key le monde
+     * @throws IllegalArgumentException si le monde n'est pas chargé, ou si c'est l'Overworld
+     */
+    void shareBorder(ResourceKey<Level> key);
+
+    /**
+     * Donne à un monde chargé sa propre valeur d'une règle de jeu, sauvegardée ; les autres règles restent celles de
+     * l'Overworld. Lue partout où Minecraft ou un mod lit {@code level.getGameRules()}. Les règles que le client connaît
+     * ({@code reducedDebugInfo}, {@code doImmediateRespawn}, {@code doLimitedCrafting}) restent, côté client, celles du
+     * serveur.
+     *
+     * @param key   le monde
+     * @param rule  la règle
+     * @param value sa valeur, comme à {@code /gamerule} ; {@code null} pour revenir à celle de l'Overworld
+     * @throws IllegalArgumentException si le monde n'est pas chargé, si c'est l'Overworld, ou si la valeur ne convient pas
+     *                                  à la règle
+     */
+    void setGameRule(ResourceKey<Level> key, GameRules.Key<?> rule, @Nullable String value);
+
+    /**
+     * Donne à un monde chargé sa propre difficulté, sauvegardée : les monstres qui y apparaissent, les dégâts, la faim la
+     * suivent. Le client affiche toujours celle du serveur.
+     *
+     * @param key        le monde
+     * @param difficulty la difficulté, {@code null} pour revenir à celle de l'Overworld
+     * @throws IllegalArgumentException si le monde n'est pas chargé, ou si c'est l'Overworld
+     */
+    void setDifficulty(ResourceKey<Level> key, @Nullable Difficulty difficulty);
+
+    /**
+     * {@return le stem d'un monde : celui du registre {@code LEVEL_STEM} pour un monde de data pack, celui qui l'a créé pour
+     * un monde créé ; vide pour une clé inconnue} Pour qui énumère les stems et ne trouve pas les mondes créés.
+     *
+     * @param key sa clé
+     */
+    Optional<LevelStem> stem(ResourceKey<Level> key);
 
     /**
      * {@return ce que le moteur sait de ce monde ; vide s'il n'est ni chargé ni connu}

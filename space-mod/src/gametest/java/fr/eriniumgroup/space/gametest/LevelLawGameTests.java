@@ -24,6 +24,10 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameRules;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.level.LevelEvent;
@@ -196,6 +200,94 @@ public final class LevelLawGameTests {
                     check(helper, service.dimensions().info(SKY).orElseThrow().clock().isEmpty(), "the name stays");
                     clean(server, SKY);
                 })
+                .thenSucceed();
+    }
+
+    /** Un monde a sa propre bordure, ses règles de jeu et sa difficulté ; le reste suit l'Overworld. */
+    @GameTest(template = "empty", batch = "levelOwnSettings", timeoutTicks = 300)
+    public static void aWorldHasItsOwnBorderRulesAndDifficulty(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ServerLevel overworld = server.overworld();
+        ServerLevel moon = server.getLevel(MOON);
+        check(helper, moon != null, "no moon world");
+        var shared = moon.getWorldBorder();
+        double size = overworld.getWorldBorder().getSize();
+        int random = overworld.getGameRules().getInt(GameRules.RULE_RANDOMTICKING);
+        boolean fire = overworld.getGameRules().getBoolean(GameRules.RULE_DOFIRETICK);
+        Difficulty difficulty = overworld.getDifficulty();
+        Difficulty other = difficulty == Difficulty.PEACEFUL ? Difficulty.HARD : Difficulty.PEACEFUL;
+        ServerPlayer[] player = new ServerPlayer[1];
+        ResourceKey<Level> made = Worlds.key("own_settings_stem");
+        CompletableFuture<?>[] future = new CompletableFuture<?>[1];
+        Runnable restore = () -> {
+            overworld.getWorldBorder().setSize(size);
+            overworld.getGameRules().getRule(GameRules.RULE_DOFIRETICK).set(fire, server);
+            service.dimensions().shareBorder(MOON);
+            service.dimensions().setGameRule(MOON, GameRules.RULE_RANDOMTICKING, null);
+            service.dimensions().setDifficulty(MOON, null);
+        };
+        helper.startSequence()
+                .thenExecute(() -> {
+                    var own = service.dimensions().ownBorder(MOON);
+                    check(helper, own != shared && moon.getWorldBorder() == own, "the moon has no border of its own");
+                    own.setCenter(10, 20);
+                    own.setSize(100);
+                    check(helper, overworld.getWorldBorder().getSize() == size, "the Overworld's border moved");
+                    overworld.getWorldBorder().setSize(5_000);
+                    check(helper, moon.getWorldBorder().getSize() == 100, "the moon followed the Overworld");
+                    service.dimensions().setGameRule(MOON, GameRules.RULE_RANDOMTICKING, "7");
+                    check(helper, moon.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) == 7
+                            && overworld.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) == random, "the rule is not the moon's");
+                    overworld.getGameRules().getRule(GameRules.RULE_DOFIRETICK).set(!fire, server);
+                    check(helper, moon.getGameRules().getBoolean(GameRules.RULE_DOFIRETICK) == !fire,
+                            "a rule the moon does not set must follow the Overworld");
+                    service.dimensions().setDifficulty(MOON, other);
+                    check(helper, moon.getDifficulty() == other && overworld.getDifficulty() == difficulty, "difficulty");
+                    boolean refused = false;
+                    try {
+                        service.dimensions().setGameRule(MOON, GameRules.RULE_RANDOMTICKING, "many");
+                    } catch (IllegalArgumentException e) {
+                        refused = true;
+                    }
+                    check(helper, refused, "a word was accepted for a number");
+                    // Sauvegardé avec le monde.
+                    SpaceServer.get().restartLevels();
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    check(helper, moon.getWorldBorder().getSize() == 100 && moon.getWorldBorder().getCenterX() == 10
+                            && moon.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) == 7 && moon.getDifficulty() == other,
+                            "lost by a restart: border " + moon.getWorldBorder().getSize() + ", rule "
+                                    + moon.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) + ", " + moon.getDifficulty());
+                    player[0] = TestPlayers.connected(helper);
+                    player[0].teleportTo(moon, 10, 200, 20, 0, 0);
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    check(helper, TestPlayers.drainBorders(player[0]).contains(100.0), "the player was not told the border");
+                    moon.getWorldBorder().setSize(200);
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    check(helper, TestPlayers.drainBorders(player[0]).contains(200.0), "a change did not reach the player");
+                    server.getPlayerList().remove(player[0]);
+                    restore.run();
+                    check(helper, moon.getWorldBorder() == shared && moon.getGameRules().getInt(GameRules.RULE_RANDOMTICKING) == random
+                            && moon.getDifficulty() == difficulty, "the moon does not follow the Overworld again");
+                    clean(server, MOON);
+                    check(helper, service.dimensions().stem(MOON).isPresent(), "no stem for a data pack world");
+                    check(helper, service.dimensions().stem(made).isEmpty(), "a stem for no world");
+                    future[0] = service.dimensions().create(made, Worlds.stem(server, SKY.location()), 5L);
+                })
+                .thenWaitUntil(() -> check(helper, future[0].isDone(), "the world is not made"))
+                .thenExecute(() -> {
+                    var stem = service.dimensions().stem(made);
+                    check(helper, stem.isPresent() && stem.get().type().is(Worlds.stem(server, SKY.location()).type().unwrapKey().orElseThrow()),
+                            "no stem for a created world");
+                    future[0] = service.dimensions().remove(made);
+                })
+                .thenWaitUntil(() -> check(helper, future[0].isDone(), "the world is not removed"))
                 .thenSucceed();
     }
 

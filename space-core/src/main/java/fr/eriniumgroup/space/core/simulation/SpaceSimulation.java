@@ -125,6 +125,14 @@ public final class SpaceSimulation {
         store.flushLater();
     }
 
+    /** L'heure posée, sauvegardée avec la prochaine écriture groupée. */
+    public void setTime(double time, long nowMillis) {
+        double before = clock.time();
+        store.onRollback(() -> clock.setTime(before));
+        clock.setTime(time);
+        putClock(nowMillis);
+    }
+
     /** La vitesse de l'heure, sauvegardée avec la prochaine écriture groupée. */
     public void setTimeRate(double rate, long nowMillis) {
         double before = clock.rate();

@@ -57,8 +57,11 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
     private final EventRegistry registry;
     private final ChainQueue chains;
     private final ScenarioRuns runs;
-    /** L'heure d'univers au démarrage : ce qui est antérieur s'est passé sans le moteur. */
-    private final double liveSince;
+    /**
+     * L'heure d'univers au démarrage, ou celle qu'on a posée depuis : ce qui est antérieur s'est passé sans que personne
+     * le vive.
+     */
+    private double liveSince;
     private final int startedTick;
     private int hookedTick = Integer.MIN_VALUE / 2;
     private final Map<Id, Long> skipped = new HashMap<>();
@@ -127,6 +130,11 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
      * Fait arriver ce qui est dû, commencer et finir ce dont l'heure est venue ; puis les conséquences des événements en
      * cours, les enchaînements et les scénarios.
      */
+    /** L'heure vient d'être posée : ce qu'elle saute entre dans l'historique sans être annoncé. */
+    void timeSet(double time) {
+        liveSince = time;
+    }
+
     void tick() {
         refusals.clear();
         registry.advance(types.eventTypes.all().stream().map(Source::new).toList(), now(), liveSince, this);

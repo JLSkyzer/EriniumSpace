@@ -156,6 +156,12 @@ public final class SpaceCommands {
                         .then(Commands.literal("stop").then(Commands.argument("id", ResourceLocationArgument.id())
                                 .executes(context -> run(context, SpaceCommands::stopScenario)))))
                 .then(Commands.literal("time").executes(context -> run(context, SpaceCommands::time))
+                        .then(Commands.literal("set").requires(Permissions.command("time", 0))
+                                .then(Commands.argument("seconds", DoubleArgumentType.doubleArg())
+                                        .executes(context -> run(context, SpaceCommands::setTime))))
+                        .then(Commands.literal("add").requires(Permissions.command("time", 0))
+                                .then(Commands.argument("seconds", DoubleArgumentType.doubleArg())
+                                        .executes(context -> run(context, SpaceCommands::addTime))))
                         .then(Commands.literal("rate").requires(Permissions.command("time", 0))
                                 .then(Commands.argument("rate", DoubleArgumentType.doubleArg(0))
                                         .executes(context -> run(context, SpaceCommands::rate)))))
@@ -562,6 +568,25 @@ public final class SpaceCommands {
         UniverseClock clock = space.simulation().clock();
         reply(context, String.format(Locale.ROOT, "Universe time %.0f s, rate x%s", clock.time(), clock.rate()));
         return (int) Math.min(Integer.MAX_VALUE, clock.time());
+    }
+
+    private static int setTime(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return jump(context, space, DoubleArgumentType.getDouble(context, "seconds"));
+    }
+
+    private static int addTime(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        return jump(context, space,
+                space.simulation().clock().time() + DoubleArgumentType.getDouble(context, "seconds"));
+    }
+
+    private static int jump(CommandContext<CommandSourceStack> context, SpaceServer space, double to) {
+        try {
+            space.setTime(to);
+        } catch (IllegalArgumentException e) {
+            context.getSource().sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+        return time(context, space);
     }
 
     private static int rate(CommandContext<CommandSourceStack> context, SpaceServer space) {

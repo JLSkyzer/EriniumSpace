@@ -33,6 +33,20 @@ public final class TestPlayers {
         return player;
     }
 
+    /** Les tailles des bordures envoyées à ce joueur depuis la dernière lecture. */
+    static List<Double> drainBorders(ServerPlayer player) {
+        EmbeddedChannel channel = (EmbeddedChannel) player.connection.connection.channel();
+        channel.runPendingTasks();
+        List<Double> sizes = new java.util.ArrayList<>();
+        Object message;
+        while ((message = channel.readOutbound()) != null) {
+            if (message instanceof net.minecraft.network.protocol.game.ClientboundInitializeBorderPacket border) {
+                sizes.add(border.getNewSize());
+            }
+        }
+        return sizes;
+    }
+
     /** Les messages de passage envoyés à ce joueur depuis la dernière lecture, voile compris. */
     static void drainTransits(ServerPlayer player, List<SpaceNetwork.Transit> into) {
         EmbeddedChannel channel = (EmbeddedChannel) player.connection.connection.channel();

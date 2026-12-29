@@ -91,10 +91,8 @@ final class Surfaces implements SurfaceService {
     private final Map<Id, Long> lastBusy = new HashMap<>();
     /** Les mondes que le moteur est en train de décharger au repos. */
     private final Set<Id> unloading = new HashSet<>();
-    /** Les surfaces dont les lois déclarées ont été posées depuis le démarrage ou le dernier rechargement des définitions. */
-    private final Set<String> lawsApplied = new HashSet<>();
-    /** Les surfaces dont une loi déclarée a été refusée à la pose pendant l'appel en cours : elles ne sont pas notées posées. */
-    private final Set<String> failedLaws = new HashSet<>();
+    /** Ce que déclarait chaque surface la dernière fois qu'on l'a regardé, depuis le démarrage ou le dernier rechargement. */
+    private final Map<String, String> lawsApplied = new HashMap<>();
     private final Throttle log = new Throttle(60_000);
     private Index index;
 
@@ -438,8 +436,18 @@ final class Surfaces implements SurfaceService {
         level.serverLevelData.setSpawn(new BlockPos(surface.arrivalX(), surface.entryY(), surface.arrivalZ()), 0f);
         LawRef clock = plan != null && plan.clock() != null ? plan.clock() : surface.clock().orElse(null);
         LawRef weather = plan != null && plan.weather() != null ? plan.weather() : surface.weather().orElse(null);
-        applyLaws(found, level, clock, weather);
-        declaredLawsLaid(found);
+        // Un monde neuf n'a encore rien : les lois du plan, sinon les déclarées, sont posées.
+        Optional<String> previous = states.lawsLaid(found.body().id(), surface.id());
+        String clockPart = part(surface.clock());
+        String weatherPart = part(surface.weather());
+        lawsApplied.put(found.key(), signature(clockPart, weatherPart));
+        if (clock != null && !lay(found, level, true, clock, null)) {
+            clockPart = NO_LAW;
+        }
+        if (weather != null && !lay(found, level, false, weather, null)) {
+            weatherPart = NO_LAW;
+        }
+        declaredLawsLaid(found, previous, clockPart, weatherPart);
     }
 
     /**
@@ -461,56 +469,86 @@ final class Surfaces implements SurfaceService {
     }
 
     /** Pose les lois voulues si le monde n'en a pas : celles d'un autre mod ou d'un opérateur ne sont pas écrasées. */
-    private void applyLaws(Found found, ServerLevel level, @Nullable LawRef clock, @Nullable LawRef weather) {
-        lawsApplied.add(found.key());
-        if (clock == null && weather == null) {
-            return;
-        }
-        if (clock != null) {
-            try {
-                space.levels().applyClock(level.dimension(), clock);
-            } catch (IllegalArgumentException e) {
-                EriniumSpace.LOGGER.warn("Space surfaces: the day declared for surface {} of {} is not applied: {}",
-                        found.surface().id(), found.body().id(), e.getMessage());
-                failedLaws.add(found.key());
+    /** Pose (ou retire, {@code law} nul) une loi d'une surface ; faux si elle est refusée, et elle sera retentée. */
+    private boolean lay(Found found, ServerLevel level, boolean day, @Nullable LawRef law, @Nullable LawRef before) {
+        try {
+            if (day) {
+                space.levels().applyClock(level.dimension(), law, before);
+            } else {
+                space.levels().applyWeather(level.dimension(), law, before);
             }
-        }
-        if (weather != null) {
-            try {
-                space.levels().applyWeather(level.dimension(), weather);
-            } catch (IllegalArgumentException e) {
-                EriniumSpace.LOGGER.warn("Space surfaces: the weather declared for surface {} of {} is not applied: {}",
-                        found.surface().id(), found.body().id(), e.getMessage());
-                failedLaws.add(found.key());
-            }
+            return true;
+        } catch (IllegalArgumentException e) {
+            EriniumSpace.LOGGER.warn("Space surfaces: the {} declared for surface {} of {} is not applied: {}",
+                    day ? "day" : "weather", found.surface().id(), found.body().id(), e.getMessage());
+            return false;
         }
     }
 
-    /** Ce que la surface déclare comme lois, sous une forme qu'on compare ; vide si elle n'en déclare pas. */
-    private static Optional<String> signature(Surface surface) {
-        if (surface.clock().isEmpty() && surface.weather().isEmpty()) {
-            return Optional.empty();
-        }
-        return Optional.of("clock=" + surface.clock().map(law -> law.id() + law.paramsJson()).orElse("-") + ";weather="
-                + surface.weather().map(law -> law.id() + law.paramsJson()).orElse("-"));
+    private static final String NO_LAW = "-";
+
+    /** Une loi déclarée sous une forme qu'on compare et qu'on relit. */
+    private static String part(Optional<LawRef> law) {
+        return law.map(declared -> declared.id() + declared.paramsJson()).orElse(NO_LAW);
     }
 
-    /** Note que les lois déclarées ont été posées : elles ne le seront plus à chaque démarrage (un opérateur peut les retirer). */
-    private void declaredLawsLaid(Found found) {
-        if (!failedLaws.remove(found.key())) {
-            signature(found.surface()).ifPresent(sig -> states.markLawsLaid(found.body().id(), found.surface().id(), sig));
+    private static String signature(String clock, String weather) {
+        return "clock=" + clock + ";weather=" + weather;
+    }
+
+    /** La loi qu'une partie de signature désigne, ou {@code null}. */
+    @Nullable
+    private static LawRef declared(String part) {
+        int params = part.indexOf('{');
+        if (params <= 0) {
+            return null;
+        }
+        try {
+            return new LawRef(Id.parse(part.substring(0, params)), part.substring(params));
+        } catch (IllegalArgumentException e) {
+            return null;
         }
     }
 
-    /** Pose les lois déclarées d'une surface dont le monde est chargé, une fois : tant que la déclaration est celle déjà posée, on n'y touche plus. */
+    /**
+     * Note ce qui a été posé, pour ne plus y toucher tant que la déclaration est la même : elles ne sont pas reposées à
+     * chaque démarrage (un opérateur peut les retirer). Une surface qui n'a jamais rien déclaré ne s'écrit pas.
+     */
+    private void declaredLawsLaid(Found found, Optional<String> previous, String clock, String weather) {
+        if (previous.isPresent() || !clock.equals(NO_LAW) || !weather.equals(NO_LAW)) {
+            states.markLawsLaid(found.body().id(), found.surface().id(), signature(clock, weather));
+        }
+    }
+
+    /**
+     * Pose les lois déclarées d'une surface dont le monde est chargé quand la déclaration change : ce qu'elle avait posé
+     * est remplacé ou retiré, ce qu'une autre main a mis reste.
+     */
     private void layDeclaredLaws(Found found, ServerLevel level) {
-        Optional<String> signature = signature(found.surface());
-        if (signature.isEmpty() || lawsApplied.contains(found.key())
-                || signature.get().equals(states.lawsLaid(found.body().id(), found.surface().id()).orElse(null))) {
+        String clock = part(found.surface().clock());
+        String weather = part(found.surface().weather());
+        String wanted = signature(clock, weather);
+        if (wanted.equals(lawsApplied.get(found.key()))) {
             return;
         }
-        applyLaws(found, level, found.surface().clock().orElse(null), found.surface().weather().orElse(null));
-        declaredLawsLaid(found);
+        lawsApplied.put(found.key(), wanted);
+        Optional<String> previous = states.lawsLaid(found.body().id(), found.surface().id());
+        String before = previous.orElse(signature(NO_LAW, NO_LAW));
+        int cut = before.lastIndexOf(";weather=");
+        String clockBefore = before.startsWith("clock=") && cut >= 0 ? before.substring(6, cut) : NO_LAW;
+        String weatherBefore = cut >= 0 ? before.substring(cut + 9) : NO_LAW;
+        if (wanted.equals(before) || previous.isEmpty() && wanted.equals(signature(NO_LAW, NO_LAW))) {
+            return;
+        }
+        if (!clock.equals(clockBefore)
+                && !lay(found, level, true, found.surface().clock().orElse(null), declared(clockBefore))) {
+            clock = clockBefore;
+        }
+        if (!weather.equals(weatherBefore)
+                && !lay(found, level, false, found.surface().weather().orElse(null), declared(weatherBefore))) {
+            weather = weatherBefore;
+        }
+        declaredLawsLaid(found, previous, clock, weather);
     }
 
     // Décharger, modifier

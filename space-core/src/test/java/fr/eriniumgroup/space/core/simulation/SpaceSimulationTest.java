@@ -81,6 +81,25 @@ class SpaceSimulationTest {
     }
 
     @Test
+    void theTimeSetByHandGoesEitherWayAndSurvivesARestart() throws IOException {
+        SpaceSimulation simulation = open(0);
+        simulation.setTime(1_000, 0);
+        assertEquals(1_000, simulation.clock().time());
+        simulation.setTime(-50, 0);
+        assertEquals(-50, simulation.clock().time());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> simulation.setTime(Double.NaN, 0));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> simulation.store().batch(false, () -> {
+                    simulation.setTime(9_999, 0);
+                    throw new IllegalStateException("not paid");
+                }));
+        assertEquals(-50, simulation.clock().time(), "an abandoned batch kept the new time");
+        simulation.save(0);
+        assertEquals(-50, open(0).clock().time());
+    }
+
+    @Test
     void aNewWorldStartsAtZeroAtNormalRate() throws IOException {
         SpaceSimulation simulation = open(5);
         assertEquals(0, simulation.clock().time());

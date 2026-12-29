@@ -757,9 +757,20 @@ Overworld included.
 - **A law that is not declared** (mod removed) or whose saved parameters were written by a newer version of its mod
   leaves the world to Minecraft's time or weather. The setting is kept as it is: put the mod back and the world follows
   its law again. `DimensionService.info(key)` names it.
+- **A law declared by a surface follows its definition**: changed or removed (data pack reload, `BodyService.put`), the
+  world follows. A law set by an operator, a mod or a provider's plan is never replaced.
+- **The time of the universe** can be set, forwards or backwards: `SpaceService.setTime(seconds)`, or `/space time set
+  <seconds>` and `/space time add <seconds>`. Clients follow at once and `UniverseTimeSetEvent` is posted. Trips, lifetimes
+  and laws follow the new time; space events jumped over go to the history without being announced.
 - Sleeping does not skip the night in a world whose time follows a clock (`dimensions.sleepSkipsClockedNights`).
-- What a world keeps of its own once the engine has taken its data: its day, its weather and its spawn point. Game
-  rules, difficulty, the border and the other timers stay the Overworld's.
+- What a world keeps of its own once the engine has taken its data: its day, its weather and its spawn point, and what
+  you give it below. The rest (other rules, other timers) stays the Overworld's.
+- **Its own border, game rules and difficulty** (any world but the Overworld, saved with it):
+  `dimensions().ownBorder(key)` returns a `WorldBorder` of its own to drive with Minecraft's API (the engine sends it to the
+  players there; `shareBorder` gives the Overworld's back), `setGameRule(key, rule, "value")` and `setDifficulty(key,
+  difficulty)` (`null` follows the Overworld again). A client still shows the server's difficulty, and keeps the server's
+  value of the rules it is told (`reducedDebugInfo`, `doImmediateRespawn`, `doLimitedCrafting`). The daylight and weather
+  cycle rules have no effect in such a world (Minecraft only runs them in the Overworld): use a law.
 - **The seed.** `ServerLevel.getSeed()` is the one of the game unless a world has another: the engine keeps one per world
   in its saved record, read **before** the worlds are built, and `/space dimension seed <world> <seed>` writes it for the
   next start (refused when the world already has terrain, because it cannot change). A number is used as it is, any
@@ -840,8 +851,10 @@ space.dimensions().remove(key);  // the folder is set aside, never deleted; in_u
   clients when they connect. A created world reuses a dimension type and biomes declared in advance (height, sky,
   ambient light, `fixed_time`, effects). Variety of terrain is free (inline noise settings, any generator); variety of
   *type* has to be declared in a data pack.
-- **A created world is not in the `LEVEL_STEM` registry** (frozen): code that walks it does not see the world, code that
-  walks `MinecraftServer.getAllLevels()` does. `DimensionService.all()` lists both.
+- **A created world is not in the `LEVEL_STEM` registry**: code that walks it does not see the world, code that walks
+  `MinecraftServer.getAllLevels()` does. `DimensionService.all()` lists both and `DimensionService.stem(key)` gives the stem
+  of either. The engine does not write into the frozen registry: Minecraft would save it in `level.dat`, which would not
+  load again once the world is removed.
 - **The type of a world never changes** (the field is final): remove it and create it again under another key.
 - Command suggestions (`/execute in …`) of a client already connected do not know a world created after it connected (the
   list comes with the connection); the command itself works.
@@ -1342,9 +1355,9 @@ What the engine cannot do, as opposed to what it has not been asked to do yet. E
 **Worlds.**
 - A new dimension type, biome or damage type cannot be created during play (Minecraft synchronises those registries to
   clients when they connect). A created world reuses a type and biomes declared in advance; the *terrain* is free.
-- A created world is not in the frozen `LEVEL_STEM` registry; `DimensionService.all()` lists both kinds. The type of a world never
-  changes: remove it and create it again under another key.
-- The border, the game rules and the difficulty are the Overworld's in every world that is not the Overworld.
+- A created world is not in the frozen `LEVEL_STEM` registry; `DimensionService.all()` lists both kinds and `stem(key)`
+  gives its stem. The type of a world never changes: remove it and create it again under another key.
+- The client shows one difficulty, the server's, whatever a world has of its own.
 - With a clock on a world, sleeping does not skip the night unless `dimensions.sleepSkipsClockedNights` is `true`. A clock that
   does not run at one tick per tick may look jerky on a client (the client advances by itself between two updates, every 20
   ticks); not judged on a real client yet.

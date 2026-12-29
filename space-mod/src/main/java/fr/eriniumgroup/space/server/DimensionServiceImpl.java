@@ -32,6 +32,10 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -93,6 +97,48 @@ final class DimensionServiceImpl implements DimensionService {
     @Override
     public void setWeather(ResourceKey<Level> key, @Nullable Id weather, CompoundTag params) {
         levels.setWeather(key, weather, params);
+    }
+
+    @Override
+    public WorldBorder ownBorder(ResourceKey<Level> key) {
+        onServerThread();
+        return levels.ownBorder(key);
+    }
+
+    @Override
+    public void shareBorder(ResourceKey<Level> key) {
+        onServerThread();
+        levels.shareBorder(key);
+    }
+
+    @Override
+    public void setGameRule(ResourceKey<Level> key, GameRules.Key<?> rule, @Nullable String value) {
+        onServerThread();
+        levels.setGameRule(key, rule, value);
+    }
+
+    @Override
+    public void setDifficulty(ResourceKey<Level> key, @Nullable Difficulty difficulty) {
+        onServerThread();
+        levels.setDifficulty(key, difficulty);
+    }
+
+    @Override
+    public Optional<LevelStem> stem(ResourceKey<Level> key) {
+        onServerThread();
+        DimensionRecord record = registry().get(Convert.id(key.location())).orElse(null);
+        if (record == null || record.origin() != Origin.CREATED) {
+            return server.registryAccess().registryOrThrow(Registries.LEVEL_STEM).getOptional(key.location());
+        }
+        if (record.phase() == Phase.REMOVED || record.stem().length == 0) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(Worlds.decode(server, Convert.tag(record.stem())));
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.warn("Space worlds: the stem of {} cannot be read: {}", key.location(), e.getMessage());
+            return Optional.empty();
+        }
     }
 
     @Override

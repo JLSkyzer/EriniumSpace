@@ -38,6 +38,18 @@ public final class UniverseClock {
         rate = newRate;
     }
 
+    /**
+     * Pose l'heure, en avant ou en arrière.
+     *
+     * @throws IllegalArgumentException si elle n'est pas finie
+     */
+    public void setTime(double newTime) {
+        if (!Double.isFinite(newTime)) {
+            throw new IllegalArgumentException("time must be finite: " + newTime);
+        }
+        time = newTime;
+    }
+
     public void advance(double realSeconds) {
         if (realSeconds > 0 && Double.isFinite(realSeconds)) {
             time += realSeconds * rate;

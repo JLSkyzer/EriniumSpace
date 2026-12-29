@@ -576,6 +576,15 @@ public final class SpaceServer {
         zones.dataReloaded();
     }
 
+    /** Pose l'heure : la sauvegarde, les clients et les événements la suivent. */
+    void setTime(double time) {
+        double before = simulation.clock().time();
+        simulation.setTime(time, System.currentTimeMillis());
+        events.timeSet(time);
+        SpaceNetwork.broadcastClock(simulation.clock().time(), simulation.clock().rate());
+        MinecraftForge.EVENT_BUS.post(new fr.eriniumgroup.space.api.event.UniverseTimeSetEvent(before, time));
+    }
+
     void setTimeRate(double rate) {
         simulation.setTimeRate(rate, System.currentTimeMillis());
         SpaceNetwork.broadcastClock(simulation.clock().time(), simulation.clock().rate());
@@ -918,6 +927,7 @@ public final class SpaceServer {
         public void changedWorld(PlayerEvent.PlayerChangedDimensionEvent event) {
             if (current != null && event.getEntity() instanceof ServerPlayer player) {
                 guard("environment effects", () -> current.effects.changedWorld(player));
+                guard("world border", () -> current.levels.sendBorder(player));
             }
         }
 
@@ -1092,6 +1102,7 @@ public final class SpaceServer {
             }
             if (current != null && event.getEntity() instanceof ServerPlayer player) {
                 current.vessels.returning(player);
+                guard("world border", () -> current.levels.sendBorder(player));
                 // Un client neuf ne sait rien : on repart de zéro.
                 current.visibility.forget(player.getUUID());
                 SpaceNetwork.sendClock(player, current.simulation.clock().time(), current.simulation.clock().rate());
@@ -1109,6 +1120,7 @@ public final class SpaceServer {
                 // Minecraft a pu recopier les attributs de l'ancien corps.
                 if (event.getEntity() instanceof ServerPlayer player) {
                     guard("environment effects", () -> current.effects.release(player));
+                    guard("world border", () -> current.levels.sendBorder(player));
                     // Rentrer de l'End vivant réapparaît aussi : ce n'est pas un retour de la mort.
                     if (!event.isEndConquered()) {
                         guard("radiation dose", () -> current.effects.returned(player));

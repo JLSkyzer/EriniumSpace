@@ -74,8 +74,11 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 14. Pas d'axe incliné ; rotation et gravité négatives refusées ; rien ne tourne autour d'un véhicule ; la loi du ciel ne reçoit que 4 nombres. `C\bodies\Body.java:275,284`, `C\motion\Motion.java:19`, `C\environment\SkyVisibility.java:21`. P à M
     - **Levé (29/12).** Composant `eriniumspace:axial_tilt` et `BodySpin` ; gravité et rotation négatives acceptées (data pack et code), la gravité négative soulève entités et engins ; `SkyVisibility.visibility(SkyConditions)` reçoit astre, altitude, heure, temps et univers. « Rien ne tourne autour d'un véhicule » était **faux** pour les objets (ancre `Ref.vessel` + Kepler, essai `anObjectOrbitsAVehicle`) ; un astre, donnée de l'univers, ne tourne qu'autour d'un astre.
 15. Ni régler ni faire sauter l'heure de l'univers. `A\SpaceService.java:44`. P
+    - **Levé (29/12).** `SpaceService.setTime` (avant ou arrière), `/space time set|add`, `UniverseTimeSetEvent`.
 16. Une loi de jour ou de météo changée dans un data pack est ignorée pour un monde qui en a déjà une. `S\Levels.java:145,154`. P
+    - **Levé (29/12).** Constat confirmé. La loi déclarée remplace ou retire celle qu'elle avait posée ; celle d'un opérateur, d'un mod ou d'un plan de fournisseur reste.
 17. Un monde créé subit la bordure, les règles de jeu et la difficulté de l'Overworld, et manque à la liste `LEVEL_STEM`. `S\Worlds.java:190`, `S\EngineLevelData.java:22`. Détour : nos propres données de monde. M
+    - **Levé (29/12)** pour la bordure, les règles et la difficulté (`ownBorder`, `setGameRule`, `setDifficulty`, tout monde sauf l'Overworld). Restent de Minecraft : le client affiche la difficulté du serveur ; `LEVEL_STEM` n'est pas rempli (registre gelé et écrit dans `level.dat`, qui ne se relirait plus) : `DimensionService.stem(clé)` le remplace.
 
 **Environnement**
 18. Un seul fichier de réglages serveur pour tous les mods et tous les mondes, sans API. `M\config\SpaceConfig.java`. Surcharges par astre ou monde. M
