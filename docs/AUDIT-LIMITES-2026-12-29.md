@@ -56,6 +56,7 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 6. Zones de vol et espaces à parcelles seulement par data pack. Sans zone de vol, un engin ne quitte pas son monde. `S\Flights.java:169`. Déclaration par code, aussi en cours de partie. M
 7. Vol groupé fermé : distances globales, algorithme non remplaçable, engin ramené à sa case. `S\Flights.java:203,474`. M
 8. Orbite basse figée à 2,5 rayons. `C\fleet\Flight.java:27,103`. Donnée d'astre. P
+   - **Levé (29/12)** : composant `eriniumspace:low_orbit` par astre (rayon, période, excentricité, plan, phase) ; sans lui, les valeurs d'avant.
 9. Le type d'un véhicule ne change jamais, ses états sont une liste fermée, un véhicule amarré ne se pose pas seul. `C\vessels\VesselState.java:19`, `S\VesselServiceImpl.java:690`. P à G
 10. Un corps de véhicule d'un mod qui ne « dure » pas n'emporte pas son équipage en trajet. MODDING.md:633. M
 11. Le corps AxionEngine du moteur ne peut pas être complété ; détection du sol en dur ; deux fournisseurs sans priorité. `M\bridge\axion\AxionBody.java:52-54`. M

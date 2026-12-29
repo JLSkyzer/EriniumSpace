@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.core.fleet;
 
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.LowOrbit;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Pose;
@@ -12,7 +13,6 @@ import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.MotionContext;
 import fr.eriniumgroup.space.core.motion.Ref;
-import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.core.universe.Motions;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
@@ -23,9 +23,6 @@ import java.util.function.ToDoubleBiFunction;
 
 /** Où est un véhicule, et les calculs de route que le moteur fournit. */
 public final class Flight {
-    /** La durée d'un tour d'orbite basse, en secondes d'univers. */
-    private static final double LOW_ORBIT_PERIOD = 600;
-
     private Flight() {
     }
 
@@ -99,10 +96,9 @@ public final class Flight {
         return destination.asSurface().map(point -> Set.of(point.body())).orElse(Set.of());
     }
 
-    /** L'orbite basse d'un astre, celle des destinations « orbite ». */
+    /** L'orbite basse d'un astre, celle des destinations « orbite » : {@link LowOrbit}. */
     public static Anchor lowOrbit(Body body) {
-        return new Anchor(Ref.body(body.id()), Motion.kepler(
-                new OrbitElements(body.radius() * 2.5, 0, 0.35, 0, 0, 0.7, LOW_ORBIT_PERIOD)));
+        return new Anchor(Ref.body(body.id()), Motion.kepler(LowOrbit.of(body).elements(body.radius())));
     }
 
     /**

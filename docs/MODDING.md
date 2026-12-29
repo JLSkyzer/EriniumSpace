@@ -1175,6 +1175,10 @@ Where the craft appears in space is yours to choose: the engine proposes a low o
 keeps its velocity relative to that body, so the planet is under it and it keeps climbing away. An anchor closer than the
 entry threshold (`entryFactor`) is pushed out past it.
 
+The low orbit is the body's: component `eriniumspace:low_orbit` (`LowOrbit`, `LowOrbits.KEY`), every field optional —
+`{"radii": 1.2, "period": 90, "eccentricity": 0, "inclination": 0.9, "ascending_node": 0, "argument_of_periapsis": 0,
+"phase": 0}`; 2.5 radii, 600 s and 0.35 rad of inclination without it. Orbit destinations use it too.
+
 **7. Try it.** In the example, as an operator: `/space skiff spawn` (on the nearest launch pad, else a few blocks ahead),
 `/space skiff board` (pilot) or `/space skiff board passenger`, then drive with the movement keys and the numeric keypad
 (pitch, roll, yaw), or let the autopilot fly: `/space skiff goto eriniumspace_example:moon`. `/space skiff dock` ties

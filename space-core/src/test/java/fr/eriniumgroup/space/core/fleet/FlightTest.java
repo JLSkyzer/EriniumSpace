@@ -2,11 +2,13 @@ package fr.eriniumgroup.space.core.fleet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.bodies.Body;
+import fr.eriniumgroup.space.core.bodies.LowOrbit;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.bodies.Universe;
@@ -72,6 +74,28 @@ class FlightTest {
                     context(time, NOWHERE), MOTIONS, STRAIGHT).orElseThrow().position();
             assertEquals(250, planet.distanceTo(at), 1e-6);
         }
+    }
+
+    @Test
+    void aBodyWritesItsOwnLowOrbit() {
+        Body giant = PLANET.toBuilder().component(LowOrbit.COMPONENT, "{\"radii\":4,\"period\":100}").build();
+        Vec3d first = relative(Flight.lowOrbit(giant), 0);
+        assertEquals(400, first.length(), 1e-6);
+        assertEquals(0, relative(Flight.lowOrbit(giant), 100).minus(first).length(), 1e-6);
+        assertTrue(relative(Flight.lowOrbit(giant), 50).minus(first).length() > 1);
+        // Ce qui ne s'écrit pas garde l'orbite du moteur.
+        assertEquals(LowOrbit.DEFAULT, LowOrbit.of(PLANET));
+        LowOrbit usual = LowOrbit.DEFAULT;
+        assertEquals(new LowOrbit(4, 100, usual.eccentricity(), usual.inclination(), usual.ascendingNode(),
+                usual.argumentOfPeriapsis(), usual.phase()), LowOrbit.of(giant));
+        assertEquals(LowOrbit.of(giant), LowOrbit.parse(LowOrbit.of(giant).toJson()));
+        assertThrows(IllegalArgumentException.class, () -> LowOrbit.parse("{\"radius\":4}"));
+        assertThrows(IllegalArgumentException.class, () -> LowOrbit.parse("{\"radii\":0}"));
+    }
+
+    private static Vec3d relative(Anchor anchor, double time) {
+        return MOTIONS.at(anchor, context(time, NOWHERE)).position()
+                .relativeTo(UNIVERSE.poseOf(Ref.body(PLANET.id()), time).orElseThrow().position());
     }
 
     @Test
