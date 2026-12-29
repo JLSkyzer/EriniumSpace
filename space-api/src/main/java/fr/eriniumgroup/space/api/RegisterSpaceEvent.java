@@ -15,6 +15,7 @@ import fr.eriniumgroup.space.api.meteors.MeteorTrajectory;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.MachineOwners;
+import fr.eriniumgroup.space.api.regions.OverlapRule;
 import fr.eriniumgroup.space.api.surfaces.SurfaceProvider;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.spaceevents.EventCondition;
@@ -233,6 +234,13 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param resolver le résolveur
      */
     public abstract void machineOwner(MachineOwners resolver);
+
+    /**
+     * Déclare une règle de chevauchement des régions : elle tranche avant les types. Facultatif.
+     *
+     * @param rule la règle
+     */
+    public abstract void overlapRule(OverlapRule rule);
 
     /**
      * Déclare un type d'événement spatial.

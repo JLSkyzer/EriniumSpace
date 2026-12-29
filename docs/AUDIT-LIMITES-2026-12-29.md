@@ -132,6 +132,7 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 
 **Protection, propriété, constructions**
 34. Joueurs et monstres jamais protégés par une région ; un chevauchement exige l'accord des deux types ; les opérateurs passent partout. `S\RegionProtection.java:401`, `S\RegionServiceImpl.java:367-376`, `S\VesselServiceImpl.java:1630`. P
+   - **Levé (30/12).** `RegionType.protects` (joueurs et monstres protégeables) et `mayHarm` (tout dégât d'une entité vivante, `LivingAttackEvent`) ; chevauchement tranché par un `OverlapRule` avant les types ; opérateurs soumis aux droits par `permissions.operator_bypass` ou `operatorsBypass` du type (régions, véhicules, pose, capture, rappel). Reste une limite de Forge : les entités non vivantes n'ont pas d'événement de dégât (gestes, projectiles et explosions sont couverts). Essais `ProtectionRulesGameTests` (rouges code neutralisé).
 35. Un `setBlock` direct d'un autre mod n'est pas arrêté. Possible avec un mixin optionnel (coût en performance à mesurer). MODDING.md:1264. M
 36. Limites de véhicules et de régions par réglage ou Rank seulement ; pas de permissions Forge. `S\VesselServiceImpl.java:425`, `S\RegionServiceImpl.java:388`, `S\Permissions.java:23`. P
 37. Parcelle libérée toujours vidée (inventaires compris) ; région à parcelles non sortable de ses parcelles ; miniature limitée à 2000 cubes. `S\RegionServiceImpl.java:823`, `S\RegionMirrors.java:47`. P

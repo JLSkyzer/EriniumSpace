@@ -44,9 +44,10 @@ public interface OwnershipService {
     boolean isOperator(ServerPlayer player);
 
     /**
-     * {@return {@code true} si ce joueur peut agir sur une chose de ce propriétaire : un opérateur toujours ; sinon celui
-     * à qui le propriétaire donne ce droit ; personne d'autre pour ce qui n'a pas de propriétaire} La règle par défaut des
-     * types.
+     * {@return {@code true} si ce joueur peut agir sur une chose de ce propriétaire : un opérateur quand le réglage
+     * {@code permissions.operator_bypass} est vrai ; sinon celui à qui le propriétaire donne ce droit ; personne d'autre
+     * pour ce qui n'a pas de propriétaire} Les règles par défaut des types n'appellent pas cette méthode mais
+     * {@link #may} : le moteur laisse passer les opérateurs avant de les interroger.
      *
      * @param player le joueur
      * @param owner  le propriétaire de la chose, vide s'il n'y en a pas

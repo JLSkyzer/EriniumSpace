@@ -1635,10 +1635,10 @@ final class VesselServiceImpl implements VesselService {
         if (vessel == null) {
             return false;
         }
-        if (space.isOperator(player)) {
+        VesselType type = types.vesselTypes.get(vessel.type()).orElse(null);
+        if (operatorBypass(player, vessel, type)) {
             return true;
         }
-        VesselType type = types.vesselTypes.get(vessel.type()).orElse(null);
         return type != null && ModCalls.allows("command rule of " + vessel.type(),
                 () -> type.mayCommand(player, view(vessel)));
     }
@@ -1650,7 +1650,7 @@ final class VesselServiceImpl implements VesselService {
         if (!mayCommand(player, id)) {
             return false;
         }
-        if (space.isOperator(player)) {
+        if (operatorBypass(player, require(id), types.vesselTypes.get(require(id).type()).orElse(null))) {
             return true;
         }
         DestinationType type = types.destinationTypes.get(to.type()).orElse(null);
@@ -1673,12 +1673,18 @@ final class VesselServiceImpl implements VesselService {
         if (vessel == null) {
             return false;
         }
-        if (space.isOperator(player)) {
+        VesselType type = types.vesselTypes.get(vessel.type()).orElse(null);
+        if (operatorBypass(player, vessel, type)) {
             return true;
         }
-        VesselType type = types.vesselTypes.get(vessel.type()).orElse(null);
         return type != null && ModCalls.allows("boarding rule of " + vessel.type(),
                 () -> type.mayBoard(player, view(vessel), role));
+    }
+
+    /** Vrai si cet opérateur passe outre les règles de ce véhicule ; un type absent ne l'empêche pas. */
+    private boolean operatorBypass(ServerPlayer player, FleetVessel vessel, @Nullable VesselType type) {
+        return space.operatorBypass(player) && (type == null || ModCalls.allows("operator rule of " + vessel.type(),
+                () -> type.operatorsBypass(player, view(vessel))));
     }
 
     // Sièges

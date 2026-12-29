@@ -949,18 +949,16 @@ public final class StructureServiceImpl implements StructureService {
     }
 
     /**
-     * Un opérateur passe ; pour poser ou déplacer, tout autre doit avoir {@code mayModify} de chaque région que la zone
-     * touche, et dans un espace fermé la zone doit être entièrement couverte par de telles régions. Pour capturer :
-     * {@code mayCapture}.
+     * Pour poser ou déplacer, il faut {@code mayModify} de chaque région que la zone touche, et dans un espace fermé la
+     * zone doit être entièrement couverte par de telles régions. Pour capturer : {@code mayCapture}. Un opérateur passe
+     * outre, sauf réglage ou type contraire.
      */
     void checkBuild(ServerPlayer actor, ServerLevel level, Id dimension, Box zone) {
         checkRights(actor, level, dimension, zone, true);
     }
 
     private void checkRights(ServerPlayer actor, ServerLevel level, Id dimension, Box zone, boolean build) {
-        if (api.ownership().isOperator(actor)) {
-            return;
-        }
+        boolean operator = SpaceConfig.OPERATOR_BYPASS.get() && api.ownership().isOperator(actor);
         List<Box> covers = new ArrayList<>();
         for (Region region : api.regions().all()) {
             if (!region.dimension().equals(dimension)) {
@@ -974,6 +972,10 @@ public final class StructureServiceImpl implements StructureService {
                     Math.max(zone.minZ(), touched.minZ()));
             Access access = new CaptureAccess(level, at, actor, build ? JOB : CAPTURE);
             RegionType type = regionTypes.apply(region.type());
+            if (operator && (type == null || bypasses(type, actor, region))) {
+                covers.addAll(region.boxes());
+                continue;
+            }
             boolean allowed = false;
             if (type != null) {
                 try {
@@ -998,10 +1000,20 @@ public final class StructureServiceImpl implements StructureService {
             }
             covers.addAll(region.boxes());
         }
-        if (build && SpaceConfig.PROTECTION.get() && RegionProtection.closed(dimension)
+        if (build && !operator && SpaceConfig.PROTECTION.get() && RegionProtection.closed(dimension)
                 && !Coverage.uncovered(zone, covers).isEmpty()) {
             throw new SpaceRefusedException(SpaceRefusedException.NOT_ALLOWED, "this world is closed outside its regions: "
                     + "the zone must lie in regions you may build in");
+        }
+    }
+
+    /** Ce que dit le type ; une règle qui lève ne laisse pas passer. */
+    private static boolean bypasses(RegionType type, ServerPlayer actor, Region region) {
+        try {
+            return type.operatorsBypass(actor, region);
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("The region type {} failed on an operator: refused", region.type(), e);
+            return false;
         }
     }
 

@@ -78,6 +78,16 @@ final class OwnershipImpl implements OwnershipService {
         return player.hasPermissions(SpaceConfig.OPERATOR_LEVEL.get()) || RankBridge.isAdmin(player);
     }
 
+    /** Vrai si cet opérateur passe outre les droits : réglage {@code permissions.operator_bypass}. */
+    boolean bypasses(ServerPlayer player) {
+        return SpaceConfig.OPERATOR_BYPASS.get() && isOperator(player);
+    }
+
+    @Override
+    public boolean allows(ServerPlayer player, Optional<Owner> owner, Id action) {
+        return bypasses(player) || owner.map(o -> may(o, player.getUUID(), action)).orElse(false);
+    }
+
     @Override
     public Collection<Owner> ownersOf(UUID player) {
         onServerThread();

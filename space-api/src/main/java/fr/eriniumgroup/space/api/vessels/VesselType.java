@@ -14,8 +14,10 @@ import net.minecraft.server.level.ServerPlayer;
 /**
  * Une sorte de véhicule : navette, cargo, sonde, station mobile. Appelé depuis le fil du serveur.
  *
- * <p>Un opérateur ({@code OwnershipService.isOperator}) passe toujours : le moteur ne demande pas au type s'il peut
- * commander ou embarquer.
+ * <p>Un opérateur ({@code OwnershipService.isOperator}) passe sans que le moteur demande au type s'il peut commander,
+ * voyager ou embarquer, tant que le réglage {@code permissions.operator_bypass} est vrai et que le type l'accepte
+ * ({@link #operatorsBypass}). Les règles par défaut ne regardent donc que les droits du propriétaire
+ * ({@code OwnershipService.may}).
  *
  * <p>Un siège refusé dit au joueur l'une de ces clés de traduction, que le mod traduit :
  * {@code eriniumspace.seat.aboard_elsewhere}, {@code .full}, {@code .not_allowed}, {@code .cancelled},
@@ -42,7 +44,19 @@ public interface VesselType extends DataType {
      * @param vessel le véhicule
      */
     default boolean mayCommand(ServerPlayer player, Vessel vessel) {
-        return SpaceApi.require(player.server).ownership().allows(player, vessel.owner(), Actions.PILOT);
+        return vessel.owner().map(owner -> SpaceApi.require(player.server).ownership()
+                .may(owner, player.getUUID(), Actions.PILOT)).orElse(false);
+    }
+
+    /**
+     * {@return {@code true} si cet opérateur passe outre les règles de ce véhicule} Oui par défaut. Sans effet quand le
+     * réglage {@code permissions.operator_bypass} est faux : personne ne passe alors sans les droits.
+     *
+     * @param player un opérateur ({@code OwnershipService.isOperator})
+     * @param vessel le véhicule
+     */
+    default boolean operatorsBypass(ServerPlayer player, Vessel vessel) {
+        return true;
     }
 
     /**
@@ -73,7 +87,8 @@ public interface VesselType extends DataType {
      */
     default boolean mayBoard(ServerPlayer player, Vessel vessel, Id role) {
         return CrewMember.PILOT.equals(role) ? mayCommand(player, vessel)
-                : SpaceApi.require(player.server).ownership().allows(player, vessel.owner(), Actions.BOARD);
+                : vessel.owner().map(owner -> SpaceApi.require(player.server).ownership()
+                        .may(owner, player.getUUID(), Actions.BOARD)).orElse(false);
     }
 
     /**

@@ -32,3 +32,6 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 35 | Un orage solaire ou une loi d'un mod peut dépasser 1 (le rayonnement monte en proportion) | l'activité reste plafonnée à 1 |
 | 36 | La pluie et l'orage d'un monde ont la force exacte de sa loi, et les règles de Minecraft s'appliquent (pluie active au-delà de 0,2, foudre au-delà de 0,9) | tout ou rien à partir de 0,5, comme avant |
 | 37 | La revérification d'un volume demandée par un mod se fait tout de suite, hors du budget de blocs du tick | elle attend son tour dans le budget |
+| 38 | Les opérateurs passent les protections comme avant ; le serveur peut les soumettre aux droits (`permissions.operator_bypass`), et un type de région ou de véhicule aussi | les opérateurs soumis aux droits d'office |
+| 39 | Un type de région peut refuser tout dégât à une entité vivante, `/kill` et vide compris s'il le veut ; rien n'est refusé par défaut | le moteur laisse toujours passer `/kill` et le vide |
+| 40 | La règle de chevauchement d'un mod tranche avant les deux types ; la première qui répond l'emporte | chaque type garde un veto |

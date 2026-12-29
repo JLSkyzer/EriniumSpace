@@ -36,6 +36,7 @@ public final class SpaceConfig {
     public static final Setting<Integer> MINIMUM_VOYAGE_SECONDS;
     public static final Setting<Integer> PLAYER_TRANSIT_TICKS;
     public static final Setting<Integer> OPERATOR_LEVEL;
+    public static final Setting<Boolean> OPERATOR_BYPASS;
     public static final Setting<String> DEFAULT_OWNER;
 
     /** 0 : sans limite. */
@@ -260,6 +261,10 @@ public final class SpaceConfig {
         OPERATOR_LEVEL = global(builder.comment("Minecraft permission level that counts as operator for everything space: "
                 + "acting on what others own and using the administration commands.")
                 .defineInRange("operator_level", 2, 0, 4));
+        OPERATOR_BYPASS = global(builder.comment("Operators act on regions and vessels without the owner's rights: break, use,",
+                "place structures, command, board, leave a region that keeps players in. false: they need the",
+                "rights like anyone. A region or vessel type can also refuse them on its own (operatorsBypass).")
+                .define("operator_bypass", true));
         DEFAULT_OWNER = global(builder.comment("Ownership provider of what a player creates, for example "
                 + "eriniumspace:player or eriniumspace:team. A player the provider gives nothing keeps it.")
                 .define("default_owner", "eriniumspace:player"));

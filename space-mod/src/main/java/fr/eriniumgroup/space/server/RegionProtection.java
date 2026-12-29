@@ -21,7 +21,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -37,6 +39,7 @@ import net.minecraftforge.common.util.BlockSnapshot;
 import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.entity.EntityMobGriefingEvent;
 import net.minecraftforge.event.entity.ProjectileImpactEvent;
+import net.minecraftforge.event.entity.living.LivingAttackEvent;
 import net.minecraftforge.event.entity.living.LivingDestroyBlockEvent;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.event.entity.player.FillBucketEvent;
@@ -48,8 +51,8 @@ import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.EventPriority;
 
 /**
- * La protection des régions, dans toutes les dimensions. La plus intérieure décide ; un opérateur passe toujours. Hors
- * de toute région, la dimension d'un espace à parcelles fermé n'est ouverte qu'aux opérateurs (réglage
+ * La protection des régions, dans toutes les dimensions. La plus intérieure décide ; un opérateur passe outre, sauf
+ * réglage ({@code permissions.operator_bypass}) ou type contraire. Hors de toute région, la dimension d'un espace à parcelles fermé n'est ouverte qu'aux opérateurs (réglage
  * {@code protection.enabled}) et les autres mondes sont ce que Minecraft en fait. Un refus ne dit rien au joueur : un
  * mod qui veut le lui dire écoute l'événement de Forge annulé.
  *
@@ -97,6 +100,7 @@ public final class RegionProtection {
         listen(BlockEvent.FluidPlaceBlockEvent.class, protection::flowed);
         listen(LivingDestroyBlockEvent.class, protection::destroyed);
         listen(EntityMobGriefingEvent.class, protection::griefing);
+        listen(LivingAttackEvent.class, protection::harmed);
     }
 
     /** Retire les écouteurs : à l'arrêt du serveur, le suivant les reprend avec son réglage. */
@@ -125,7 +129,18 @@ public final class RegionProtection {
      * {@link RegionType#MACHINE}) : c'est le droit que son propriétaire doit avoir, bâtir ou utiliser.
      */
     private record Attempt(Id action, @Nullable Id right, ServerLevel level, BlockPos pos, @Nullable BlockPos from,
-            @Nullable BlockState block, @Nullable Entity entity, @Nullable Entity cause) implements Access {
+            @Nullable BlockState block, @Nullable Entity entity, @Nullable Entity cause,
+            @Nullable DamageSource hurt) implements Access {
+        private Attempt(Id action, @Nullable Id right, ServerLevel level, BlockPos pos, @Nullable BlockPos from,
+                @Nullable BlockState block, @Nullable Entity entity, @Nullable Entity cause) {
+            this(action, right, level, pos, from, block, entity, cause, null);
+        }
+
+        @Override
+        public Optional<DamageSource> damage() {
+            return Optional.ofNullable(hurt);
+        }
+
         @Override
         public Optional<BlockPos> origin() {
             return Optional.ofNullable(from);
@@ -169,15 +184,15 @@ public final class RegionProtection {
         Player player = attempt.cause() instanceof Player known ? known : null;
         // Un faux joueur est une machine : ni opérateur, ni joueur, quels que soient son profil et son nom.
         FakePlayer machine = player instanceof FakePlayer fake ? fake : null;
-        boolean operator = machine == null && player instanceof ServerPlayer real && space.isOperator(real);
+        boolean operator = machine == null && player instanceof ServerPlayer real && space.operatorBypass(real);
         List<RegionImpl> here = space.regions().recordsAt(dimension, attempt.pos());
         if (here.isEmpty()) {
             return operator || !SpaceConfig.PROTECTION.get() || !closed(dimension);
         }
-        if (operator) {
+        Region region = RegionServiceImpl.view(here.get(0));
+        if (operator && space.operatorBypass((ServerPlayer) player, region)) {
             return true;
         }
-        Region region = RegionServiceImpl.view(here.get(0));
         RegionType type = EriniumSpace.registrations().regionTypes.get(region.type()).orElse(null);
         boolean allowed = type != null && ModCalls.allows("protection rule of " + region.type(), () -> {
             if (machine != null) {
@@ -189,6 +204,11 @@ public final class RegionProtection {
             }
             return player == null && type.mayAffect(region, attempt);
         });
+        return judged(region, attempt, allowed);
+    }
+
+    /** La décision passe par les mods qui écoutent ; un écouteur qui lève vaut un refus. */
+    private static boolean judged(Region region, Attempt attempt, boolean allowed) {
         RegionProtectionEvent event = new RegionProtectionEvent(region, attempt, allowed);
         try {
             MinecraftForge.EVENT_BUS.post(event);
@@ -383,7 +403,11 @@ public final class RegionProtection {
         }
     }
 
-    /** Les flèches d'un intrus n'allument rien et épargnent ce qu'il n'a pas le droit de frapper. */
+    /**
+     * Les flèches d'un intrus n'allument rien et épargnent ce qu'il n'a pas le droit de frapper ; celles de personne ou
+     * d'une créature épargnent les entités non vivantes protégées que le mécanisme n'atteint pas (les vivantes passent
+     * par {@link #harmed}).
+     */
     public void shot(ProjectileImpactEvent event) {
         Projectile projectile = event.getProjectile();
         ServerLevel world = server(projectile.level()).orElse(null);
@@ -398,9 +422,15 @@ public final class RegionProtection {
             if (!allowed) {
                 projectile.clearFire();
             }
-        } else if (event.getRayTraceResult() instanceof EntityHitResult hit && shooter instanceof Player player
-                && spares(player, hit.getEntity())) {
-            event.setCanceled(true);
+        } else if (event.getRayTraceResult() instanceof EntityHitResult hit) {
+            Entity target = hit.getEntity();
+            boolean spared = shooter instanceof Player player ? spares(player, target)
+                    : !(target instanceof LivingEntity) && covered(world, target.blockPosition())
+                            && protectedEntity(world, target)
+                            && !affects(world, RegionType.PROJECTILE, target.blockPosition(), null, projectile, target);
+            if (spared) {
+                event.setCanceled(true);
+            }
         }
     }
 
@@ -424,8 +454,61 @@ public final class RegionProtection {
     }
 
     private static boolean spares(Player player, Entity target) {
-        return !(target instanceof Player) && !(target instanceof Enemy)
-                && !player(player, target.level(), Actions.INTERACT, target.blockPosition(), null, target);
+        return server(target.level()).map(world -> protectedEntity(world, target)
+                && !player(player, world, Actions.INTERACT, target.blockPosition(), null, target)).orElse(false);
+    }
+
+    /**
+     * Vrai si cette entité est protégée là où elle est : ce que dit le type de sa région, et hors région ou sans type
+     * tout sauf joueurs et monstres. Une règle qui lève protège.
+     */
+    private static boolean protectedEntity(ServerLevel world, Entity entity) {
+        boolean usual = !(entity instanceof Player) && !(entity instanceof Enemy);
+        Region region = regionAt(world, entity.blockPosition()).orElse(null);
+        if (region == null) {
+            return usual;
+        }
+        RegionType type = EriniumSpace.registrations().regionTypes.get(region.type()).orElse(null);
+        return type == null ? usual : ModCalls.ask("protection rule of " + region.type(), true,
+                () -> type.protects(region, entity));
+    }
+
+    private static Optional<Region> regionAt(ServerLevel world, BlockPos pos) {
+        SpaceServer space = SpaceServer.get();
+        if (space == null) {
+            return Optional.empty();
+        }
+        List<RegionImpl> here = space.regions().recordsAt(Convert.dimension(world), pos);
+        return here.isEmpty() ? Optional.empty() : Optional.of(RegionServiceImpl.view(here.get(0)));
+    }
+
+    /** Une entité vivante d'une région va être blessée : son type peut l'empêcher. */
+    public void harmed(LivingAttackEvent event) {
+        LivingEntity target = event.getEntity();
+        ServerLevel world = server(target.level()).orElse(null);
+        // Les régions ne se lisent que du fil du serveur.
+        if (world == null || !world.getServer().isSameThread()) {
+            return;
+        }
+        Region region = regionAt(world, target.blockPosition()).orElse(null);
+        if (region == null) {
+            return;
+        }
+        RegionType type = EriniumSpace.registrations().regionTypes.get(region.type()).orElse(null);
+        if (type == null) {
+            return;
+        }
+        Entity actor = event.getSource().getEntity();
+        if (actor instanceof ServerPlayer real && !(real instanceof FakePlayer)
+                && SpaceServer.get().operatorBypass(real, region)) {
+            return;
+        }
+        Attempt attempt = new Attempt(RegionType.HARM, null, world, target.blockPosition(), null, null, target, actor,
+                event.getSource());
+        boolean allowed = ModCalls.allows("harm rule of " + region.type(), () -> type.mayHarm(region, attempt));
+        if (!judged(region, attempt, allowed)) {
+            event.setCanceled(true);
+        }
     }
 
     public void attacked(AttackEntityEvent event) {
@@ -455,9 +538,10 @@ public final class RegionProtection {
         Entity source = event.getExplosion().getDirectSourceEntity();
         Entity actor = source instanceof Player ? null : source;
         event.getAffectedBlocks().removeIf(pos -> !affects(world, RegionType.EXPLOSION, pos, null, actor, null));
-        // Les entités d'une région avec ses blocs : montures, présentoirs, objets à terre. Joueurs et monstres, jamais.
-        event.getAffectedEntities().removeIf(entity -> !(entity instanceof Player) && !(entity instanceof Enemy)
-                && covered(world, entity.blockPosition())
+        // Les entités d'une région avec ses blocs : montures, présentoirs, objets à terre ; joueurs et monstres si son
+        // type les protège.
+        event.getAffectedEntities().removeIf(entity -> covered(world, entity.blockPosition())
+                && protectedEntity(world, entity)
                 && !affects(world, RegionType.EXPLOSION, entity.blockPosition(), null, actor, entity));
     }
 

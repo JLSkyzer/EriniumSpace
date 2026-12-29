@@ -29,6 +29,7 @@ import fr.eriniumgroup.space.api.generation.SystemGenerator;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.MachineOwners;
+import fr.eriniumgroup.space.api.regions.OverlapRule;
 import fr.eriniumgroup.space.api.surfaces.SurfaceProvider;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import com.google.gson.JsonElement;
@@ -107,6 +108,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<SpaceObjectType> objectTypes = new Registry<>("object type");
     final Registry<RegionType> regionTypes = new Registry<>("region type");
     final Registry<MachineOwners> machineOwners = new Registry<>("machine owner resolver");
+    final Registry<OverlapRule> overlapRules = new Registry<>("region overlap rule");
     final Registry<SpaceEventType> eventTypes = new Registry<>("event type");
     final Registry<Scenario> scenarios = new Registry<>("scenario");
     final Registry<Function<JsonElement, EventCondition>> eventConditions = new Registry<>("event condition");
@@ -276,7 +278,7 @@ public final class Registrations extends RegisterSpaceEvent {
     private List<Registry<?>> registries() {
         return new ArrayList<>(List.of(systems, bodies, motionTypes, components, vesselTypes, destinationTypes,
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
-                regionTypes, machineOwners, eventTypes, scenarios, eventConditions, ownershipProviders, clockPolicies, storageBackends, migrations,
+                regionTypes, machineOwners, overlapRules, eventTypes, scenarios, eventConditions, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
                 airtightRules, environmentRules, environmentProtections, hazards, exposedEntities, fallingEntities, breathableGases, breathRules, temperatureLaws, sunlightLaws,
                 starlightLaws, leakLaws, solarLaws, meteorTrajectories,
@@ -578,6 +580,11 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void machineOwner(MachineOwners resolver) {
         machineOwners.add(resolver.id(), resolver, mod());
+    }
+
+    @Override
+    public void overlapRule(OverlapRule rule) {
+        overlapRules.add(rule.id(), rule, mod());
     }
 
     @Override

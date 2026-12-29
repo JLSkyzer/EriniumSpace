@@ -5,6 +5,7 @@ import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.common.util.FakePlayer;
@@ -41,6 +42,11 @@ public interface Access {
 
     /** {@return qui agit, vide si aucune entité n'est en cause} */
     Optional<Entity> actor();
+
+    /** {@return la source du dégât, quand {@link #action()} est {@link RegionType#HARM}} */
+    default Optional<DamageSource> damage() {
+        return Optional.empty();
+    }
 
     /** {@return qui agit, si c'est un joueur, faux joueurs compris} */
     default Optional<ServerPlayer> player() {

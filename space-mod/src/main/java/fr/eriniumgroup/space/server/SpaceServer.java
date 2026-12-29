@@ -10,6 +10,8 @@ import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.event.BodyRemoveEvent;
 import fr.eriniumgroup.space.api.event.UniverseChangedEvent;
+import fr.eriniumgroup.space.api.regions.Region;
+import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
@@ -544,9 +546,19 @@ public final class SpaceServer {
         return ownership;
     }
 
-    /** Un opérateur passe toujours. */
-    boolean isOperator(ServerPlayer player) {
-        return ownership.isOperator(player);
+    /** Vrai si cet opérateur passe outre les droits, avant ce qu'en dit le type de la chose visée. */
+    boolean operatorBypass(ServerPlayer player) {
+        return ownership.bypasses(player);
+    }
+
+    /** Vrai si cet opérateur passe outre les règles de cette région ; un type absent ne l'empêche pas. */
+    boolean operatorBypass(ServerPlayer player, Region region) {
+        if (!operatorBypass(player)) {
+            return false;
+        }
+        RegionType type = EriniumSpace.registrations().regionTypes.get(region.type()).orElse(null);
+        return type == null || ModCalls.allows("operator rule of " + region.type(),
+                () -> type.operatorsBypass(player, region));
     }
 
     /** {@code null} quand le moteur dort, est coupé ou n'a pas pu ouvrir ses données. */

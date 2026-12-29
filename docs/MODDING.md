@@ -581,7 +581,7 @@ call).
 
 **Who may go where.** `VesselType.mayTravel(player, vessel, destination)` and the cancelable `TravelPermissionEvent`
 refuse any destination to a player, the engine's own included (orbit, surface, vessel, object, region);
-`DestinationType.allowed` does it for your own places. Operators are not asked. **How long it takes** is the
+`DestinationType.allowed` does it for your own places. Operators are not asked (see "Who is protected, and against what"). **How long it takes** is the
 `TrajectoryPlanner`'s: `minimumDuration(vessel)` goes under the server's `travel.minimumSeconds` (zero for a jump), and
 `VesselDepartEvent.setDuration` is not bound by either.
 
@@ -1240,6 +1240,38 @@ This is a **documented limit, not a universal interception**: a mod that moves b
 by that mod asking the engine first (`RegionService.mayChange`, below). A hopper is stopped by a mixin that applies only
 while no other mod has replaced the same code: if it did not apply, the engine says so once in the log (`Another mod replaced
 code of ... (eriniumspace$eject did not apply)`) and hoppers are then free.
+
+### Who is protected, and against what
+
+Each of these is the type's to decide; the defaults are what most games want.
+
+- `protects(region, entity)`: whether an entity of the region is protected against a player's hits, uses and projectiles,
+  and against explosions (which then ask `mayAffect`, cause `EXPLOSION`). Default: everything except players and monsters.
+  Return `true` for them too to protect players and monsters as well.
+- `mayHarm(region, access)`: whether a living entity of the region may be hurt at all, asked for every damage Forge
+  announces (`LivingAttackEvent`: blows, projectiles, explosions, falls, fire, monsters). Action `RegionType.HARM`,
+  `access.target()`, `access.actor()`, `access.damage()`. Default: yes. Returning `false` makes a safe zone; returning
+  `false` when the damage comes from a player forbids PvP. `/kill` and the void go through it too: let them by with
+  `access.damage().get().is(DamageTypeTags.BYPASSES_INVULNERABILITY)`.
+- Non-living entities (frames, minecarts) get no damage event from Forge: `protects` covers them against players,
+  projectiles and explosions, not against the rest.
+
+```java
+@Override
+public boolean mayHarm(Region region, Access access) {   // no fight between players, mobs still hurt
+    return !(access.actor().orElse(null) instanceof Player && access.target().orElse(null) instanceof Player);
+}
+```
+
+**Operators** pass the rules of regions and vessels without their owner's rights (`OwnershipService.isOperator`). A pack
+turns that off for everything with `permissions.operator_bypass = false`; a type refuses them on its own with
+`operatorsBypass(player, region)` (`RegionType`) or `operatorsBypass(player, vessel)` (`VesselType`). The default rules of
+both types only look at the owner's rights (`OwnershipService.may`): write yours the same way if operators must be held to
+them. A structure job's locked zone stays closed to everyone, operators included.
+
+**Overlapping regions** are refused unless both types say so (`mayOverlap`). A mod that puts several others together decides
+without touching their types, with an `OverlapRule` (`RegisterSpaceEvent.overlapRule`): the first rule that answers wins,
+in the order they were declared.
 
 ### Machines are fake players
 

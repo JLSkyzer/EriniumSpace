@@ -490,7 +490,7 @@ public final class SpaceCommands {
     /** La console, les blocs de commande et les opérateurs voient tout ; un joueur, ce que les mods lui montrent. */
     private static boolean everything(CommandSourceStack source, SpaceServer space) {
         return !(source.getEntity() instanceof ServerPlayer player)
-                || source.hasPermission(SpaceConfig.OPERATOR_LEVEL.get()) || space.isOperator(player);
+                || source.hasPermission(SpaceConfig.OPERATOR_LEVEL.get()) || space.ownership().isOperator(player);
     }
 
     private static List<Body> visibleBodies(CommandSourceStack source, SpaceServer space) {

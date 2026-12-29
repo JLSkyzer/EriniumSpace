@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.api.event.RegionRemoveEvent;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RegionRequest;
 import fr.eriniumgroup.space.api.regions.RegionService;
+import fr.eriniumgroup.space.api.regions.OverlapRule;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.regions.RestoreReport;
 import fr.eriniumgroup.space.bridge.rank.RankBridge;
@@ -360,7 +361,7 @@ final class RegionServiceImpl implements RegionService {
                 && outer.contains(inner.maxX(), inner.maxY(), inner.maxZ());
     }
 
-    /** Un chevauchement demande l'accord des deux types ; un type absent ne l'accorde pas. */
+    /** Une règle d'un mod tranche ; sinon il faut l'accord des deux types, et un type absent ne l'accorde pas. */
     private void checkOverlap(RegionImpl record, List<Box> shape) {
         Region asked = view(record);
         RegionType mine = types.regionTypes.get(record.type()).orElse(null);
@@ -369,6 +370,13 @@ final class RegionServiceImpl implements RegionService {
                 continue;
             }
             Region there = view(other);
+            Optional<Boolean> ruled = overlapRuled(asked, there);
+            if (ruled.isPresent()) {
+                if (ruled.get()) {
+                    continue;
+                }
+                throw Convert.refused(Refused.Reason.OVERLAP, "it would cover region " + other.id());
+            }
             RegionType theirs = types.regionTypes.get(other.type()).orElse(null);
             if (mine == null || theirs == null
                     || !ModCalls.allows("overlap rule of " + record.type(), () -> mine.mayOverlap(asked, there))
@@ -376,6 +384,18 @@ final class RegionServiceImpl implements RegionService {
                 throw Convert.refused(Refused.Reason.OVERLAP, "it would cover region " + other.id());
             }
         }
+    }
+
+    /** La réponse de la première règle de chevauchement qui en a une ; une règle qui lève n'en a pas. */
+    private Optional<Boolean> overlapRuled(Region asked, Region there) {
+        for (OverlapRule rule : types.overlapRules.all()) {
+            Optional<Boolean> answer = ModCalls.ask("overlap rule " + rule.id(), Optional.<Boolean>empty(),
+                    () -> rule.mayOverlap(asked, there));
+            if (answer.isPresent()) {
+                return answer;
+            }
+        }
+        return Optional.empty();
     }
 
     /** Le nombre de régions que ce propriétaire peut avoir, négatif pour aucune limite. */
@@ -523,7 +543,7 @@ final class RegionServiceImpl implements RegionService {
     public boolean mayKeepLoaded(ServerPlayer player, UUID region) {
         onServerThread();
         RegionImpl record = require(region);
-        return space.ownership().isOperator(player) || record.ownerIfAny()
+        return space.operatorBypass(player, view(record)) || record.ownerIfAny()
                 .map(owner -> space.ownership().may(owner, player.getUUID(), KEEP_LOADED)).orElse(false);
     }
 
@@ -623,7 +643,7 @@ final class RegionServiceImpl implements RegionService {
         inside.remove(player);
     }
 
-    /** Ramène qui est sorti d'une région qui le retient ; les opérateurs vont où ils veulent. */
+    /** Ramène qui est sorti d'une région qui le retient ; les opérateurs vont où ils veulent, s'ils passent outre. */
     void recall() {
         for (ServerPlayer player : List.copyOf(space.server().getPlayerList().getPlayers())) {
             if (player.isSpectator() || !player.isAlive()) {
@@ -636,7 +656,7 @@ final class RegionServiceImpl implements RegionService {
             RegionImpl left = last == null ? null : registry.get(last.region()).orElse(null);
             if (left != null && !(left.dimension().equals(dimension)
                     && left.contains(pos.getX(), pos.getY(), pos.getZ())) && confines(player, left)
-                    && !space.isOperator(player)) {
+                    && !space.operatorBypass(player, view(left))) {
                 ServerLevel level = Convert.level(space.server(), last.dimension());
                 if (level != null) {
                     player.teleportTo(level, last.at().x, last.at().y, last.at().z, player.getYRot(),

@@ -15,12 +15,17 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Player;
 
 /**
  * Les règles d'une sorte de région. Appelé depuis le fil du serveur. Une méthode de droit qui lève vaut un refus.
  *
  * <p>Quand plusieurs régions couvrent un bloc, la protection interroge la plus intérieure seule. Un opérateur
- * ({@code OwnershipService.isOperator}) passe toujours : le moteur ne demande rien au type pour lui.
+ * ({@code OwnershipService.isOperator}) passe sans que le moteur interroge les règles de droit, tant que le réglage
+ * {@code permissions.operator_bypass} est vrai et que le type l'accepte ({@link #operatorsBypass}). Les règles par défaut
+ * ne regardent donc que les droits du propriétaire ({@code OwnershipService.may}).
  */
 public interface RegionType extends DataType {
     /** Cause de {@link #mayAffect} : explosion. */
@@ -49,6 +54,10 @@ public interface RegionType extends DataType {
      * l'origine est la trémie.
      */
     Id ITEMS = new Id("eriniumspace", "item_transfer");
+    /**
+     * Action de {@link #mayHarm} : une entité vivante d'une région va être blessée. {@link Access#damage()} dit par quoi.
+     */
+    Id HARM = new Id("eriniumspace", "harm");
 
     /**
      * {@return {@code true} si ce joueur peut y poser ou casser ce bloc} Par défaut : le droit {@link Actions#BUILD}
@@ -59,7 +68,8 @@ public interface RegionType extends DataType {
      * @param access ce qui est tenté
      */
     default boolean mayModify(ServerPlayer player, Region region, Access access) {
-        return SpaceApi.require(player.server).ownership().allows(player, region.owner(), Actions.BUILD);
+        return region.owner().map(owner -> SpaceApi.require(player.server).ownership()
+                .may(owner, player.getUUID(), Actions.BUILD)).orElse(false);
     }
 
     /**
@@ -71,13 +81,14 @@ public interface RegionType extends DataType {
      * @param access ce qui est tenté
      */
     default boolean mayInteract(ServerPlayer player, Region region, Access access) {
-        return SpaceApi.require(player.server).ownership().allows(player, region.owner(), Actions.INTERACT);
+        return region.owner().map(owner -> SpaceApi.require(player.server).ownership()
+                .may(owner, player.getUUID(), Actions.INTERACT)).orElse(false);
     }
 
     /**
      * {@return {@code true} si ce joueur peut capturer en plan ce que contient la région} Par défaut : comme
-     * {@link #mayInteract} (voir le contenu, c'est pouvoir l'utiliser). Un opérateur passe toujours. Une capture sans
-     * joueur (code d'un mod, serveur) n'est pas jugée.
+     * {@link #mayInteract} (voir le contenu, c'est pouvoir l'utiliser). Un opérateur passe comme ailleurs
+     * ({@link #operatorsBypass}). Une capture sans joueur (code d'un mod, serveur) n'est pas jugée.
      *
      * @param player le joueur
      * @param region la région
@@ -106,8 +117,55 @@ public interface RegionType extends DataType {
     }
 
     /**
+     * {@return {@code true} si cette entité de la région est protégée} Une entité protégée n'est frappée ou utilisée
+     * ({@code action} {@link Actions#INTERACT}, {@link Access#target()}) que par qui le type laisse faire, et une
+     * explosion ne l'atteint que si {@link #mayAffect} (cause {@link #EXPLOSION}) l'accepte. Par défaut tout sauf les
+     * joueurs et les monstres ({@code Enemy}) : répondre vrai pour eux les protège aussi.
+     *
+     * <p>Demandé pour les gestes d'un joueur, ses projectiles et les explosions, pas pour les dégâts venus d'ailleurs :
+     * voir {@link #mayHarm}.
+     *
+     * @param region la région
+     * @param entity l'entité visée
+     */
+    default boolean protects(Region region, Entity entity) {
+        return !(entity instanceof Player) && !(entity instanceof Enemy);
+    }
+
+    /**
+     * {@return {@code true} si cette entité vivante d'une région de ce type peut être blessée} Oui par défaut. Demandé
+     * pour tout dégât que Forge annonce ({@code LivingAttackEvent}) : coups, projectiles, explosions, chutes, feu,
+     * monstres. {@link Access#target()} est l'entité, {@link Access#actor()} l'auteur s'il y en a un et
+     * {@link Access#damage()} la source. Refuser rend le dégât nul : c'est ainsi qu'une région interdit le combat entre
+     * joueurs ou fait une zone sûre.
+     *
+     * <p>{@code /kill} et le vide passent aussi par là : les laisser passer si
+     * {@code access.damage().get().is(DamageTypeTags.BYPASSES_INVULNERABILITY)}. Les entités non vivantes (cadres,
+     * wagonnets) ne sont pas annoncées par Forge : {@link #protects} les couvre contre les gestes, les projectiles et
+     * les explosions.
+     *
+     * @param region la région
+     * @param access ce qui est tenté, action {@link #HARM}
+     */
+    default boolean mayHarm(Region region, Access access) {
+        return true;
+    }
+
+    /**
+     * {@return {@code true} si cet opérateur passe outre les règles de la région} Oui par défaut. Sans effet quand le
+     * réglage {@code permissions.operator_bypass} est faux : personne ne passe alors sans les droits.
+     *
+     * @param player un opérateur ({@code OwnershipService.isOperator})
+     * @param region la région
+     */
+    default boolean operatorsBypass(ServerPlayer player, Region region) {
+        return true;
+    }
+
+    /**
      * {@return {@code true} si ces deux régions peuvent se chevaucher} Non par défaut. Il faut que le type de chacune
-     * réponde oui : personne ne s'étend sur une région dont le type ne l'accepte pas.
+     * réponde oui : personne ne s'étend sur une région dont le type ne l'accepte pas. Un {@link OverlapRule} d'un mod
+     * tranche avant les types.
      *
      * @param region la région de ce type, existante ou demandée
      * @param other  l'autre, existante ou demandée
