@@ -11,3 +11,5 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 2 | Dans l'espace, l'air d'une planète freine les vaisseaux sans rien avoir à activer ; un réglage du serveur le coupe | frein éteint au départ, à activer par le serveur |
 | 3 | Un mod peut rendre ce frein plus fort ou plus faible vaisseau par vaisseau (coque lisse, parachute), par le code seulement | ajouter aussi une commande pour les opérateurs |
 | 4 | La règle d'un mod change le frein, pas la portance des ailes | qu'elle change les deux ensemble |
+| 5 | Quand on donne une horloge ou une météo à l'Overworld, les mondes qui n'en ont pas à eux la suivent aussi | leur laisser l'heure du jeu, comme avant |
+| 6 | Une surface posée sur l'Overworld qui écrit son jour ou sa météo dans un data pack les applique maintenant (avant : refusé, avec un avertissement) | continuer à refuser, et n'accepter que la demande par le code ou la commande |

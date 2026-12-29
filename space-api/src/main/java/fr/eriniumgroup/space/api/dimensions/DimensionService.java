@@ -17,7 +17,9 @@ import net.minecraft.world.level.dimension.LevelStem;
  * loi ({@code dimensions.clockTicks}, {@code dimensions.weatherTicks}) ; les mondes que le moteur ne connaît pas gardent
  * ceux de Minecraft.
  *
- * <p>L'Overworld garde toujours l'heure et la météo du jeu : toutes les autres dimensions en dépendent.
+ * <p>L'Overworld garde l'heure et la météo du jeu tant qu'on ne lui donne pas de loi. Avec une loi, <b>tous les mondes
+ * sans loi la suivent</b>, comme ils suivent sinon son heure et sa météo ; le moteur y écrit le jour après chacun de ses
+ * ticks, si bien qu'un {@code /time set} ou une nuit dormie sont repris.
  *
  * <h2>Créer, décharger, recharger, retirer</h2>
  *
@@ -64,8 +66,7 @@ public interface DimensionService {
      * @param key    le monde
      * @param clock  une {@link LevelClock} déclarée, {@code null} pour revenir à l'heure de Minecraft
      * @param params ses paramètres, copiés
-     * @throws IllegalArgumentException si le monde n'est pas chargé, si c'est l'Overworld, ou si l'horloge n'est pas
-     *                                  déclarée
+     * @throws IllegalArgumentException si le monde n'est pas chargé, ou si l'horloge n'est pas déclarée
      */
     void setClock(ResourceKey<Level> key, @Nullable Id clock, CompoundTag params);
 
@@ -75,7 +76,7 @@ public interface DimensionService {
      * @param key     le monde
      * @param weather une {@link LevelWeather} déclarée, {@code null} pour revenir à celle de Minecraft
      * @param params  ses paramètres, copiés
-     * @throws IllegalArgumentException si le monde n'est pas chargé, si c'est l'Overworld, si l'astre n'a pas de ciel
+     * @throws IllegalArgumentException si le monde n'est pas chargé, si l'astre n'a pas de ciel
      *                                  (Minecraft ne fait pas de météo dans un monde sans ciel), ou si la météo n'est
      *                                  pas déclarée
      */

@@ -662,12 +662,15 @@ A pilotable craft goes from a surface to the flight zone and back with its crew,
 ## The day, the weather and the seed of a world
 
 Every dimension except the Overworld gets its time and its weather from the Overworld, and Minecraft ignores what is
-written to them. The engine gives a world its own, driven by a **law** you choose, for any world Minecraft has created
-at start (a data pack dimension, or the Nether and the End).
+written to them. The engine gives a world its own, driven by a **law** you choose, for any loaded world, the
+Overworld included.
 
 - `SpaceService.dimensions().setClock(key, law, params)` and `setWeather(key, law, params)`: the setting is saved, and
   it is read every `dimensions.clockTicks` / `dimensions.weatherTicks` ticks (`docs/CONFIGURATION.md`). `null` gives the
-  world back to Minecraft's time or weather. The Overworld keeps the game's: every other world derives from it. A
+  world back to Minecraft's time or weather. The Overworld keeps the game's until you give it a law (by this call, the
+  command, or a surface that declares one): **every world without a law of its own then follows the Overworld's law**, as
+  they follow its time and weather otherwise. The Overworld's data is not replaced: the engine writes the day after each
+  of its ticks and the weather at each reading, so a `/time set` or a sleep is taken back. A
   weather cannot be set where the dimension type has no sky (`has_skylight: false`), because Minecraft makes none there.
 - Built-in laws, under `eriniumspace:`: `body_rotation` (`{body, ticksPerDay, phase}`: the day follows the rotation
   period of the body, by default the one this world is the surface of), `fixed` (`{time}`), `fixed_weather` (`{rain,

@@ -330,14 +330,59 @@ public final class LevelLawGameTests {
         helper.succeed();
     }
 
-    /** Ce que l'API refuse : l'Overworld, un monde absent, une loi non déclarée. */
+    /**
+     * L'Overworld suit une loi qu'on lui demande : les mondes sans loi, que Minecraft dérive de lui, la suivent, ceux qui
+     * ont la leur la gardent. Sans demande, il reste à Minecraft, et le redevient quand la loi est retirée.
+     */
+    @GameTest(template = "empty", batch = "levelOverworld", timeoutTicks = 300)
+    public static void theOverworldFollowsALawOnRequest(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ServerLevel overworld = server.overworld();
+        ServerLevel sky = server.getLevel(SKY);
+        ServerLevel zone = server.getLevel(ZONE);
+        check(helper, sky != null && zone != null, "test_sky or test_zone missing");
+        long before = overworld.getDayTime();
+        service.dimensions().setClock(SKY, FIXED, time(2_222));
+        service.dimensions().setClock(Level.OVERWORLD, FIXED, time(13_131));
+        service.dimensions().setWeather(Level.OVERWORLD, FIXED_WEATHER, rain(1, 1));
+        helper.startSequence()
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    check(helper, overworld.getDayTime() == 13_131, "the Overworld reads " + overworld.getDayTime());
+                    check(helper, zone.getDayTime() == 13_131,
+                            "a world without a law follows the Overworld: " + zone.getDayTime());
+                    check(helper, sky.getDayTime() == 2_222, "a world with its law keeps it: " + sky.getDayTime());
+                    check(helper, overworld.getLevelData().isRaining() && overworld.getLevelData().isThundering(),
+                            "the Overworld weather: rain " + overworld.getLevelData().isRaining());
+                    check(helper, service.dimensions().info(Level.OVERWORLD).orElseThrow().clock()
+                            .equals(Optional.of(FIXED)), "info lacks the law of the Overworld");
+                    overworld.setDayTime(1); // Ce que Minecraft ou une commande ferait.
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    check(helper, overworld.getDayTime() == 13_131, "Minecraft moved it: " + overworld.getDayTime());
+                    service.dimensions().setClock(Level.OVERWORLD, null, new CompoundTag());
+                    service.dimensions().setWeather(Level.OVERWORLD, null, new CompoundTag());
+                    overworld.setDayTime(before);
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    check(helper, overworld.getDayTime() >= before && overworld.getDayTime() < before + 100
+                            && overworld.getDayTime() != before,
+                            "cleared, Minecraft moves the Overworld again: " + before + " -> " + overworld.getDayTime());
+                    overworld.setWeatherParameters(12_000, 0, false, false);
+                    clean(server, SKY, Level.OVERWORLD);
+                })
+                .thenSucceed();
+    }
+
+    /** Ce que l'API refuse : un monde absent, une loi non déclarée, et la graine de l'Overworld. */
     @GameTest(template = "empty", batch = "levelRefusals", timeoutTicks = 100)
     public static void badSettingsAreRefused(GameTestHelper helper) {
         MinecraftServer server = server(helper);
         SpaceService service = service(helper);
-        refused(helper, "Overworld clock", () -> service.dimensions().setClock(Level.OVERWORLD, FIXED, time(1)));
-        refused(helper, "Overworld weather",
-                () -> service.dimensions().setWeather(Level.OVERWORLD, FIXED_WEATHER, rain(1, 0)));
+        refused(helper, "Overworld seed", () -> SpaceServer.get().setDimensionSeed(Level.OVERWORLD, 1));
         refused(helper, "absent world", () -> service.dimensions().setClock(Worlds.key("nowhere"), FIXED, time(1)));
         refused(helper, "undeclared clock",
                 () -> service.dimensions().setClock(SKY, new Id(EriniumSpace.ID, "nothing"), time(1)));

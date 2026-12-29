@@ -41,6 +41,9 @@ import net.minecraft.world.level.storage.ServerLevelData;
  * remplacées par des {@link EngineLevelData} ({@link #tick} le refait pour un monde qui arrive plus tard). Un monde sans
  * enregistrement n'est jamais touché.
  *
+ * <p>L'Overworld est à part : ses données portent l'heure de jeu et la sauvegarde, et les autres mondes en dérivent. Quand
+ * on lui demande une loi, le moteur ne les remplace pas, il y écrit le jour ({@link #hold}) et la météo.
+ *
  * <p>Ce que le moteur pilote est toujours ce que dit l'enregistrement : le jour et la météo se recalculent à chaque
  * passage d'après lui, sans état gardé à côté (un lot abandonné qui annule l'enregistrement est suivi au tick suivant).
  * Une loi absente (mod retiré), plus récente que le mod, ou qui lève laisse le monde à l'heure et à la météo de Minecraft ;
@@ -61,6 +64,9 @@ final class Levels {
         final CompoundTag weatherParams;
         long nextClock;
         long nextWeather;
+        /** Vrai tant que la dernière lecture de l'horloge a réussi ; {@link #time} est alors le jour du monde. */
+        boolean clocked;
+        long time;
         long clockLogged = Long.MIN_VALUE;
         long weatherLogged = Long.MIN_VALUE;
 
@@ -107,6 +113,7 @@ final class Levels {
         DimensionRegistry registry = new DimensionRegistry(store);
         Map<ResourceKey<Level>, Long> seeds = new HashMap<>();
         registry.all().stream().filter(record -> record.phase() != Phase.REMOVED)
+                .filter(record -> Convert.levelKey(record.key()) != Level.OVERWORLD)
                 .forEach(record -> seeds.put(Convert.levelKey(record.key()), record.seed()));
         registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space worlds: {}", problem));
         LevelSeeds.install(seeds);
@@ -115,7 +122,7 @@ final class Levels {
     // Réglages demandés par l'API
 
     void setClock(ResourceKey<Level> key, @Nullable Id clock, CompoundTag params) {
-        ServerLevel level = settable(key);
+        ServerLevel level = loaded(key);
         Law law = law(clock, EriniumSpace.registrations().levelClocks, "level clock", params);
         DimensionRecord record = recordOf(level).withClock(law);
         registry.put(record);
@@ -123,7 +130,7 @@ final class Levels {
     }
 
     void setWeather(ResourceKey<Level> key, @Nullable Id weather, CompoundTag params) {
-        ServerLevel level = settable(key);
+        ServerLevel level = loaded(key);
         if (weather != null && !level.dimensionType().hasSkyLight()) {
             throw new IllegalArgumentException("world " + key.location() + " has no sky: Minecraft makes no weather there");
         }
@@ -137,10 +144,10 @@ final class Levels {
      * Pose la loi du jour qu'une surface déclare à son monde, si le monde n'en a pas : celle qu'un opérateur ou un mod lui a
      * donnée d'une autre main n'est pas écrasée.
      *
-     * @throws IllegalArgumentException si le monde n'est pas chargé, est l'Overworld, ou si la loi n'est pas déclarée
+     * @throws IllegalArgumentException si le monde n'est pas chargé, ou si la loi n'est pas déclarée
      */
     void applyClock(ResourceKey<Level> key, LawRef law) {
-        ServerLevel level = settable(key);
+        ServerLevel level = loaded(key);
         DimensionRecord record = registry.get(id(level)).orElse(null);
         if (record == null || record.clock() == null) {
             setClock(key, law.id(), params(law));
@@ -149,7 +156,7 @@ final class Levels {
 
     /** Comme {@link #applyClock} pour la météo. */
     void applyWeather(ResourceKey<Level> key, LawRef law) {
-        ServerLevel level = settable(key);
+        ServerLevel level = loaded(key);
         DimensionRecord record = registry.get(id(level)).orElse(null);
         if (record == null || record.weather() == null) {
             setWeather(key, law.id(), params(law));
@@ -174,11 +181,15 @@ final class Levels {
      * Change la graine d'un monde que Minecraft a créé, pour le prochain démarrage : un monde se construit avec sa graine
      * et ne s'en défait plus. Refusé s'il a déjà du terrain.
      *
-     * @throws IllegalArgumentException si le monde n'est pas chargé ou est l'Overworld
+     * @throws IllegalArgumentException si le monde n'est pas chargé ou est l'Overworld, dont la graine est celle de la
+     *                                  partie
      * @throws IllegalStateException    s'il a déjà du terrain
      */
     void setSeed(ResourceKey<Level> key, long seed) {
-        ServerLevel level = settable(key);
+        ServerLevel level = loaded(key);
+        if (key == Level.OVERWORLD) {
+            throw new IllegalArgumentException("the Overworld keeps the seed of the game");
+        }
         if (generated(level)) {
             throw new IllegalStateException("world " + key.location() + " already has terrain: its seed cannot change");
         }
@@ -200,15 +211,10 @@ final class Levels {
         }
     }
 
-    /** Un monde chargé, autre que l'Overworld, dont le jour et la météo peuvent être réglés. */
-    private ServerLevel settable(ResourceKey<Level> key) {
+    private ServerLevel loaded(ResourceKey<Level> key) {
         ServerLevel level = server.getLevel(key);
         if (level == null) {
             throw new IllegalArgumentException("no loaded world " + key.location());
-        }
-        if (key == Level.OVERWORLD) {
-            throw new IllegalArgumentException("the Overworld keeps the time and the weather of the game: every other "
-                    + "world is derived from it");
         }
         return level;
     }
@@ -268,12 +274,11 @@ final class Levels {
     /** Pilote le jour et la météo des mondes qui ont une loi, et rend leur monde à ceux qui n'en ont plus. */
     void tick(long now) {
         for (ServerLevel level : server.getAllLevels()) {
-            if (level.dimension() == Level.OVERWORLD) {
-                continue;
-            }
             DimensionRecord record = registry.get(id(level)).orElse(null);
             if (record != null && needsData(record)) {
                 drive(level, record, now, false);
+            } else if (level.dimension() == Level.OVERWORLD) {
+                pilots.remove(id(level));
             } else if (level.serverLevelData instanceof EngineLevelData data) {
                 data.clocked(false);
                 data.weathered(false);
@@ -295,23 +300,28 @@ final class Levels {
             pilot.nextClock = 0;
             pilot.nextWeather = 0;
         }
-        EngineLevelData data = adopt(level, record);
+        EngineLevelData data = level.dimension() == Level.OVERWORLD ? null : adopt(level, record);
         double universeTime = space.simulation().clock().time();
         if (pilot.clock == null) {
-            data.clocked(false);
+            clocked(pilot, data, false);
         } else if (now >= pilot.nextClock) {
             pilot.nextClock = now + SpaceConfig.CLOCK_TICKS.get();
             try {
                 long time = pilot.clock.dayTime(level, universeTime, pilot.clockParams);
-                data.clocked(true);
-                data.restoreDayTime(Math.max(0, time));
+                pilot.time = Math.max(0, time);
+                clocked(pilot, data, true);
+                if (data != null) {
+                    data.restoreDayTime(pilot.time);
+                } else {
+                    level.setDayTime(pilot.time);
+                }
             } catch (RuntimeException e) {
-                data.clocked(false);
+                clocked(pilot, data, false);
                 failed(pilot, true, now, record, e);
             }
         }
         if (pilot.weather == null || !level.dimensionType().hasSkyLight()) {
-            data.weathered(false);
+            weathered(data, false);
         } else if (now >= pilot.nextWeather) {
             int period = SpaceConfig.WEATHER_TICKS.get();
             pilot.nextWeather = now + period;
@@ -320,13 +330,43 @@ final class Levels {
                 if (weather == null) {
                     throw new IllegalStateException("the weather law returned nothing");
                 }
-                data.weathered(true);
+                weathered(data, true);
                 // Deux périodes de minuterie : la prochaine pose arrive avant qu'elle ne s'éteigne.
                 level.setWeatherParameters(0, 2 * period, weather.rain() >= 0.5f, weather.thunder() >= 0.5f);
             } catch (RuntimeException e) {
-                data.weathered(false);
+                weathered(data, false);
                 failed(pilot, false, now, record, e);
             }
+        }
+    }
+
+    private static void clocked(Pilot pilot, @Nullable EngineLevelData data, boolean value) {
+        pilot.clocked = value;
+        if (data != null) {
+            data.clocked(value);
+        }
+    }
+
+    private static void weathered(@Nullable EngineLevelData data, boolean value) {
+        if (data != null) {
+            data.weathered(value);
+        }
+    }
+
+    /** Vrai si le jour de ce monde est celui d'une horloge du moteur. */
+    boolean clocked(ServerLevel level) {
+        Pilot pilot = pilots.get(id(level));
+        return pilot != null && pilot.clocked;
+    }
+
+    /**
+     * Après le tick de l'Overworld : Minecraft vient d'avancer son jour, l'horloge qu'on lui a donnée le reprend. Les
+     * autres mondes ont leurs propres données, que Minecraft n'avance pas.
+     */
+    void hold(ServerLevel overworld) {
+        Pilot pilot = pilots.get(id(overworld));
+        if (pilot != null && pilot.clocked) {
+            overworld.setDayTime(pilot.time);
         }
     }
 

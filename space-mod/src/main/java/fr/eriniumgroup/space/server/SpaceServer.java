@@ -935,6 +935,14 @@ public final class SpaceServer {
         }
 
         @SubscribeEvent
+        public void worldTicked(TickEvent.LevelTickEvent event) {
+            if (event.phase == TickEvent.Phase.END && current != null && event.level instanceof ServerLevel level
+                    && level.dimension() == Level.OVERWORLD) {
+                guard("Overworld clock", () -> current.levels.hold(level));
+            }
+        }
+
+        @SubscribeEvent
         public void save(LevelEvent.Save event) {
             if (current == null || !(event.getLevel() instanceof Level level)) {
                 return;
@@ -959,8 +967,7 @@ public final class SpaceServer {
         @SubscribeEvent
         public void slept(SleepFinishedTimeEvent event) {
             if (current != null && !SpaceConfig.SLEEP_SKIPS_CLOCKED_NIGHTS.get()
-                    && event.getLevel() instanceof ServerLevel level
-                    && level.serverLevelData instanceof EngineLevelData data && data.clocked()) {
+                    && event.getLevel() instanceof ServerLevel level && current.levels.clocked(level)) {
                 event.setTimeAddition(level.getDayTime());
             }
         }

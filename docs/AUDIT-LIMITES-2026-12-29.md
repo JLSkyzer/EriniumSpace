@@ -44,6 +44,7 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 
 **Mondes, vols, passages**
 1. L'Overworld ne peut avoir ni jour ni météo du moteur. `S\Levels.java:209`. Loi sur demande explicite. M
+   - **Levé (29/12).** `setClock`, `setWeather`, la commande et les lois écrites par une surface acceptent l'Overworld ; les mondes sans loi la suivent. Sa graine reste celle de la partie (Minecraft).
 2. Impossible de choisir la vitesse, l'orientation ou la surface d'une entrée d'atmosphère : chute verticale imposée. Seuils globaux. `S\Atmospheres.java:184-191, 245-257`. Accesseurs sur l'événement, réglage par astre. P
 3. Deux mods ne peuvent pas habiller l'entrée d'atmosphère : un seul voile par effet. `M\client\PassageVeils.java:24`, `S\Atmospheres.java:114,441`. Effet choisi par événement ou par astre. P
 4. Aucun passage de moins de 44 ticks, aucun trajet plus court que le minimum global. `S\Transits.java:45`, `S\VesselServiceImpl.java:546`. P
