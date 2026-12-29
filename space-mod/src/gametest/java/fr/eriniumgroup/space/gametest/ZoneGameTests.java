@@ -1,5 +1,9 @@
 package fr.eriniumgroup.space.gametest;
 
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
+import java.util.Set;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.RegisterSpaceEvent;
 import fr.eriniumgroup.space.api.SpaceApi;
@@ -77,9 +81,81 @@ public final class ZoneGameTests {
     private static final List<String> HEARD = new ArrayList<>();
     private static boolean listening;
 
+    private static final Id HERD = new Id(EriniumSpace.ID, "test_herd_zone");
+
     static void declare(RegisterSpaceEvent event) {
+        event.zoneType(herd());
         event.zoneType(counting());
         event.zoneType(broken());
+    }
+
+    /** Une zone qui suit les cochons. */
+    private static ZoneType herd() {
+        return new ZoneType() {
+            @Override
+            public Id id() {
+                return HERD;
+            }
+
+            @Override
+            public boolean tracksEntities() {
+                return true;
+            }
+
+            @Override
+            public boolean tracks(Zone zone, Entity entity) {
+                return entity.getType() == EntityType.PIG;
+            }
+
+            @Override
+            public void onEntityEnter(Zone zone, Entity entity) {
+                call("herd-enter", zone, entity.getUUID());
+            }
+
+            @Override
+            public void onEntityLeave(Zone zone, Entity entity) {
+                call("herd-leave", zone, entity.getUUID());
+            }
+        };
+    }
+
+    /** Une zone dont le type le demande suit les créatures : entrée, événement, sortie. Les autres les ignorent. */
+    @GameTest(template = "empty", batch = "zoneHerd", timeoutTicks = 200)
+    public static void aZoneTypeFollowsCreatures(GameTestHelper helper) {
+        listen();
+        ServerLevel level = helper.getLevel();
+        Vec3 at = helper.absoluteVec(new Vec3(1.5, 2, 1.5));
+        Zone[] zone = new Zone[1];
+        Mob[] mobs = new Mob[2];
+        helper.startSequence()
+                .thenExecute(() -> {
+                    zone[0] = zones(helper).create(HERD, EnvironmentApplyGameTests.inWorld(at), ZoneShapes.box(5, 5, 5),
+                            new CompoundTag());
+                    mobs[0] = EntityType.PIG.create(level);
+                    mobs[1] = EntityType.COW.create(level);
+                    for (Mob each : mobs) {
+                        each.setNoAi(true);
+                        each.setNoGravity(true);
+                        each.moveTo(at.x, at.y, at.z, 0, 0);
+                        level.addFreshEntity(each);
+                    }
+                })
+                .thenIdle(25)
+                .thenExecute(() -> {
+                    UUID pig = mobs[0].getUUID();
+                    boolean in = zones(helper).occupants(zone[0]).equals(Set.of(pig));
+                    zones(helper).remove(zone[0].id());
+                    for (Mob each : mobs) {
+                        each.discard();
+                    }
+                    helper.assertTrue(in, "the pig alone is inside");
+                    String enter = "herd-enter:" + zone[0].id() + ":" + pig;
+                    helper.assertTrue(CALLS.contains(enter) && CALLS.contains(enter.replace("enter", "leave")),
+                            "the type heard " + CALLS);
+                    helper.assertTrue(HEARD.contains("enter:" + zone[0].id() + ":" + pig + ":ENTITY"),
+                            "the event: " + HEARD);
+                })
+                .thenSucceed();
     }
 
     private static ZoneType counting() {

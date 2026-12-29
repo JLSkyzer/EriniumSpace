@@ -115,7 +115,11 @@ public final class EnvironmentApplyGameTests {
     /** Les spores autour de chaque sujet. */
     private static final Map<UUID, Double> SPORED = new HashMap<>();
 
+    /** Les créatures que l'essai expose. */
+    private static final Set<UUID> EXPOSED = new HashSet<>();
+
     static void declare(RegisterSpaceEvent event) {
+        event.exposedEntities(new Id(EriniumSpace.ID, "test_exposed"), creature -> EXPOSED.contains(creature.getUUID()));
         event.hazard(SPORES, (subject, here) -> SPORED.getOrDefault(subject.id(), 0.0));
         event.breathableGas(OXYGEN);
         event.breathRule(new BreathRule() {
@@ -990,6 +994,48 @@ public final class EnvironmentApplyGameTests {
     }
 
     // Expositions et doses
+
+    /**
+     * Une créature désignée par un mod, ou par l'étiquette {@code eriniumspace:exposed}, est exposée et prend sa dose ;
+     * les autres non.
+     */
+    @GameTest(template = "empty", batch = "envApplyExposed", timeoutTicks = 300)
+    public static void aModExposesOtherCreatures(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 ground = surface(helper);
+        Zone[] zone = new Zone[1];
+        Mob[] mobs = new Mob[3];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    zone[0] = zone(helper, ground, 11, 11, 11, data("radiation", 3600));
+                    mobs[0] = mob(level, EntityType.PIG, ground);
+                    mobs[1] = mob(level, EntityType.COW, ground);
+                    mobs[2] = mob(level, EntityType.LLAMA, ground);
+                    EXPOSED.add(mobs[0].getUUID());
+                    for (Mob each : mobs) {
+                        each.setNoAi(true);
+                    }
+                }))
+                .thenIdle(40)
+                .thenExecute(guard(() -> {
+                    double[] doses = java.util.Arrays.stream(mobs).mapToDouble(mob -> dose(helper, mob.getUUID()))
+                            .toArray();
+                    boolean told = RULED_SUBJECTS.getOrDefault(mobs[0].getUUID(), List.of()).stream()
+                            .anyMatch(subject -> subject.kind() == SubjectKind.ENTITY
+                                    && subject.entity().orElse(null) == mobs[0] && subject.player().isEmpty());
+                    for (Mob each : mobs) {
+                        each.discard();
+                    }
+                    remove(helper, zone[0]);
+                    EXPOSED.clear();
+                    String all = java.util.Arrays.toString(doses);
+                    helper.assertTrue(doses[0] > 0 && told, "the designated pig: " + all + " told " + told);
+                    helper.assertTrue(doses[1] == 0, "the cow nobody designates: " + all);
+                    helper.assertTrue(doses[2] > 0, "the tagged llama: " + all);
+                }))
+                .thenSucceed();
+    }
 
     /** Le danger d'un mod est relevé comme ceux du moteur : protections, puis règles. */
     @GameTest(template = "empty", batch = "envApplyHazard", timeoutTicks = 300)

@@ -129,6 +129,8 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<fr.eriniumgroup.space.api.environment.StarlightLaw> starlightLaws = new Registry<>("starlight law");
     final Registry<fr.eriniumgroup.space.api.environment.LeakLaw> leakLaws = new Registry<>("leak law");
     final Registry<DeclaredHazard> hazards = new Registry<>("hazard");
+    final Registry<java.util.function.Predicate<net.minecraft.world.entity.LivingEntity>> exposedEntities =
+            new Registry<>("exposed entities");
 
     /** Un danger d'un mod et son intensité. */
     record DeclaredHazard(Hazard hazard, fr.eriniumgroup.space.api.environment.HazardSource source) {
@@ -270,7 +272,7 @@ public final class Registrations extends RegisterSpaceEvent {
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, scenarios, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
-                airtightRules, environmentRules, environmentProtections, hazards, breathableGases, breathRules, temperatureLaws, sunlightLaws,
+                airtightRules, environmentRules, environmentProtections, hazards, exposedEntities, breathableGases, breathRules, temperatureLaws, sunlightLaws,
                 starlightLaws, leakLaws, solarLaws, meteorTrajectories,
                 meteorCraters, radialGravityRules, atmosphereDragRules, flightZones, cellSpaces, flightArrangements, bodyDecorators,
                 dominanceRules));
@@ -361,6 +363,11 @@ public final class Registrations extends RegisterSpaceEvent {
             throw new IllegalArgumentException("the engine reads " + hazard.id() + " itself");
         }
         hazards.add(hazard.id(), new DeclaredHazard(hazard, source), mod());
+    }
+
+    @Override
+    public void exposedEntities(Id id, java.util.function.Predicate<net.minecraft.world.entity.LivingEntity> exposed) {
+        exposedEntities.add(id, exposed, mod());
     }
 
     @Override

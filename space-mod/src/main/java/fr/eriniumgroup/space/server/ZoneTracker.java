@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import net.minecraft.world.entity.Entity;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.zones.SubjectKind;
@@ -27,12 +28,12 @@ final class ZoneTracker {
     record Subject(UUID id, SubjectKind kind) {
     }
 
-    /** Un joueur ou un véhicule à ce relevé, et les zones qui le contiennent. */
+    /** Un joueur, un véhicule ou une entité suivie à ce relevé, et les zones qui le contiennent. */
     record Present(Object who, List<ZoneSnapshot> zones) {
     }
 
     private static final class Member {
-        /** Le dernier joueur ({@link ServerPlayer}) ou véhicule ({@link Vessel}) vu : pour annoncer son départ. */
+        /** Le dernier joueur, véhicule ({@link Vessel}) ou entité vu : pour annoncer son départ. */
         private Object who;
         /** Les zones où il est, chacune telle qu'il l'a vue la dernière fois. */
         private final Map<UUID, Zone> zones = new LinkedHashMap<>();
@@ -99,7 +100,7 @@ final class ZoneTracker {
                 Zone zone = member.zones.get(id);
                 if (zone != null) {
                     hook(zone, member.who, (type, player) -> type.onTick(zone, player),
-                            (type, vessel) -> type.onTick(zone, vessel));
+                            (type, vessel) -> type.onTick(zone, vessel), (type, entity) -> type.onEntityTick(zone, entity));
                 }
             }
         }
@@ -129,7 +130,8 @@ final class ZoneTracker {
         member.zones.put(zone.id(), zone);
         Object who = member.who;
         announce(() -> {
-            hook(zone, who, (type, player) -> type.onEnter(zone, player), (type, vessel) -> type.onEnter(zone, vessel));
+            hook(zone, who, (type, player) -> type.onEnter(zone, player), (type, vessel) -> type.onEnter(zone, vessel),
+                    (type, entity) -> type.onEntityEnter(zone, entity));
             SpaceServer.guard("zone enter listeners", () -> MinecraftForge.EVENT_BUS
                     .post(new ZoneEnterEvent(zone, subject.id(), subject.kind())));
         });
@@ -142,7 +144,8 @@ final class ZoneTracker {
         }
         Object who = member.who;
         announce(() -> {
-            hook(zone, who, (type, player) -> type.onLeave(zone, player), (type, vessel) -> type.onLeave(zone, vessel));
+            hook(zone, who, (type, player) -> type.onLeave(zone, player), (type, vessel) -> type.onLeave(zone, vessel),
+                    (type, entity) -> type.onEntityLeave(zone, entity));
             SpaceServer.guard("zone leave listeners", () -> MinecraftForge.EVENT_BUS
                     .post(new ZoneLeaveEvent(zone, subject.id(), subject.kind())));
         });
@@ -165,11 +168,13 @@ final class ZoneTracker {
     }
 
     private static void hook(Zone zone, Object who, BiConsumer<ZoneType, ServerPlayer> player,
-            BiConsumer<ZoneType, Vessel> vessel) {
+            BiConsumer<ZoneType, Vessel> vessel, BiConsumer<ZoneType, Entity> entity) {
         EriniumSpace.registrations().zoneTypes.get(zone.type()).ifPresent(type -> ModCalls.tell(
                 "zone type " + zone.type(), () -> {
                     if (who instanceof ServerPlayer found) {
                         player.accept(type, found);
+                    } else if (who instanceof Entity other) {
+                        entity.accept(type, other);
                     } else {
                         vessel.accept(type, (Vessel) who);
                     }

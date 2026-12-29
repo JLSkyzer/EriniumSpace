@@ -92,6 +92,7 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 22. Liste des dangers fermée (radiation, froid, chaud, vide). `A\environment\Hazard.java:9`. Dangers déclarables. M
     - **Levé (29/12).** `Hazard` est un identifiant, les quatre du moteur en sont des constantes ; `RegisterSpaceEvent.hazard` en ajoute, relevés comme les autres.
 23. Les créatures ne sont jamais exposées ; les zones les ignorent. `S\EnvironmentEffects.java:128`, `A\zones\SubjectKind.java:4`. M
+    - **Levé (29/12).** Étiquette `eriniumspace:exposed` ou `RegisterSpaceEvent.exposedEntities` : dose, événement et règles comme un joueur. Un type de zone qui le demande (`tracksEntities`) suit n'importe quelle entité. Par défaut, rien ne change.
 24. Température jour/nuit, soleil sans latitude, une seule étoile, fuite linéaire : lois non remplaçables une à une. `C\environment\ThermalModel.java:11-13`, `S\environment\BodyLayer.java:109,219`. M
     - **Levé (29/12).** `TemperatureLaw`, `SunlightLaw` (latitude), `StarlightLaw` (plusieurs étoiles) et `LeakLaw`, chacune choisie par monde ou par astre (`environment.laws.*`) ; les lois du moteur restent par défaut.
 25. Un protecteur ne peut que réduire un danger ; seuils et air respirable globaux ; les morts-vivants ne suffoquent jamais. `S\environment\Protections.java:26`, `S\environment\BreathApplier.java:66`. P

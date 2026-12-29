@@ -1,5 +1,7 @@
 package fr.eriniumgroup.space.server;
 
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.Entity;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
 import fr.eriniumgroup.space.api.vessels.Vessel;
@@ -29,6 +31,7 @@ import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.zones.ZoneGrid;
 import fr.eriniumgroup.space.core.zones.ZoneRecord;
 import fr.eriniumgroup.space.core.zones.ZoneRegistry;
+import java.util.HashSet;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -732,7 +735,41 @@ final class ZoneServiceImpl implements ZoneService {
                     new ZoneTracker.Present(vessel,
                             containing(index, context, placed, known, place(vessel, context))));
         }
+        entities(index, context, placed, now);
         tracker.apply(now, id -> record(id).isPresent());
+    }
+
+    /** Les autres entités, pour les zones dont le type les suit : sans aucun, aucune n'est regardée. */
+    private void entities(Index index, MotionContext context, Map<Indexed, Located> placed,
+            Map<ZoneTracker.Subject, ZoneTracker.Present> now) {
+        Set<Id> following = new HashSet<>();
+        for (ZoneType type : types.zoneTypes.all()) {
+            if (ModCalls.allows("tracksEntities of zone type " + type.id(), type::tracksEntities)) {
+                following.add(type.id());
+            }
+        }
+        if (following.isEmpty()) {
+            return;
+        }
+        Predicate<ZoneRecord> known = record -> following.contains(record.type());
+        for (ServerLevel level : space.server().getAllLevels()) {
+            for (Entity entity : level.getAllEntities()) {
+                if (entity instanceof Player || entity.isRemoved()) {
+                    continue;
+                }
+                Place place = new Place(Convert.dimension(level),
+                        new Vec3d(entity.getX(), entity.getY(), entity.getZ()),
+                        spaceAt(level, entity.blockPosition(), context));
+                List<ZoneSnapshot> inside = containing(index, context, placed, known, place).stream()
+                        .filter(zone -> types.zoneTypes.get(zone.type()).map(type -> ModCalls.allows(
+                                "tracks of zone type " + type.id(), () -> type.tracks(zone, entity))).orElse(false))
+                        .toList();
+                if (!inside.isEmpty()) {
+                    now.put(new ZoneTracker.Subject(entity.getUUID(), SubjectKind.ENTITY),
+                            new ZoneTracker.Present(entity, inside));
+                }
+            }
+        }
     }
 
     private Place place(ServerPlayer player, MotionContext context) {

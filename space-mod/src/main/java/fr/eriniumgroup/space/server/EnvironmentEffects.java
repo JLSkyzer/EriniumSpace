@@ -1,5 +1,8 @@
 package fr.eriniumgroup.space.server;
 
+import java.util.LinkedHashMap;
+import java.util.function.Predicate;
+import fr.eriniumgroup.space.api.environment.EnvironmentTags;
 import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.config.Setting;
 import fr.eriniumgroup.space.EriniumSpace;
@@ -79,6 +82,8 @@ final class EnvironmentEffects {
     private final ExposureSampler<LivingEntity> creatures = new ExposureSampler<>();
     /** Les créatures qui ne sont pas des joueurs. */
     private final Set<LivingEntity> living = new LinkedHashSet<>();
+    /** Les créatures que l'étiquette ou un mod expose, telles qu'au dernier tour des sujets. */
+    private final Map<UUID, LivingEntity> exposed = new LinkedHashMap<>();
     /** Le tick du dernier relevé de chaque sujet : la durée que couvre le suivant. */
     private final Map<UUID, Long> sampled = new HashMap<>();
     private final Map<UUID, Listener> listeners = new HashMap<>();
@@ -140,6 +145,13 @@ final class EnvironmentEffects {
         for (Vessel vessel : space.vessels().all()) {
             everyone.add(new Target(SubjectKind.VESSEL, vessel.id()));
         }
+        exposed.clear();
+        for (LivingEntity creature : living) {
+            if (isExposed(creature)) {
+                exposed.put(creature.getUUID(), creature);
+                everyone.add(new Target(SubjectKind.ENTITY, creature.getUUID()));
+            }
+        }
         return everyone;
     }
 
@@ -150,11 +162,43 @@ final class EnvironmentEffects {
     }
 
     private void sample(Target target) {
-        if (target.kind() == SubjectKind.PLAYER) {
-            player(target.id());
-        } else {
-            vessel(target.id());
+        switch (target.kind()) {
+            case PLAYER -> player(target.id());
+            case VESSEL -> vessel(target.id());
+            case ENTITY -> creature(target.id());
         }
+    }
+
+    /** Désignée par l'étiquette {@code eriniumspace:exposed} ou par un mod. */
+    private boolean isExposed(LivingEntity creature) {
+        if (creature.getType().is(EnvironmentTags.EXPOSED)) {
+            return true;
+        }
+        for (Predicate<LivingEntity> designation : EriniumSpace.registrations().exposedEntities.all()) {
+            try {
+                if (designation.test(creature)) {
+                    return true;
+                }
+            } catch (RuntimeException | LinkageError error) {
+                report(Id.parse("eriniumspace:exposed_entities"), error);
+            }
+        }
+        return false;
+    }
+
+    private void creature(UUID id) {
+        LivingEntity creature = exposed.get(id);
+        if (creature == null || creature.isRemoved() || !creature.isAlive()
+                || !(creature.level() instanceof ServerLevel level)) {
+            sampled.remove(id);
+            return;
+        }
+        if (creature.isInvulnerable()) {
+            sampled.put(id, (long) space.server().getTickCount());
+            return;
+        }
+        expose(new Subject(SubjectKind.ENTITY, id, Optional.empty(), Optional.of(creature)),
+                reading(level, creature.blockPosition()), place(creature), creature::isAlive);
     }
 
     private void player(UUID id) {
@@ -421,6 +465,12 @@ final class EnvironmentEffects {
         if (entity instanceof LivingEntity creature) {
             release(creature);
             living.remove(creature);
+            // Morte ou détruite, sa dose part avec elle ; déchargée ou partie ailleurs, elle la garde.
+            Entity.RemovalReason reason = creature.getRemovalReason();
+            if (!(creature instanceof Player) && reason != null && reason.shouldDestroy()
+                    && exposed.remove(creature.getUUID()) != null && radiation.dose(creature.getUUID()) > 0) {
+                setDose(creature.getUUID(), 0);
+            }
         } else {
             gravity.forget(entity);
         }

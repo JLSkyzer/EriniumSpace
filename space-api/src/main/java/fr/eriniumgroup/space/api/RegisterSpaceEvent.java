@@ -435,6 +435,16 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
             fr.eriniumgroup.space.api.environment.HazardSource source);
 
     /**
+     * Désigne des créatures, autres que les joueurs, que le moteur expose aux dangers comme eux. Demandé souvent : rapide,
+     * sans effet de bord.
+     *
+     * @param id      l'identifiant de cette désignation
+     * @param exposed vrai pour une créature à exposer
+     */
+    public abstract void exposedEntities(Id id,
+            java.util.function.Predicate<net.minecraft.world.entity.LivingEntity> exposed);
+
+    /**
      * Donne à un espace de noms son propre quota de météorites en vol : celles dont le genre
      * ({@code MeteorSpec.kind}) est dans cet espace ne comptent plus dans {@code meteors.maxActive}, seulement dans ce
      * quota. {@code meteors.maxActive} à 0 arrête tout de même toutes les météorites ; la limite par lieu

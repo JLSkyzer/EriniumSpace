@@ -21,19 +21,19 @@ public interface EnvironmentProtection {
     /**
      * {@return le facteur du danger qui atteint cette entité : 1 en entier, 0 pas du tout}
      *
-     * @param entity le joueur
+     * @param entity le joueur, ou une créature exposée
      * @param hazard le danger
      */
     double factor(Entity entity, Hazard hazard);
 
     /**
-     * {@return la même pour un sujet} Par défaut, celle du joueur, et 1 pour un véhicule : un blindage de véhicule
-     * redéfinit ceci.
+     * {@return la même pour un sujet} Par défaut, celle de sa créature (joueur ou créature exposée), et 1 pour un
+     * véhicule : un blindage de véhicule redéfinit ceci.
      *
      * @param subject qui
      * @param hazard  le danger
      */
     default double factor(Subject subject, Hazard hazard) {
-        return subject.player().map(player -> factor(player, hazard)).orElse(1.0);
+        return subject.entity().map(found -> factor(found, hazard)).orElse(1.0);
     }
 }

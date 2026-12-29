@@ -360,6 +360,10 @@ for a zone fixed to a world, to give it to AxionEngine. Data packs declare zones
 `data/<pack>/eriniumspace/zones/<name>.json`; the format, the `/space zone` commands and the limits are in
 [CONFIGURATION.md](CONFIGURATION.md), "Zones".
 
+A zone type sees players and craft. One that also wants other entities says so: `tracksEntities()` true, then
+`tracks(zone, entity)` picks them, and `onEntityEnter`, `onEntityTick`, `onEntityLeave` and the zone events (kind
+`ENTITY`) follow them. Every loaded entity of every world is then looked at on each sample: ask only if you need it.
+
 ## Sealed volumes (Java)
 
 ```java
@@ -397,7 +401,9 @@ public static void register(RegisterSpaceEvent event) {
 }
 ```
 
-- A **subject** is a player or a vehicle. Its exposure is computed every `environment.sampleTicks`. A creative or
+- A **subject** is a player, a vehicle, or a creature you expose: an entity type tagged `eriniumspace:exposed`, or one
+  `RegisterSpaceEvent.exposedEntities(id, creature -> ...)` picks. It then has its dose, its event and the rules like a
+  player (`subject.entity()`), and its dose goes with it when it dies. Exposure is computed every `environment.sampleTicks`. A creative or
   spectator player is not exposed.
 - `value` is sieverts per hour for radiation, the kelvins beyond the threshold for cold and heat, the kilopascals short
   of the threshold for vacuum, after protections (multiplied together: under 1 they shield, over 1 they make it worse, a

@@ -17,6 +17,12 @@ public final class EnvironmentTags {
     /** Les morts-vivants qui ont besoin d'air quand même. */
     public static final TagKey<EntityType<?>> NEEDS_AIR = tag("needs_air");
 
+    /**
+     * Les créatures, autres que les joueurs, que le moteur expose aux dangers comme eux : dose de rayonnement, événement
+     * et règles. {@code RegisterSpaceEvent.exposedEntities} le dit créature par créature.
+     */
+    public static final TagKey<EntityType<?>> EXPOSED = tag("exposed");
+
     /** Les entités dont le moteur ne change pas la pesanteur, vivantes ou non : un mod s'en charge lui-même. */
     public static final TagKey<EntityType<?>> KEEPS_ITS_GRAVITY = tag("keeps_its_gravity");
 
