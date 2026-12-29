@@ -572,3 +572,11 @@ Rien n'a été vu sur un vrai client. **Non vu** :
 - En vol près de Terra ou de Cinder : le skiff freine et tombe doucement ; il sort encore de l'atmosphère et rejoint la Lune.
 - Un engin avec `aero` (la luge à réaction d'AxionEngine) : la traînée ressentie, à la montée et à la redescente.
 - La zone d'air reçue par un client : AxionEngine prédit le même frein, sans saccade.
+
+# Limites levées : mondes, vols, passages (audit A1 à A11, 29/12)
+
+- [x] A1 à A8, A10, A11 levées ; A9 en partie (`retype` fait ; poser ensemble deux véhicules amarrés reste à faire,
+  taille G, chez nous ; `VesselState` reste fermée). États et preuves : `docs/AUDIT-LIMITES-2026-12-29.md`.
+- [x] Passes du 29/12 : moteur avec AxionEngine (un essai périmé, corrigé ensuite), `-PaxionOff` 578/578, `-Palone`
+  6/6, exemple 43/43.
+- [ ] Les autres lignes du groupe A de l'audit (A12 et suite).
