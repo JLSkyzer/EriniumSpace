@@ -46,7 +46,9 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 1. L'Overworld ne peut avoir ni jour ni météo du moteur. `S\Levels.java:209`. Loi sur demande explicite. M
    - **Levé (29/12).** `setClock`, `setWeather`, la commande et les lois écrites par une surface acceptent l'Overworld ; les mondes sans loi la suivent. Sa graine reste celle de la partie (Minecraft).
 2. Impossible de choisir la vitesse, l'orientation ou la surface d'une entrée d'atmosphère : chute verticale imposée. Seuils globaux. `S\Atmospheres.java:184-191, 245-257`. Accesseurs sur l'événement, réglage par astre. P
+   - **Levé (29/12).** Composant d'astre `eriniumspace:atmosphere_entry` (seuil, vitesse, remise à plat, surface, voile, durée) ; `AtmosphereEntryEvent` choisit surface, endroit, vitesse, assiette, voile et durée.
 3. Deux mods ne peuvent pas habiller l'entrée d'atmosphère : un seul voile par effet. `M\client\PassageVeils.java:24`, `S\Atmospheres.java:114,441`. Effet choisi par événement ou par astre. P
+   - **Levé (29/12).** Le voile se choisit par astre ou par événement (entrée et sortie), avec ses données ; chaque mod déclare le sien sous son identifiant, la priorité des événements Forge départage.
 4. Aucun passage de moins de 44 ticks, aucun trajet plus court que le minimum global. `S\Transits.java:45`, `S\VesselServiceImpl.java:546`. P
    - **Levé (29/12).** `TransitRequest.minimumTicks`, réglage `transit.playerMinimumTicks`, `TrajectoryPlanner.minimumDuration` et `travel.minimumSeconds` à `0`. Les passages d'atmosphère se règlent aussi par événement et par astre (ligne 2).
 5. Impossible d'interdire à un joueur une destination du moteur (orbite, surface, véhicule, objet, région). `A\vessels\DestinationType.java:77`, `S\EngineTypes.java`. `VesselType.mayTravel`. P

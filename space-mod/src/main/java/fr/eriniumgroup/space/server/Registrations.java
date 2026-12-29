@@ -10,6 +10,7 @@ import fr.eriniumgroup.space.api.clock.ClockPolicy;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.api.environment.AirtightRule;
+import fr.eriniumgroup.space.api.bodies.AtmosphereEntry;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
 import fr.eriniumgroup.space.api.environment.EnvironmentProtection;
@@ -133,6 +134,7 @@ public final class Registrations extends RegisterSpaceEvent {
         zoneShapes.add(ZoneShapes.CELLS, ZoneShapes.cellSets(), EriniumSpace.ID);
         zoneTypes.add(EnvironmentOverride.TYPE, new EnvironmentOverrideType(), EriniumSpace.ID);
         components.add(BodyEnvironment.KEY.id(), BodyEnvironment.KEY, EriniumSpace.ID);
+        components.add(AtmosphereEntry.KEY.id(), AtmosphereEntry.KEY, EriniumSpace.ID);
         altitudeLaws.add(BuiltinAltitudeLaws.EXPONENTIAL_FADE, exponentialFade(), EriniumSpace.ID);
         skyLaws.add(BuiltinSkyVisibility.DAYLIGHT, daylight(), EriniumSpace.ID);
     }

@@ -7,7 +7,9 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.event.AtmosphereEntryEvent;
 import fr.eriniumgroup.space.api.event.AtmosphereExitEvent;
+import fr.eriniumgroup.space.api.transit.TransitService;
 import fr.eriniumgroup.space.api.event.TravelPermissionEvent;
 import fr.eriniumgroup.space.api.event.VesselArriveEvent;
 import fr.eriniumgroup.space.api.event.VesselDepartEvent;
@@ -41,6 +43,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.level.Level;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -361,6 +364,65 @@ public final class VehicleGameTests {
             }
             helper.succeed();
         });
+    }
+
+    /** L'entrée d'atmosphère d'un trajet se choisit : la surface, l'assiette, le voile et ce qu'il dure. */
+    @GameTest(template = "empty", batch = "vehicles_entry_chosen", timeoutTicks = 20000)
+    public static void aModChoosesTheSurfaceTheAttitudeAndTheVeilOfAnEntry(GameTestHelper helper) {
+        SpaceService space = space(helper);
+        VesselService vessels = space.vessels();
+        Body moon = space.universe().body(MOON).orElseThrow();
+        Id second = Id.parse("eriniumspace:second");
+        Id nether = Id.parse("minecraft:the_nether");
+        space.bodies().put(moon.toBuilder().surface(Surface.builder(second, nether).arrival(8, 8).heights(90, 200)
+                .build()).build());
+        ServerPlayer pilot = TestPlayers.connected(helper);
+        Vessel ship = ship(space, TestDeclarations.HULL, null);
+        vessels.board(ship.id(), pilot, CrewMember.PILOT);
+        Id veil = Id.parse("eriniumspace:test_entry");
+        Quat turned = new Quat(0, 1, 0, 0);
+        List<Id> proposed = new ArrayList<>();
+        Consumer<AtmosphereEntryEvent> choose = listen(AtmosphereEntryEvent.class, e -> {
+            if (e.vessel().map(found -> found.id().equals(ship.id())).orElse(false)) {
+                proposed.add(e.effect());
+                e.setSurface(e.body().surface(second).orElseThrow());
+                e.setOrientation(before -> turned);
+                e.setEffect(veil);
+                e.effectData().putInt("Test", 7);
+                e.setMinimumTicks(80);
+            }
+        });
+        vessels.travel(ship.id(), Destination.surface(MOON, Surface.MAIN, 40, -24));
+        arrive(helper, ship);
+        MinecraftForge.EVENT_BUS.unregister(choose);
+        helper.assertTrue(proposed.equals(List.of(TransitService.ATMOSPHERE)), "proposed veil " + proposed);
+        List<SpaceNetwork.Transit> packets = new ArrayList<>();
+        helper.startSequence()
+                .thenIdle(60)
+                .thenExecute(() -> {
+                    TestPlayers.drainTransits(pilot, packets);
+                    helper.assertTrue(space.transits().pending(pilot.getUUID()), "left before the 80 ticks asked for");
+                    helper.assertTrue(packets.stream().anyMatch(packet -> packet.effect() != null
+                            && packet.effect().toString().equals(veil.toString()) && packet.data().getInt("Test") == 7
+                            && !packet.data().getBoolean("exit")), "veil packets " + packets);
+                })
+                .thenWaitUntil(() -> {
+                    VesselState state = vessels.get(ship.id()).orElseThrow().state();
+                    helper.assertTrue(state instanceof VesselState.Landed, "still " + state);
+                })
+                .thenExecute(() -> {
+                    VesselState.Landed landed = (VesselState.Landed) vessels.get(ship.id()).orElseThrow().state();
+                    helper.assertTrue(landed.surface().equals(second) && landed.at().dimension().equals(nether)
+                            && landed.at().position().equals(new Vec3d(40.5, 90, -23.5)), "landed " + landed);
+                    helper.assertTrue(landed.at().orientation().equals(turned), "attitude " + landed.at().orientation());
+                    helper.assertTrue(pilot.level().dimension() == Level.NETHER, "the pilot is in "
+                            + pilot.level().dimension().location());
+                    vessels.park(ship.id(), Destination.orbit(MOON));
+                    vessels.remove(ship.id());
+                    helper.getLevel().getServer().getPlayerList().remove(pilot);
+                    space.bodies().reset(MOON);
+                })
+                .thenSucceed();
     }
 
     /** L'entrée place exactement à l'altitude d'arrivée, sans regarder le terrain ; l'équipage suit, animal compris. */

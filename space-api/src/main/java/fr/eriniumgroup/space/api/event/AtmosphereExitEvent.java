@@ -1,13 +1,17 @@
 package fr.eriniumgroup.space.api.event;
 
+import fr.eriniumgroup.space.api.transit.TransitService;
 import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
@@ -33,6 +37,9 @@ public class AtmosphereExitEvent extends Event {
     private ResourceKey<Level> level;
     private BlockPos destination;
     private boolean leaving;
+    private Id effect = TransitService.ATMOSPHERE;
+    private final CompoundTag effectData = new CompoundTag();
+    private OptionalInt minimumTicks = OptionalInt.empty();
 
     /**
      * Construit par le moteur.
@@ -106,6 +113,44 @@ public class AtmosphereExitEvent extends Event {
     public void setDestination(ResourceKey<Level> world, BlockPos at) {
         level = Objects.requireNonNull(world, "world");
         destination = Objects.requireNonNull(at, "at");
+    }
+
+    /** {@return le voile montré aux joueurs qui partent} */
+    public Id effect() {
+        return effect;
+    }
+
+    /**
+     * Choisit le voile : un {@code PassageVeil} déclaré côté client sous ce nom. Proposé : celui de l'astre
+     * ({@code eriniumspace:atmosphere_entry}), sinon {@code eriniumspace:atmosphere}.
+     *
+     * @param value son identifiant ; inconnu d'un client, il montre le voile par défaut
+     */
+    public void setEffect(Id value) {
+        effect = Objects.requireNonNull(value, "value");
+    }
+
+    /** {@return ce que le voile reçoit ({@code exit}, {@code body}), à compléter à volonté} */
+    public CompoundTag effectData() {
+        return effectData;
+    }
+
+    /** {@return les ticks que le passage attend au moins ; vide : ceux du serveur} */
+    public OptionalInt minimumTicks() {
+        return minimumTicks;
+    }
+
+    /**
+     * Change la durée du voile ({@code TransitRequest.minimumTicks}).
+     *
+     * @param ticks les ticks, zéro ou plus
+     * @throws IllegalArgumentException s'il est négatif
+     */
+    public void setMinimumTicks(int ticks) {
+        if (ticks < 0) {
+            throw new IllegalArgumentException("negative minimum ticks " + ticks);
+        }
+        minimumTicks = OptionalInt.of(ticks);
     }
 
     /** {@return si la sortie a lieu} */

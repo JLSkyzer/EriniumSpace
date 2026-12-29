@@ -115,6 +115,12 @@ retiré fait lâcher le corps (`aClosedWorldIsNotAWreck`) ; le lien et l'état r
 La tâche 11 (29/12) n'ajoute aucune demande : la nébuleuse de l'exemple, fixée au monde de vol, freine le skiff par ce
 que la forme poussée donne déjà (densité de la zone lue par `view.environment()` dans son contrôleur).
 
+**Demande née des limites levées (29/12)**
+
+| n° | Besoin | Forme attendue | État constaté |
+|---|---|---|---|
+| **D16** | Ne pas perdre une vitesse verticale imposée pendant l'attente d'un chunk (R-649) | `ImposedVelocity.linear` reprend ce qu'un mod a demandé dès que la demande bouge l'engin, vertical compris | `linear` ne garde la demande que si sa composante horizontale atteint `TerrainGuard.MIN_SPEED` : un engin qui arrive dans un monde et reçoit aussitôt `setLinearVelocity(0, -35, 0)` repart de 0 (mesuré le 29/12 : −1,99 m/s trois ticks plus tard, la seule pesanteur). Provisoire chez nous : une vitesse choisie par un mod est redite à chaque tick jusqu'à ce que l'engin la prenne (`Passages.repeatMotions`) |
+
 Restent aussi sans effet sur les joueurs les zones de gravité d'AxionEngine : le moteur applique les siennes lui-même,
 rien n'est demandé pour lui.
 

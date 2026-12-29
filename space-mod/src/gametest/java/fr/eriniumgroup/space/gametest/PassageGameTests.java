@@ -9,7 +9,9 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.bodies.AtmosphereEntry;
 import fr.eriniumgroup.space.api.event.AtmosphereEntryEvent;
+import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.api.event.AtmosphereExitEvent;
 import fr.eriniumgroup.space.api.event.LandingEvent;
 import fr.eriniumgroup.space.api.event.TakeoffEvent;
@@ -195,6 +197,59 @@ public final class PassageGameTests {
                 .thenSucceed();
     }
 
+    /** Un astre écrit comment on entre chez lui ; un mod a le dernier mot sur la vitesse et l'assiette. */
+    @GameTest(template = "empty", batch = "passageEntryBody", timeoutTicks = 800)
+    public static void anEntryFollowsWhatTheBodyWritesAndWhatAModDecides(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Trip trip = new Trip(helper, 34);
+        Body home = trip.space.universe().body(HOME).orElseThrow();
+        double[] proposed = new double[1];
+        double[] arrived = new double[1];
+        Consumer<Event> decide = event -> {
+            if (event instanceof AtmosphereEntryEvent entry && entry.vessel().map(v -> v.id().equals(trip.id))
+                    .orElse(false)) {
+                proposed[0] = entry.velocity().apply(new fr.eriniumgroup.space.core.coordinates.Vec3d(5, -100, 0)).y();
+                entry.setVelocity(before -> new fr.eriniumgroup.space.core.coordinates.Vec3d(0, -35, 0));
+            }
+        };
+        helper.startSequence()
+                .thenWaitUntil(trip::loaded)
+                // Au-delà de 3 rayons de Terra (10 000 m) : il vole, un pilote monte (un engin n'est simulé que près d'un joueur).
+                .thenExecute(() -> {
+                    trip.vessel(TestDeclarations.CRAFT);
+                    trip.vessels.fly(trip.id, Ref.body(HOME), new Vec3d(0, 40_000, 0));
+                })
+                .thenWaitUntil(trip::flyingWithBody)
+                .thenExecute(() -> trip.pilot(GameType.SURVIVAL))
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    // À 3 rayons et 60 m/s, écrits par l'astre.
+                    trip.space.bodies().put(AtmosphereEntry.KEY.set(home.toBuilder(), AtmosphereEntry.builder()
+                            .factor(3).speed(60).build()).build());
+                    listen(AtmosphereEntryEvent.class, decide);
+                    trip.vessels.fly(trip.id, Ref.body(HOME), new Vec3d(0, 25_000, 0));
+                })
+                .thenWaitUntil(trip::expectLanded)
+                // La plus vite chute lue dans la demi-seconde : le moteur physique la prend un peu après, puis l'air la freine.
+                .thenExecute(() -> {
+                    for (int after = 1; after <= 10; after++) {
+                        helper.runAfterDelay(after,
+                                () -> arrived[0] = Math.min(arrived[0], trip.body().velocity().y()));
+                    }
+                })
+                .thenIdle(11)
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(decide);
+                    trip.space.bodies().reset(HOME);
+                    helper.assertTrue(proposed[0] == -60, "the body writes 60 m/s, the event proposed " + proposed[0]);
+                    helper.assertTrue(arrived[0] <= -25, "the mod asked for 35 m/s down, it falls at " + arrived[0]);
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
     @GameTest(template = "empty", batch = "passageBounce", timeoutTicks = 800)
     public static void noBounceBetweenExitAndEntry(GameTestHelper helper) {
         if (AxionBodyGameTests.skipped(helper)) {
@@ -352,7 +407,19 @@ public final class PassageGameTests {
                 .thenExecute(() -> {
                     pilot[0] = trip.pilot(GameType.SURVIVAL);
                     MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, VesselArriveEvent.class, arrive);
+                    // Le voile écrit par l'astre quitté habille aussi le départ d'un trajet.
+                    Body home = trip.space.universe().body(HOME).orElseThrow();
+                    trip.space.bodies().put(AtmosphereEntry.KEY.set(home.toBuilder(), AtmosphereEntry.builder()
+                            .effect(Id.parse("eriniumspace:test_departure")).build()).build());
+                    List<SpaceNetwork.Transit> packets = new ArrayList<>();
+                    TestPlayers.drainTransits(pilot[0], packets);
+                    packets.clear();
                     trip.vessels.travel(trip.id, Destination.orbit(MOON));
+                    TestPlayers.drainTransits(pilot[0], packets);
+                    trip.space.bodies().reset(HOME);
+                    helper.assertTrue(packets.stream().anyMatch(packet -> packet.effect() != null
+                            && packet.effect().toString().equals("eriniumspace:test_departure")
+                            && packet.data().getBoolean("exit")), "departure veil " + packets);
                 })
                 .thenWaitUntil(() -> {
                     helper.assertTrue(trip.body().location().dimension().equals(ZONE), "not in the zone yet");

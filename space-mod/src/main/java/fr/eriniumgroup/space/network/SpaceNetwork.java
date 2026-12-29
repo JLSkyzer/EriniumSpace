@@ -197,6 +197,15 @@ public final class SpaceNetwork {
                 ? Optional.of(copy.readByte()) : Optional.empty();
     }
 
+    /** Le message de passage que porte ce paquet, s'il en est un : pour les essais. */
+    public static Optional<Transit> transitMessage(ResourceLocation channel, FriendlyByteBuf data) {
+        FriendlyByteBuf copy = new FriendlyByteBuf(data.duplicate());
+        return channel.equals(NAME) && copy.readableBytes() > 1 && copy.readUnsignedByte() == transitIndex
+                ? Optional.of(new Transit(copy.readByte(), copy.readResourceLocation(),
+                        copy.readNullable(FriendlyByteBuf::readResourceLocation), copy.readNbt()))
+                : Optional.empty();
+    }
+
     private static Optional<byte[]> body(ResourceLocation channel, FriendlyByteBuf data, int index) {
         FriendlyByteBuf copy = new FriendlyByteBuf(data.duplicate());
         return channel.equals(NAME) && copy.readableBytes() > 0 && copy.readUnsignedByte() == index

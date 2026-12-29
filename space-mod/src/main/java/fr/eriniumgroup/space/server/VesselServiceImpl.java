@@ -651,7 +651,8 @@ final class VesselServiceImpl implements VesselService {
         if (!space.passages().start(new Passages.Order(id, to, at, before,
                 (body, place) -> derived ? reoriented(next, place) : next, velocity,
                 derived ? heading -> heading : null, derived,
-                record -> record.state().equals(next), exit, null, arrived, back))) {
+                record -> record.state().equals(next), space.atmospheres().departureVeil(before, exit), arrived,
+                back))) {
             back.run();
             throw unreachable("the craft of vessel " + id + " cannot leave now");
         }

@@ -681,6 +681,7 @@ public final class SpaceServer {
         }
         long before = System.nanoTime();
         guard("flights", () -> flights.tick());
+        guard("arrival velocities", passages::repeatMotions);
         flightNanos += System.nanoTime() - before;
         // Après les vols et les passages : un engin qui vient de quitter la surface la perd dans le même tick.
         guard("altitude stretch", stretches::tick);

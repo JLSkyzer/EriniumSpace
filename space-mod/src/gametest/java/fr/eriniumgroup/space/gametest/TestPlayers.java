@@ -33,6 +33,18 @@ public final class TestPlayers {
         return player;
     }
 
+    /** Les messages de passage envoyés à ce joueur depuis la dernière lecture, voile compris. */
+    static void drainTransits(ServerPlayer player, List<SpaceNetwork.Transit> into) {
+        EmbeddedChannel channel = (EmbeddedChannel) player.connection.connection.channel();
+        channel.runPendingTasks();
+        Object message;
+        while ((message = channel.readOutbound()) != null) {
+            if (message instanceof ClientboundCustomPayloadPacket payload) {
+                SpaceNetwork.transitMessage(payload.getIdentifier(), payload.getData()).ifPresent(into::add);
+            }
+        }
+    }
+
     /** Les étapes de passage envoyées à ce joueur depuis la dernière lecture, dans l'ordre. */
     static void drainStages(ServerPlayer player, List<Byte> into) {
         EmbeddedChannel channel = (EmbeddedChannel) player.connection.connection.channel();

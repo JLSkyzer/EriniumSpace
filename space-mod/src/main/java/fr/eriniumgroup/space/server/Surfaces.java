@@ -318,7 +318,8 @@ final class Surfaces implements SurfaceService {
 
     /** La première surface d'un astre que le moteur peut préparer, la principale d'abord ; vide si le monde est déjà là. */
     private Optional<Found> preferred(Body body) {
-        Surface main = body.surface(Surface.MAIN).orElse(null);
+        Surface main = Atmospheres.settings(body).surface().flatMap(body::surface)
+                .or(() -> body.surface(Surface.MAIN)).orElse(null);
         if (main != null) {
             return world(main) == null && preparable(main) ? Optional.of(new Found(body, main)) : Optional.empty();
         }

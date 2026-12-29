@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.api.vessels.BodyLink;
 import fr.eriniumgroup.space.api.vessels.DockResult;
 import fr.eriniumgroup.space.api.vessels.BodySeat;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.api.transit.TransitRequest;
 import fr.eriniumgroup.space.api.transit.TransitService;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Quat;
@@ -20,6 +21,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -78,15 +80,26 @@ final class Passages {
      *                  44 ticks du voile), ou {@code null} pour imposer celle de {@code at}
      * @param keepSpin  vrai pour rendre à l'engin sa vitesse de rotation d'avant la copie
      * @param wanted    vrai tant que le passage a encore lieu d'être
-     * @param exit      le sens du voile : vers l'espace ou vers un monde
-     * @param body      l'astre dont le voile porte le nom, ou {@code null}
+     * @param veil      le voile montré à ce qui est à bord
      * @param arrived   ce qu'on fait une fois l'engin arrivé
      * @param failed    ce qu'on fait quand rien n'est parti
      */
     record Order(UUID vessel, ServerLevel to, WorldPos at, VesselState departure,
             BiFunction<PilotableBody, WorldPos, VesselState> arrival,
             @Nullable Function<PilotableBody, Vec3d> velocity, @Nullable UnaryOperator<Quat> heading, boolean keepSpin,
-            Predicate<FleetVessel> wanted, boolean exit, @Nullable Id body, Runnable arrived, Runnable failed) {
+            Predicate<FleetVessel> wanted, Veil veil, Runnable arrived, Runnable failed) {
+    }
+
+    /**
+     * Le voile d'un passage : son effet, ce qu'il reçoit, et les ticks qu'il demande (-1 : ceux du serveur).
+     */
+    record Veil(Id effect, CompoundTag data, int minimumTicks) {
+        /** Le voile du moteur, dans ce sens. */
+        static Veil atmosphere(boolean exit) {
+            CompoundTag data = new CompoundTag();
+            data.putBoolean("exit", exit);
+            return new Veil(TransitService.ATMOSPHERE, data, -1);
+        }
     }
 
     private static final class Run {
@@ -118,6 +131,19 @@ final class Passages {
      */
     private final Map<UUID, Set<Id>> awaiting = new HashMap<>();
     private int ticks;
+    /** Les vitesses choisies par un mod qu'un engin arrivé n'a pas encore prises. */
+    private final Map<UUID, Insisted> insisted = new LinkedHashMap<>();
+    private static final int INSIST_TICKS = 100;
+
+    private static final class Insisted {
+        private final Vec3d motion;
+        private int left = INSIST_TICKS;
+        private boolean asked;
+
+        private Insisted(Vec3d motion) {
+            this.motion = motion;
+        }
+    }
 
     Passages(SpaceServer space) {
         this.space = space;
@@ -213,8 +239,12 @@ final class Passages {
         pending.put(id, run);
         if (!occupants.isEmpty()) {
             run.veiled = true;
-            space.transits().request(order.to(), block(order.at())).passengers(occupants).preload(ARRIVAL_RADIUS)
-                    .effect(TransitService.ATMOSPHERE, veil(order))
+            TransitRequest request = space.transits().request(order.to(), block(order.at()));
+            if (order.veil().minimumTicks() >= 0) {
+                request.minimumTicks(order.veil().minimumTicks());
+            }
+            request.passengers(occupants).preload(ARRIVAL_RADIUS)
+                    .effect(order.veil().effect(), order.veil().data())
                     .validIf(entity -> entity.isAlive() && pending.get(id) == run)
                     .mover(moved -> swap(run, moved))
                     .start().whenComplete((moved, error) -> {
@@ -241,6 +271,35 @@ final class Passages {
         all.stream().filter(entity -> entity.isAlive() && entity.level() == level)
                 .forEach(entity -> present.put(entity.getUUID(), entity));
         return present;
+    }
+
+    /**
+     * Redit à l'engin de ce véhicule la vitesse qu'un mod lui a choisie, jusqu'à ce qu'il la prenne. AxionEngine retient
+     * un engin tant que ses chunks ne sont pas prêts, et jette alors une vitesse imposée sans composante horizontale.
+     */
+    void insist(UUID vessel, Vec3d motion) {
+        insisted.put(vessel, new Insisted(motion));
+    }
+
+    /** À chaque tick. */
+    void repeatMotions() {
+        for (Iterator<Map.Entry<UUID, Insisted>> all = insisted.entrySet().iterator(); all.hasNext(); ) {
+            Map.Entry<UUID, Insisted> entry = all.next();
+            Insisted wanted = entry.getValue();
+            PilotableBody body = space.vessels().pilotable(entry.getKey()).orElse(null);
+            if (body == null || pending.containsKey(entry.getKey()) || wanted.left-- <= 0) {
+                all.remove();
+                continue;
+            }
+            double close = Math.max(0.6, Math.min(2, wanted.motion.length() * 0.25));
+            if (wanted.asked && body.velocity().minus(wanted.motion).length() <= close) {
+                all.remove();
+                continue;
+            }
+            wanted.asked = true;
+            SpaceServer.guard("velocity of vessel " + entry.getKey(),
+                    () -> body.setMotion(wanted.motion, body.angularVelocity()));
+        }
     }
 
     void tick() {
@@ -540,14 +599,5 @@ final class Passages {
 
     private static BlockPos block(WorldPos at) {
         return Convert.block(at.position());
-    }
-
-    private CompoundTag veil(Order order) {
-        CompoundTag data = new CompoundTag();
-        data.putBoolean("exit", order.exit());
-        if (order.body() != null) {
-            data.putString("body", order.body().toString());
-        }
-        return data;
     }
 }

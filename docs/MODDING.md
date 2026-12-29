@@ -638,7 +638,24 @@ A pilotable craft goes from a surface to the flight zone and back with its crew,
   at the event's anchor, pushed past the entry threshold if the anchor is under it. An event that sets a destination
   keeps the crew behaviour of a bodiless vessel.
 - **In**: a flying craft under `flight.entryFactor` radii of a body with a surface arrives at its arrival column and
-  `entry_y`, never on the ground (`AtmosphereEntryEvent` may move the place or refuse).
+  `entry_y`, never on the ground.
+- **What an entry does is yours.** A body may write its own in the component `eriniumspace:atmosphere_entry`
+  (`AtmosphereEntry`, data pack or `AtmosphereEntry.KEY.set`), every field optional, the server's setting otherwise:
+
+  ```json
+  "components": {"eriniumspace:atmosphere_entry": {
+      "factor": 1.5, "speed": 40, "level": false, "surface": "mymod:base",
+      "effect": "mymod:plasma", "veil_ticks": 80}}
+  ```
+
+  Then `AtmosphereEntryEvent` has the last word: cancel it, or change `setSurface` (any surface of the body),
+  `setArrival`, `setVelocity` (from the speed at the moment of the passage), `setOrientation`, `setEffect`,
+  `effectData()` and `setMinimumTicks`. A speed the body or you choose is said again to the craft until it takes it
+  (AxionEngine holds a craft while its chunks load). It may be posted again for one arrival while the chosen world is being made: set
+  your choices each time. `AtmosphereExitEvent` has `setEffect`, `effectData()` and `setMinimumTicks` too; a trip leaving a surface wears the
+  veil its body writes. To dress
+  entries, declare a `PassageVeil` under **your own** id and name it on your bodies or in the event: two mods never claim
+  the same one, and Forge's event priority says who decides.
 - `travel`, `park`, `release`, `land` and `fly` take the craft with them; during a trip it waits, held, in the zone.
   Without a flight zone, a craft whose body lasts cannot leave its world (`UNREACHABLE`).
 - **A vessel whose craft is between two worlds refuses `travel`, `park`, `release`, `land`, `fly` and `abort` (`BUSY`).**
@@ -1149,7 +1166,8 @@ engine embodies it as soon as the chunk is there.
 that names it as the flight zone of a star system, `data/<ns>/eriniumspace/flight/<name>.json` (format in
 [`CONFIGURATION.md`](CONFIGURATION.md); the example's is `sol.json` over `dimension/flight.json`, a flat void). The
 engine sets that dimension's gravity and air to nothing. A craft entering an atmosphere again arrives at the surface's
-`entry_y`, falling at 20 m/s at most, nose level.
+`entry_y`, falling at 20 m/s at most, nose level (the server's defaults: a body or `AtmosphereEntryEvent` chooses
+otherwise).
 
 Where the craft appears in space is yours to choose: the engine proposes a low orbit, 2.5 radii from the centre, and
 `AtmosphereExitEvent.setAnchor` replaces it. The example puts its skiff 1.3 radii straight above the body it left
