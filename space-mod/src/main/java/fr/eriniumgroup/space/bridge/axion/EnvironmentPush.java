@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.bridge.axion;
 
+import java.util.UUID;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import javax.annotation.Nullable;
@@ -94,5 +95,9 @@ public final class EnvironmentPush {
      * @param acceleration dans le repère du monde de vol, en m/s²
      */
     public record Radial(Id body, Vec3d acceleration) {
+    }
+
+    /** Un engin d'AxionEngine, avec le véhicule du moteur qu'il est, {@code null} s'il n'en est pas un. */
+    public record Craft(UUID id, @Nullable UUID vessel, Vec3d at) {
     }
 }

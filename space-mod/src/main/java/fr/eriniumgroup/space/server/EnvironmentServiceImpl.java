@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import java.util.function.Predicate;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.config.SettingOverrides;
@@ -145,6 +146,21 @@ final class EnvironmentServiceImpl implements EnvironmentService {
                 (long) space.simulation().clock().time()));
     }
 
+    /**
+     * Les conditions là où est un engin, zones et régions comprises, sauf les zones qu'il porte : elles valent pour son
+     * intérieur, pas pour sa course.
+     */
+    Reading craft(ServerLevel level, Vec3d at, Predicate<Ref> own) {
+        without = own;
+        try {
+            return read(chain, new EnvironmentQuery(Optional.of(Convert.dimension(level)), at.x(), at.y(), at.z(),
+                    inSpace(level, BlockPos.containing(at.x(), at.y(), at.z())),
+                    (long) space.simulation().clock().time()));
+        } finally {
+            without = null;
+        }
+    }
+
     /** Vrai si une région dit la pesanteur à ce point d'un monde. */
     boolean regionsSayGravity(Id dimension, Vec3d at) {
         if (SpaceConfig.ENVIRONMENT_DISABLED.get().contains(RegionLayer.ID.toString())) {
@@ -163,7 +179,11 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     }
 
     private Reading outside(EnvironmentQuery query) {
-        Answer answer = sample(wide, query);
+        return read(wide, query);
+    }
+
+    private Reading read(EnvironmentChain layers, EnvironmentQuery query) {
+        Answer answer = sample(layers, query);
         boolean declares = query.pose().map(this::declares).orElseGet(() -> query.dimension()
                 .flatMap(id -> space.universe().universe().bodyAt(id, (int) query.x(), (int) query.y(), (int) query.z()))
                 .map(EnvironmentServiceImpl::declares).orElse(false));
@@ -245,6 +265,9 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     private Optional<Body> dominant(Universe now, Pose pose) {
         return now.dominantBodyAt(pose.position(), space.simulation().clock().time());
     }
+
+    /** Les zones écartées de la réponse en cours : celles de l'engin dont on demande la pesanteur. */
+    private Predicate<Ref> without;
 
     /** Les lois d'altitude, les mêmes pour les conditions, les engins et la vue des joueurs. */
     Altitudes altitudes() {
@@ -355,6 +378,13 @@ final class EnvironmentServiceImpl implements EnvironmentService {
 
     /** Les zones de conditions propres du point : d'un bloc d'un monde, ou d'un point de l'espace. */
     private List<Zone> zones(EnvironmentQuery query) {
+        Predicate<Ref> own = without;
+        List<Zone> covering = covering(query);
+        return own == null ? covering
+                : covering.stream().filter(zone -> !own.test(zone.anchor().around())).toList();
+    }
+
+    private List<Zone> covering(EnvironmentQuery query) {
         ServerLevel level = query.dimension().map(this::level).orElse(null);
         if (level != null) {
             return space.zones().overrides(level, BlockPos.containing(query.x(), query.y(), query.z()));

@@ -157,6 +157,7 @@ public final class SpaceConfig {
     public static final Setting<Boolean> AXION_ATMOSPHERE_DRAG;
     public static final Setting<Boolean> AXION_RADIAL_GRAVITY;
     public static final Setting<Integer> AXION_RADIAL_SAMPLE_TICKS;
+    public static final Setting<Boolean> AXION_LOCAL_GRAVITY;
     public static final Setting<Integer> MAX_SUBJECTS_PER_TICK;
     public static final Setting<Integer> MAX_ENTITIES_PER_TICK;
     public static final Setting<Boolean> GRAVITY_FALL_DAMAGE;
@@ -501,6 +502,11 @@ public final class SpaceConfig {
                 .define("radialGravity", true));
         AXION_RADIAL_SAMPLE_TICKS = global(builder.comment("Ticks between two computations of the radial gravity of a craft. The force",
                 "itself is given every tick.").defineInRange("radialSampleTicks", 5, 1, 200));
+        AXION_LOCAL_GRAVITY = placed(builder.comment("Every craft gets the gravity the engine says where it is: regions, zones AxionEngine",
+                "does not take (attached to a craft or a point of space, hidden, of cells, over its limit), altitude laws.",
+                "The engine pushes the difference with what AxionEngine applies there, so it also wins over the zones of",
+                "other mods at that place. Computed every radialSampleTicks.")
+                .define("localGravity", false));
         builder.pop();
         MAX_SUBJECTS_PER_TICK = global(builder.comment("Most players, vessels and creatures the engine looks at in one tick. More than this many",
                 "are looked at less often than every sampleTicks.").defineInRange("maxSubjectsPerTick", 256, 1, 100_000));

@@ -503,6 +503,12 @@ AxionEngine does not ask the engine: the engine pushes what its chain says, ever
   point of space) leaves the craft with neither. The zones of the craft itself and of what is docked to it do not count.
   AxionEngine has no radial gravity: a force is pushed every tick, a provisional measure, decided every
   `environment.axion.radialSampleTicks`. A vehicle controller still reads a zero gravity there.
+- **Local gravity** (`environment.axion.localGravity`, off by default): every craft of AxionEngine, vehicle or not, gets
+  the gravity the engine says where it is, so that the limits above on gravity (regions, attached and space zones, hidden
+  zones, cells, the 64 zones, the altitude) no longer hold; a craft does not feel its own zones. The engine pushes the
+  difference with what AxionEngine applies there: it also cancels the AxionEngine zones of other mods at that place. It
+  costs one reading per craft every `environment.axion.radialSampleTicks` (not measured at scale). Air is not concerned,
+  and a vehicle controller still reads AxionEngine's gravity.
 - **Air around a craft in flight**: a craft of a flight world that is inside the atmosphere of the body that dominates
   it is braked by AxionEngine as the same air would brake it on a surface (drag, and the lift of its wings). Each flight
   cell holding such a craft gets one box zone (`eriniumspace:zone/air/<x>_<z>`), with the density and temperature the
@@ -536,7 +542,8 @@ AxionEngine does not ask the engine: the engine pushes what its chain says, ever
 | `environment.axion.densityPerKpa` | `0.01209` | Air density (kg/m³) of one kilopascal: 1.225 kg/m³ at 101.325 kPa |
 | `environment.axion.atmosphereDrag` | `true` | The brake of the atmosphere in flight worlds. A mod decides it craft by craft with `RegisterSpaceEvent.atmosphereDragRule` |
 | `environment.axion.radialGravity` | `true` | The pull toward the dominating body in flight worlds. A mod decides it craft by craft with `RegisterSpaceEvent.radialGravityRule` |
-| `environment.axion.radialSampleTicks` | `5` | Ticks between two computations of that pull for a craft (1 to 200); the force is given every tick |
+| `environment.axion.radialSampleTicks` | `5` | Ticks between two computations of that pull, or of the local gravity, for a craft (1 to 200); the force is given every tick |
+| `environment.axion.localGravity` | `false` | Every craft gets the gravity the engine says where it is, pushed as a force (see above) |
 
 ## Space and planetary weather
 

@@ -250,6 +250,21 @@ public final class AxionBridge {
         return EnvironmentBridge.craft(level);
     }
 
+    /** {@return les engins qu'une force peut bouger} À n'appeler que si {@link #environmentSupported}. */
+    public static List<EnvironmentPush.Craft> bodies(ServerLevel level) {
+        return EnvironmentBridge.bodies(level);
+    }
+
+    /** Donne à cet engin, pour ce tick, une accélération. À n'appeler que si {@link #environmentSupported}. */
+    public static void push(UUID assembly, Vec3d acceleration) {
+        EnvironmentBridge.push(assembly, acceleration);
+    }
+
+    /** {@return la pesanteur d'AxionEngine en ce point, en vecteur} À n'appeler que si {@link #environmentSupported}. */
+    public static Vec3d gravityVector(ServerLevel level, Vec3d at) {
+        return EnvironmentBridge.gravity(level, at);
+    }
+
     /** {@return la pesanteur qu'AxionEngine applique en ce point} À n'appeler que si {@link #environmentSupported}. */
     public static double gravityAt(ServerLevel level, Vec3d at) {
         return EnvironmentBridge.gravityAt(level, at);

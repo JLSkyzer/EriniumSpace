@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.bridge.axion;
 
+import java.util.UUID;
 import dev.axion.api.AxionApi;
 import dev.axion.api.assembly.Assembly;
 import dev.axion.api.physics.DimensionEnvironment;
@@ -229,6 +230,28 @@ final class EnvironmentBridge {
     static List<Vec3d> craft(ServerLevel level) {
         return AxionApi.get().assemblies().all(level).stream().filter(Assembly::isValid)
                 .map(assembly -> assembly.entity().position()).map(at -> new Vec3d(at.x, at.y, at.z)).toList();
+    }
+
+    /** {@return les engins d'AxionEngine de ce monde qu'une force peut bouger} */
+    static List<EnvironmentPush.Craft> bodies(ServerLevel level) {
+        return AxionApi.get().assemblies().all(level).stream()
+                .filter(one -> one.isValid() && !one.isFrozen() && one.massProperties().isPresent())
+                .map(one -> {
+                    var at = one.entity().position();
+                    return new EnvironmentPush.Craft(one.id(), AxionBody.mark(one).orElse(null),
+                            new Vec3d(at.x, at.y, at.z));
+                }).toList();
+    }
+
+    static void push(UUID assembly, Vec3d acceleration) {
+        AxionApi.get().assemblies().byId(assembly).ifPresent(one -> RadialGravity.pull(one, acceleration));
+    }
+
+    /** {@return la pesanteur qu'AxionEngine applique en ce point, zones comprises, en vecteur} */
+    static Vec3d gravity(ServerLevel level, Vec3d at) {
+        DimensionEnvironment.Vector gravity = AxionApi.get().physics()
+                .environmentAt(level, new Vec3(at.x(), at.y(), at.z())).gravity();
+        return new Vec3d(gravity.x(), gravity.y(), gravity.z());
     }
 
     /** {@return la pesanteur qu'AxionEngine applique en ce point, zones comprises, en m/s²} */

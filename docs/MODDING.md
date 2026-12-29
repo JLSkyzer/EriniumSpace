@@ -454,6 +454,12 @@ skiff of the example slows down in the nebula that way). What reaches craft:
   as on the surface;
 - wind, gusts, rain and wet ground, from the free values of `SpaceWeatherService`.
 
+**Everything the engine says, to every craft** (`environment.axion.localGravity`, off by default, settable per world or
+body): each AxionEngine craft then gets the gravity of the place where it is, regions, zones attached to a craft or to a
+point of space, hidden or cell zones, zones over the limit and altitude laws included. A craft does not feel the zones it
+carries itself. It is a force the engine pushes, so a vehicle controller still reads AxionEngine's own gravity, and it
+wins over the AxionEngine zones of other mods at that place.
+
 The details and settings are in [CONFIGURATION.md](CONFIGURATION.md), "What AxionEngine is told".
 
 ### Deciding the pull of one craft
@@ -1469,8 +1475,9 @@ What the engine cannot do, as opposed to what it has not been asked to do yet. E
   `eriniumspace:falls` or designated (`RegisterSpaceEvent.fallingEntities`). Living things follow through
   `forge:entity_gravity`.
 - Fake players are neither weighed nor suffocated.
-- Craft of AxionEngine do not feel regions, nor zones attached to a craft or to a point of space; and only zones visible
-  to players reach them, unless `environment.axion.hiddenZones`.
+- By default, craft of AxionEngine do not feel regions, nor zones attached to a craft or to a point of space; and only
+  zones visible to players reach them, unless `environment.axion.hiddenZones`. `environment.axion.localGravity` gives
+  them the gravity of all of these (not their air).
 - The atmosphere brakes craft of AxionEngine only: a body of your own (`VesselBodyProvider`) reads the air from
   `EnvironmentService.at` and brakes itself.
 - A craft in a flight world near a body is pulled by it, but its vehicle controller reads a zero gravity: the skiff of

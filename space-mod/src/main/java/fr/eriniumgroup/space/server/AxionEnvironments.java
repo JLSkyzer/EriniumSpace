@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import net.minecraft.core.BlockPos;
 import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.api.vessels.RadialGravityRule;
 import fr.eriniumgroup.space.api.vessels.Vessel;
@@ -88,6 +89,9 @@ final class AxionEnvironments {
      * Ce qui a été décidé pour un engin : quand, dans quel monde, et vers quel astre avec quelle accélération ;
      * {@code pull} absent : rien à lui donner.
      */
+    private record Local(int computed, @Nullable Vec3d push) {
+    }
+
     private record Radial(int computed, Id dimension, @Nullable EnvironmentPush.Radial pull) {
     }
 
@@ -101,6 +105,8 @@ final class AxionEnvironments {
     /** Les zones d'un monde qui attendent d'être envoyées, la plus ancienne d'abord. */
     private final Map<Id, Set<String>> waiting = new HashMap<>();
     private final Map<UUID, Radial> radial = new HashMap<>();
+    /** La pesanteur locale de chaque engin d'AxionEngine, quand le réglage la demande. */
+    private final Map<UUID, Local> local = new HashMap<>();
     /** Les règles de mods dont la panne a été dite. */
     private final Set<Id> failedRules = new HashSet<>();
     private long pullNanos;
@@ -126,6 +132,7 @@ final class AxionEnvironments {
         }
         long before = System.nanoTime();
         pull(ticks);
+        local(ticks);
         pullNanos += System.nanoTime() - before;
         pullTicks++;
     }
@@ -595,7 +602,9 @@ final class AxionEnvironments {
         }
         // Ce que l'astre et les fournisseurs disent en ce point ; les zones et les mondes sont déjà chez AxionEngine.
         SettingPlace spot = new SettingPlace(dimension, around);
-        if (!SpaceConfig.AXION_PUSH.at(spot) || !SpaceConfig.AXION_RADIAL_GRAVITY.at(spot)) {
+        if (!SpaceConfig.AXION_PUSH.at(spot) || !SpaceConfig.AXION_RADIAL_GRAVITY.at(spot)
+                // La pesanteur locale compte déjà l'astre.
+                || SpaceConfig.AXION_LOCAL_GRAVITY.at(spot)) {
             return null;
         }
         Reading here = space.environment().open(pose);
@@ -613,11 +622,90 @@ final class AxionEnvironments {
         Vec3d toward = context.poseOf(Ref.body(around.id())).orElseThrow().position().relativeTo(pose.position());
         double distance = toward.length();
         Vec3d at = body.location().position();
-        if (!(distance > 0) || said(vessel, dimension, at, pose)
+        if (!(distance > 0) || said(linked(vessel), dimension, at, pose)
                 || AxionBridge.gravityAt(level, at) > WEIGHTLESS) {
             return null;
         }
         return new EnvironmentPush.Radial(around.id(), toward.scale(gravity / distance));
+    }
+
+    // La pesanteur locale
+
+    /**
+     * Là où le réglage le demande, chaque engin d'AxionEngine reçoit la pesanteur que le moteur dit là où il est : la
+     * différence avec celle qu'AxionEngine y applique est poussée à chaque tick.
+     */
+    private void local(int ticks) {
+        Universe universe = space.universe().universe();
+        if (!SpaceConfig.AXION_PUSH.anywhere(universe, Boolean::booleanValue)
+                || !SpaceConfig.AXION_LOCAL_GRAVITY.anywhere(universe, Boolean::booleanValue)
+                || !SpaceConfig.APPLY_GRAVITY.anywhere(universe, mode -> mode != ApplyMode.OFF)
+                || !AxionBridge.environmentSupported()) {
+            local.clear();
+            return;
+        }
+        Set<UUID> seen = new HashSet<>();
+        for (ServerLevel level : space.server().getAllLevels()) {
+            SpaceServer.guard("local gravity of " + Convert.dimension(level), () -> {
+                for (EnvironmentPush.Craft craft : AxionBridge.bodies(level)) {
+                    Local known = local.get(craft.id());
+                    if (known == null || ticks - known.computed() >= SpaceConfig.AXION_RADIAL_SAMPLE_TICKS.get()) {
+                        known = new Local(ticks, decide(level, craft));
+                        local.put(craft.id(), known);
+                    }
+                    seen.add(craft.id());
+                    if (known.push() != null) {
+                        AxionBridge.push(craft.id(), known.push());
+                    }
+                }
+            });
+        }
+        local.keySet().retainAll(seen);
+    }
+
+    /** {@return l'accélération à ajouter à cet engin, ou {@code null}} */
+    @Nullable
+    private Vec3d decide(ServerLevel level, EnvironmentPush.Craft craft) {
+        Id dimension = Convert.dimension(level);
+        Vec3d at = craft.at();
+        SettingPlace spot = space.environment().place(level, BlockPos.containing(at.x(), at.y(), at.z()));
+        if (!SpaceConfig.AXION_PUSH.at(spot) || !SpaceConfig.AXION_LOCAL_GRAVITY.at(spot)) {
+            return null;
+        }
+        Set<Ref> own = craft.vessel() == null ? Set.of() : linked(craft.vessel());
+        Reading here = space.environment().craft(level, at, own::contains);
+        double gravity = here.environment().gravity();
+        if (!here.applies(SpaceConfig.APPLY_GRAVITY.at(spot), Contribution.GRAVITY) || !Double.isFinite(gravity)) {
+            return null;
+        }
+        Vec3d target = new Vec3d(0, -gravity, 0);
+        if (space.flights().isZone(dimension)) {
+            // En vol, ce que ni zone ni région ne dit tire vers l'astre qui domine, comme la pesanteur radiale.
+            double time = space.simulation().clock().time();
+            MotionContext context = space.places().context(time);
+            Pose pose = (craft.vessel() == null ? space.flights().poseAt(dimension, BlockPos.containing(at.x(), at.y(),
+                    at.z())) : context.poseOf(Ref.vessel(craft.vessel()))).orElse(null);
+            if (pose == null) {
+                return null;
+            }
+            if (!said(own, dimension, at, pose)) {
+                Body around = space.universe().universe().dominantBodyAt(pose.position(), time).orElse(null);
+                if (around == null || !SpaceConfig.AXION_RADIAL_GRAVITY.at(spot)) {
+                    return null;
+                }
+                Vec3d toward = context.poseOf(Ref.body(around.id())).orElseThrow().position()
+                        .relativeTo(pose.position());
+                double distance = toward.length();
+                if (!(distance > 0)) {
+                    return null;
+                }
+                double share = craft.vessel() == null ? 1 : share(craft.vessel(), around);
+                target = toward.scale(gravity * share / distance);
+            }
+        }
+        Vec3d axion = AxionBridge.gravityVector(level, at);
+        Vec3d push = new Vec3d(target.x() - axion.x(), target.y() - axion.y(), target.z() - axion.z());
+        return push.length() > WEIGHTLESS && Double.isFinite(push.length()) ? push : null;
     }
 
     /** {@return le produit des facteurs des règles de pesanteur radiale pour cet engin} */
@@ -656,9 +744,8 @@ final class AxionEnvironments {
      * contredit pas, qu'AxionEngine l'ait reçue ou non. Les zones de l'engin et de ceux qui lui sont amarrés valent pour
      * leur intérieur, pas pour leur course.
      */
-    private boolean said(UUID vessel, Id dimension, Vec3d at, Pose pose) {
+    private boolean said(Set<Ref> own, Id dimension, Vec3d at, Pose pose) {
         if (!SpaceConfig.ENVIRONMENT_DISABLED.get().contains(ZoneLayer.ID.toString())) {
-            Set<Ref> own = linked(vessel);
             for (Zone zone : space.zones().overridesAt(dimension, at, pose.position(), own::contains)) {
                 if (!Double.isNaN(ZoneLayer.said(zone.data()).finite().gravity())) {
                     return true;

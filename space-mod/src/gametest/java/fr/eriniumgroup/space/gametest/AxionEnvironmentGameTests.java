@@ -1019,6 +1019,100 @@ public final class AxionEnvironmentGameTests {
         })).thenSucceed();
     }
 
+    /**
+     * La pesanteur locale demandée : ce qu'AxionEngine ne reçoit pas (région, zone d'un point de l'espace) est poussé
+     * par le moteur, sur les véhicules comme sur les engins libres ; la zone propre à un engin ne le tire pas, et il
+     * garde la pesanteur de l'astre.
+     */
+    @GameTest(template = "empty", batch = "axionEnvironmentLocalGravity", timeoutTicks = 900)
+    public static void localGravityPullsCraftAsTheEngineSays(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        World world = new World(helper);
+        FlightGameTests.Sky sky = new FlightGameTests.Sky(helper, 0);
+        world.sky = sky;
+        world.declare(air());
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        String[] names = {"a region", "a zone of space", "a zone of the craft itself"};
+        double[] gained = new double[names.length];
+        double[] free = new double[1];
+        double[] from = new double[2];
+        Assembly[] loose = new Assembly[1];
+        Runnable[] remove = new Runnable[1];
+        var sequence = helper.startSequence()
+                .thenExecute(world.step(() -> {
+                    Settings.hold(SpaceConfig.AXION_LOCAL_GRAVITY, true);
+                    sky.fly(id, new Vec3d(0, 13_000, 0));
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenWaitUntil(() -> sky.ready(id))
+                .thenExecute(world.step(() -> sky.pilot(id, GameType.CREATIVE)))
+                .thenIdle(20)
+                .thenExecute(world.step(() -> {
+                    Vec3d at = sky.body(id).location().position();
+                    loose[0] = AxionApi.get().assemblies().spawn(sky.level,
+                            new DefinitionRef(new ResourceLocation("axion", "example/winch_rope")),
+                            new Vec3(at.x() + 8, at.y(), at.z()), new Quaternionf());
+                    world.extras.add(loose[0]);
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(loose[0].isValid() && loose[0].massProperties().isPresent(),
+                        "the loose assembly is not simulated yet"));
+        for (int i = 0; i < names.length; i++) {
+            int kind = i;
+            sequence = sequence.thenExecute(world.step(() -> {
+                Vec3d blocks = sky.body(id).location().position();
+                Vec3 at = new Vec3(blocks.x(), blocks.y(), blocks.z());
+                Vec3d out = sky.space(id);
+                if (kind == 0) {
+                    CompoundTag data = new CompoundTag();
+                    data.putDouble("gravity", 3);
+                    UUID region = world.space.regions().request(EnvironmentGameTests.AIR_REGION)
+                            .at(FLIGHT_ID, List.of(new Box((int) at.x - 200, (int) at.y - 200, (int) at.z - 200,
+                                    (int) at.x + 200, (int) at.y + 200, (int) at.z + 200)))
+                            .data(data).create().id();
+                    remove[0] = () -> world.space.regions().remove(region);
+                } else {
+                    Zone zone = kind == 1
+                            ? world.anchored(new Anchor(Ref.body(HOME), Motion.fixed(out.x(), out.y(), out.z())),
+                                    ZoneShapes.sphere(5000), said(2, Double.NaN, Double.NaN, false))
+                            : world.anchored(new Anchor(Ref.vessel(id), Motion.still()), ZoneShapes.sphere(50),
+                                    said(1, Double.NaN, Double.NaN, false));
+                    remove[0] = () -> world.space.zones().remove(zone.id());
+                }
+                world.restore = remove[0];
+            }))
+                    .thenIdle(REFRESH)
+                    .thenExecute(world.step(() -> {
+                        sky.body(id).setMotion(Vec3d.ZERO, Vec3d.ZERO);
+                        loose[0].setLinearVelocity(Vec3.ZERO);
+                    }))
+                    .thenIdle(2)
+                    .thenExecute(world.step(() -> {
+                        from[0] = sky.body(id).velocity().y();
+                        from[1] = loose[0].linearVelocity().y;
+                    }))
+                    .thenIdle(40)
+                    .thenExecute(world.step(() -> {
+                        gained[kind] = from[0] - sky.body(id).velocity().y();
+                        if (kind == 0) {
+                            free[0] = from[1] - loose[0].linearVelocity().y;
+                        }
+                        remove[0].run();
+                        world.restore = null;
+                    }));
+        }
+        sequence.thenExecute(world.step(() -> {
+            double radial = 2 * 9.81 * Math.pow(10_000.0 / 13_000, 2);
+            String said = "region " + gained[0] + " (6), loose assembly " + free[0] + " (6), zone of space "
+                    + gained[1] + " (4), own zone " + gained[2] + " (" + radial + ")";
+            EriniumSpace.LOGGER.info("axion environment: local gravity, speed gained in 2 s: {}", said);
+            helper.assertTrue(Math.abs(gained[0] - 6) < 1 && Math.abs(free[0] - 6) < 1 && Math.abs(gained[1] - 4) < 1
+                    && gained[2] > radial * 0.85 && gained[2] < radial * 1.15, said);
+            world.close();
+        })).thenSucceed();
+    }
+
     /** Ce qu'un engin traîne sans être un véhicule du moteur est tiré comme lui, avec sa masse. */
     @GameTest(template = "empty", batch = "axionEnvironmentTowed", timeoutTicks = 900)
     public static void radialGravityPullsWhatTheCraftTows(GameTestHelper helper) {
