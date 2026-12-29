@@ -115,7 +115,8 @@ final class EnvironmentEffects {
         int interval = SpaceConfig.ENVIRONMENT_SAMPLE_TICKS.get();
         int budget = SpaceConfig.MAX_SUBJECTS_PER_TICK.get();
         int used = 0;
-        if (weight || air || heat || applied(SpaceConfig.APPLY_RADIATION) || !listeners.isEmpty()) {
+        if (weight || air || heat || applied(SpaceConfig.APPLY_RADIATION) || !listeners.isEmpty()
+                || !EriniumSpace.registrations().hazards.all().isEmpty()) {
             used = subjects.run(now, interval, budget, this::everyone, this::sample);
         }
         swept = 0;
@@ -250,6 +251,15 @@ final class EnvironmentEffects {
         if (here.applies(SpaceConfig.APPLY_BREATHING.at(place), Contribution.PRESSURE)) {
             expose(subject, environment, Hazard.VACUUM,
                     SpaceConfig.VACUUM_BELOW_KPA.at(place) - environment.pressure(), seconds, most, alive);
+        }
+        // Ceux des mods : à eux de dire où et quand.
+        for (Registrations.DeclaredHazard declared : EriniumSpace.registrations().hazards.all()) {
+            try {
+                expose(subject, environment, declared.hazard(), declared.source().intensity(subject, environment),
+                        seconds, most, alive);
+            } catch (RuntimeException | LinkageError error) {
+                report(declared.hazard().id(), error);
+            }
         }
     }
 

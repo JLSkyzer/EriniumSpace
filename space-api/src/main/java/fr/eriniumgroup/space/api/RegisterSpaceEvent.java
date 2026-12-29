@@ -425,6 +425,16 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
     public abstract void leakLaw(Id id, fr.eriniumgroup.space.api.environment.LeakLaw law);
 
     /**
+     * Déclare un danger d'un mod, relevé comme ceux du moteur.
+     *
+     * @param hazard le danger
+     * @param source son intensité pour un sujet
+     * @throws IllegalArgumentException si c'est un des quatre du moteur, ou un déjà déclaré
+     */
+    public abstract void hazard(fr.eriniumgroup.space.api.environment.Hazard hazard,
+            fr.eriniumgroup.space.api.environment.HazardSource source);
+
+    /**
      * Donne à un espace de noms son propre quota de météorites en vol : celles dont le genre
      * ({@code MeteorSpec.kind}) est dans cet espace ne comptent plus dans {@code meteors.maxActive}, seulement dans ce
      * quota. {@code meteors.maxActive} à 0 arrête tout de même toutes les météorites ; la limite par lieu

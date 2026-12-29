@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.api.environment.Hazard;
 import fr.eriniumgroup.space.api.settings.BodySettings;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -127,6 +128,15 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<fr.eriniumgroup.space.api.environment.SunlightLaw> sunlightLaws = new Registry<>("sunlight law");
     final Registry<fr.eriniumgroup.space.api.environment.StarlightLaw> starlightLaws = new Registry<>("starlight law");
     final Registry<fr.eriniumgroup.space.api.environment.LeakLaw> leakLaws = new Registry<>("leak law");
+    final Registry<DeclaredHazard> hazards = new Registry<>("hazard");
+
+    /** Un danger d'un mod et son intensité. */
+    record DeclaredHazard(Hazard hazard, fr.eriniumgroup.space.api.environment.HazardSource source) {
+        DeclaredHazard {
+            Objects.requireNonNull(source, "source");
+        }
+    }
+
     /** Le quota propre d'un espace de noms : ses météorites et ses événements ne prennent pas sur ceux des autres. */
     final Map<String, Integer> meteorQuotas = new LinkedHashMap<>();
     final Map<String, Integer> eventQuotas = new LinkedHashMap<>();
@@ -260,7 +270,7 @@ public final class Registrations extends RegisterSpaceEvent {
                 planners, attachments, visibilityFilters, levelClocks, levelWeathers, bodyProviders, objectTypes,
                 regionTypes, machineOwners, eventTypes, scenarios, ownershipProviders, clockPolicies, storageBackends, migrations,
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
-                airtightRules, environmentRules, environmentProtections, breathableGases, breathRules, temperatureLaws, sunlightLaws,
+                airtightRules, environmentRules, environmentProtections, hazards, breathableGases, breathRules, temperatureLaws, sunlightLaws,
                 starlightLaws, leakLaws, solarLaws, meteorTrajectories,
                 meteorCraters, radialGravityRules, atmosphereDragRules, flightZones, cellSpaces, flightArrangements, bodyDecorators,
                 dominanceRules));
@@ -341,6 +351,16 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void leakLaw(Id id, fr.eriniumgroup.space.api.environment.LeakLaw law) {
         leakLaws.add(id, law, mod());
+    }
+
+    @Override
+    public void hazard(fr.eriniumgroup.space.api.environment.Hazard hazard,
+            fr.eriniumgroup.space.api.environment.HazardSource source) {
+        Objects.requireNonNull(hazard, "hazard");
+        if (List.of(Hazard.RADIATION, Hazard.COLD, Hazard.HEAT, Hazard.VACUUM).contains(hazard)) {
+            throw new IllegalArgumentException("the engine reads " + hazard.id() + " itself");
+        }
+        hazards.add(hazard.id(), new DeclaredHazard(hazard, source), mod());
     }
 
     @Override

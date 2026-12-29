@@ -61,11 +61,14 @@ public final class Hazards {
                 if (!helmeted(entity)) {
                     return 1;
                 }
-                return switch (hazard) {
-                    case RADIATION, COLD -> 0.1;
-                    case HEAT -> 0.3;
-                    case VACUUM -> 0;
-                };
+                if (hazard.equals(Hazard.RADIATION) || hazard.equals(Hazard.COLD)) {
+                    return 0.1;
+                }
+                if (hazard.equals(Hazard.HEAT)) {
+                    return 0.3;
+                }
+                // Le vide est arrêté ; les dangers d'autres mods, la combinaison ne les connaît pas.
+                return hazard.equals(Hazard.VACUUM) ? 0 : 1;
             }
         };
     }
@@ -87,11 +90,12 @@ public final class Hazards {
             @Override
             public void apply(Subject subject, Environment here, Exposure exposure) {
                 ServerPlayer player = subject.player().orElse(null);
-                if (player == null || !Warnings.worthTelling(exposure.hazard(), exposure.value(),
+                // Les dangers d'autres mods ont leurs propres avertissements.
+                if (player == null || !exposure.hazard().id().namespace().equals("eriniumspace") || !Warnings.worthTelling(exposure.hazard(), exposure.value(),
                         ExampleConfig.RADIATION_WARNING_FLOOR.get())) {
                     return;
                 }
-                if (exposure.hazard() == Hazard.COLD) {
+                if (exposure.hazard().equals(Hazard.COLD)) {
                     player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 60, 0, true, false));
                 }
                 int now = player.server.getTickCount();
@@ -102,8 +106,8 @@ public final class Hazards {
                 }
                 mine.put(exposure.hazard(), now);
                 String key = "message." + EriniumSpaceExample.ID + ".exposure."
-                        + exposure.hazard().name().toLowerCase(java.util.Locale.ROOT);
-                Object detail = exposure.hazard() == Hazard.RADIATION
+                        + exposure.hazard().id().path();
+                Object detail = exposure.hazard().equals(Hazard.RADIATION)
                         ? String.format(java.util.Locale.ROOT, "%.1f", exposure.dose() * 1000) : "";
                 player.displayClientMessage(Component.translatable(key, detail), true);
             }

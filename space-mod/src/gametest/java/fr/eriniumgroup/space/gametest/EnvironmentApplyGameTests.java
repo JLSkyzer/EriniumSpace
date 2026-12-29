@@ -111,7 +111,12 @@ public final class EnvironmentApplyGameTests {
     private static final Set<UUID> NEEDS_AIR = new HashSet<>();
     private static final Set<UUID> BREATHES_NEON = new HashSet<>();
 
+    private static final Hazard SPORES = new Hazard(new Id(EriniumSpace.ID, "test_spores"));
+    /** Les spores autour de chaque sujet. */
+    private static final Map<UUID, Double> SPORED = new HashMap<>();
+
     static void declare(RegisterSpaceEvent event) {
+        event.hazard(SPORES, (subject, here) -> SPORED.getOrDefault(subject.id(), 0.0));
         event.breathableGas(OXYGEN);
         event.breathRule(new BreathRule() {
             @Override
@@ -986,6 +991,31 @@ public final class EnvironmentApplyGameTests {
 
     // Expositions et doses
 
+    /** Le danger d'un mod est relevé comme ceux du moteur : protections, puis règles. */
+    @GameTest(template = "empty", batch = "envApplyHazard", timeoutTicks = 300)
+    public static void aModAddsItsOwnHazard(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        ServerPlayer[] player = new ServerPlayer[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    player[0] = survivor(helper, level, spot(helper, 40));
+                    SPORED.put(player[0].getUUID(), 5.0);
+                    FACTORS.put(player[0].getUUID(), 0.5);
+                }))
+                .thenIdle(40)
+                .thenExecute(guard(() -> {
+                    List<Exposure> ruled = RULED.getOrDefault(player[0].getUUID(), List.of()).stream()
+                            .filter(exposure -> exposure.hazard().equals(SPORES)).toList();
+                    SPORED.clear();
+                    FACTORS.clear();
+                    leave(player);
+                    helper.assertTrue(!ruled.isEmpty() && ruled.stream().allMatch(e -> e.value() == 2.5 && e.dose() == 0),
+                            "the rules heard of the spores " + ruled);
+                }))
+                .thenSucceed();
+    }
+
     @GameTest(template = "empty", batch = "envApplyDose", timeoutTicks = 300)
     public static void radiationAccumulatesTheDose(GameTestHelper helper) {
         fresh();
@@ -1158,12 +1188,12 @@ public final class EnvironmentApplyGameTests {
                     List<String> heard = new ArrayList<>();
                     for (ServerPlayer each : player) {
                         List<Exposure> ruled = RULED.getOrDefault(each.getUUID(), List.of());
-                        heard.add(ruled.isEmpty() ? "nothing" : ruled.get(0).hazard() + " "
+                        heard.add(ruled.isEmpty() ? "nothing" : ruled.get(0).hazard().id().path() + " "
                                 + Math.round(ruled.get(0).value() * 100) / 100.0 + " " + ruled.get(0).dose());
                     }
                     leave(player);
                     remove(helper, zone);
-                    helper.assertTrue(heard.equals(List.of("COLD 173.15 0.0", "HEAT 76.85 0.0", "VACUUM 6.3 0.0",
+                    helper.assertTrue(heard.equals(List.of("cold 173.15 0.0", "heat 76.85 0.0", "vacuum 6.3 0.0",
                             "nothing")), "heard " + heard);
                 }))
                 .thenSucceed();

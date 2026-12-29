@@ -13,6 +13,6 @@ public final class Warnings {
      * @return vrai si ce danger vaut un message
      */
     public static boolean worthTelling(Hazard hazard, double value, double radiationFloor) {
-        return value > 0 && (hazard != Hazard.RADIATION || value >= radiationFloor);
+        return value > 0 && (!hazard.equals(Hazard.RADIATION) || value >= radiationFloor);
     }
 }

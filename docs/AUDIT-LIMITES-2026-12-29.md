@@ -90,6 +90,7 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 21. Loi solaire d'un mod activable seulement par le réglage serveur. `S\SolarChoices.java:24`. API par étoile. P
     - **Levé (29/12).** Une étoile porte sa loi (`weather.solar.law` et ses nombres) dans son composant `eriniumspace:settings`, ou un mod la pose par `SpaceService.settings()`.
 22. Liste des dangers fermée (radiation, froid, chaud, vide). `A\environment\Hazard.java:9`. Dangers déclarables. M
+    - **Levé (29/12).** `Hazard` est un identifiant, les quatre du moteur en sont des constantes ; `RegisterSpaceEvent.hazard` en ajoute, relevés comme les autres.
 23. Les créatures ne sont jamais exposées ; les zones les ignorent. `S\EnvironmentEffects.java:128`, `A\zones\SubjectKind.java:4`. M
 24. Température jour/nuit, soleil sans latitude, une seule étoile, fuite linéaire : lois non remplaçables une à une. `C\environment\ThermalModel.java:11-13`, `S\environment\BodyLayer.java:109,219`. M
     - **Levé (29/12).** `TemperatureLaw`, `SunlightLaw` (latitude), `StarlightLaw` (plusieurs étoiles) et `LeakLaw`, chacune choisie par monde ou par astre (`environment.laws.*`) ; les lois du moteur restent par défaut.

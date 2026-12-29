@@ -659,7 +659,7 @@ final class ShapeCheck {
         public void apply(fr.eriniumgroup.space.api.environment.Subject subject,
                 fr.eriniumgroup.space.api.environment.Environment environment,
                 fr.eriniumgroup.space.api.environment.Exposure exposure) {
-            if (exposure.hazard() == fr.eriniumgroup.space.api.environment.Hazard.HEAT) {
+            if (exposure.hazard().equals(fr.eriniumgroup.space.api.environment.Hazard.HEAT)) {
                 subject.player().ifPresent(player -> player.setSecondsOnFire((int) Math.ceil(exposure.seconds())));
             }
         }

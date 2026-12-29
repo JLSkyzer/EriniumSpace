@@ -403,6 +403,10 @@ public static void register(RegisterSpaceEvent event) {
   of the threshold for vacuum, after protections (multiplied together: under 1 they shield, over 1 they make it worse, a
   negative one counts as 0). The thresholds can be set for one world or one body (*Settings*). `seconds` is the time since
   the previous sample: multiply by it, the interval is a setting and grows on a crowded server.
+- **Your own hazards**: the engine reads four (`Hazard.RADIATION`, `COLD`, `HEAT`, `VACUUM`);
+  `RegisterSpaceEvent.hazard(new Hazard(new Id("mymod", "spores")), (subject, here) -> ...)` adds yours. It is asked for
+  every subject at every sample, protections apply, then the event and the rules; no dose is counted. A rule or a
+  protection that only knows the engine's four should ignore the others (`hazard.equals(...)`).
 - `factor(Entity, Hazard)` is asked for players. A vehicle is not an entity: override `factor(Subject, Hazard)` to
   shield it.
 - `EnvironmentExposureEvent` (Forge bus, cancelable) is posted before the rules; cancelled, no dose is counted.
