@@ -204,6 +204,7 @@ public final class TestDeclarations {
         event.regionType(RegionGameTests.type(RegionGameTests.SHARED));
         MachineProtectionGameTests.declare(event);
         ProtectionRulesGameTests.declare(event);
+        BlockGuardGameTests.declare(event);
         CaptureGameTests.declare(event);
         EnvironmentGameTests.declare(event);
         AxionEnvironmentGameTests.declare(event);

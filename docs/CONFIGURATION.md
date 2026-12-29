@@ -95,6 +95,7 @@ Every other setting is the same for the whole server.
 | `chunks.allowTicking` | `true` | `false`: a hold that gives its chunks their full chunk ticks (random ticks, spawning) with no player near is refused with `not_allowed`; holds that only keep chunks loaded stay possible |
 | `chunks.laidPerTick` | `4` | Chunk tickets laid per server tick for the holds asked for, from 1 to 10000. Forge loads a chunk completely at the instant its ticket is laid, so a big hold laid at once would freeze the tick. A starting value, not measured on a real server |
 | `protection.enabled` | `true` | Keep closed parcel spaces to operators outside regions |
+| `protection.guardDirectChanges` | `true` | In region types that ask (`guardsModChanges`), also judge blocks a mod changes directly, without a Forge event. No type asks: nothing is watched |
 | `protection.priority` | `NORMAL` | Priority (`HIGHEST`, `HIGH`, `NORMAL`, `LOW`, `LOWEST`) of the engine's listeners on Forge's events (breaking, placing, using, pistons, explosions, projectiles, mob griefing...), read when the server starts. The engine registers them when the server starts, so at the same priority it runs after the mods that registered at load. A listener never receives an event another mod has cancelled: that refusal or claim stands. A mod that allows by force (`Event.Result.ALLOW`) **before** the engine does not lift a region's refusal, the engine sets `DENY` after it; one that runs **after** the engine does lift it. `LOWEST` makes the engine the last word on these results (but it then sees the events of mods at every other priority, and a mod also at `LOWEST` and registered later still wins); `HIGHEST` the first. Not measured with a real claim mod |
 | `structures.maxVolume` | `1000000` | Most places (blocks of the box, air and empty ones included) a capture or an import may cover, from 1 to 67108864. Beyond it: `too_large`. A starting value, not measured |
 | `structures.maxEntities` | `1000` | Most entities a plan may hold, captured or imported, from 0 to 100000. Beyond it: `too_large`. A starting value, not measured |
@@ -314,12 +315,14 @@ dimension is closed to players who are not operators (`"closed": false` opens it
 `minecraft:` one: freed cells are emptied before they are used again. The grid is frozen in the world the first time
 a region is made in that space.
 
-A region's rules come from its `RegionType`. The innermost region decides and operators always pass. Pistons, flowing
+A region's rules come from its `RegionType`. The innermost region decides and operators pass (unless
+`permissions.operator_bypass` or the type says otherwise). Pistons, flowing
 liquids, spreading fire, what a liquid turns into, dispensers, droppers and falling blocks are judged like any other
 mechanism: by default they act inside the region they start from and not into another one. An explosion spares the
-entities of a region as it spares its blocks; players and monsters are never spared. Forge has no event for liquid flow,
+entities of a region as it spares its blocks; players and monsters only if the type protects them. Forge has no event for liquid flow,
 fire spread, dispensing nor a falling block landing, so targeted mixins cover them. A modded fluid, fire or dispenser
-that replaces the vanilla code is not covered, nor are lightning or mods that write into the world directly.
+that replaces the vanilla code is not covered, nor is lightning; mods that write into the world directly are judged only
+by the types that ask (`guardsModChanges`).
 
 A region made of parcels stays inside them (`setBoxes` cannot take it elsewhere) and keeps all of them until it is
 removed. No box is placed on a parcel that is still waiting to be emptied. Moving a player with the engine (a transit,

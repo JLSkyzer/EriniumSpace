@@ -130,10 +130,20 @@ public final class RegionProtection {
      */
     private record Attempt(Id action, @Nullable Id right, ServerLevel level, BlockPos pos, @Nullable BlockPos from,
             @Nullable BlockState block, @Nullable Entity entity, @Nullable Entity cause,
-            @Nullable DamageSource hurt) implements Access {
+            @Nullable DamageSource hurt, @Nullable BlockState before, @Nullable String by) implements Access {
         private Attempt(Id action, @Nullable Id right, ServerLevel level, BlockPos pos, @Nullable BlockPos from,
                 @Nullable BlockState block, @Nullable Entity entity, @Nullable Entity cause) {
-            this(action, right, level, pos, from, block, entity, cause, null);
+            this(action, right, level, pos, from, block, entity, cause, null, null, null);
+        }
+
+        @Override
+        public Optional<BlockState> previous() {
+            return Optional.ofNullable(before);
+        }
+
+        @Override
+        public Optional<String> mod() {
+            return Optional.ofNullable(by);
         }
 
         @Override
@@ -199,12 +209,47 @@ public final class RegionProtection {
                 return type.mayAffect(region, attempt) || ownerMayAct(space, attempt, region, machine);
             }
             if (player instanceof ServerPlayer real) {
-                return attempt.action().equals(Actions.BUILD) ? type.mayModify(real, region, attempt)
+                return builds(attempt) ? type.mayModify(real, region, attempt)
                         : type.mayInteract(real, region, attempt);
             }
             return player == null && type.mayAffect(region, attempt);
         });
         return judged(region, attempt, allowed);
+    }
+
+    /** Un geste de joueur qui bâtit : poser, casser, ou un changement direct qui met un autre bloc. */
+    private static boolean builds(Attempt attempt) {
+        if (attempt.action().equals(Actions.BUILD)) {
+            return true;
+        }
+        // Le même bloc dans un autre état (porte, levier d'un mod) n'est qu'un usage.
+        return attempt.action().equals(RegionType.MOD_CHANGE) && attempt.before() != null && attempt.block() != null
+                && attempt.before().getBlock() != attempt.block().getBlock();
+    }
+
+    /**
+     * Un mod change un bloc sans événement de Forge : la région, si son type le demande, juge ce changement avec ce qui
+     * était en train d'agir. Appelé par {@link BlockGuard}.
+     */
+    static boolean directChange(SpaceServer space, ServerLevel level, BlockPos pos, BlockState before,
+            BlockState after, @Nullable BlockGuard.Running running) {
+        List<RegionImpl> here = space.regions().recordsAt(Convert.dimension(level), pos);
+        if (here.isEmpty()) {
+            return true;
+        }
+        RegionType type = EriniumSpace.registrations().regionTypes.get(here.get(0).type()).orElse(null);
+        // Sans message composé : ce chemin passe à chaque bloc changé dans une région.
+        if (type == null || !ModCalls.ask("guard of a region type", false, type::guardsModChanges)) {
+            return true;
+        }
+        String mod = BlockGuard.caller().orElse(null);
+        if (mod == null) {
+            return true;
+        }
+        Entity actor = running == null ? null : running.entity();
+        BlockPos from = running == null || running.pos() == null || running.level() != level ? null : running.pos();
+        return decide(new Attempt(RegionType.MOD_CHANGE, Actions.BUILD, level, pos, from, after, null, actor, null,
+                before, mod));
     }
 
     /** La décision passe par les mods qui écoutent ; un écouteur qui lève vaut un refus. */
@@ -504,7 +549,7 @@ public final class RegionProtection {
             return;
         }
         Attempt attempt = new Attempt(RegionType.HARM, null, world, target.blockPosition(), null, null, target, actor,
-                event.getSource());
+                event.getSource(), null, null);
         boolean allowed = ModCalls.allows("harm rule of " + region.type(), () -> type.mayHarm(region, attempt));
         if (!judged(region, attempt, allowed)) {
             event.setCanceled(true);

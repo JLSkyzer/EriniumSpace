@@ -48,6 +48,20 @@ public interface Access {
         return Optional.empty();
     }
 
+    /** {@return le bloc d'avant, quand {@link #action()} est {@link RegionType#MOD_CHANGE} ; {@link #state()} est alors
+     * le nouveau} */
+    default Optional<BlockState> previous() {
+        return Optional.empty();
+    }
+
+    /**
+     * {@return l'identifiant du mod qui change le bloc, quand {@link #action()} est {@link RegionType#MOD_CHANGE}} Vaut
+     * {@code mixin} pour du code qu'un mod a ajouté au jeu par un mixin, sans qu'on sache lequel.
+     */
+    default Optional<String> mod() {
+        return Optional.empty();
+    }
+
     /** {@return qui agit, si c'est un joueur, faux joueurs compris} */
     default Optional<ServerPlayer> player() {
         return actor().filter(ServerPlayer.class::isInstance).map(ServerPlayer.class::cast);

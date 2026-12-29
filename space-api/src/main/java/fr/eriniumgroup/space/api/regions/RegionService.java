@@ -151,16 +151,18 @@ public interface RegionService {
     /**
      * La voie coopérative des machines : « puis-je poser ou casser ici ? », à demander avant d'agir. Les règles sont celles
      * de la protection, jusqu'à l'événement {@code RegionProtectionEvent} que les autres mods peuvent renverser : la
-     * réponse est celle qu'aurait eue un événement de Forge pour le même geste. Le moteur ne peut pas arrêter ce qui pose
-     * ou casse sans événement ({@code setBlock} direct, tuyaux, convoyeurs d'un autre mod) : le mod qui le fait appelle
-     * cette méthode d'abord, et renonce si elle répond non.
+     * réponse est celle qu'aurait eue un événement de Forge pour le même geste. Le moteur n'arrête un {@code setBlock}
+     * direct que dans les régions dont le type le demande ({@link RegionType#guardsModChanges}), et ne voit pas les
+     * tuyaux et convoyeurs d'un autre mod : le mod qui les fait appelle cette méthode d'abord, et renonce si elle répond
+     * non.
      *
      * <p>Selon {@code actor} : un joueur ordinaire est jugé par ses droits ({@link RegionType#mayModify} pour
      * {@code Actions.BUILD}, {@link RegionType#mayInteract} pour le reste) ; un faux joueur de Forge est une machine
      * ({@link RegionType#MACHINE}, {@link RegionType#mayAffect}, et son propriétaire s'il est connu de
      * {@link MachineOwners}) ; sans acteur ou avec une autre entité, {@code cause} dit ce qui agit et c'est
-     * {@code mayAffect} qui décide. Un opérateur (joueur ordinaire) passe toujours. Hors de toute région, la réponse est
-     * celle de la protection : oui, sauf dans un espace à parcelles fermé.
+     * {@code mayAffect} qui décide. Un opérateur (joueur ordinaire) passe comme ailleurs
+     * ({@link RegionType#operatorsBypass}). Hors de toute région, la réponse est celle de la protection : oui, sauf dans un
+     * espace à parcelles fermé.
      *
      * @param level  le monde
      * @param pos    le bloc que l'on veut changer
@@ -185,6 +187,17 @@ public interface RegionService {
     default boolean mayChange(ServerLevel level, BlockPos pos, Id cause, @Nullable Entity actor) {
         return mayChange(level, pos, cause, actor, null);
     }
+
+    /**
+     * Fait des changements de blocs au nom de cette entité : dans une région qui surveille les changements directs
+     * ({@link RegionType#guardsModChanges}), ils sont jugés comme les siens. Pour un mod qui agit hors des ticks et des
+     * gestes que le moteur reconnaît (paquet réseau mis en file, tâche programmée, machine qui agit comme un faux joueur).
+     * Fil du serveur.
+     *
+     * @param actor   qui agit : un joueur, ou le faux joueur d'une machine
+     * @param changes les changements à faire
+     */
+    void actingAs(Entity actor, Runnable changes);
 
     /**
      * Tient chargés les chunks de cette région sans qu'aucun joueur ne soit près : une prise

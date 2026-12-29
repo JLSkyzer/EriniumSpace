@@ -20,8 +20,9 @@ import java.util.UUID;
  * <li><b>Capturer ne change rien au monde.</b> La capture est un travail étalé sur plusieurs ticks
  * ({@code structures.nanosPerTick} par tick) ; pendant ce temps <b>la zone est verrouillée</b> : aucun changement n'y est
  * permis, d'aucun joueur ni d'aucune machine, ni d'un opérateur (la protection des régions est consultée avec le même
- * verrou, {@code RegionService.mayChange} compris). Ce que Minecraft change sans événement ni mixin du moteur (un
- * {@code setBlock} direct d'un autre mod, un tuyau) n'est pas arrêté : la capture lit alors un état qui bouge.</li>
+ * verrou, {@code RegionService.mayChange} compris), {@code setBlock} direct d'un mod compris (réglage
+ * {@code protection.guardDirectChanges}). Ce que Minecraft change seul sans événement ni mixin du moteur, et ce qu'un
+ * tuyau déplace dans un conteneur, n'est pas arrêté : la capture lit alors un état qui bouge.</li>
  * <li><b>Tout est vérifié avant d'agir</b> ({@link CaptureRequest#submit}), et un échec en route ne laisse ni verrou, ni
  * fichier à moitié écrit, ni prise de chunks.</li>
  * <li><b>Rien de ce que le moteur ne sait pas copier n'est copié à moitié</b> : un engin d'AxionEngine dans la zone fait

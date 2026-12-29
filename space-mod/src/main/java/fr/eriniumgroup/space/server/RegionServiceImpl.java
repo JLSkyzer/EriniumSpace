@@ -522,6 +522,12 @@ final class RegionServiceImpl implements RegionService {
     }
 
     @Override
+    public void actingAs(Entity actor, Runnable changes) {
+        onServerThread();
+        BlockGuard.actingAs(Objects.requireNonNull(actor, "actor"), Objects.requireNonNull(changes, "changes"));
+    }
+
+    @Override
     public ChunkHold keepLoaded(UUID region, boolean ticking) {
         onServerThread();
         RegionImpl record = require(region);
@@ -840,8 +846,8 @@ final class RegionServiceImpl implements RegionService {
                         && !kept.test(pos)) {
                     // L'inventaire d'abord : rien ne tombe au sol.
                     level.removeBlockEntity(pos);
-                    level.setBlock(pos, Blocks.AIR.defaultBlockState(),
-                            Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                    BlockGuard.trusted(() -> level.setBlock(pos, Blocks.AIR.defaultBlockState(),
+                            Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE));
                 }
             }
         }

@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server.structures;
 
+import fr.eriniumgroup.space.server.BlockGuard;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import java.util.HashMap;
 import java.util.Map;
@@ -57,7 +58,7 @@ final class Cells {
             if (old.hasBlockEntity() && !old.is(state.getBlock()) && level.getBlockEntity(pos) != null) {
                 level.removeBlockEntity(pos);
             }
-            level.setBlock(pos, state, FLAGS);
+            BlockGuard.trusted(() -> level.setBlock(pos, state, FLAGS));
         }
         if (data != null && state.hasBlockEntity()) {
             BlockEntity entity = level.getBlockEntity(pos);

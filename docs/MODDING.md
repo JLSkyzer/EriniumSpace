@@ -1232,11 +1232,11 @@ answer, so another mod can change it.
 | Protected by the engine | Not protected (the engine cannot see it) |
 |---|---|
 | Everything Forge reports as an event (list above) | Pipes, conveyors, cables, item or fluid transport of other mods |
-| Hoppers and hopper minecarts (cause `RegionType.ITEMS`) | `Level.setBlock` called directly by a mod, with no event |
+| Hoppers and hopper minecarts (cause `RegionType.ITEMS`) | `Level.setBlock` called directly by a mod, unless the region type asks (below) |
 | Dispensers, fire, fluids, falling blocks (targeted mixins) | Contraptions that move blocks themselves (Create-like), or growth that comes from outside the region |
 | Fake players (machines) of mods that follow the rule below | A mod that does not ask, whatever it is |
 
-This is a **documented limit, not a universal interception**: a mod that moves blocks without an event can only be held back
+This is a **documented limit, not a universal interception**: a mod that moves items without an event can only be held back
 by that mod asking the engine first (`RegionService.mayChange`, below). A hopper is stopped by a mixin that applies only
 while no other mod has replaced the same code: if it did not apply, the engine says so once in the log (`Another mod replaced
 code of ... (eriniumspace$eject did not apply)`) and hoppers are then free.
@@ -1272,6 +1272,32 @@ them. A structure job's locked zone stays closed to everyone, operators included
 **Overlapping regions** are refused unless both types say so (`mayOverlap`). A mod that puts several others together decides
 without touching their types, with an `OverlapRule` (`RegisterSpaceEvent.overlapRule`): the first rule that answers wins,
 in the order they were declared.
+
+### Blocks a mod changes directly
+
+A zone that a structure job holds refuses these changes too, for every mod. Beyond that,
+a region type that answers `guardsModChanges()` with `true` also has the engine judge every block a mod changes without a
+Forge event (`Level.setBlock`, `LevelChunk.setBlockState`, a write into a chunk section). Refused, the block does not change
+and `setBlock` answers `false`. Vanilla alone (growth, water, redstone) is not judged there: its mechanisms are protected
+above. The change is judged with action `RegionType.MOD_CHANGE`: `access.previous()`, `access.state()` (the new one),
+`access.mod()` (the mod id, or `mixin` for code a mod added to the game), and what was running:
+
+| What was running | Judged by |
+|---|---|
+| A player's gesture (using a block or item, breaking, clicking in a screen, their tick) | `mayModify`, or `mayInteract` when the block stays the same block (a door, a switch) |
+| An entity's tick (a mod's creature or machine entity) | `mayAffect`, `access.actor()` = the entity |
+| A block, block entity or fluid ticking | `mayAffect`, `access.origin()` = that block |
+| Anything else (a queued network message, a scheduled task) | `mayAffect`, neither actor nor origin |
+
+The default `mayAffect` lets in only what starts inside the region, so a base's own machines work and a quarry outside does
+not eat into it. A mod that acts outside those paths says for whom: `space.regions().actingAs(player, () -> ...)`, a fake
+player included. A type may also trust some mods: `access.mod().filter("mymod"::equals).isPresent()`. Every answer posts a
+`RegionProtectionEvent`. `protection.guardDirectChanges = false` turns it all off.
+
+**Cost.** When no registered type asks, a block change costs one field read more. Where a type watches, a change by a mod
+walks the call stack: measured on the mini PC by `BlockGuardGameTests.theGuardCostIsSaid`, roughly 21 µs per judged
+`setBlock` against 0.5 to 0.8 µs outside any region (one run, not a benchmark). Not seen: a write straight into a section's
+palette (`getStates().set`), which skips the section.
 
 ### Machines are fake players
 
@@ -1571,9 +1597,9 @@ What the engine cannot do, as opposed to what it has not been asked to do yet. E
   A mod that wants a craft to hover takes the pull away with `radialGravityRule` ("Deciding the pull of one craft").
 
 **Protection.**
-- Whatever places or breaks blocks without a Forge event (a direct `setBlock` of another mod), and transport by capabilities
-  (pipes, item, fluid and energy conveyors), cannot be stopped without a mixin on `Level.setBlock`, a hot path (generation,
-  loading). A mod that moves blocks asks first: `RegionService.mayChange`.
+- Transport by capabilities (pipes, item, fluid and energy conveyors) is not seen; blocks a mod changes directly are only
+  judged in region types that ask (`guardsModChanges`) and in zones a structure job holds. A mod that moves things asks
+  first: `RegionService.mayChange`.
 - A fake player a mod keeps after its world is closed holds that world in memory: give it back (see above).
 
 **Constructions.**

@@ -58,6 +58,12 @@ public interface RegionType extends DataType {
      * Action de {@link #mayHarm} : une entité vivante d'une région va être blessée. {@link Access#damage()} dit par quoi.
      */
     Id HARM = new Id("eriniumspace", "harm");
+    /**
+     * Action d'un changement de bloc fait directement par un mod, quand le type le surveille
+     * ({@link #guardsModChanges}). {@link Access#previous()} et {@link Access#state()} disent quoi,
+     * {@link Access#mod()} qui.
+     */
+    Id MOD_CHANGE = new Id("eriniumspace", "block_change");
 
     /**
      * {@return {@code true} si ce joueur peut y poser ou casser ce bloc} Par défaut : le droit {@link Actions#BUILD}
@@ -160,6 +166,22 @@ public interface RegionType extends DataType {
      */
     default boolean operatorsBypass(ServerPlayer player, Region region) {
         return true;
+    }
+
+    /**
+     * {@return {@code true} si le moteur doit aussi juger les blocs qu'un mod change directement ({@code setBlock}, sans
+     * événement de Forge) dans les régions de ce type} Non par défaut : sans type qui le demande, rien n'est observé.
+     * Lu au démarrage du serveur pour savoir s'il faut observer, puis à chaque changement dans ces régions.
+     *
+     * <p>Le changement est jugé avec {@link #MOD_CHANGE} selon ce qui était en train d'agir : le geste d'un joueur passe
+     * par {@link #mayModify} (ou {@link #mayInteract} quand le bloc reste le même), une machine et le reste par
+     * {@link #mayAffect}, avec l'entité en {@link Access#actor()} ou le bloc en {@link Access#origin()} ; sans rien de
+     * tel (paquet réseau mis en file, tâche programmée), sans l'un ni l'autre. Un mod dont le joueur agit hors de ces
+     * chemins le dit avec {@code RegionService.actingAs}. Les changements de Minecraft seul (croissance, eau, redstone) ne
+     * sont pas jugés ici. Seul ce qui écrit dans les palettes des sections sans passer par elles échappe.
+     */
+    default boolean guardsModChanges() {
+        return false;
     }
 
     /**

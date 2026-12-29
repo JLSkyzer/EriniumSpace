@@ -206,7 +206,8 @@ final class RegionMirrors {
                     continue;
                 }
                 // Sans mise à jour des voisins : une torche ou un fil reposé avant son support ne tombe pas.
-                level.setBlock(pos, wanted, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                BlockState placing = wanted;
+                BlockGuard.trusted(() -> level.setBlock(pos, placing, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE));
                 placed++;
                 byte[] data = entry.getValue().data().get(at);
                 BlockEntity entity = level.getBlockEntity(pos);

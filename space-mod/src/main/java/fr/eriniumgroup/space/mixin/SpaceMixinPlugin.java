@@ -13,17 +13,35 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 /** Dit au journal qu'une injection facultative n'a pas pris : sans cela une protection ou une graine manquerait en silence. */
 public final class SpaceMixinPlugin implements IMixinConfigPlugin {
+    private static final String BLAMELESS = "a block a mod changes there is judged without knowing who acted";
     /** Par mixin, les injections facultatives. */
-    private static final Map<String, List<String>> OPTIONAL = Map.of(
-            "FireBlockMixin", List.of("eriniumspace$burn", "eriniumspace$from", "eriniumspace$spread"),
-            "FallingBlockMixin", List.of("eriniumspace$land"),
-            "HopperBlockEntityMixin", List.of("eriniumspace$eject", "eriniumspace$suck"),
-            "ServerLevelMixin", List.of("eriniumspace$seed"),
-            "ServerWeatherMixin", List.of("eriniumspace$thunderCap", "eriniumspace$rainCap"));
+    private static final Map<String, List<String>> OPTIONAL = Map.ofEntries(
+            Map.entry("FireBlockMixin", List.of("eriniumspace$burn", "eriniumspace$from", "eriniumspace$spread")),
+            Map.entry("FallingBlockMixin", List.of("eriniumspace$land")),
+            Map.entry("HopperBlockEntityMixin", List.of("eriniumspace$eject", "eriniumspace$suck")),
+            Map.entry("ServerLevelMixin", List.of("eriniumspace$seed")),
+            Map.entry("ServerWeatherMixin", List.of("eriniumspace$thunderCap", "eriniumspace$rainCap")),
+            Map.entry("LevelChunkSectionMixin", List.of("eriniumspace$guard")),
+            Map.entry("GuardLevelMixin", List.of("eriniumspace$enterEntity", "eriniumspace$leaveEntity",
+                    "eriniumspace$enterRider", "eriniumspace$leaveRider")),
+            Map.entry("GuardBlockEntityMixin", List.of("eriniumspace$enterMachine", "eriniumspace$leaveMachine")),
+            Map.entry("GuardBlockStateMixin", List.of("eriniumspace$enterScheduled", "eriniumspace$leaveScheduled",
+                    "eriniumspace$enterRandom", "eriniumspace$leaveRandom")),
+            Map.entry("GuardFluidMixin", List.of("eriniumspace$enterFluid", "eriniumspace$leaveFluid")),
+            Map.entry("GuardGestureMixin", List.of("eriniumspace$enterUse", "eriniumspace$leaveUse",
+                    "eriniumspace$enterItem", "eriniumspace$leaveItem", "eriniumspace$enterBreak",
+                    "eriniumspace$leaveBreak")),
+            Map.entry("GuardPacketMixin", List.of("eriniumspace$enterPacket", "eriniumspace$leavePacket")),
+            Map.entry("GuardPlayerMixin", List.of("eriniumspace$enterPlayer", "eriniumspace$leavePlayer")));
     /** Ce qui se perd sans elles, quand ce n'est pas une protection. */
-    private static final Map<String, String> CONSEQUENCE = Map.of(
-            "ServerLevelMixin", "worlds keep the seed of the Minecraft world instead of their own",
-            "ServerWeatherMixin", "the rain and thunder of a weather law are all or nothing");
+    private static final Map<String, String> CONSEQUENCE = Map.ofEntries(
+            Map.entry("ServerLevelMixin", "worlds keep the seed of the Minecraft world instead of their own"),
+            Map.entry("ServerWeatherMixin", "the rain and thunder of a weather law are all or nothing"),
+            Map.entry("LevelChunkSectionMixin", "blocks a mod changes directly are no longer judged"),
+            Map.entry("GuardLevelMixin", BLAMELESS), Map.entry("GuardBlockEntityMixin", BLAMELESS),
+            Map.entry("GuardBlockStateMixin", BLAMELESS), Map.entry("GuardFluidMixin", BLAMELESS),
+            Map.entry("GuardGestureMixin", BLAMELESS), Map.entry("GuardPacketMixin", BLAMELESS),
+            Map.entry("GuardPlayerMixin", BLAMELESS));
 
     @Override
     public void postApply(String target, ClassNode node, String mixin, IMixinInfo info) {

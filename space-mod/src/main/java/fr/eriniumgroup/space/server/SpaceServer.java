@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import net.minecraftforge.event.level.ChunkEvent;
 import fr.eriniumgroup.space.config.SettingOverrides;
 import java.util.Map;
 import fr.eriniumgroup.space.core.vessels.VesselState;
@@ -786,6 +787,9 @@ public final class SpaceServer {
             ChunkHolds.forget();
             // Les réglages sont lus : la protection s'abonne, même si le reste dort (rien n'est fermé sans régions).
             RegionProtection.subscribe();
+            // Avant que le premier chunk se charge : ses sections sont alors suivies.
+            BlockGuard.arm(EriniumSpace.registrations().regionTypes.all().stream().anyMatch(type ->
+                    ModCalls.ask("guard of " + type.id(), false, type::guardsModChanges)));
             if (!SpaceConfig.ENABLED.get()) {
                 EriniumSpace.LOGGER.info("Erinium Space is disabled by configuration; saved data is left untouched");
                 return;
@@ -966,7 +970,17 @@ public final class SpaceServer {
         }
 
         @SubscribeEvent
+        public void chunkLoaded(ChunkEvent.Load event) {
+            if (event.getLevel() instanceof ServerLevel level && event.getChunk() instanceof LevelChunk chunk) {
+                BlockGuard.follow(level, chunk);
+            }
+        }
+
+        @SubscribeEvent
         public void tick(TickEvent.ServerTickEvent event) {
+            if (event.phase == TickEvent.Phase.START) {
+                BlockGuard.reset();
+            }
             if (event.phase == TickEvent.Phase.END && current != null) {
                 current.tick();
             }
@@ -1037,6 +1051,7 @@ public final class SpaceServer {
             current = null;
             ChunkHolds.forget();
             RegionProtection.unsubscribe();
+            BlockGuard.arm(false);
             AxionBridge.unfollow();
             if (stopped != null) {
                 stopped.background.shutdown();

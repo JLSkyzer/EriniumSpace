@@ -53,6 +53,7 @@ public final class SpaceConfig {
 
     public static final Setting<Boolean> PROTECTION;
     public static final Setting<EventPriority> PROTECTION_PRIORITY;
+    public static final Setting<Boolean> GUARD_DIRECT_CHANGES;
 
     public static final Setting<Integer> CLOCK_TICKS;
     public static final Setting<Integer> WEATHER_TICKS;
@@ -353,6 +354,9 @@ public final class SpaceConfig {
                 "result has the last word. NORMAL: the engine runs after the mods that registered before it.",
                 "LOWEST: after everyone, so a region's refusal cannot be lifted by another mod's allow.")
                 .defineEnum("priority", EventPriority.NORMAL));
+        GUARD_DIRECT_CHANGES = global(builder.comment("In region types that ask for it (guardsModChanges), also judge the blocks a mod changes",
+                "directly, without a Forge event. No region type asks: nothing is watched.")
+                .define("guardDirectChanges", true));
         builder.pop();
 
         builder.push("dimensions");
