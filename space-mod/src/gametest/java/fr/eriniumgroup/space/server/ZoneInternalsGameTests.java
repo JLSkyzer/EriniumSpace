@@ -41,9 +41,9 @@ public final class ZoneInternalsGameTests {
         made.add(space.zones().create(EnvironmentOverride.TYPE,
                 new Anchor(Ref.level(here), Motion.fixed(395000, 100, 0)), ZoneShapes.sphere(2), data).id());
         ZoneServiceImpl zones = SpaceServer.get().zones();
-        zones.overridesIn(here);
+        zones.environmentalIn(here);
         long before = zones.examined();
-        List<ZoneServiceImpl.Standing> found = zones.overridesIn(here);
+        List<ZoneServiceImpl.Standing> found = zones.environmentalIn(here);
         long examined = zones.examined() - before;
         made.forEach(space.zones()::remove);
         long mine = found.stream().filter(zone -> made.contains(zone.zone().id())).count();

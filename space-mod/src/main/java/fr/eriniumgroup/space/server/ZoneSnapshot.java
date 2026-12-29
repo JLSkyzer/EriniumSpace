@@ -33,6 +33,11 @@ record ZoneSnapshot(ZoneRecord record, Anchor anchor, ZoneShape shape) implement
     }
 
     @Override
+    public int priority() {
+        return record.priority();
+    }
+
+    @Override
     public Optional<Owner> owner() {
         return record.ownerIfAny();
     }

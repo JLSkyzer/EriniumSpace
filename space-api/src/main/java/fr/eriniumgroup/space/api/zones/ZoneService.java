@@ -14,9 +14,13 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 
 /**
- * Les zones du serveur. Les méthodes qui changent une zone lèvent {@link IllegalArgumentException} si elle n'existe pas,
- * et {@link fr.eriniumgroup.space.api.SpaceRefusedException} ({@code NOT_ALLOWED}) pour une zone de data pack.
- * Les listes vont de la plus petite zone à la plus grande, puis par identifiant.
+ * Les zones du serveur. Les méthodes qui changent une zone lèvent {@link IllegalArgumentException} si elle n'existe pas.
+ *
+ * <p>Une zone de data pack se change comme les autres : la version changée est alors sauvegardée et vaut à la place de
+ * celle du fichier, rechargements et redémarrages compris, jusqu'à {@link #restore}. Retirée, elle reste retirée de même.
+ *
+ * <p>Les zones qui contiennent un point sont listées de la plus forte à la plus faible : la priorité la plus haute
+ * d'abord, à priorité égale la plus petite, puis par identifiant. La première a le dernier mot.
  */
 public interface ZoneService {
 
@@ -104,9 +108,25 @@ public interface ZoneService {
     Zone setData(UUID id, CompoundTag data);
 
     /**
+     * {@return la zone avec cette priorité} Voir {@link Zone#priority}.
+     *
+     * @param id       la zone
+     * @param priority la priorité, négative comprise
+     */
+    Zone setPriority(UUID id, int priority);
+
+    /**
      * Retire une zone.
      *
      * @param id la zone
      */
     void remove(UUID id);
+
+    /**
+     * {@return la zone d'un data pack telle que son fichier la dit} Oublie ce que le jeu y a changé, retrait compris.
+     *
+     * @param id la zone
+     * @throws IllegalArgumentException si aucun data pack chargé ne déclare cette zone
+     */
+    Zone restore(UUID id);
 }

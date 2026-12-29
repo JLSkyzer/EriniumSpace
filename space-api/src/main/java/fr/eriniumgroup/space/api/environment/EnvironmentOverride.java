@@ -10,7 +10,8 @@ import net.minecraft.nbt.CompoundTag;
  * <p>Ses données : {@code gravity} (m/s²), {@code pressure} (kPa), {@code temperature} (K), {@code radiation} (Sv/h),
  * des nombres ; {@code composition}, un objet gaz → part de 0 à 1 ; {@code values}, un objet grandeur de mod → nombre.
  * Une grandeur absente n'est pas dite : la zone laisse ce que disent les couches d'avant. Une valeur impossible est
- * ignorée. Quand plusieurs se recouvrent, la plus petite a le dernier mot.
+ * ignorée. Quand plusieurs se recouvrent, la priorité la plus haute puis la plus petite a le
+ * dernier mot (voir {@code Zone.priority}).
  *
  * <p>Elles forment la couche {@code eriniumspace:zone} de {@link EnvironmentService}.
  *

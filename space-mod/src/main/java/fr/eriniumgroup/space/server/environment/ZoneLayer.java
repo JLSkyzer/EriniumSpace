@@ -1,7 +1,10 @@
 package fr.eriniumgroup.space.server.environment;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.environment.Environment;
+import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
 import fr.eriniumgroup.space.api.zones.Zone;
+import fr.eriniumgroup.space.api.zones.ZoneType;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.environment.EnvironmentField;
 import fr.eriniumgroup.space.core.environment.EnvironmentLayer;
@@ -9,13 +12,18 @@ import fr.eriniumgroup.space.core.environment.EnvironmentQuery;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerLevel;
 
 /**
- * Ce que disent les zones de conditions propres qui contiennent le point, la plus petite en dernier. Celle d'un volume
+ * Ce que disent les zones qui contiennent le point, de la plus faible à la plus forte : celles de conditions propres par
+ * leurs données, les autres par leur type ({@link ZoneType#environment}). Celle d'un volume
  * percé voit sa pression aller vers celle que disent les couches d'avant ; quand elle l'a rejointe, son air (pression,
  * composition, température) n'est plus dit. Là où aucune couche d'avant ne dit la pression, il n'y a rien vers quoi
  * aller : l'air n'est plus dit dès la fuite, et celui du lieu (celui de Minecraft) reprend.
@@ -29,17 +37,27 @@ public final class ZoneLayer implements EnvironmentLayer {
     private final Function<EnvironmentQuery, List<Zone>> zones;
     private final LongSupplier gameTime;
     private final Leaking leaking;
+    private final Function<Id, ServerLevel> levels;
+    private final Function<Id, Optional<ZoneType>> types;
+    private final BiConsumer<Id, Throwable> onError;
 
     /**
-     * @param zones         les zones de conditions propres du point, la plus petite d'abord
-     * @param gameTime      le temps du monde principal, en ticks
-     * @param leaking       la pression d'un volume percé
+     * @param zones    les zones du point qui modifient les conditions, la plus forte d'abord
+     * @param gameTime le temps du monde principal, en ticks
+     * @param leaking  la pression d'un volume percé
+     * @param levels   le monde d'un identifiant, ou {@code null}
+     * @param types    le type de zone déclaré sous un identifiant
+     * @param onError  où dire qu'un type de zone a levé
      */
-    public ZoneLayer(Function<EnvironmentQuery, List<Zone>> zones, LongSupplier gameTime,
-            Leaking leaking) {
+    public ZoneLayer(Function<EnvironmentQuery, List<Zone>> zones, LongSupplier gameTime, Leaking leaking,
+            Function<Id, ServerLevel> levels, Function<Id, Optional<ZoneType>> types,
+            BiConsumer<Id, Throwable> onError) {
         this.zones = zones;
         this.gameTime = gameTime;
         this.leaking = leaking;
+        this.levels = levels;
+        this.types = types;
+        this.onError = onError;
     }
 
     @Override
@@ -57,7 +75,13 @@ public final class ZoneLayer implements EnvironmentLayer {
         List<Zone> covering = zones.apply(query);
         EnvironmentField running = out;
         for (int i = covering.size() - 1; i >= 0; i--) {
-            CompoundTag data = covering.get(i).data();
+            Zone zone = covering.get(i);
+            if (!zone.type().equals(EnvironmentOverride.TYPE)) {
+                // Ce qui ne peut pas être n'atteint pas la zone suivante.
+                running = running.merge(typed(query, zone, running).finite());
+                continue;
+            }
+            CompoundTag data = zone.data();
             // Ce qui ne peut pas être n'est pas dit.
             EnvironmentField said = said(data).finite();
             CompoundTag volume = data.getCompound("volume");
@@ -72,6 +96,35 @@ public final class ZoneLayer implements EnvironmentLayer {
                     .radiation(result.radiation()).composition(result.composition().orElse(null));
             result.valueKeys().forEach(key -> out.value(key, result.value(key).getAsDouble()));
         }
+    }
+
+    /** {@return ce qu'un type de zone change à {@code current} en ce point} */
+    public EnvironmentField typed(EnvironmentQuery query, Zone zone, EnvironmentField current) {
+        EnvironmentField said = new EnvironmentField();
+        ZoneType type = types.apply(zone.type()).orElse(null);
+        if (type == null) {
+            return said;
+        }
+        Environment given = Views.view(current);
+        try {
+            Environment answer;
+            if (query.dimension().isPresent()) {
+                ServerLevel level = levels.apply(query.dimension().get());
+                if (level == null) {
+                    return said;
+                }
+                answer = type.environment(zone, level, BlockPos.containing(query.x(), query.y(), query.z()), given);
+            } else if (query.pose().isPresent()) {
+                answer = type.environment(zone, query.pose().get(), given);
+            } else {
+                return said;
+            }
+            Views.write(said, given, answer);
+        } catch (RuntimeException | LinkageError error) {
+            onError.accept(zone.type(), error);
+            return new EnvironmentField();
+        }
+        return said;
     }
 
     /** La pression d'un volume percé. */

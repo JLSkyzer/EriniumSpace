@@ -10,6 +10,8 @@ import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.client.ZoneView;
+import fr.eriniumgroup.space.api.environment.Environment;
+import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
 import fr.eriniumgroup.space.api.storage.Durability;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.zones.SubjectKind;
@@ -24,6 +26,7 @@ import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.bodies.Surface;
+import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
@@ -82,11 +85,159 @@ public final class ZoneGameTests {
     private static boolean listening;
 
     private static final Id HERD = new Id(EriniumSpace.ID, "test_herd_zone");
+    static final Id THICK = new Id(EriniumSpace.ID, "test_thick_zone");
+    private static final Id DUST = new Id(EriniumSpace.ID, "test_dust");
 
     static void declare(RegisterSpaceEvent event) {
         event.zoneType(herd());
+        event.zoneType(thick());
         event.zoneType(counting());
         event.zoneType(broken());
+    }
+
+    /**
+     * Une zone qui modifie les conditions : sa pesanteur est celle de ses données, sinon la moitié de celle d'avant ; elle
+     * ajoute une grandeur à elle dans un monde, et de la radiation dans l'espace.
+     */
+    private static ZoneType thick() {
+        return new ZoneType() {
+            @Override
+            public Id id() {
+                return THICK;
+            }
+
+            @Override
+            public boolean changesEnvironment() {
+                return true;
+            }
+
+            @Override
+            public Environment environment(Zone zone, ServerLevel level, BlockPos pos, Environment current) {
+                CompoundTag data = zone.data();
+                return current.toBuilder()
+                        .gravity(data.contains("Gravity") ? data.getDouble("Gravity") : current.gravity() * 0.5)
+                        .value(DUST, 4).build();
+            }
+
+            @Override
+            public Environment environment(Zone zone, Pose pose, Environment current) {
+                return current.toBuilder().radiation(current.radiation() + 7).build();
+            }
+        };
+    }
+
+    /** Deux zones qui se recouvrent : la plus petite, sauf priorité contraire, qui survit à un redémarrage. */
+    @GameTest(template = "empty", batch = "zonesPriority")
+    public static void theHigherPriorityHasTheLastWord(GameTestHelper helper) {
+        BlockPos at = spot(helper, 30);
+        ServerLevel level = helper.getLevel();
+        Zone small = zones(helper).create(EnvironmentOverride.TYPE, inWorld(at), ZoneShapes.sphere(3), gravity(1));
+        Zone big = zones(helper).create(EnvironmentOverride.TYPE, inWorld(at), ZoneShapes.sphere(9), gravity(2));
+        try {
+            helper.assertTrue(small.priority() == 0, "priority " + small.priority());
+            helper.assertTrue(here(helper, level, at).gravity() == 1, "the smallest: " + here(helper, level, at));
+            Zone raised = zones(helper).setPriority(big.id(), 5);
+            helper.assertTrue(raised.priority() == 5, "priority " + raised.priority());
+            helper.assertTrue(here(helper, level, at).gravity() == 2, "the higher: " + here(helper, level, at));
+            helper.assertTrue(ids(zones(helper).at(level, at)).equals(List.of(big.id(), small.id())),
+                    "order " + zones(helper).at(level, at));
+            zones(helper).setPriority(big.id(), -5);
+            helper.assertTrue(here(helper, level, at).gravity() == 1, "the lower: " + here(helper, level, at));
+            zones(helper).setPriority(big.id(), 5);
+            SpaceServer.get().restartZones();
+            helper.assertTrue(zones(helper).get(big.id()).orElseThrow().priority() == 5
+                    && here(helper, level, at).gravity() == 2, "lost by a restart");
+        } finally {
+            removeAll(helper, small, big);
+        }
+        helper.succeed();
+    }
+
+    /** Une zone d'un data pack se change, se retire et se rétablit ; le changement survit et se défait avec son lot. */
+    @GameTest(template = "empty", batch = "zonesPackChanges")
+    public static void aDataPackZoneCanBeChangedAndRestored(GameTestHelper helper) {
+        Zone file = zones(helper).all().stream().filter(z -> z.data().getString("Note").equals("pack")).findFirst()
+                .orElse(null);
+        helper.assertTrue(file != null, "the data pack zone is missing");
+        UUID id = file.id();
+        Anchor moved = inWorld(spot(helper, 31));
+        try {
+            zones(helper).move(id, moved);
+            zones(helper).setData(id, note("changed"));
+            zones(helper).setShape(id, ZoneShapes.sphere(2));
+            zones(helper).setPriority(id, 3);
+            SpaceServer.get().restartZones();
+            Zone kept = zones(helper).get(id).orElseThrow();
+            helper.assertTrue(kept.anchor().equals(moved) && kept.data().equals(note("changed")) && kept.priority() == 3
+                    && kept.shape().type().equals(ZoneShapes.SPHERE), "the change is lost: " + kept);
+            helper.assertTrue(ids(zones(helper).all()).stream().filter(id::equals).count() == 1, "listed twice");
+            zones(helper).remove(id);
+            SpaceServer.get().restartZones();
+            helper.assertTrue(zones(helper).get(id).isEmpty() && !ids(zones(helper).all()).contains(id),
+                    "back after a restart");
+            Zone back = zones(helper).restore(id);
+            helper.assertTrue(back.anchor().equals(file.anchor()) && back.data().equals(file.data())
+                    && back.priority() == 0 && back.shape().params().equals(file.shape().params()), "restored: " + back);
+            try {
+                space(helper).storage().batch(Durability.IMMEDIATE, batch -> {
+                    zones(helper).remove(id);
+                    throw new IllegalStateException("not paid");
+                });
+            } catch (IllegalStateException expected) {
+                helper.assertTrue("not paid".equals(expected.getMessage()), expected.toString());
+            }
+            helper.assertTrue(zones(helper).get(id).isPresent(), "the abandoned removal stayed");
+            helper.assertTrue(SpaceServer.get().zoneProblems().isEmpty(), "problems " + SpaceServer.get().zoneProblems());
+        } finally {
+            zones(helper).restore(id);
+        }
+        helper.succeed();
+    }
+
+    /** Un type de zone modifie les conditions, dans un monde comme dans l'espace, à sa place parmi les autres zones. */
+    @GameTest(template = "empty", batch = "zonesEnvironment")
+    public static void aZoneTypeShapesTheEnvironment(GameTestHelper helper) {
+        BlockPos at = spot(helper, 32);
+        ServerLevel level = helper.getLevel();
+        double before = here(helper, level, at).gravity();
+        helper.assertTrue(before > 0, "no gravity here: " + before);
+        Pose point = Pose.at(aroundHome(helper, 4.0e7, 0, 0));
+        double radiation = space(helper).environment().at(point).radiation();
+        Zone thick = zones(helper).create(THICK, inWorld(at), ZoneShapes.sphere(6), new CompoundTag());
+        Zone out = zones(helper).create(THICK, inSpace(4.0e7, 0, 0),
+                ZoneShapes.sphere(1.0e6), new CompoundTag());
+        Zone[] under = new Zone[1];
+        try {
+            Environment inside = here(helper, level, at);
+            helper.assertTrue(Math.abs(inside.gravity() - before / 2) < 1e-9 && inside.value(DUST).orElse(0) == 4,
+                    "halved: " + inside.gravity() + " of " + before);
+            under[0] = zones(helper).create(EnvironmentOverride.TYPE, inWorld(at), ZoneShapes.sphere(3), gravity(2));
+            helper.assertTrue(here(helper, level, at).gravity() == 2, "the smaller override has the last word: "
+                    + here(helper, level, at).gravity());
+            zones(helper).setPriority(under[0].id(), -1);
+            helper.assertTrue(here(helper, level, at).gravity() == 1, "half of the override: "
+                    + here(helper, level, at).gravity());
+        } finally {
+            removeAll(helper, thick);
+            if (under[0] != null) {
+                removeAll(helper, under[0]);
+            }
+        }
+        double shaped = space(helper).environment().at(point).radiation();
+        removeAll(helper, out);
+        helper.assertTrue(Math.abs(shaped - radiation - 7) < 1e-9, "in space: " + shaped + " after " + radiation);
+        helper.assertTrue(here(helper, level, at).gravity() == before, "left behind");
+        helper.succeed();
+    }
+
+    private static CompoundTag gravity(double value) {
+        CompoundTag data = new CompoundTag();
+        data.putDouble("gravity", value);
+        return data;
+    }
+
+    private static Environment here(GameTestHelper helper, ServerLevel level, BlockPos at) {
+        return space(helper).environment().at(level, at);
     }
 
     /** Une zone qui suit les cochons. */
@@ -693,13 +844,6 @@ public final class ZoneGameTests {
                 "read wrong: " + fromPack.shape().params() + " " + fromPack.data());
         helper.assertTrue(ids(zones(helper).at(helper.getLevel(), new BlockPos(700_000, 64, 0))).contains(fromPack.id()),
                 "not where the file puts it");
-        for (Runnable change : new Runnable[] {() -> zones(helper).remove(fromPack.id()),
-                () -> zones(helper).move(fromPack.id(), inWorld(spot(helper, 10))),
-                () -> zones(helper).setShape(fromPack.id(), ZoneShapes.sphere(1)),
-                () -> zones(helper).setData(fromPack.id(), new CompoundTag())}) {
-            helper.assertTrue(refused(helper, change).reason().equals(SpaceRefusedException.NOT_ALLOWED),
-                    "a data pack zone is read only");
-        }
         Zone made = zones(helper).create(COUNTING, inWorld(spot(helper, 10)), ZoneShapes.sphere(2), note("game"));
         Path pack = server.getWorldPath(LevelResource.DATAPACK_DIR).resolve("essai_zones");
         Path extra = pack.resolve("data/essai/eriniumspace/zones/cloud.json");
@@ -707,13 +851,13 @@ public final class ZoneGameTests {
             write(pack.resolve("pack.mcmeta"), "{\"pack\": {\"pack_format\": 15, \"description\": \"essai\"}}");
             write(extra, "{\"format\":1,\"type\":\"" + COUNTING + "\",\"anchor\":{\"around\":{\"kind\":"
                     + "\"eriniumspace:body\",\"key\":\"eriniumspace:home\"}},\"shape\":{\"type\":"
-                    + "\"eriniumspace:sphere\",\"params\":{\"radius\":7}},\"data\":{\"Note\":\"cloud\"}}");
+                    + "\"eriniumspace:sphere\",\"params\":{\"radius\":7}},\"data\":{\"Note\":\"cloud\"},\"priority\":-3}");
             server.getPackRepository().reload();
             List<String> with = new ArrayList<>(usual);
             with.add("file/essai_zones");
             server.reloadResources(with).join();
-            helper.assertTrue(zones(helper).all().stream().anyMatch(z -> z.data().getString("Note").equals("cloud")),
-                    "the new data pack zone is missing");
+            helper.assertTrue(zones(helper).all().stream().anyMatch(z -> z.data().getString("Note").equals("cloud")
+                    && z.priority() == -3), "the new data pack zone is missing, or its priority");
             helper.assertTrue(zones(helper).get(fromPack.id()).isPresent(), "the pack zone changed its identifier");
             helper.assertTrue(zones(helper).get(made.id()).isPresent(), "the game zone did not survive the reload");
 

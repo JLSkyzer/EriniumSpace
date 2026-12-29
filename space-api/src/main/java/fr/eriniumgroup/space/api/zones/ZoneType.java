@@ -1,8 +1,12 @@
 package fr.eriniumgroup.space.api.zones;
 
 import fr.eriniumgroup.space.api.DataType;
+import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 
@@ -87,6 +91,43 @@ public interface ZoneType extends DataType {
      * @param vessel le véhicule
      */
     default void onTick(Zone zone, Vessel vessel) {
+    }
+
+    /**
+     * {@return vrai pour que les zones de ce type modifient les conditions} Sans lui, les deux méthodes
+     * {@code environment} ne sont jamais appelées. Lu à chaque changement d'une zone, pas à chaque demande.
+     */
+    default boolean changesEnvironment() {
+        return false;
+    }
+
+    /**
+     * {@return les conditions de ce bloc d'un monde, couvert par la zone} Appelé quand {@link #changesEnvironment} est
+     * vrai. Seul ce qui diffère de {@code current} est dit : rendre {@code current} ne change rien. Les zones sont
+     * appliquées de la plus faible à la plus forte (voir {@link Zone#priority}), après l'astre et les régions, avant les
+     * fournisseurs des mods. La réponse est gardée {@code environment.sampleTicks} ticks.
+     *
+     * <p>Une zone fixée à un monde et dite visible ({@code "visible": true} dans ses données, ou
+     * {@code environment.axion.hiddenZones}) est aussi donnée à AxionEngine, avec ce qu'elle change au centre.
+     *
+     * @param zone    la zone
+     * @param level   le monde
+     * @param pos     le bloc
+     * @param current les conditions dites avant elle
+     */
+    default Environment environment(Zone zone, ServerLevel level, BlockPos pos, Environment current) {
+        return current;
+    }
+
+    /**
+     * {@return les conditions d'un point de l'espace couvert par la zone} La même règle que pour un bloc.
+     *
+     * @param zone    la zone
+     * @param pose    le point
+     * @param current les conditions dites avant elle
+     */
+    default Environment environment(Zone zone, Pose pose, Environment current) {
+        return current;
     }
 
     /**

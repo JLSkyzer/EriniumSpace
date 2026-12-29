@@ -256,6 +256,35 @@ public final class AxionEnvironmentGameTests {
                 .thenSucceed();
     }
 
+    /** Une zone d'un type de mod qui modifie les conditions est donnée à AxionEngine, avec ce qu'elle change. */
+    @GameTest(template = "empty", batch = "axionEnvironmentTyped", timeoutTicks = 300)
+    public static void aZoneTypeThatShapesTheEnvironmentReachesAxionEngine(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        World world = new World(helper);
+        Zone[] zone = new Zone[1];
+        helper.startSequence()
+                .thenExecute(world.step(() -> {
+                    CompoundTag data = new CompoundTag();
+                    data.putDouble("Gravity", 1.6);
+                    data.putBoolean("visible", true);
+                    zone[0] = world.space.zones().create(ZoneGameTests.THICK,
+                            new Anchor(Ref.level(FLIGHT_ID), Motion.fixed(268000, 200, 0)), ZoneShapes.sphere(20), data);
+                    world.zones.add(zone[0].id());
+                }))
+                .thenIdle(REFRESH)
+                .thenExecute(world.step(() -> {
+                    EnvironmentZone there = world.pushed(FLIGHT).stream().filter(z -> z.id().equals(id(zone[0])))
+                            .findFirst().orElseThrow(() -> new GameTestAssertException("not pushed"));
+                    helper.assertTrue(there.gravity() != null && Math.abs(there.gravity().value().y() + 1.6) < 1e-9,
+                            "effects " + there);
+                    helper.assertTrue(there.airDensity() == null, "it says nothing of the air: " + there);
+                    world.close();
+                }))
+                .thenSucceed();
+    }
+
     @GameTest(template = "empty", batch = "axionEnvironmentRemove", timeoutTicks = 300)
     public static void aZoneRemovedHereIsRemovedThere(GameTestHelper helper) {
         if (AxionBodyGameTests.skipped(helper)) {

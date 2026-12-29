@@ -628,7 +628,7 @@ the zones of space. A zone anchored to a landed vehicle stays around it in its w
 A player is where their feet are. Who is inside is read every `environment.sampleTicks`: each crossing is told once, `onTick` runs at each reading, and
 nothing is saved, so a restart, a respawn or a new connection enter again. Dead players are outside.
 
-Data packs declare zones in `data/<pack>/eriniumspace/zones/<name>.json`, read only:
+Data packs declare zones in `data/<pack>/eriniumspace/zones/<name>.json`:
 
 ```json
 {"format": 1, "type": "mod:belt",
@@ -637,12 +637,19 @@ Data packs declare zones in `data/<pack>/eriniumspace/zones/<name>.json`, read o
  "data": {"Dose": 2.5}}
 ```
 
-(`anchor.motion` takes a motion law like bodies do; `shape.version` and `data_version` are optional.) Zones made in the
+(`anchor.motion` takes a motion law like bodies do; `shape.version`, `data_version` and `priority` are optional.)
+
+Where zones overlap, the highest `priority` has the last word (a whole number, negative too, 0 by default), then the
+smallest. A mod changes it with `ZoneService.setPriority`.
+
+A zone of a data pack can be moved, reshaped, given other data or another priority, and removed, like one made in the
+game. The changed version is saved and replaces the file's, across reloads and restarts, even if the pack changes;
+`/space zone restore <id>` (`ZoneService.restore`) forgets it and reads the file again. Zones made in the
 game (`SpaceService.zones()`, `/space zone create`) are saved; one whose type comes from a mod that is gone is kept and
 does nothing.
 
 `/space zone list [page]` (ten zones a page) and `/space zone info <id>` (long values are cut) take the operator level (`permissions.operator_level`) or the Rank key
-`eriniumspace.command.zone`; `create`, `remove` and `move` take level 3. `create <type> sphere <radius>` and
+`eriniumspace.command.zone`; `create`, `remove`, `move` and `restore` take level 3. `create <type> sphere <radius>` and
 `create <type> box <x> <y> <z>` put the zone where the command is run, fixed to that world; zones of space are made by
 data packs and mods.
 
@@ -657,7 +664,8 @@ The engine's zone type `eriniumspace:environment_override` gives the points insi
 and the regions and before the providers of mods (layer `eriniumspace:zone`). Its data: `gravity` (m/s²), `pressure`
 (kPa), `temperature` (K), `radiation` (Sv/h), `composition` (`{"ns:gas": share}`) and `values`
 (`{"ns:quantity": number}`). What is absent is not said, and impossible values are ignored. Where several overlap, the
-smallest has the last word. Clients are told nothing of these zones, their shape would show where a base is: add
+highest priority then the smallest has the last word. A zone type of a mod may change the conditions of what is inside
+it too (`ZoneType.changesEnvironment`, [MODDING.md](MODDING.md), "Zones"). Clients are told nothing of these zones, their shape would show where a base is: add
 `"visible": true` to the data to send one (volumes are never sent). Artificial gravity is a zone of this type with `gravity` only; direction is not oriented yet.
 
 ```json
@@ -686,7 +694,8 @@ wants the air to be paid for releases the volume on `VolumeEvent` `LEAKING` and 
 shrinks while staying sealed changes shape; a part cut off from the block the volume was pressurized from is left out.
 A volume whose chunks are not loaded keeps its state: nothing is ever loaded for it. A volume follows its blocks: it
 cannot be moved or reshaped as a plain zone (`/space zone move` refuses it), only released. A world where a zone made
-in the game or a volume is fixed cannot be removed until they are (zones of data packs do not count).
+in the game, a data pack zone changed in the game or a volume is fixed cannot be removed until they are (other zones of
+data packs do not count).
 
 Only what the environment given to `pressurize` says is imposed (`Environment.says`): conditions read at a place and
 changed with `toBuilder()` leave unsaid what nobody had said there.

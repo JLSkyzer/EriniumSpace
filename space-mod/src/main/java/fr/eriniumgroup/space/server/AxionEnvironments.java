@@ -8,6 +8,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.environment.Environment;
@@ -47,6 +48,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.ToDoubleFunction;
@@ -62,6 +64,9 @@ import net.minecraft.server.level.ServerLevel;
  * {@code environment.axion.radialSampleTicks} et sa force donnée à chaque tick. Fil du serveur.
  */
 final class AxionEnvironments {
+    /** La place que prend un rang de priorité dans celle d'AxionEngine, et les rangs d'un côté de 0. */
+    private static final int BAND = 1 << 24;
+    private static final int RANKS = 126;
     /** L'air d'AxionEngine au sol quand personne n'en dit la température ni la hauteur d'échelle. */
     private static final double TEMPERATURE = EnvironmentPush.World.FLIGHT.air().temperature();
     private static final double SCALE_HEIGHT = EnvironmentPush.World.FLIGHT.air().scaleHeight();
@@ -389,9 +394,14 @@ final class AxionEnvironments {
                 : space.environment().place(dimension);
         if (SpaceConfig.AXION_PUSH.at(whole)
                 && !SpaceConfig.ENVIRONMENT_DISABLED.get().contains(ZoneLayer.ID.toString())) {
-            for (ZoneServiceImpl.Standing standing : space.zones().overridesIn(dimension)) {
+            List<ZoneServiceImpl.Standing> standings = space.zones().environmentalIn(dimension);
+            List<Integer> ranks = ranks(standings);
+            for (ZoneServiceImpl.Standing standing : standings) {
                 CompoundTag data = standing.zone().data();
-                EnvironmentField said = ZoneLayer.said(data).finite();
+                // Une zone de conditions propres dit ses données ; les autres, ce que leur type change en leur centre.
+                EnvironmentField said = standing.zone().type().equals(EnvironmentOverride.TYPE)
+                        ? ZoneLayer.said(data).finite()
+                        : space.environment().typedZone(standing.zone(), dimension, standing.centre()).finite();
                 // Une pièce percée garde sa pesanteur ; son air fuit, AxionEngine n'en reçoit plus.
                 boolean leaking = data.getCompound("volume").getBoolean("leaking");
                 double gravity = SpaceConfig.APPLY_GRAVITY.at(whole) == ApplyMode.OFF || Double.isNaN(said.gravity())
@@ -416,9 +426,11 @@ final class AxionEnvironments {
                     continue;
                 }
                 Geometry geometry = geometry(standing);
-                // La plus petite est appliquée en dernier, comme dans la chaîne du moteur.
+                // La plus forte est appliquée en dernier, comme dans la chaîne du moteur : le rang de sa priorité, puis
+                // la plus petite.
                 double extent = extent(geometry.half(), geometry.radius());
-                int priority = -(int) Math.round(Math.min(extent * 16, 1e9));
+                int priority = rank(ranks, standing.zone().priority()) * BAND
+                        - (int) Math.round(Math.min(extent * 16, BAND - 1));
                 wanted.add(new Wanted(new EnvironmentPush.Zone(
                         EnvironmentPush.ZONE_PREFIX + standing.zone().id().toString().replace("-", ""), priority,
                         geometry.centre(), geometry.half(), geometry.radius(), gravity, density, temperature, wind, rain,
@@ -466,6 +478,18 @@ final class AxionEnvironments {
                     + "environment.axion.maxZones, {} refused by AxionEngine", dimension, here.pushed(),
                     here.overLimit(), here.refused());
         }
+    }
+
+    /** Les priorités différentes de ces zones, 0 compris, dans l'ordre. */
+    private static List<Integer> ranks(List<ZoneServiceImpl.Standing> standings) {
+        TreeSet<Integer> ranks = new TreeSet<>(List.of(0));
+        standings.forEach(standing -> ranks.add(standing.zone().priority()));
+        return List.copyOf(ranks);
+    }
+
+    /** Le rang d'une priorité autour de 0 ; au-delà de {@link #RANKS} d'un côté, les rangs se confondent. */
+    private static int rank(List<Integer> ranks, int priority) {
+        return Math.max(-RANKS, Math.min(RANKS, ranks.indexOf(priority) - ranks.indexOf(0)));
     }
 
     /** Ne garde que les zones les plus proches d'un engin, au plus le réglé ; rend le nombre laissé. */
@@ -740,19 +764,13 @@ final class AxionEnvironments {
     }
 
     /**
-     * Vrai si une zone de conditions propres ou une région dit la pesanteur en ce point, « 0 » compris : l'astre ne la
-     * contredit pas, qu'AxionEngine l'ait reçue ou non. Les zones de l'engin et de ceux qui lui sont amarrés valent pour
-     * leur intérieur, pas pour leur course.
+     * Vrai si une zone ou une région dit la pesanteur en ce point, « 0 » compris : l'astre ne la contredit pas,
+     * qu'AxionEngine l'ait reçue ou non. Les zones de l'engin et de ceux qui lui sont amarrés valent pour leur intérieur,
+     * pas pour leur course.
      */
     private boolean said(Set<Ref> own, Id dimension, Vec3d at, Pose pose) {
-        if (!SpaceConfig.ENVIRONMENT_DISABLED.get().contains(ZoneLayer.ID.toString())) {
-            for (Zone zone : space.zones().overridesAt(dimension, at, pose.position(), own::contains)) {
-                if (!Double.isNaN(ZoneLayer.said(zone.data()).finite().gravity())) {
-                    return true;
-                }
-            }
-        }
-        return space.environment().regionsSayGravity(dimension, at);
+        return space.environment().zonesSayGravity(dimension, at, pose, own::contains)
+                || space.environment().regionsSayGravity(dimension, at);
     }
 
     /** {@return ce véhicule et ceux qui lui sont attachés, de proche en proche} */

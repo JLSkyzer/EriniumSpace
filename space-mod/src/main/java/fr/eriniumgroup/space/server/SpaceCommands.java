@@ -131,6 +131,8 @@ public final class SpaceCommands {
                                                                                 SpaceCommands::createBox))))))))
                         .then(Commands.literal("remove").requires(Permissions.command("zone", 3)).then(zone("id")
                                 .executes(context -> run(context, SpaceCommands::removeZone))))
+                        .then(Commands.literal("restore").requires(Permissions.command("zone", 3)).then(zone("id")
+                                .executes(context -> run(context, SpaceCommands::restoreZone))))
                         .then(Commands.literal("move").requires(Permissions.command("zone", 3)).then(zone("id")
                                 .then(Commands.argument("pos", BlockPosArgument.blockPos())
                                         .executes(context -> run(context, SpaceCommands::moveZone))))))
@@ -320,7 +322,9 @@ public final class SpaceCommands {
     private static String said(SpaceServer space, Zone zone) {
         return zone.id() + " " + zone.type() + " " + zone.shape().type() + " " + summary(zone.shape()) + " around "
                 + zone.anchor().around().kind() + " " + zone.anchor().around().key()
-                + (space.zones().fromPack(zone.id()) ? " (data pack)" : "")
+                + (space.zones().fromPack(zone.id())
+                        ? space.zones().changedPack(zone.id()) ? " (data pack, changed)" : " (data pack)" : "")
+                + (zone.priority() == 0 ? "" : " priority " + zone.priority())
                 + (EriniumSpace.registrations().zoneTypes.get(zone.type()).isEmpty() ? " (unknown type: no effect)" : "");
     }
 
@@ -394,6 +398,14 @@ public final class SpaceCommands {
         return changeZone(context, () -> {
             space.zones().remove(id);
             return "Zone " + id + " removed";
+        });
+    }
+
+    private static int restoreZone(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        UUID id = UuidArgument.getUuid(context, "id");
+        return changeZone(context, () -> {
+            space.zones().restore(id);
+            return "Zone " + id + " restored from its data pack";
         });
     }
 

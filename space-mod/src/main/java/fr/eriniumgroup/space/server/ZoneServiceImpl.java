@@ -52,7 +52,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Les zones du serveur : celles créées en jeu, sauvegardées, et celles des data packs. Une zone est fixée à une chose de
+ * Les zones du serveur : celles créées en jeu, sauvegardées, et celles des data packs, dont les changements faits en jeu
+ * sont sauvegardés à part. Une zone est fixée à une chose de
  * l'univers ou à un monde ; une zone fixée à un véhicule posé suit aussi le véhicule dans son monde.
  */
 final class ZoneServiceImpl implements ZoneService {
@@ -74,9 +75,12 @@ final class ZoneServiceImpl implements ZoneService {
     private record Indexed(ZoneRecord record, Entry entry, double radius, @Nullable Pose fixed) {
     }
 
-    /** Les zones à une révision : celles d'un monde par colonnes, celles des véhicules, celles de l'espace. */
+    /**
+     * Les zones à une révision : celles d'un monde par colonnes, celles des véhicules, celles de l'espace.
+     * {@code environmental} : l'une d'elles modifie les conditions.
+     */
     private record Index(long revision, ZoneGrid<Indexed> worlds, List<Indexed> vessels, List<Indexed> space,
-            boolean overrides, Map<Id, List<ZoneRecord>> overridesByWorld) {
+            boolean environmental, Map<Id, List<ZoneRecord>> environmentalByWorld) {
     }
 
     /**
@@ -114,18 +118,20 @@ final class ZoneServiceImpl implements ZoneService {
                 law -> types.motions().type(law).map(type -> type.version()).orElse(0),
                 type -> types.zoneTypes.get(type).isPresent());
         this.packs = ZoneDataPacks.read(Definitions.zones());
-        registry.all().forEach(this::upgrade);
+        registry.all().forEach(zone -> upgrade(zone, registry::update));
+        registry.changes().values().stream().map(ZoneRegistry.Change::zone).filter(java.util.Objects::nonNull)
+                .forEach(zone -> upgrade(zone, registry::override));
         problems().forEach(problem -> EriniumSpace.LOGGER.warn("Space zones: {}", problem));
     }
 
-    private void upgrade(ZoneRecord zone) {
+    private void upgrade(ZoneRecord zone, java.util.function.Consumer<ZoneRecord> save) {
         ZoneType type = types.zoneTypes.get(zone.type()).orElse(null);
         if (type == null || zone.data().version() >= type.dataVersion()) {
             return;
         }
         try {
             CompoundTag data = type.upgrade(Convert.tag(zone.data().bytes()), zone.data().version());
-            registry.update(zone.withData(new Blob(type.dataVersion(), Convert.bytes(data))));
+            save.accept(zone.withData(new Blob(type.dataVersion(), Convert.bytes(data))));
         } catch (RuntimeException e) {
             EriniumSpace.LOGGER.error("Data of zone {} could not be upgraded and is kept as it is", zone.id(), e);
         }
@@ -133,6 +139,11 @@ final class ZoneServiceImpl implements ZoneService {
 
     boolean fromPack(UUID id) {
         return packs.zones().containsKey(id);
+    }
+
+    /** Vrai si cette zone de data pack a été changée en jeu. */
+    boolean changedPack(UUID id) {
+        return fromPack(id) && registry.change(id) != null;
     }
 
     /** Les zones des data packs sont relues ; ceux qui sont dans une zone disparue en sortiront au prochain relevé. */
@@ -176,9 +187,11 @@ final class ZoneServiceImpl implements ZoneService {
         return registry.revision() + reloads;
     }
 
-    /** Vrai si une zone créée en jeu est fixée à ce monde, volumes compris. */
+    /** Vrai si une zone créée ou changée en jeu est fixée à ce monde, volumes compris. */
     boolean refersToDimension(Id dimension) {
-        return registry.all().stream().map(record -> record.anchor().around()).anyMatch(
+        return java.util.stream.Stream.concat(registry.all().stream(),
+                registry.changes().values().stream().map(ZoneRegistry.Change::zone).filter(java.util.Objects::nonNull))
+                .map(record -> record.anchor().around()).anyMatch(
                 around -> around.kind().equals(Ref.LEVEL) && dimension.toString().equals(around.key()));
     }
 
@@ -193,54 +206,53 @@ final class ZoneServiceImpl implements ZoneService {
 
     /** Les données d'une zone sauvegardée telles qu'elles sont données : l'état d'un volume, que lui seul écrit. */
     Zone replace(UUID id, CompoundTag data) {
-        ZoneRecord record = game(id);
+        ZoneRecord record = current(id);
         ZoneType kind = type(record.type());
         Blob replaced = Convert.refusing(() -> record.data().replacedBy(Convert.bytes(data), kind.dataVersion()));
-        return snapshot(registry.update(record.withData(replaced)));
+        return save(record.withData(replaced));
     }
 
     /** La forme et les données d'une zone sauvegardée, écrites d'un coup. */
     Zone replace(UUID id, ZoneShape shape, CompoundTag data) {
-        ZoneRecord record = game(id);
+        ZoneRecord record = current(id);
         ZoneShape.Factory factory = factory(shape);
         ZoneType kind = type(record.type());
         Blob replaced = Convert.refusing(() -> record.data().replacedBy(Convert.bytes(data), kind.dataVersion()));
-        return snapshot(registry.update(record.withShape(factory.type(), shape.params(), factory.version())
-                .withData(replaced)));
+        return save(record.withShape(factory.type(), shape.params(), factory.version()).withData(replaced));
     }
 
-    /** Les zones de conditions propres qui contiennent ce bloc, de la plus petite à la plus grande. */
-    List<Zone> overrides(ServerLevel level, BlockPos pos) {
+    /** Les zones qui modifient les conditions et contiennent ce bloc, de la plus forte à la plus faible. */
+    List<Zone> environmental(ServerLevel level, BlockPos pos) {
         // La plupart des mondes n'en ont aucune : rien à calculer.
-        if (!index().overrides()) {
+        if (!index().environmental()) {
             return List.of();
         }
-        return atBlock(level, pos, ZoneServiceImpl::override);
+        return atBlock(level, pos, this::environmental);
     }
 
     /** Les mêmes en un point de l'espace. */
-    List<Zone> overrides(SpacePos position) {
-        if (!index().overrides()) {
+    List<Zone> environmental(SpacePos position) {
+        if (!index().environmental()) {
             return List.of();
         }
-        return inSpace(position, ZoneServiceImpl::override);
+        return inSpace(position, this::environmental);
     }
 
-    /** Une zone de conditions propres fixée à un monde, à sa place de cet instant, en blocs. */
+    /** Une zone qui modifie les conditions, fixée à un monde, à sa place de cet instant, en blocs. */
     record Standing(Zone zone, Vec3d centre, Quat orientation) {
     }
 
     /**
-     * Les zones de conditions propres fixées à ce monde : celles qui suivent un véhicule ou un point de l'espace n'y
-     * sont pas.
+     * Les zones qui modifient les conditions, fixées à ce monde : celles qui suivent un véhicule ou un point de
+     * l'espace n'y sont pas.
      */
-    List<Standing> overridesIn(Id dimension) {
-        if (!index().overrides()) {
+    List<Standing> environmentalIn(Id dimension) {
+        if (!index().environmental()) {
             return List.of();
         }
         MotionContext context = context();
         List<Standing> found = new ArrayList<>();
-        for (ZoneRecord record : index().overridesByWorld().getOrDefault(dimension, List.of())) {
+        for (ZoneRecord record : index().environmentalByWorld().getOrDefault(dimension, List.of())) {
             examined++;
             Entry entry = entry(record);
             Pose pose = entry.law() == null || entry.problem() != null ? null : pose(record, entry, context);
@@ -252,21 +264,12 @@ final class ZoneServiceImpl implements ZoneService {
         return found;
     }
 
-    /**
-     * Les zones de conditions propres qui contiennent ce point d'un monde, et la place de l'univers qu'il est, sauf celles
-     * accrochées à ce que {@code without} désigne ; de la plus petite à la plus grande.
-     */
-    List<Zone> overridesAt(Id dimension, Vec3d at, SpacePos position, Predicate<Ref> without) {
-        if (!index().overrides()) {
-            return List.of();
+    private boolean environmental(ZoneRecord record) {
+        if (record.type().equals(EnvironmentOverride.TYPE)) {
+            return true;
         }
-        return containing(index(), context(), new IdentityHashMap<>(),
-                record -> override(record) && !without.test(record.anchor().around()),
-                new Place(dimension, at, position)).stream().<Zone>map(Function.identity()).toList();
-    }
-
-    private static boolean override(ZoneRecord record) {
-        return record.type().equals(EnvironmentOverride.TYPE);
+        ZoneType type = types.zoneTypes.get(record.type()).orElse(null);
+        return type != null && ModCalls.allows("environment of zone type " + record.type(), type::changesEnvironment);
     }
 
     private Zone add(@Nullable Owner owner, Id type, Anchor at, ZoneShape shape, CompoundTag data) {
@@ -284,7 +287,7 @@ final class ZoneServiceImpl implements ZoneService {
     @Override
     public Zone move(UUID id, Anchor at) {
         onServerThread();
-        return snapshot(registry.update(plain(id).withAnchor(checked(at))));
+        return save(plain(id).withAnchor(checked(at)));
     }
 
     @Override
@@ -292,31 +295,56 @@ final class ZoneServiceImpl implements ZoneService {
         onServerThread();
         ZoneRecord record = plain(id);
         ZoneShape.Factory factory = factory(shape);
-        return snapshot(registry.update(record.withShape(factory.type(), shape.params(), factory.version())));
+        return save(record.withShape(factory.type(), shape.params(), factory.version()));
     }
 
     @Override
     public Zone setData(UUID id, CompoundTag data) {
         onServerThread();
-        ZoneRecord record = game(id);
+        ZoneRecord record = current(id);
         ZoneType kind = type(record.type());
         CompoundTag given = VolumeServiceImpl.keepingState(record, data);
         Blob replaced = Convert.refusing(() -> record.data().replacedBy(Convert.bytes(given), kind.dataVersion()));
-        return snapshot(registry.update(record.withData(replaced)));
+        return save(record.withData(replaced));
+    }
+
+    @Override
+    public Zone setPriority(UUID id, int priority) {
+        onServerThread();
+        return save(current(id).withPriority(priority));
     }
 
     @Override
     public void remove(UUID id) {
         onServerThread();
-        game(id);
-        registry.remove(id);
+        current(id);
+        if (registry.get(id).isPresent()) {
+            registry.remove(id);
+        } else {
+            Convert.refusing(() -> {
+                registry.hide(id);
+                return null;
+            });
+        }
         entries.remove(id);
         tracker.removed(id);
     }
 
+    @Override
+    public Zone restore(UUID id) {
+        onServerThread();
+        ZoneRecord file = packs.zones().get(id);
+        if (file == null) {
+            throw new IllegalArgumentException("zone " + id + " is not a zone of a data pack");
+        }
+        registry.forget(id);
+        entries.remove(id);
+        return snapshot(file);
+    }
+
     /** La zone, si elle se déplace et se reforme : un volume suit ses blocs, ses cellules partent de sa place. */
     private ZoneRecord plain(UUID id) {
-        ZoneRecord record = game(id);
+        ZoneRecord record = current(id);
         if (VolumeServiceImpl.isVolume(record)) {
             throw Convert.refused(Refused.Reason.NOT_ALLOWED,
                     "zone " + id + " is a pressurized volume, which follows its blocks: release it instead");
@@ -324,15 +352,16 @@ final class ZoneServiceImpl implements ZoneService {
         return record;
     }
 
-    private ZoneRecord game(UUID id) {
-        ZoneRecord record = registry.get(id).orElse(null);
-        if (record != null) {
-            return record;
-        }
-        if (packs.zones().containsKey(id)) {
-            throw Convert.refused(Refused.Reason.NOT_ALLOWED, "zone " + id + " comes from a data pack: read only");
-        }
-        throw new IllegalArgumentException("no zone " + id);
+    /** La zone telle qu'elle vaut maintenant. */
+    private ZoneRecord current(UUID id) {
+        return record(id).orElseThrow(() -> new IllegalArgumentException("no zone " + id));
+    }
+
+    /** Sauvegarde une zone changée, créée en jeu ou venue d'un data pack. */
+    private Zone save(ZoneRecord record) {
+        ZoneRecord saved = registry.get(record.id()).isPresent() ? registry.update(record)
+                : Convert.refusing(() -> registry.override(record));
+        return snapshot(saved);
     }
 
     private ZoneType type(Id id) {
@@ -413,12 +442,29 @@ final class ZoneServiceImpl implements ZoneService {
     }
 
     private Optional<ZoneRecord> record(UUID id) {
-        return registry.get(id).or(() -> Optional.ofNullable(packs.zones().get(id)));
+        Optional<ZoneRecord> made = registry.get(id);
+        if (made.isPresent()) {
+            return made;
+        }
+        ZoneRecord file = packs.zones().get(id);
+        return file == null ? Optional.empty() : Optional.ofNullable(packed(file));
+    }
+
+    /** La version d'une zone de data pack qui vaut : celle du fichier, celle changée en jeu, ou {@code null}. */
+    @Nullable
+    private ZoneRecord packed(ZoneRecord file) {
+        ZoneRegistry.Change change = registry.change(file.id());
+        return change == null ? file : change.zone();
     }
 
     private List<ZoneRecord> records() {
         List<ZoneRecord> records = new ArrayList<>(registry.all());
-        records.addAll(packs.zones().values());
+        for (ZoneRecord file : packs.zones().values()) {
+            ZoneRecord zone = packed(file);
+            if (zone != null) {
+                records.add(zone);
+            }
+        }
         return records;
     }
 
@@ -523,15 +569,16 @@ final class ZoneServiceImpl implements ZoneService {
         ZoneGrid<Indexed> worlds = new ZoneGrid<>();
         List<Indexed> vessels = new ArrayList<>();
         List<Indexed> elsewhere = new ArrayList<>();
-        boolean overrides = false;
-        Map<Id, List<ZoneRecord>> overridesByWorld = new HashMap<>();
+        boolean environmental = false;
+        Map<Id, List<ZoneRecord>> environmentalByWorld = new HashMap<>();
         MotionContext context = context();
         for (ZoneRecord record : records()) {
-            overrides |= override(record);
-            if (override(record) && record.anchor().around().kind().equals(Ref.LEVEL)) {
+            boolean shapes = environmental(record);
+            environmental |= shapes;
+            if (shapes && record.anchor().around().kind().equals(Ref.LEVEL)) {
                 Id world = parse(record.anchor().around().key());
                 if (world != null) {
-                    overridesByWorld.computeIfAbsent(world, ignored -> new ArrayList<>()).add(record);
+                    environmentalByWorld.computeIfAbsent(world, ignored -> new ArrayList<>()).add(record);
                 }
             }
             Entry entry = entry(record);
@@ -561,7 +608,7 @@ final class ZoneServiceImpl implements ZoneService {
                 worlds.add(world, centre.x(), centre.z(), radius, new Indexed(record, entry, radius, fixed));
             }
         }
-        return new Index(revision, worlds, vessels, elsewhere, overrides, overridesByWorld);
+        return new Index(revision, worlds, vessels, elsewhere, environmental, environmentalByWorld);
     }
 
     @Nullable
@@ -655,7 +702,8 @@ final class ZoneServiceImpl implements ZoneService {
     }
 
     /**
-     * Les zones voulues qui contiennent cette place, de la plus petite à la plus grande.
+     * Les zones voulues qui contiennent cette place, de la plus forte à la plus faible : priorité la plus haute, puis la
+     * plus petite, puis par identifiant.
      *
      * @param placed les zones déjà placées à cet instant : un relevé de beaucoup de sujets ne les replace pas
      */
@@ -671,7 +719,8 @@ final class ZoneServiceImpl implements ZoneService {
             keep(index.space(), context, placed, wanted, place, found);
         }
         if (found.size() > 1) {
-            found.sort(Comparator.comparingDouble(Located::radius).thenComparing(zone -> zone.zone().id()));
+            found.sort(Comparator.<Located>comparingInt(zone -> zone.zone().priority()).reversed()
+                    .thenComparingDouble(Located::radius).thenComparing(zone -> zone.zone().id()));
         }
         return found.stream().map(Located::zone).toList();
     }

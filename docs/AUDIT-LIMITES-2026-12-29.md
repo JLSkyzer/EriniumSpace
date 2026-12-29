@@ -106,6 +106,11 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 
 **Zones, météorites, événements**
 29. Zones : la plus petite l'emporte toujours ; celles d'un data pack sont en lecture seule ; un type de zone ne modifie pas l'environnement. `S\ZoneServiceImpl.java:671,330`, `A\zones\ZoneType.java`. P à M
+    - **Levé (29/12).** Priorité par zone (`Zone.priority`, `ZoneService.setPriority`, champ `priority` d'un data pack) :
+      la plus haute puis la plus petite. Une zone de data pack se déplace, se change et se retire ; la version changée est
+      sauvegardée et l'emporte sur le fichier jusqu'à `ZoneService.restore` (`/space zone restore`). Un type de zone
+      modifie les conditions (`ZoneType.changesEnvironment` et `environment`), monde et espace, AxionEngine compris pour
+      les zones fixées à un monde (avec ce qu'elles changent en leur centre : AxionEngine n'a qu'une valeur par zone).
 30. Météorites : elles traversent joueurs et créatures, ne se dévient pas, sont abandonnées hors chunks chargés, et le filtre de cratère s'impose aux lois des mods. `S\MeteorFlight.java:312`, `A\meteors\Meteor.java:73`, `S\CraterPlan.java:200`. P à M
 31. Un seul déroulement de scénario par identifiant pour tout le serveur ; conditions de data pack fermées ; une chaîne ne transmet ni lieu ni données ; événement non prolongeable ; cadence d'une seconde en dur. `S\EventServiceImpl.java:645`, `S\ScenarioLoader.java:73-93`, `S\SpaceServer.java:704`. P à M
 32. Tempête déclenchée ni annulable ni supérieure à 1 ; pluie en tout ou rien à 0,5 (Minecraft accepte une intensité). `A\weather\SpaceWeatherService.java:53`, `S\Levels.java:325`. P

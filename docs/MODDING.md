@@ -360,6 +360,27 @@ for a zone fixed to a world, to give it to AxionEngine. Data packs declare zones
 `data/<pack>/eriniumspace/zones/<name>.json`; the format, the `/space zone` commands and the limits are in
 [CONFIGURATION.md](CONFIGURATION.md), "Zones".
 
+Where zones overlap, `at` lists the strongest first: the highest `Zone.priority()` (`ZoneService.setPriority`, or the
+`priority` field of a data pack), then the smallest. A data pack zone is changed and removed like any other; the change
+is saved and wins over the file until `ZoneService.restore`.
+
+A zone type may also shape the conditions inside its zones: `changesEnvironment()` true, then `environment(zone, level,
+pos, current)` for a block and `environment(zone, pose, current)` for a point of space return the conditions there. As
+for region types, only what differs from `current` is said. Zones are applied from the weakest to the strongest, the
+override zones among them, after the body and the regions and before the providers of mods; a disabled layer
+`eriniumspace:zone` turns them all off.
+
+```java
+public boolean changesEnvironment() { return true; }
+public Environment environment(Zone zone, ServerLevel level, BlockPos pos, Environment current) {
+    return current.toBuilder().gravity(current.gravity() * 0.5).value(new Id("mymod", "dust"), 4).build();
+}
+```
+
+For AxionEngine, a zone of this kind fixed to a world is given to it like an override zone (`"visible": true` in its
+data, or `environment.axion.hiddenZones`), with what it changes at its centre: a zone given to AxionEngine holds one
+value everywhere.
+
 A zone type sees players and craft. One that also wants other entities says so: `tracksEntities()` true, then
 `tracks(zone, entity)` picks them, and `onEntityEnter`, `onEntityTick`, `onEntityLeave` and the zone events (kind
 `ENTITY`) follow them. Every loaded entity of every world is then looked at on each sample: ask only if you need it.

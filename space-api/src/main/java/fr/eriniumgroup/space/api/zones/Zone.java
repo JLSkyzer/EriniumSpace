@@ -28,6 +28,14 @@ public interface Zone {
     /** {@return la version sous laquelle ces données sont écrites} */
     int dataVersion();
 
+    /**
+     * {@return sa priorité} Quand des zones se recouvrent, la plus haute a le dernier mot ; à priorité égale, la plus
+     * petite. 0 sauf réglage contraire.
+     */
+    default int priority() {
+        return 0;
+    }
+
     /** {@return son propriétaire, s'il en a un} */
     default Optional<Owner> owner() {
         return Optional.empty();

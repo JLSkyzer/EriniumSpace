@@ -192,7 +192,8 @@ public final class SpaceNetwork {
                 })
                 .decoder(buffer -> new EntityGravity(buffer.readVarInt(), buffer.readFloat()))
                 .consumerMainThread((message, context) -> handled(context,
-                        () -> ClientGravity.set(message.entity, message.ratio)))
+                        () -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                                () -> () -> ClientGravity.set(message.entity, message.ratio))))
                 .add();
         meteorIndex = id;
         CHANNEL.messageBuilder(MeteorMessage.class, id, NetworkDirection.PLAY_TO_CLIENT)

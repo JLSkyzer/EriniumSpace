@@ -23,3 +23,5 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 26 | Les créatures autres que les joueurs ne sont exposées aux dangers, ni suivies par les zones, que si un mod ou un data pack les désigne | toutes les créatures sont exposées comme les joueurs |
 | 27 | Les bateaux, les wagonnets et les objets de mods gardent la pesanteur de la Terre tant qu'un mod ou un data pack ne les désigne pas | ils pèsent tous comme le lieu le dit, d'office |
 | 28 | La pesanteur exacte du lieu pour les engins (régions, zones de vaisseau, altitude) est à activer par le serveur, car le moteur doit la pousser lui-même | activée d'office |
+| 29 | Entre zones qui se recouvrent, une priorité réglable passe avant la taille ; à priorité égale (0 par défaut), la plus petite gagne comme avant | la taille seule décide |
+| 30 | Une zone de data pack changée en jeu garde sa version changée, même si le data pack change ensuite, jusqu'à ce qu'on la rétablisse | le fichier reprend la main à chaque rechargement |

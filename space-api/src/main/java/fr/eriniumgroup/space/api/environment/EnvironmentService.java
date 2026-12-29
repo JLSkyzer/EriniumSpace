@@ -16,7 +16,9 @@ import net.minecraft.server.level.ServerLevel;
  * <li>{@code eriniumspace:region}, priorité -500 : ce que disent les types des régions qui couvrent le bloc
  * ({@code RegionType.environment}), la plus intérieure en dernier ;</li>
  * <li>{@code eriniumspace:zone}, priorité -250 : ce que disent les zones {@link EnvironmentOverride} qui contiennent
- * le point, la plus petite en dernier ; les volumes étanches de {@link VolumeService} en sont ;</li>
+ * le point, et celles des types de zone qui modifient les conditions ({@code ZoneType.environment}), de la plus faible à
+ * la plus forte ({@code Zone.priority}, puis la plus petite) ; les volumes étanches de {@link VolumeService} en
+ * sont ;</li>
  * <li>les {@link EnvironmentProvider} des mods, par priorité puis identifiant, priorité 0 par défaut.</li>
  * </ol>
  *

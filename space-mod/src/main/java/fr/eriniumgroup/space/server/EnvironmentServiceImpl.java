@@ -68,6 +68,9 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     /** La même sans les zones ni les régions, les fournisseurs n'y disant que ce qui vaut pour un monde entier. */
     private final EnvironmentChain wide;
     private final EnvironmentLayer regionLayer;
+    private final ZoneLayer zoneLayer;
+    /** La zone dont on calcule l'effet, absente de ce qu'on lui montre. */
+    private UUID excluded;
     private final EnvironmentCache<Answer> cache = new EnvironmentCache<>();
     private final Map<Id, Integer> reports = new HashMap<>();
     private final Altitudes altitudes;
@@ -86,12 +89,13 @@ final class EnvironmentServiceImpl implements EnvironmentService {
         layers.add(new SolarLayer(bodies, star -> space.weather().solarActivity(star)));
         layers.add(new RegionLayer(this::level, (level, pos) -> space.regions().allAt(level, pos),
                 declared.regionTypes::get, this::report));
-        layers.add(new ZoneLayer(this::zones, () -> space.server().overworld().getGameTime(),
+        this.zoneLayer = new ZoneLayer(this::zones, () -> space.server().overworld().getGameTime(),
                 (query, inside, outside, seconds) -> {
                     SettingPlace here = place(query);
                     return laws.leak(here, new LeakLaw.Leak(query, inside, outside, seconds,
                             SpaceConfig.VOLUME_LEAK_PER_SECOND.at(here)));
-                }));
+                }, this::level, declared.zoneTypes::get, this::report);
+        layers.add(zoneLayer);
         declared.environmentProviders.all().forEach(provider -> layers.add(new ProviderLayer(provider.id(), provider,
                 this::level, this::report)));
         this.chain = chain(layers);
@@ -170,6 +174,42 @@ final class EnvironmentServiceImpl implements EnvironmentService {
         regionLayer.apply(new EnvironmentQuery(Optional.of(dimension), at.x(), at.y(), at.z(), Optional.empty(),
                 (long) space.simulation().clock().time()), field);
         return !Double.isNaN(field.gravity());
+    }
+
+    /**
+     * Vrai si une zone dit la pesanteur à ce point d'un monde, place {@code position} de l'univers, sauf celles accrochées
+     * à ce que {@code own} désigne.
+     */
+    boolean zonesSayGravity(Id dimension, Vec3d at, Pose position, Predicate<Ref> own) {
+        if (SpaceConfig.ENVIRONMENT_DISABLED.get().contains(ZoneLayer.ID.toString())) {
+            return false;
+        }
+        EnvironmentField field = new EnvironmentField();
+        without = own;
+        try {
+            zoneLayer.apply(new EnvironmentQuery(Optional.of(dimension), at.x(), at.y(), at.z(),
+                    Optional.ofNullable(position), (long) space.simulation().clock().time()), field);
+        } finally {
+            without = null;
+        }
+        return !Double.isNaN(field.gravity());
+    }
+
+    /** {@return ce que le type de cette zone change aux conditions en ce point d'un monde, sans elle} */
+    EnvironmentField typedZone(Zone zone, Id dimension, Vec3d at) {
+        ServerLevel level = level(dimension);
+        if (level == null) {
+            return new EnvironmentField();
+        }
+        EnvironmentQuery query = new EnvironmentQuery(Optional.of(dimension), at.x(), at.y(), at.z(),
+                inSpace(level, BlockPos.containing(at.x(), at.y(), at.z())), (long) space.simulation().clock().time());
+        excluded = zone.id();
+        try {
+            return zoneLayer.typed(query, zone, chain.sample(query, (layer, before, after) -> {
+            }));
+        } finally {
+            excluded = null;
+        }
     }
 
     /** Les mêmes en un point de l'espace. */
@@ -376,20 +416,22 @@ final class EnvironmentServiceImpl implements EnvironmentService {
         return changed;
     }
 
-    /** Les zones de conditions propres du point : d'un bloc d'un monde, ou d'un point de l'espace. */
+    /** Les zones du point qui modifient les conditions : d'un bloc d'un monde, ou d'un point de l'espace. */
     private List<Zone> zones(EnvironmentQuery query) {
         Predicate<Ref> own = without;
+        UUID gone = excluded;
         List<Zone> covering = covering(query);
-        return own == null ? covering
-                : covering.stream().filter(zone -> !own.test(zone.anchor().around())).toList();
+        return own == null && gone == null ? covering : covering.stream()
+                .filter(zone -> !zone.id().equals(gone) && (own == null || !own.test(zone.anchor().around())))
+                .toList();
     }
 
     private List<Zone> covering(EnvironmentQuery query) {
         ServerLevel level = query.dimension().map(this::level).orElse(null);
         if (level != null) {
-            return space.zones().overrides(level, BlockPos.containing(query.x(), query.y(), query.z()));
+            return space.zones().environmental(level, BlockPos.containing(query.x(), query.y(), query.z()));
         }
-        return query.pose().map(pose -> space.zones().overrides(pose.position())).orElseGet(List::of);
+        return query.pose().map(pose -> space.zones().environmental(pose.position())).orElseGet(List::of);
     }
 
     private ServerLevel level(Id dimension) {

@@ -32,7 +32,7 @@ import net.minecraft.nbt.Tag;
  *  "anchor": {"around": {"kind": "eriniumspace:body", "key": "mod:planet"},
  *             "motion": {"type": "eriniumspace:fixed", "params": {"x": 0}}},
  *  "shape": {"type": "eriniumspace:sphere", "params": {"radius": 5000}},
- *  "data": {"Dose": 2.5}, "data_version": 0}
+ *  "data": {"Dose": 2.5}, "data_version": 0, "priority": 0}
  * }</pre>
  */
 final class ZoneDataPacks {
@@ -60,7 +60,7 @@ final class ZoneDataPacks {
 
     private static ZoneRecord zone(Id file, String json) {
         JsonObject root = object(JsonParser.parseString(json), "the file",
-                Set.of("format", "type", "anchor", "shape", "data", "data_version"));
+                Set.of("format", "type", "anchor", "shape", "data", "data_version", "priority"));
         if (number(root, "format", -1) != 1) {
             throw new IllegalArgumentException("field 'format' must be 1");
         }
@@ -80,7 +80,7 @@ final class ZoneDataPacks {
         return new ZoneRecord(UUID.nameUUIDFromBytes(("eriniumspace:zone/" + file).getBytes(StandardCharsets.UTF_8)),
                 type, new Anchor(new Ref(Id.parse(text(around, "kind")), text(around, "key")), motion),
                 Id.parse(text(shape, "type")), shape.get("params").toString(), number(shape, "version", 0),
-                data(type, root), null);
+                data(type, root), null, signed(root, "priority"));
     }
 
     private static Blob data(Id type, JsonObject root) {
@@ -118,6 +118,19 @@ final class ZoneDataPacks {
             throw new IllegalArgumentException("field '" + name + "' must be a text");
         }
         return element.getAsString();
+    }
+
+    /** Un entier, négatif compris ; 0 s'il manque. */
+    private static int signed(JsonObject object, String name) {
+        JsonElement element = object.get(name);
+        if (element == null) {
+            return 0;
+        }
+        if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber()
+                || element.getAsDouble() != element.getAsInt()) {
+            throw new IllegalArgumentException("field '" + name + "' must be a whole number");
+        }
+        return element.getAsInt();
     }
 
     private static int number(JsonObject object, String name, int whenAbsent) {
