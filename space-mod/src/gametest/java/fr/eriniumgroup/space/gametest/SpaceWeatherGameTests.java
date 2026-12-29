@@ -59,7 +59,7 @@ public final class SpaceWeatherGameTests {
     private static final Id HOME = new Id(EriniumSpace.ID, "home");
     private static final Id SUN = new Id(EriniumSpace.ID, "sun");
     private static final Id SOLAR_LAYER = new Id(EriniumSpace.ID, "solar");
-    private static final Id MOD_LAW = new Id(EriniumSpace.ID, "test_solar");
+    static final Id MOD_LAW = new Id(EriniumSpace.ID, "test_solar");
     private static final Id BROKEN_LAW = new Id(EriniumSpace.ID, "test_solar_broken");
     private static final Id CLOCK_LINKED = new Id(EriniumSpace.ID, "clock_linked");
     private static final ResourceKey<Level> SKY = Worlds.key("test_sky");
@@ -72,7 +72,7 @@ public final class SpaceWeatherGameTests {
     private static final double DOSE = 4e12;
 
     /** Ce que la loi d'essai répond, et la dernière graine qu'elle a reçue. */
-    private static double modActivity;
+    static double modActivity;
     private static long modSeed;
 
     private SpaceWeatherGameTests() {

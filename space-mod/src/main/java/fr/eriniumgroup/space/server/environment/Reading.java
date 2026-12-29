@@ -21,16 +21,16 @@ public record Reading(Environment environment, Set<Id> said, Set<Id> declared) {
     /**
      * @param environment   les conditions
      * @param contributions qui a dit quoi
-     * @param bodiesDeclare un astre porte {@code eriniumspace:environment} : ce que disent les astres compte alors
+     * @param bodyDeclares  l'astre du lieu porte {@code eriniumspace:environment} : ce que disent les astres compte alors
      */
-    public static Reading of(Environment environment, List<Contribution> contributions, boolean bodiesDeclare) {
+    public static Reading of(Environment environment, List<Contribution> contributions, boolean bodyDeclares) {
         Set<Id> said = new HashSet<>();
         Set<Id> declared = new HashSet<>();
         for (Contribution contribution : contributions) {
             said.addAll(contribution.changed());
             // L'activité d'une étoile n'est que ce que les astres disent, plus fort.
             boolean fromBodies = contribution.source().equals(BodyLayer.ID) || contribution.source().equals(SolarLayer.ID);
-            if (bodiesDeclare || !fromBodies) {
+            if (bodyDeclares || !fromBodies) {
                 declared.addAll(contribution.changed());
             }
         }

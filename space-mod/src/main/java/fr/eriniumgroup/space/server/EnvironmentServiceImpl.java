@@ -28,6 +28,7 @@ import fr.eriniumgroup.space.server.environment.RegionLayer;
 import fr.eriniumgroup.space.server.environment.SolarLayer;
 import fr.eriniumgroup.space.server.environment.Views;
 import fr.eriniumgroup.space.server.environment.ZoneLayer;
+import java.util.stream.Collectors;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -57,9 +58,9 @@ final class EnvironmentServiceImpl implements EnvironmentService {
 
     private final SpaceServer space;
     private int depth;
-    /** L'univers pour lequel {@link #bodiesDeclare} vaut. */
+    /** L'univers pour lequel {@link #declaringSystems} vaut. */
     private Universe declaredFor;
-    private boolean bodiesDeclare;
+    private Set<Id> declaringSystems = Set.of();
     private final EnvironmentChain chain;
     /** La même sans les zones ni les régions, les fournisseurs n'y disant que ce qui vaut pour un monde entier. */
     private final EnvironmentChain wide;
@@ -118,12 +119,12 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     /** Les conditions de ce bloc et ce que les réglages d'application peuvent en prendre. */
     Reading reading(ServerLevel level, BlockPos pos) {
         Answer answer = answer(level, pos);
-        return Reading.of(answer.environment(), answer.contributions(), bodiesDeclare());
+        return Reading.of(answer.environment(), answer.contributions(), declares(level, pos));
     }
 
     Reading reading(Pose pose) {
         Answer answer = answer(pose);
-        return Reading.of(answer.environment(), answer.contributions(), bodiesDeclare());
+        return Reading.of(answer.environment(), answer.contributions(), declares(pose));
     }
 
     /**
@@ -154,18 +155,53 @@ final class EnvironmentServiceImpl implements EnvironmentService {
 
     private Reading outside(EnvironmentQuery query) {
         Answer answer = sample(wide, query);
-        return Reading.of(answer.environment(), answer.contributions(), bodiesDeclare());
+        boolean declares = query.pose().map(this::declares).orElseGet(() -> query.dimension()
+                .flatMap(id -> space.universe().universe().bodyAt(id, (int) query.x(), (int) query.y(), (int) query.z()))
+                .map(EnvironmentServiceImpl::declares).orElse(false));
+        return Reading.of(answer.environment(), answer.contributions(), declares);
     }
 
-    /** Vrai dès qu'un astre porte {@code eriniumspace:environment} : relu quand l'univers change. */
-    private boolean bodiesDeclare() {
+    /**
+     * Vrai si ce bloc est à la surface d'un astre qui porte {@code eriniumspace:environment}, ou dans son espace :
+     * chaque astre est jugé seul.
+     */
+    private boolean declares(ServerLevel level, BlockPos pos) {
+        if (declaringSystems().isEmpty()) {
+            return false;
+        }
+        return space.universe().universe()
+                .bodyAt(Convert.dimension(level), pos.getX(), pos.getY(), pos.getZ())
+                .map(EnvironmentServiceImpl::declares)
+                .orElseGet(() -> inSpace(level, pos).map(this::declares).orElse(false));
+    }
+
+    /**
+     * Vrai si la planète ou la lune qui domine ce point déclare son environnement. Entre elles (l'espace de l'étoile,
+     * ou loin de tous), l'espace est au système : un astre du système qui déclare suffit.
+     */
+    private boolean declares(Pose pose) {
+        Set<Id> systems = declaringSystems();
+        if (systems.isEmpty()) {
+            return false;
+        }
+        return dominant(space.universe().universe(), pose).filter(body -> body.parent().isPresent())
+                .map(EnvironmentServiceImpl::declares)
+                .orElseGet(() -> systems.contains(pose.position().system()));
+    }
+
+    private static boolean declares(Body body) {
+        return body.component(BodyEnvironment.KEY.id()).isPresent();
+    }
+
+    /** Les systèmes où un astre porte {@code eriniumspace:environment} : relus quand l'univers change. */
+    private Set<Id> declaringSystems() {
         Universe now = space.universe().universe();
         if (now != declaredFor) {
             declaredFor = now;
-            bodiesDeclare = now.bodies().stream()
-                    .anyMatch(body -> body.component(BodyEnvironment.KEY.id()).isPresent());
+            declaringSystems = now.bodies().stream().filter(EnvironmentServiceImpl::declares).map(Body::system)
+                    .collect(Collectors.toUnmodifiableSet());
         }
-        return bodiesDeclare;
+        return declaringSystems;
     }
 
     /** {@return le lieu de ce bloc, pour les réglages : son monde, et son astre de surface ou celui qui y domine} */

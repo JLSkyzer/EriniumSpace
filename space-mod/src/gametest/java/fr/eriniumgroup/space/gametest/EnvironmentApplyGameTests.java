@@ -82,6 +82,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class EnvironmentApplyGameTests {
     private static final Id HOME = new Id(EriniumSpace.ID, "home");
+    private static final Id LUNA = new Id(EriniumSpace.ID, "moon");
     private static final Id OVERWORLD = new Id("minecraft", "overworld");
     private static final Id OXYGEN = new Id(EriniumSpace.ID, "test_oxygen");
     private static final Id NEON = new Id(EriniumSpace.ID, "test_neon");
@@ -284,6 +285,11 @@ public final class EnvironmentApplyGameTests {
 
     static double dose(GameTestHelper helper, UUID who) {
         return space(helper).environment().dose(who);
+    }
+
+    private static void declare(SpaceService space, Id body) {
+        space.bodies().put(BodyEnvironment.KEY.set(space.universe().body(body).orElseThrow().toBuilder(),
+                BodyEnvironment.builder().build()).build());
     }
 
     /** Les réglages d'origine : un essai tombé ne laisse rien au suivant. */
@@ -699,15 +705,22 @@ public final class EnvironmentApplyGameTests {
                 .thenExecute(guard(() -> {
                     helper.assertTrue(weighsAsUsual(player[0]), "nothing is declared, the player weighs "
                             + weight(player[0]));
-                    Body home = space.universe().body(HOME).orElseThrow();
-                    space.bodies().put(BodyEnvironment.KEY.set(home.toBuilder(), BodyEnvironment.builder().build())
-                            .build());
+                    declare(space, HOME);
+                }))
+                .thenIdle(15)
+                .thenExecute(guard(() -> {
+                    // Un autre astre déclare : celui-ci reste tel qu'il est.
+                    double elsewhere = weight(player[0]);
+                    boolean usual = weighsAsUsual(player[0]);
+                    declare(space, LUNA);
+                    helper.assertTrue(usual, "another body declares its environment, the player weighs " + elsewhere);
                 }))
                 .thenIdle(15)
                 .thenExecute(guard(() -> {
                     double weighs = weight(player[0]);
                     space.bodies().reset(HOME);
-                    helper.assertTrue(weighs < BASE * 0.2, "a body declares its environment, the player weighs "
+                    space.bodies().reset(LUNA);
+                    helper.assertTrue(weighs < BASE * 0.2, "its body declares its environment, the player weighs "
                             + weighs);
                 }))
                 .thenIdle(15)

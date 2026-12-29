@@ -166,6 +166,19 @@ public final class SettingsGameTests {
         }
         helper.assertTrue(calm == 0 && active == 0.5, "calm " + calm + ", with the star's setting " + active);
         helper.assertTrue(space.weather().solarActivity(SUN) == 0, "the body reset, the star stays active");
+        // La loi aussi est à l'étoile : celle d'un mod, sans toucher aux réglages du serveur.
+        double before = SpaceWeatherGameTests.modActivity;
+        SpaceWeatherGameTests.modActivity = 0.3;
+        space.bodies().put(BodySettings.KEY.set(sun.toBuilder(), new BodySettings(Map.of("weather.solar.law",
+                SpaceWeatherGameTests.MOD_LAW.toString()))).build());
+        double ruled;
+        try {
+            ruled = space.weather().solarActivity(SUN);
+        } finally {
+            space.bodies().reset(SUN);
+            SpaceWeatherGameTests.modActivity = before;
+        }
+        helper.assertTrue(ruled == 0.3, "with the star's own law the activity is " + ruled);
         helper.succeed();
     }
 

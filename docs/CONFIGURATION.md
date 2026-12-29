@@ -409,7 +409,7 @@ The engine applies what was said, never the zero of a quantity nobody mentioned.
 | Value | What is applied |
 |---|---|
 | `OFF` | nothing |
-| `AUTO` | what a zone, a region or a mod's provider says; what bodies say (their gravity included) as soon as **one** body carries `eriniumspace:environment` |
+| `AUTO` | what a zone, a region or a mod's provider says; what a planet or a moon says (its gravity included) if **that body** carries `eriniumspace:environment` (on its surface, or in the space it dominates); in the space between them (the star's) and beyond, if any body of the system carries it |
 | `ON` | everything the chain says, the gravity of every body with a surface included |
 
 Turning a switch off, leaving a zone, dying, changing world or disconnecting removes what was put on an entity; nothing

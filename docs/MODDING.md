@@ -578,8 +578,8 @@ on the server and on the client). Everything that speaks of altitude follows it:
   Y of altitude zero and the law: `metres(cameraY)` is the altitude to darken the sky by, and the body gives the radius
   for the curve of the horizon. The engine draws nothing; the example does.
 
-Declaring the component on one body also turns on, in `AUTO` mode, the effects of what every body says (see
-`docs/CONFIGURATION.md`): a body with a law but no `atmosphere` is a vacuum.
+Declaring the component on a body also turns on, in `AUTO` mode, the effects of what that body says (see
+`docs/CONFIGURATION.md`), and of that body only: a body with a law but no `atmosphere` is a vacuum.
 
 ## The sky seen from the ground
 
