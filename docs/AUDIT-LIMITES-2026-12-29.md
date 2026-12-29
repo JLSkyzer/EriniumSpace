@@ -1,0 +1,161 @@
+# Audit des limites pour les moddeurs (29/12)
+
+Rapport d'un agent en lecture seule, tel qu'il l'a rendu. Killian autorise à appliquer ses recommandations sans redemander
+(29/12). Les numéros de ligne datent du moment de la lecture.
+
+**Réponse courte : non, on limite encore le moddeur.** Les gros plafonds de l'audit de départ sont en grande partie levés. Il reste beaucoup de choix à nous, presque tous levables avec un effort petit ou moyen.
+
+Audit en lecture seule : rien modifié, rien lancé. Un autre agent écrivait dans le dépôt, les numéros de ligne peuvent avoir bougé. Effort : P petit, M moyen, G grand.
+
+**Racines des chemins**
+- `S` = `M:\srv\projet\ModSpatial\space-mod\src\main\java\fr\eriniumgroup\space\server`
+- `M` = `M:\srv\projet\ModSpatial\space-mod\src\main\java\fr\eriniumgroup\space`
+- `A` = `M:\srv\projet\ModSpatial\space-api\src\main\java\fr\eriniumgroup\space\api`
+- `C` = `M:\srv\projet\ModSpatial\space-core\src\main\java\fr\eriniumgroup\space\core`
+
+## Passe 1 : L01 à L65
+
+« Levé » = j'ai vu la signature ou le code. Je n'ai pas relu chaque implémentation ni rien essayé.
+
+**Levés (45)**
+L01 SpaceStorage.java:23 · L03 DimensionService.java:130 · L04 ObjectService.java:30 · L05 Pose.java:19 · L06 VesselType.java:70 · L07 EnvironmentService.java:37 · L08 BodyService.java:50 · L10 VesselService.java:210 · L12 VesselService.java:107 · L13 DestinationType.java:51 · L14 TrajectoryPlanner.java:86 · L15 ClientSpace.java:38 · L17 Flights.java:704 · L18 RegionService.java:77 · L19 RegionRequest.java:32 · L20 StructureService.java:68 (sauf engins, voir C) · L21 RegionService.java:204 · L22 Body.java:62 · L24 SpaceEventType.java:69 · L25 VesselService.java:196 · L26 TakeoffEvent.java:10 · L27 UniverseChangedEvent.java:13 · L28 RegionService.java:175 (reste `setBlock` direct, voir A) · L29 PlacementRequest.java:13 · L30 SkyView.java:31 · L31 RegisterSpaceEvent.java:79 · L33 RegisterSpaceEvent.java:222 · L34 SpaceConfig.java:195 · L36, L38 Body.java:117 · L37 Label.java:11 · L39 ZoneService.java:104 · L40 Vessel.java:62 · L42 ViewpointService.java:56 · L43 TransitRequest.java:44 · L45 ApiImpl.java:54 · L46 SpacePos.java:23 · L47 UniverseChangedEvent.java:13 · L48 MODDING.md:1274-1290 (vu dans la doc seulement) · L51 ShardCodec.java:52 · L54 RegisterSpaceEvent.java:231 · L56 VesselService.java:400 · L59 SpaceConfig.java:322 · L62 Flights.java:704 · L63 DimensionService.java:170
+
+**Levés en partie (8)**
+- L02 : jour et météo par monde, sauf l'Overworld (`S\Levels.java:209`).
+- L16 : refus possible seulement pour les destinations d'un mod (DestinationType.java:77).
+- L23 : les zones ne voient que joueurs et véhicules (`A\zones\SubjectKind.java:4`).
+- L32 : plafond de vitesse réglable, mais une seule horloge (UniverseClock.java:6).
+- L35 : le ciel voit toutes les étoiles, le rayonnement une seule (BodyLayer.java:219).
+- L41 : toujours un seul point de vue par joueur (ViewpointService.java:24).
+- L44 : pas de commande pour déplacer ou retirer un véhicule (SpaceCommands.java:91).
+- L50 : les données des mods sont versionnées, un format du moteur inconnu est ignoré (`C\fleet\Fleet.java:73`).
+
+**Encore là (12)**
+- Lot 5 : L09 (SpatialService.java:11), L64 (Universes.java:287).
+- Lot 6 : L11 (Scheduler.java:8).
+- Lot 7 : L49 (CellAllocator.java:68), L52 (SpaceCommands.java:253), L53 (SpaceNetwork.java:32), L55 (ClientView.java:82), L65 (SkyView.java:74).
+- Lot 8 : L57 (Surface.java:16), L61 (même lot, rien dans le code).
+- Lot 10 : L60 (le moteur ne dessine rien).
+- Notre choix, dans aucun lot à venir : L58 (Worlds.java:179), repris en A.
+
+En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
+
+## A. Nos choix, à lever (les plus gênants d'abord)
+
+**Mondes, vols, passages**
+1. L'Overworld ne peut avoir ni jour ni météo du moteur. `S\Levels.java:209`. Loi sur demande explicite. M
+2. Impossible de choisir la vitesse, l'orientation ou la surface d'une entrée d'atmosphère : chute verticale imposée. Seuils globaux. `S\Atmospheres.java:184-191, 245-257`. Accesseurs sur l'événement, réglage par astre. P
+3. Deux mods ne peuvent pas habiller l'entrée d'atmosphère : un seul voile par effet. `M\client\PassageVeils.java:24`, `S\Atmospheres.java:114,441`. Effet choisi par événement ou par astre. P
+4. Aucun passage de moins de 44 ticks, aucun trajet plus court que le minimum global. `S\Transits.java:45`, `S\VesselServiceImpl.java:546`. P
+5. Impossible d'interdire à un joueur une destination du moteur (orbite, surface, véhicule, objet, région). `A\vessels\DestinationType.java:77`, `S\EngineTypes.java`. `VesselType.mayTravel`. P
+6. Zones de vol et espaces à parcelles seulement par data pack. Sans zone de vol, un engin ne quitte pas son monde. `S\Flights.java:169`. Déclaration par code, aussi en cours de partie. M
+7. Vol groupé fermé : distances globales, algorithme non remplaçable, engin ramené à sa case. `S\Flights.java:203,474`. M
+8. Orbite basse figée à 2,5 rayons. `C\fleet\Flight.java:27,103`. Donnée d'astre. P
+9. Le type d'un véhicule ne change jamais, ses états sont une liste fermée, un véhicule amarré ne se pose pas seul. `C\vessels\VesselState.java:19`, `S\VesselServiceImpl.java:690`. P à G
+10. Un corps de véhicule d'un mod qui ne « dure » pas n'emporte pas son équipage en trajet. MODDING.md:633. M
+11. Le corps AxionEngine du moteur ne peut pas être complété ; détection du sol en dur ; deux fournisseurs sans priorité. `M\bridge\axion\AxionBody.java:52-54`. M
+
+**Univers**
+12. Un seul générateur procédural à la fois. `S\Procedural.java:196`. Plusieurs, avec identifiant. M
+13. Règle de l'« astre dominant » non remplaçable. `C\universe\Universes.java:287`. M
+14. Pas d'axe incliné ; rotation et gravité négatives refusées ; rien ne tourne autour d'un véhicule ; la loi du ciel ne reçoit que 4 nombres. `C\bodies\Body.java:275,284`, `C\motion\Motion.java:19`, `C\environment\SkyVisibility.java:21`. P à M
+15. Ni régler ni faire sauter l'heure de l'univers. `A\SpaceService.java:44`. P
+16. Une loi de jour ou de météo changée dans un data pack est ignorée pour un monde qui en a déjà une. `S\Levels.java:145,154`. P
+17. Un monde créé subit la bordure, les règles de jeu et la difficulté de l'Overworld, et manque à la liste `LEVEL_STEM`. `S\Worlds.java:190`, `S\EngineLevelData.java:22`. Détour : nos propres données de monde. M
+
+**Environnement**
+18. Un seul fichier de réglages serveur pour tous les mods et tous les mondes, sans API. `M\config\SpaceConfig.java`. Surcharges par astre ou monde. M
+19. Plafonds en dur dans ces réglages (météorite 20 000 m/s, cratère 64, volume 1 000 000, préchargement 512 blocs) et quotas partagés entre mods (8 météorites, 16 événements). `SpaceConfig.java:542,590,605`, `S\Flights.java:69`. Relever les bornes, quotas par mod. P
+20. En mode automatique, un seul astre d'un mod qui déclare un environnement active la gravité de tous. `S\EnvironmentServiceImpl.java:157`. Juger astre par astre. P
+21. Loi solaire d'un mod activable seulement par le réglage serveur. `S\SolarChoices.java:24`. API par étoile. P
+22. Liste des dangers fermée (radiation, froid, chaud, vide). `A\environment\Hazard.java:9`. Dangers déclarables. M
+23. Les créatures ne sont jamais exposées ; les zones les ignorent. `S\EnvironmentEffects.java:128`, `A\zones\SubjectKind.java:4`. M
+24. Température jour/nuit, soleil sans latitude, une seule étoile, fuite linéaire : lois non remplaçables une à une. `C\environment\ThermalModel.java:11-13`, `S\environment\BodyLayer.java:109,219`. M
+25. Un protecteur ne peut que réduire un danger ; seuils et air respirable globaux ; les morts-vivants ne suffoquent jamais. `S\environment\Protections.java:26`, `S\environment\BreathApplier.java:66`. P
+26. Le client ne reçoit que pression, altitude et ciel : pas de HUD de température ou de radiation. `A\client\ClientSpace.java:105-125`. M
+27. Bateaux, wagonnets et entités de mods gardent la gravité terrestre ; objets et flèches corrigés par à-coups côté client. `S\environment\GravityApplier.java:211`. Enregistrement par type, calcul aussi chez le client. P à M
+28. Les engins ne sentent ni les régions, ni les zones attachées à un engin ou à un point, ni plus de 64 zones ; la gravité de surface ne baisse pas avec l'altitude ; l'air est approché ; le contrôleur lit une gravité nulle. MODDING.md:1235-1262, CONFIGURATION.md:440-470. Détour : le moteur pousse lui-même des forces, comme pour la gravité radiale. M
+
+**Zones, météorites, événements**
+29. Zones : la plus petite l'emporte toujours ; celles d'un data pack sont en lecture seule ; un type de zone ne modifie pas l'environnement. `S\ZoneServiceImpl.java:671,330`, `A\zones\ZoneType.java`. P à M
+30. Météorites : elles traversent joueurs et créatures, ne se dévient pas, sont abandonnées hors chunks chargés, et le filtre de cratère s'impose aux lois des mods. `S\MeteorFlight.java:312`, `A\meteors\Meteor.java:73`, `S\CraterPlan.java:200`. P à M
+31. Un seul déroulement de scénario par identifiant pour tout le serveur ; conditions de data pack fermées ; une chaîne ne transmet ni lieu ni données ; événement non prolongeable ; cadence d'une seconde en dur. `S\EventServiceImpl.java:645`, `S\ScenarioLoader.java:73-93`, `S\SpaceServer.java:704`. P à M
+32. Tempête déclenchée ni annulable ni supérieure à 1 ; pluie en tout ou rien à 0,5 (Minecraft accepte une intensité). `A\weather\SpaceWeatherService.java:53`, `S\Levels.java:325`. P
+33. Pas de revérification d'un volume étanche à la demande. `S\VolumeServiceImpl.java`. P
+
+**Protection, propriété, constructions**
+34. Joueurs et monstres jamais protégés par une région ; un chevauchement exige l'accord des deux types ; les opérateurs passent partout. `S\RegionProtection.java:401`, `S\RegionServiceImpl.java:367-376`, `S\VesselServiceImpl.java:1630`. P
+35. Un `setBlock` direct d'un autre mod n'est pas arrêté. Possible avec un mixin optionnel (coût en performance à mesurer). MODDING.md:1264. M
+36. Limites de véhicules et de régions par réglage ou Rank seulement ; pas de permissions Forge. `S\VesselServiceImpl.java:425`, `S\RegionServiceImpl.java:388`, `S\Permissions.java:23`. P
+37. Parcelle libérée toujours vidée (inventaires compris) ; région à parcelles non sortable de ses parcelles ; miniature limitée à 2000 cubes. `S\RegionServiceImpl.java:823`, `S\RegionMirrors.java:47`. P
+38. Pose et capture : pas de traitement bloc par bloc, pas de relecture d'un plan, voisins non mis à jour, laisses perdues, chunk non chargé refusé. `S\structures\Cells.java:26`. P à M
+
+**Client, réseau, divers**
+39. Liste de destinations coupée sans le dire (1000 / 512 Kio), envoi limité à 256 Kio : découper en plusieurs paquets. `S\ClientRequests.java:35-36`, `S\Visibility.java:53`. P
+40. Attentes de passage (35, 8, 60 s), cadences et son dans le vide figés. `M\client\WorldPassage.java:33-36`, `M\client\VacuumSound.java:26`. P
+41. Moteur endormi si rien n'est déclaré au démarrage ; pas de `setSeed` dans l'API ; commandes en anglais non désactivables ; une déclaration d'un autre mod ne se remplace pas. `S\SpaceServer.java:763`, `C\registration\Registry.java:27`. P
+
+## B. Prévu dans un lot à venir
+1. **Lot 5** : requêtes spatiales et collisions. `SpatialService` n'est fourni par aucun accès ; `ProximityEvent` et `CollisionEvent` ne sont jamais publiés. Un mod qui les écoute ne reçoit rien, sans erreur. `A\spatial\SpatialService.java:11`. G
+2. **Lot 5** : dégâts et combat. G
+3. **Lot 6** : planificateur déclaré mais inaccessible. `A\scheduling\Scheduler.java:8`. M
+4. **Lot 6** : une horloge par système ; véhicule dans un véhicule, flottes, économie. G
+5. **Lot 7** : commandes d'administration, restauration, migration, interpolation, performances. M à G
+6. **Lot 8** : planètes finies. `BorderCrossEvent` n'est jamais publié. G
+7. **Lot 9** : engin à plusieurs corps, étages. G
+8. **Lot 10** : ciel face aux shaders, gel de l'API. M
+
+## C. En attente d'AxionEngine
+**Aucune demande nouvelle à faire.**
+
+| Limite | Importante ? |
+|---|---|
+| 1. Capturer, poser ou déplacer une zone contenant un engin est refusé (`S\structures\StructureServiceImpl.java:895-901`). | Moyennement (base qui décolle avec ses engins). Déjà à leur jalon M10. Un détour par la sauvegarde de l'entité est à essayer, non vérifié. |
+| 2. Passage entre mondes non atomique en cas d'arrêt brutal (M10). | Peu : réparation manuelle prévue. |
+| 3. Pas de dégât d'impact sur un engin (M6). | Moyennement. Le mod peut réagir à l'événement de météorite. |
+| 4. Marcher dans un vaisseau en vol, étages, apesanteur, atmosphère vers espace (M13). | Oui, mais déjà à leur feuille de route. |
+| 5. La taille d'un engin est inconnue. | Peu. |
+| 6. Une attache à un bloc n'est pas refaite après un passage raté. | Peu. |
+
+La gravité centrée, le profil d'air et les 64 zones ne sont pas ici : on peut les contourner chez nous (A28).
+
+## D. Imposé par Minecraft
+1. Nouveau type de dimension, biome ou type de dégâts en cours de partie ; type d'un monde fixe.
+2. Hauteur de 4064 blocs, ±30 millions en horizontal.
+3. Gravité orientée, corps tourné, marche sur une planète ronde (très coûteux).
+4. Deux mondes affichés à la fois ; distance de dessin.
+5. Rien ne tourne serveur éteint.
+6. Tuyaux et convoyeurs d'autres mods invisibles aux protections.
+7. Courte fenêtre d'écriture disque ; monde d'un mod retiré qui ne charge plus ; pas de météo sans ciel.
+
+Les astres ronds sont une décision du propriétaire, pas comptée.
+
+## Phrases de la doc à changer
+Elles présentent comme impossible ce qui vient de nous.
+
+`M:\srv\projet\ModSpatial\docs\MODDING.md`
+- « Limits » (1206 et suite) :
+  - `LEVEL_STEM`, bordure, règles, difficulté (A17).
+  - Parmi les « seven things » : points 4, 6 et 7 (A28, A33, A30).
+  - Point 2 : ce n'est pas une limite pour le moddeur.
+  - Points 3 et 5 : préciser que cela vient d'AxionEngine.
+  - Gravité des objets et des entités (A27) ; engins et régions (A28) ; `setBlock` (A35) ; voisins (A38).
+- Hors « Limits » : 607 (zone de vol), 633 (équipage), 645 (Overworld), 656 (« from 0.5 »), 960 (voisins, laisses, « limits, not bugs »).
+
+`M:\srv\projet\ModSpatial\docs\CONFIGURATION.md`
+- 46 (512 blocs), 255 (laisses), 298 (parcelles), 440-470 (engins et environnement).
+- Les maxima des tableaux de réglages (A19).
+- 278 (données de bloc de plus de 1 Mio) : origine de la limite à vérifier.
+
+## Compte
+- **A** : 41 lignes, plusieurs regroupant plusieurs points.
+- **B** : 8.
+- **C** : 6.
+- **D** : 7.
+
+## Non vérifié
+- Rien compilé, essayé ni joué. Les détours proposés n'ont pas été essayés.
+- La passe 2 vient surtout de trois sous-agents. Je n'ai recoupé qu'une partie de leurs constats (entre autres A1-A5, A12, A15, A17, A19, A20, A22, A23, A34, et les services non fournis). Le reste, avec ses numéros de ligne, est repris d'eux.
+- `MODDING.md` et `CONFIGURATION.md` : parcourus par sections et recherche de mots, pas lus en entier.
+- AxionEngine : seuls des noms de fichiers et de méthodes de son code actuel, pas la version épinglée.
+- La liste A n'est pas garantie complète : commandes, mixins et parties du pont AxionEngine ont été peu lus.
