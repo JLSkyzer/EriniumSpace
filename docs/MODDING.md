@@ -88,10 +88,22 @@ The values are frozen in the world the first time the space is used. A freed par
 
 ## What the example adds on top
 
-Asteroid belts, radiation zones, colours and atmospheres are not engine concepts: they are components of the example
+Asteroid belts, colours and painted atmospheres are not engine concepts: they are components of the example
 mod (`eriniumspace_example:asteroid_field`, `radiation`, `colors`, `atmosphere`), read by its own code. A mod does the
 same with its own keys, declared with `RegisterSpaceEvent.component`. Its wreck loot is the standard loot table
 `data/eriniumspace_example/loot_tables/chests/wreck.json`.
+
+Its use of the environment, to copy from:
+
+| What | Where |
+|---|---|
+| Bodies with air, radiation, magnetic shield and sky | `data/eriniumspace_example/eriniumspace/bodies/` |
+| A radiation belt (shell shape), a nebula in the flight world, low gravity on Cinder | `.../eriniumspace/zones/` |
+| Breathable gas, a helmet (protection and breathing), warnings, storm radiation, a solar law | `common/Hazards`, `server/Suits` |
+| Air and gravity in stations and cabins (`RegionType.environment`) | `server/Areas` |
+| `/space habitat`: a sealed, pressurized room | `server/Habitats` |
+| A storm with conditions, a meteor alert chained to a shower | `server/Events`, `server/Showers` |
+| Distant craft, meteor trails, dust in flight, the nebula | `client/ExampleSky`, `client/Nearby` |
 
 ## Space event types (Java)
 
@@ -209,7 +221,88 @@ Conditions of a data pack: `players_online` (number), `body_exists`, `in_dimensi
 
 Two files for the same type: the first by id is used and the other reported.
 
-## What the environment does to living things (Java)
+## Environment and providers (Java)
+
+`SpaceService.environment()` answers what a block or a point of space is like: gravity (m/s²), pressure (kPa), gas
+composition, temperature (K), radiation (Sv/h) and free values of your own (`Environment.value(Id)`). `explain(...)`
+says which layer said what.
+
+A body says what it is like with the component `eriniumspace:environment` (`BodyEnvironment`), in code or in its data
+pack file:
+
+```json
+"components": {"eriniumspace:environment": {
+  "atmosphere": {"surface_pressure": 101.325, "scale_height": 8500, "ceiling": 40000,
+                 "composition": {"mymod:oxygen": 0.21, "mymod:nitrogen": 0.79}, "surface_temperature": 288},
+  "magnetic_shield": 0.99, "background_radiation": 0.0000001,
+  "altitude": {"law": "eriniumspace:exponential_fade", "params": {"near": 50, "far": 150, "scale": 20}}}}
+```
+
+The answer is built by a chain of layers, lowest priority first: the body (-1000), the activity of its star (-900),
+regions (-500, `RegionType.environment`), zones (-250), then the providers of mods (0 by default). Each sees what those
+before it said and may change it:
+
+```java
+event.environmentProvider(new EnvironmentProvider() {
+    public Id id() { return new Id("mymod", "storm"); }
+    public Environment apply(ServerLevel level, BlockPos pos, Environment current) {
+        double activity = current.value(SpaceWeatherService.SOLAR_ACTIVITY).orElse(0);
+        return activity > 0 && current.says(Contribution.RADIATION)
+                ? current.toBuilder().radiation(current.radiation() + activity).build() : current;
+    }
+});
+```
+
+- Say only what you mean: what nobody said reads zero and is never applied to anything (`Environment.says`).
+- `apply(level, pos, …)` is for a block, `apply(pose, …)` for a point of space (craft in flight), and
+  `applyToWorld(level, pos, …)` for what a whole world gets, which is what AxionEngine is told (below).
+- The answer about a block is cached for `environment.sampleTicks`; call `EnvironmentService.invalidate()` when yours
+  changes at once. A provider that throws is skipped and reported once.
+- `environment.disabledProviders` turns off any layer, those of the engine included.
+
+## Zones (Java and data packs)
+
+A zone is a shape anchored to something (a body, a craft, a region, a point of space or a world) that does something
+to who is inside. Your type says what:
+
+```java
+event.zoneType(new ZoneType() {
+    public Id id() { return new Id("mymod", "debris_field"); }
+    public void onEnter(Zone zone, ServerPlayer player) { /* warn */ }
+    public void onTick(Zone zone, Vessel vessel) { /* scratch the hull */ }
+});
+```
+
+```java
+ZoneService zones = SpaceApi.require(server).zones();
+zones.create(new Id("mymod", "debris_field"), new Anchor(Ref.body(planet), Motion.fixed(0, 30_000, 0)),
+        ZoneShapes.sphere(2_000), new CompoundTag());
+```
+
+The engine provides the box, the sphere and sets of cells; `RegisterSpaceEvent.zoneShape` adds yours (a
+`ZoneShape.Factory` reading its JSON parameters; the example's `eriniumspace_example:shell` is what a radiation belt
+is made of). The engine's type `eriniumspace:environment_override` gives its own environment to what is inside it
+(`EnvironmentOverride.data(environment)` writes the data); put `"visible": true` in it to show the zone to clients and,
+for a zone fixed to a world, to give it to AxionEngine. Data packs declare zones in
+`data/<pack>/eriniumspace/zones/<name>.json`; the format, the `/space zone` commands and the limits are in
+[CONFIGURATION.md](CONFIGURATION.md), "Zones".
+
+## Sealed volumes (Java)
+
+```java
+VolumeService volumes = SpaceApi.require(server).volumes();
+Volume found = volumes.detect(level, pos);                 // sealed(), blocks(), leaks()
+Zone room = volumes.pressurize(level, pos, Environment.builder().pressure(101.3)
+        .gas(new Id("mymod", "oxygen"), 0.21).temperature(293).build());
+volumes.leaking(room);                                     // and VolumeEvent: SEALED, LEAKING, RESTORED
+volumes.release(room);
+```
+
+The engine walks the blocks through the faces that let air through; `RegisterSpaceEvent.airtightRule` says what your
+blocks do. It never charges for air: a mod that wants it paid for releases a `LEAKING` volume and pressurizes it again.
+When it is checked, how it leaks and what it cannot see are in [CONFIGURATION.md](CONFIGURATION.md), "Sealed volumes".
+
+## Applying environment to entities (Java)
 
 The engine applies gravity and the lack of air itself; for cold, heat, vacuum and radiation it only says who is exposed,
 and a mod decides what that does (when and where it applies is in [CONFIGURATION.md](CONFIGURATION.md)).
@@ -241,6 +334,44 @@ public static void register(RegisterSpaceEvent event) {
 - `EnvironmentExposureEvent` (Forge bus, cancelable) is posted before the rules; cancelled, no dose is counted.
 - `EnvironmentService.dose(subject)` and `setDose` read and change the accumulated radiation, for a medicine say.
 - Entity type tags: `eriniumspace:does_not_breathe` and `eriniumspace:keeps_its_gravity` (what a mod drives itself).
+- Breathing is Forge's `LivingBreatheEvent`: the engine refuses the air at high priority; a suit of yours gives it back
+  after it (the example does so for its helmet, at low priority).
+
+## Providing the environment to AxionEngine
+
+Craft of AxionEngine do not ask the engine: the engine pushes what its chain says to AxionEngine, every
+`environment.sampleTicks`. A craft of yours reads it as any AxionEngine craft does (`VehicleView.environment()`, the
+skiff of the example slows down in the nebula that way). What reaches craft:
+
+- **a whole world**: one gravity and one exponential of air, from the body of a surface, the middle of a flight world,
+  or your provider's `applyToWorld` (never its `apply`: what is said of one block is not given to a world);
+- **zones** of type `eriniumspace:environment_override` fixed to a world and visible (spheres and boxes; at most 64 per
+  world, `environment.axion.maxZones`);
+- **near a body in a flight world**, a radial pull, computed from the chain at each craft (a force: a vehicle
+  controller still reads a zero gravity there);
+- wind, gusts, rain and wet ground, from the free values of `SpaceWeatherService`.
+
+The details and settings are in [CONFIGURATION.md](CONFIGURATION.md), "What AxionEngine is told".
+
+### Deciding the pull of one craft
+
+The pull towards a body (`environment.axion.radialGravity`, on by default) can be decided craft by craft, without
+touching other mods' craft or the weight of players:
+
+```java
+event.radialGravityRule(new RadialGravityRule() {
+    public Id id() { return new Id("mymod", "hover"); }
+    public double factor(Vessel vessel, Body around) {
+        // 0: this craft hovers; 0.5: half the pull; 1: unchanged (always say 1 for craft that are not yours).
+        return vessel.data().getBoolean("mymod:hovering") ? 0 : 1;
+    }
+});
+```
+
+The factors of all rules multiply. It is asked every `environment.axion.radialSampleTicks` (5 by default); a negative
+factor counts as 0, a number that is not finite or an exception as 1. It only scales the pull the engine would give. Craft
+docked or towed together share their pulls: a rule that holds one should hold the others too. On the surface of a
+planet, gravity is the world's (AxionEngine): a vehicle controller of yours counters it there.
 
 ## What a player's client knows
 
@@ -1109,18 +1240,30 @@ What the engine cannot do, as opposed to what it has not been asked to do yet. E
 - Memory and start-up time grow with the number of **loaded** worlds. The engine caps them (`dimensions.maxLoaded`) and unloads
   surface worlds at rest; the real cost per world is in the measurements, it is not a promise.
 
-**Gravity and air.**
+**Gravity, air and craft.** The seven things that are not possible today:
+
+1. **No oriented gravity for players**: Minecraft only knows "down"; gravity is a strength, not a direction.
+2. **No zone gravity on players through AxionEngine**: the engine applies its own attribute to them, without the
+   continuity of a real physics.
+3. **No gravity centred on a body for craft** before AxionEngine has it: a force pushed every tick stands in for it.
+4. **A zone given to AxionEngine is a static box or sphere**: a moving zone is posted again, a free shape approximated,
+   and AxionEngine takes **64 zones at most** per world, all mods together.
+5. **No impact damage on a craft** by a meteor, only an impulse.
+6. **A sealed volume is measured by walking blocks**: bounded by `environment.volume.maxBlocks`, checked again at its
+   own pace, not at every block a piston or an explosion moves.
+7. **A meteor only falls on loaded chunks**: one that reaches an unloaded chunk is abandoned and counted, never deferred.
+
+**More on gravity and air.**
 - Minecraft writes the gravity of items, arrows and falling blocks in its code: the engine pushes them every tick on the
   server, and the client, which computes with the gravity of Earth, is corrected a few times a second.
 - An entity of another mod that falls by its own code keeps the gravity of Earth, unless its mod reads
   `EnvironmentService.at`. Living things follow through `forge:entity_gravity`.
 - Fake players are neither weighed nor suffocated.
-- Craft of AxionEngine get the environment pushed, in the forms AxionEngine has (`docs/CONFIGURATION.md`, "What
-  AxionEngine is told"): one gravity and one exponential of air per world, at most 64 zones, fixed in the world. They do
-  not feel regions, nor zones attached to a craft or to space; near a planet, a flight world has no air for them; and
-  only zones visible to players reach them, unless `environment.axion.hiddenZones`.
+- Craft of AxionEngine do not feel regions, nor zones attached to a craft or to a point of space; near a planet, a
+  flight world has no air for them; and only zones visible to players reach them, unless `environment.axion.hiddenZones`.
 - A craft in a flight world near a body is pulled by it, but its vehicle controller reads a zero gravity: the skiff of
   the example does not hover there: released, it falls toward the planet, and braking it still sinks slowly.
+  A mod that wants a craft to hover takes the pull away with `radialGravityRule` ("Deciding the pull of one craft").
 
 **Protection.**
 - Whatever places or breaks blocks without a Forge event (a direct `setBlock` of another mod), and transport by capabilities

@@ -112,6 +112,9 @@ retiré fait lâcher le corps (`aClosedWorldIsNotAWreck`) ; le lien et l'état r
 | **D14** | Réveiller les assemblies quand leur gravité change | `setEnvironment`, `EnvironmentZones.put` et `remove` réveillent les corps dont la gravité change | constaté le 28/12 (`-263`/`-256`) : un buggy au repos sans gravité reste à 0 m/s après la pose d'une zone à 5 m/s², puis après `setEnvironment` à 5 m/s². Provisoire chez nous : `applyForce(Vec3.ZERO, null)` sur les engins concernés |
 | **D15** | Régler un champ d'environnement sans remplacer les autres | un `setEnvironment` par champ, ou par mod, ou une lecture de ce que l'API a posé sous le fichier du serveur | `setEnvironment` remplace tout ce que l'API avait posé, tous mods confondus. Chez nous : relu par `environment(Level)` et reposé avec le nôtre ; une valeur de l'API cachée par le fichier du serveur à cet instant est perdue, et un autre mod qui repose son vent efface notre gravité jusqu'au passage suivant |
 
+La tâche 11 (29/12) n'ajoute aucune demande : la nébuleuse de l'exemple, fixée au monde de vol, freine le skiff par ce
+que la forme poussée donne déjà (densité de la zone lue par `view.environment()` dans son contrôleur).
+
 Restent aussi sans effet sur les joueurs les zones de gravité d'AxionEngine : le moteur applique les siennes lui-même,
 rien n'est demandé pour lui.
 

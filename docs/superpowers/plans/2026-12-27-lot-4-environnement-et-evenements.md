@@ -1189,3 +1189,92 @@ Ajouts pour les essais : `CachedStore.hasPending()`, `SpaceServer.meteorRetriesI
 Preuves : rouge, 5 essais de jeu sur 8 ciblés et 1 JUnit ; vert, `build listTemporary` (`@Temporary` 5), 126 essais de jeu sur
 126 (`Meteor`, `Placement`, `Capture`, `ChunkHold`, `EventCondition`, `Event`, `SpaceWeather`, `Service`), `-PaxionOff`
 `MeteorGameTests` 19 sur 19. Non rejoué : `-Palone`, l'exemple, la passe complète (tâche 11).
+
+### Tâche 11 : exemple, documentation, mesures (29/12, mini PC ; le film est à un autre agent)
+
+**Écarts au plan.**
+
+- `…/bodies/{moon,cinder,home}.json` : `atmosphere.surface_pressure` est obligatoire, même nulle. Sans elle le composant est
+  refusé et **l'astre entier est écarté** (une ligne ERROR « Invalid space definition », quatre essais tombés dessus).
+- Terra a désormais une composition : à 15 000 m (altitude des stations) on n'y respire plus. Les lieux `station`, `cabin` et
+  `deck` de l'exemple disent leur air et 9,81 m/s² par `RegionType.environment`.
+- La « combinaison » est un casque (`ArmorItem`) : `EnvironmentProtection` et, pour le souffle, `LivingBreatheEvent` en
+  priorité basse (le moteur refuse l'air en priorité haute). Aucun ajout au moteur.
+- La nébuleuse est fixée au **monde de vol** (premier compartiment) : une zone ancrée à un point de l'espace n'est pas donnée
+  à AxionEngine (D13), le skiff ne la sentirait pas. **Limite** : ses coordonnées sont celles de la case de vol, pas un lieu
+  de l'univers (le recentrage ramène l'engin dans la même case) : c'est une démonstration.
+- `linear_damping` du skiff : 0 (assistance sous pesanteur, traînée de gaz hors pesanteur, pilote qui laisse filer).
+- Essais : huit comme prévu, dans `space-example/src/gametest` (et non `example-tests/`, qui n'existe pas). Celui de la
+  nébuleuse assied un joueur dans chaque skiff : à 50 blocs, l'engin restait suspendu (R-612) et sa vitesse à 0.
+- Étape 4 (serveur dédié) **non faite** : aucun dossier `ModSpatial-QA-*` sur le mini PC, donc aucune EULA déjà acceptée.
+
+**Ajout demandé en cours de tâche (29/12) : la pesanteur radiale se décide engin par engin.** Elle ne se coupait que
+pour tout le serveur (`environment.axion.radialGravity`) ou en disant une pesanteur nulle au lieu (joueurs compris).
+`RegisterSpaceEvent.radialGravityRule(RadialGravityRule)` : un facteur par engin et par astre, les facteurs se
+multiplient (0 retire, 1 laisse), négatif compté 0, non fini ou exception comptés 1 (dite une fois), demandé tous les
+`radialSampleTicks`. Défaut inchangé. Essai `aModDecidesTheRadialPullOfItsOwnCraft` vu rouge (l'engin en vol
+stationnaire gagnait 11,0 m/s en 2 s, comme l'autre) puis vert (0,0 contre 11,0) ; `AxionEnvironmentGameTests` 30 sur 30.
+
+**Essais de l'exemple (29/12, `-Ptests=EnvironmentExampleGameTests`)** : `All 8 required tests passed`. Chute en 20 tics :
+1,9 bloc sur Luna, 12,1 sur Terra. Ceinture : 0,010 Sv nu, 0,001 Sv casqué. Nébuleuse : 5,2 m/s perdus en 1 s à 99 m/s,
+0 hors d'elle. Une météorite a frappé Cinder (alerte puis pluie). Pas de rouge par neutralisation pour ces huit-là ; quatre
+sont tombés sur leurs assertions avant correction (astre refusé, essai mal posé).
+
+**Skiff, même essai Terra → Luna** (`theSkiffReachesSpaceAndComesDownOnTheMoon`) : avant (0,02) 7 760 tics et 6,46 L de
+carburant ; après 7 684 tics et 2,76 L.
+
+**`twoCraftShareACellWhenCloseAndSplitWhenTheyLeave`** : `-Prepeat=20`, 20 sur 20 (29/12, épingle `-263`/`-256`), contre 3 à
+8 échecs sur 10 à 20 le 27/12. Rien n'a été fait pour lui ; la cause de la disparition n'est pas établie (épingle et code
+ont changé depuis), et la série est chaude (un seul lancement).
+
+**Mesures** (mini PC, `-Sensible`, un lancement, une valeur chacune, médianes, serveur d'essais : des ordres de grandeur,
+pas des objectifs ; fichier d'essai temporaire non commité) :
+
+| Ce qui est mesuré | Valeur |
+|---|---|
+| Une requête de la chaîne : 0 / 1 / 5 / 20 fournisseurs qui changent une valeur | 0,54 / 2,6 / 11,2 / 44,6 µs (environ 2,2 µs par fournisseur) |
+| Chaîne du moteur de ce serveur d'essai, bloc jamais demandé | 8,7 µs |
+| 4 096 zones (1 000 : 2 µs, mesuré à la relecture des tâches 2 à 6) et 100 joueurs : une requête / un relevé des zones | 26 µs / 2,6 ms |
+| Échantillonnage de 100 joueurs, tous hors mémoire, 4 096 zones | 2,4 ms (24 µs par joueur, étalés sur `sampleTicks`) |
+| Balayage de 512 / 2 000 entités non vivantes | 0,23 / 0,47 ms |
+| Parcours d'une boîte de pierre close de 1 000 / 20 000 blocs | 1,3 / 11 ms |
+| 64 zones chez AxionEngine : première pose / passage suivant sans changement | 25 ms / 1,7 ms (tous les 10 tics) |
+| Cratère, 246 blocs à 16 par tic | plus long pas 16 ms, plus long tic des météorites 46 ms (le premier), tic serveur le plus long pendant le creusement 14 ms |
+| Fin d'un événement avec enchaînement / tic qui lance la suite | 66 / 259 µs |
+| Chunk de vol vide, 151 sections contre 24 : paquet envoyé ; une section vide en mémoire | 3,8 Ko contre 1,1 Ko ; environ 544 octets, soit environ 82 Ko par chunk contre 13 |
+
+**Valeurs par défaut du tableau des réglages : toutes gardées, aucune corrigée.** Au vu des coûts : `sampleTicks` 10,
+`maxSubjectsPerTick` 256, `maxEntitiesPerTick` 512, `volume.maxBlocks` 20 000, `zones.maxTotal` 4 096, `axion.maxZones` 48,
+`events.maxActive` 16, `meteors.*`. Les autres sont des choix de jeu qu'aucune mesure ne tranche (`apply.*` `AUTO`,
+`altitudeFalloff`, `minOxygenKpa` 10, `decayPerHour` 0, `maxDose` 1 000, `vacuumSound`, météo `fixed`). Réserve : des
+dizaines de volumes proches de 20 000 blocs revérifiés toutes les 5 s coûtent environ 11 ms chacun ; un tel serveur monte
+`recheckSeconds` (par le calcul, non mesuré avec plusieurs volumes).
+
+**Passes finales (29/12, code de `1c34462`)** :
+
+| Passe | Machine | Résultat |
+|---|---|---|
+| `build listTemporary --rerun-tasks` | mini PC | BUILD SUCCESSFUL, 5 `@Temporary` (inchangés) |
+| `:space-mod:runGameTestServer` | PC fixe | All 563 required tests passed |
+| `:space-mod:runGameTestServer -PaxionOff` | PC fixe | All 563 required tests passed |
+| `:space-mod:runGameTestServer -Palone` | mini PC | All 6 required tests passed |
+| `:space-example:runGameTestServer` | mini PC | All 43 required tests passed |
+| `:space-example:runGameTestServer -PaxionOff` | mini PC | All 43 required tests passed |
+
+PC fixe : copie locale du dépôt (autorisé par Killian le 29/12), le mini PC étant pris par les mesures d'une autre
+session ; copie retirée ensuite.
+
+**Rouges rencontrés avant ces passes** :
+- La ceinture de radiation de l'exemple (5,4 au lieu de 3,6) : un orage solaire demandé par `ExplorationGameTests` court
+  encore (le sursaut ne s'arrête pas avec l'événement). Corrigé dans les essais : la ceinture compte l'orage, l'essai de
+  l'orage attend le calme, l'exploration demande des événements de 5 s. Code du mod inchangé.
+- `priorityIsConfigurable` (course de relecture du fichier de réglages, déjà vue le 26/12) : corrigé dans l'essai,
+  30 répétitions sur 30.
+- `aChunkAskedLateIsWaitedForOnTheWallClock` (une passe) et `placementIsPacedWithinTheBudget` (une passe `-PaxionOff`) :
+  essais au temps, mini PC chargé par d'autres sessions ; 10 sur 10 rejoués seuls, verts dans les passes finales. Non
+  modifiés.
+
+**Ce qu'aucun essai ne joue** : la gravité du joueur local sur un vrai client, le son dans le vide, le rendu des météorites,
+de la nébuleuse, de la poussière, des vaisseaux lointains et de la ceinture inclinée, le ressenti d'une dose, les saccades
+d'un bloc qui tombe à haute vitesse, un joueur qui tape les commandes `/space zone` (jouées par le répartiteur de commandes
+dans `aClientCannotCreateAZone`), le casque porté par un vrai joueur, un redémarrage de serveur dédié.

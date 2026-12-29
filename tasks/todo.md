@@ -77,7 +77,7 @@ Plan rédigé le 27/12 (L07 L23 L24 L34 M01 M02 M04 M05 M06 M07 M19 M20 ; fourni
 | 8 | Événements à conditions, conséquences, enchaînements, scénarios, rattrapage par type (L24, L34, M20) | **faite le 28/12** : GameTests ciblés 27 sur 27 (rouge obtenu par neutralisation), exemple 35 sur 35, `build listTemporary` vert, `@Temporary` 5 ; **relecture indépendante faite et corrigée le 28/12 (voir « Relecture indépendante des tâches 8, 9 et 10 » du plan)** ; passe complète à la tâche 11 |
 | 9 | Météo spatiale et planétaire (M20, M05, M06) | **faite le 28/12** : activité des étoiles, orages, couche `eriniumspace:solar`, loi `clock_linked`, vent/pluie/mouillé donnés à AxionEngine ; GameTests ciblés 110 sur 110 (7 sur 8 nouveaux vus rouges par neutralisation), `-PaxionOff` 37 sur 37, `-Palone` 5 sur 5, `build listTemporary` vert, `@Temporary` 5 ; rien vu sur un vrai client ; relecture indépendante faite et corrigée le 28/12 (voir « Relecture indépendante des tâches 8, 9 et 10 » du plan) ; passe complète à la tâche 11 |
 | 10 | Météorites (M19) ; relecture indépendante | **faite le 28/12** : service, lois remplaçables, cratère posé comme une construction, impulsion sur les engins, annonce aux clients ; `MeteorGameTests` 17/17 (et `-PaxionOff` 17/17), `-Palone` 6/6, `build listTemporary` vert, `@Temporary` 5 ; rouge par neutralisation (6/7 cœur, 14/17 jeu) ; tic du choc 22 à 26 ms à chaud (16 à 121 au premier) ; rien vu sur un vrai client ; **relecture indépendante faite et corrigée le 28/12 (voir « Relecture indépendante des tâches 8, 9 et 10 » du plan)** ; passe complète à la tâche 11 |
-| 11 | Exemple, documentation (anglais), mesures, passe complète, film `Lot 4 - Environnement.mp4` | à faire |
+| 11 | Exemple, documentation (anglais), mesures, passe complète, film `Lot 4 - Environnement.mp4` | **fait le 29/12 sauf le film** (autre agent) : contenu de l'exemple, pesanteur radiale décidée engin par engin (`radialGravityRule`), passes toutes vertes, 8 essais `EnvironmentExampleGameTests`, `MODDING.md`, mesures (« Écarts à l'exécution ») ; serveur dédié non fait (EULA) ; rien vu sur un vrai client |
 
 Décisions prises en l'absence de Killian pour ce plan : D1 à D11 du plan (application aux créatures `AUTO`, pas de dégât par défaut, météorite = entité vanilla, gravité radiale provisoire, son dans le vide en réglage client). Quatre questions non bloquantes sont posées dans le plan.
 
@@ -95,6 +95,22 @@ d'altitude de Terra est **validée telle quelle**, chute d'un engin longue puis 
 mini pc uniquement, on lâche le fixe ». **Remplace l'autorisation du PC fixe ci-dessus** : plus aucun build, essai, jeu
 ni film sur le PC fixe ; si le mini PC est pris, attendre son tour par le lanceur. Git sur `M:` (commit et push depuis le
 PC fixe) inchangé. La tâche 9 n'avait rien lancé sur le PC fixe.
+
+**29/12, Killian** (rapporté par la session coordinatrice, pendant la tâche 11) : « autorisation d'utiliser le PC fixe et
+minipc en respectant le verrou jusqu'à nouvel ordre avance en autonomie ». **Remplace « mini PC uniquement » ci-dessus** :
+les deux machines, toujours par le lanceur commun et sa file ; sur le PC fixe depuis une copie locale hors de `M:`, retirée
+à la fin. Les mesures et essais de la tâche 11 ont tourné sur le mini PC ; les deux dernières passes du moteur sur le
+PC fixe (mini PC pris par les mesures d'une autre session).
+
+### Tâche 11 : plan (28/12, un agent sans le film, qui est à un autre)
+
+1. Contenu de l'exemple : environnement de Terra, Luna et Cinder ; zones de data pack (ceinture de radiation en coquille
+   autour de Cinder, nébuleuse dans le premier compartiment de vol, gravité réduite sur Cinder) ; casque étanche, règle
+   d'avertissement, fournisseur d'orage, loi solaire ; air des stations, cabines et pont ; orage, alerte puis pluie de
+   météorites ; `/space habitat` ; traînées de météorites, poussière, vaisseaux lointains, ceinture inclinée ; skiff.
+2. Essais `EnvironmentExampleGameTests` (les huit du plan).
+3. Documentation (MODDING, CONFIGURATION, BESOINS, feuille de route), mesures `-Sensible`, passe complète, serveur
+   dédié si possible sans accepter d'EULA, ménage.
 
 ## Décisions prises en l'absence de Killian, 28/12
 
@@ -275,6 +291,27 @@ Lot 4, tâche 10 (météorites ; détail et raisons dans « Écarts à l'exécut
 - L'annonce aux joueurs : toute la dimension, sans limite de distance, une position toutes les 20 tics
   (`meteors.announce`, `announceTicks`) ; protocole réseau 6 → 7 (le client doit être à la même version que le serveur).
 
+Lot 4, tâche 11 (exemple, documentation, mesures ; le film est à un autre agent). Détail et chiffres dans « Écarts à
+l'exécution » du plan.
+
+- **Amortissement du skiff : retiré de la définition** (`linear_damping` 0,02 → 0). Dans l'espace plus rien ne le
+  freine ; sous une pesanteur son contrôleur rend la même assistance (2 % de la vitesse par seconde), dans un gaz sans
+  pesanteur une traînée (½ρv², C_dA 4 m²), et le pilote automatique laisse filer quand il n'a rien à corriger. Mesuré
+  (mini PC, même essai Terra → Luna) : 7 760 tics et 6,46 L avant, 7 684 tics et **2,76 L** après.
+- **Terra a une composition** (oxygène et azote de l'exemple) : à 15 000 m, l'altitude des stations, l'air ne se respire
+  plus et la pesanteur est faible. Les stations, cabines et ponts **disent donc leur air et 9,81 m/s²** (réglage
+  `stationGravity` de l'exemple).
+- **Luna et Cinder sont sans air respirable** : il faut le casque de l'exemple (`eriniumspace_example:space_helmet`, fer
+  et vitre), qui protège aussi du rayonnement, du froid et un peu du chaud. Il redonne le souffle par
+  `LivingBreatheEvent` en priorité basse : rien n'a été ajouté au moteur.
+- Valeurs de l'exemple, **choisies et non équilibrées** : orage 1,8 Sv/h (moins le bouclier), une pluie de 5
+  météorites pendant 30 s ; en moyenne, alerte (1 min) toutes les 2 h 30 et orage (5 min) toutes les 1 h 30.
+- Zones de l'exemple : ceinture de 3,6 Sv/h en coquille de 9 à 30 km autour de Cinder, nébuleuse de 250 blocs dans le
+  monde de vol en (-900, 128, -900), pesanteur 1,0 m/s² sur un coin de Cinder. Ceinture d'astéroïdes du soleil inclinée
+  de 0,6 rad.
+- **Étape 4 (serveur dédié) non faite** : aucun dossier d'essai du mini PC n'a d'EULA acceptée et je n'en accepte ni
+  n'en copie aucune. Commande pour la personne qui l'accepte : `tools\serveur-dedie.ps1 -AcceptEula` (mini PC).
+
 ## Décisions prises en l'absence de Killian, 27/12
 
 Prises par la session qui a mené les tâches 10 et 11 pendant que Killian dormait (choix recommandé retenu à chaque fois ; à relire
@@ -319,7 +356,7 @@ Après la relecture indépendante de la tâche 11 (27/12, session de correction,
 - **M3, `/space base cancel`** n'annule que les travaux de celui qui l'a tapé (la console a les siens) et la liste est vidée à l'arrêt du serveur.
 - **Commande d'exemple `/space site build`** (permission 2) ajoutée pour le script du serveur dédié : elle visite le premier astéroïde de la ceinture du soleil comme une navette, sans rien de plus.
 
-À rejouer (tâche 7) : passe complète `-PaxionOff`, où `MachineProtectionGameTests.priorityIsConfigurable` a échoué une fois
+(Réglé le 29/12 : la cause était la relecture du fichier de réglages, corrigée dans l'essai.) À rejouer (tâche 7) : passe complète `-PaxionOff`, où `MachineProtectionGameTests.priorityIsConfigurable` a échoué une fois
 sur 263 (« the priority was not taken: HIGHEST », vert seul ×20).
 
 ## Constaté
@@ -516,3 +553,15 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   embarquait des passants). Un passager que le sas ne peut poser nulle part rentre chez lui.
 - `/space station restore` ne rend des blocs à données que leur nom, sauf panneaux, bannières et têtes.
 - Le pas de tir résiste aux explosions et aux pistons.
+
+## Lot 4, tâche 11 : à voir à la main (29/12)
+
+- Un mod peut désormais choisir, engin par engin, la pesanteur radiale (`radialGravityRule`) : joué en essai, pas en jeu.
+
+- Sur Luna et Cinder sans casque on suffoque et on le voit ; casqué (`/give @p eriniumspace_example:space_helmet`) non.
+- La marche et le saut sur Luna (gravité du joueur local, saccades).
+- En vol : la poussière qui défile, les autres engins vus de loin, la nébuleuse (-900, 128, -900) et le frein qu'elle fait.
+- La traînée d'une météorite de loin et son cratère ; la ceinture d'astéroïdes inclinée.
+- `/space habitat` sur Luna : le mur cassé, la pression qui tombe (`/space environment`), réparé.
+- La dose affichée sous la barre d'action dans la ceinture de Cinder ; le silence dans le vide (réglage client).
+- Le pilote automatique sans amortissement : arrivée près de la Lune, dépassement éventuel.
