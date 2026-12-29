@@ -617,15 +617,13 @@ public final class MachineProtectionGameTests {
         Consumer<PlayerInteractEvent.RightClickBlock> allow = event -> event.setUseBlock(Event.Result.ALLOW);
         MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, PlayerInteractEvent.RightClickBlock.class, allow);
         try {
-            Settings.hold(SpaceConfig.PROTECTION_PRIORITY, EventPriority.HIGHEST);
-            RegionProtection.subscribe();
+            subscribeAt(EventPriority.HIGHEST);
             helper.assertTrue(RegionProtection.priority() == EventPriority.HIGHEST,
                     "the priority was not taken: " + RegionProtection.priority());
             // Le moteur passe avant : l'autorisation de l'autre mod, qui vient après, lève son refus.
             helper.assertTrue(click(stranger, inside).getUseBlock() == Event.Result.ALLOW,
                     "with the highest priority the engine still had the last word");
-            Settings.hold(SpaceConfig.PROTECTION_PRIORITY, EventPriority.LOWEST);
-            RegionProtection.subscribe();
+            subscribeAt(EventPriority.LOWEST);
             helper.assertTrue(RegionProtection.priority() == EventPriority.LOWEST,
                     "the priority was not taken: " + RegionProtection.priority());
             helper.assertTrue(click(stranger, inside).getUseBlock() == Event.Result.DENY,
@@ -638,14 +636,27 @@ public final class MachineProtectionGameTests {
                     "the break was judged more than once: " + asked(region));
         } finally {
             MinecraftForge.EVENT_BUS.unregister(allow);
-            Settings.release(SpaceConfig.PROTECTION_PRIORITY);
-            RegionProtection.subscribe();
+            subscribeAt(EventPriority.NORMAL);
             regions(helper).remove(region.id());
             ASKED.remove(region.id());
             leave(helper, stranger);
         }
         helper.assertTrue(RegionProtection.priority() == EventPriority.NORMAL, "the default priority was not restored");
         helper.succeed();
+    }
+
+    /**
+     * Règle la priorité et réabonne la protection. Forge relit le fichier de réglages sur un autre fil : une relecture
+     * peut rendre l'ancienne valeur entre le changement et sa lecture ({@link Settings}), d'où la reprise, bornée.
+     */
+    private static void subscribeAt(EventPriority wanted) {
+        for (int tries = 0; tries < 100; tries++) {
+            Settings.hold(SpaceConfig.PROTECTION_PRIORITY, wanted);
+            RegionProtection.subscribe();
+            if (RegionProtection.priority() == wanted) {
+                return;
+            }
+        }
     }
 
     // La voie coopérative
