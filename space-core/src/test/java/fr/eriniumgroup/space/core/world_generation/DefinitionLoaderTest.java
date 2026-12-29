@@ -72,6 +72,17 @@ class DefinitionLoaderTest {
         assertEquals(List.of(system), systems.items());
     }
 
+    @Test
+    void aDataPackMayWriteARepulsiveBodyTurningBackwards() {
+        DefinitionLoader.Loaded<Body> loaded = loader.loadBodies(Map.of(ID,
+                PLANET.replace("\"gravity\":1.5", "\"gravity\":-4").replace("\"rotation_period\":20",
+                        "\"rotation_period\":-20")));
+        assertEquals(List.of(), loaded.problems());
+        assertEquals(List.of(expected().toBuilder().gravity(-4).rotationPeriod(-20).build()), loaded.items());
+        assertRejected(PLANET.replace("\"gravity\":1.5", "\"gravity\":1e999"), "gravity");
+        assertRejected(PLANET.replace("\"sphere_of_influence\":50", "\"sphere_of_influence\":-1"), "sphere_of_influence");
+    }
+
     private static String surface(int entry, int exit) {
         return "{\"format\":1,\"radius\":1,\"surfaces\":[{\"dimension\":\"t:d\",\"entry_y\":" + entry
                 + ",\"exit_y\":" + exit + "}]}";

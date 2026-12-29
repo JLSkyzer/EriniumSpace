@@ -30,15 +30,19 @@ class GravityLawTest {
         assertEquals(G, GravityLaw.at(G, R, -50, true), 0, "below the surface");
         assertEquals(G, GravityLaw.at(G, R, Double.NaN, true), 0, "unknown altitude");
         assertEquals(0, GravityLaw.at(G, R, Double.POSITIVE_INFINITY, true), 0, "infinitely far");
-        for (double gravity : new double[] {Double.NaN, -1, Double.POSITIVE_INFINITY}) {
+        for (double gravity : new double[] {Double.NaN, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY}) {
             assertEquals(0, GravityLaw.at(gravity, R, 0, true), 0, "surface gravity " + gravity);
         }
+        // Une pesanteur négative repousse, et faiblit de la même façon avec l'altitude.
+        assertEquals(-G, GravityLaw.at(-G, R, 0, true), 0);
+        assertEquals(-G / 4, GravityLaw.at(-G, R, R, true), 1e-9);
+        assertEquals(-G, GravityLaw.at(-G, R, R, false), 0);
         double[] odd = {Double.NaN, Double.NEGATIVE_INFINITY, -1, 0, 1, 1e308, Double.MAX_VALUE, Double.POSITIVE_INFINITY};
         for (double gravity : odd) {
             for (double radius : odd) {
                 for (double altitude : odd) {
                     double result = GravityLaw.at(gravity, radius, altitude, true);
-                    assertTrue(Double.isFinite(result) && result >= 0, gravity + " " + radius + " " + altitude + " gives " + result);
+                    assertTrue(Double.isFinite(result), gravity + " " + radius + " " + altitude + " gives " + result);
                 }
             }
         }

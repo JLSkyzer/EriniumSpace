@@ -24,9 +24,9 @@ so a typo is reported instead of ignored.
 | `parent` | no | Id of the body it moves around; without one it moves around the origin of its system |
 | `system` | no | Id of its star system; `eriniumspace:default` by default |
 | `motion` | no | `{ "type": id, "params": {…}, "version": n }`; without it the body does not move |
-| `gravity` | no | Surface gravity in m/s², `0` for none |
+| `gravity` | no | Surface gravity in m/s², `0` for none; negative pushes away (what rests on the ground is lifted) |
 | `sphere_of_influence` | no | Radius in metres within which it dominates (see *Which body dominates a place*) |
-| `rotation_period` | no | Length of its day in seconds |
+| `rotation_period` | no | Length of its day in seconds; negative: it turns the other way |
 | `luminosity` | no | Light it gives, an ordinary star being `1`; `0` for none |
 | `surfaces` | no | List of landable surfaces, see below |
 | `components` | no | `{ "<namespace>:<key>": any JSON }`, data the mod owning the key understands |
@@ -78,6 +78,17 @@ A mod that needs another law declares a `DominanceRule` (`RegisterSpaceEvent.dom
 above, lowest `priority()` first (ties by id); each gets the answer so far and returns it or another body of the same
 system, or nothing. A rule is a pure function of the universe it is given, asked on the server and on the clients: it must
 not call `dominantBodyAt`. A rule that throws is skipped (logged).
+
+### The axis of a body
+
+The component `eriniumspace:axial_tilt` (`{"tilt": …, "azimuth": …}`, radians) leans the axis of a body; without it the
+axis is the `y` of its system. `BodySpin.axis(body)` and `BodySpin.orientation(body, time)` (space-core, the same on both
+sides) give it to whoever draws the body or computes what is seen from a point of it. The engine itself places no body and
+computes no day or season from the tilt: a `LevelClock` or `LevelWeather` of yours does, if you want that.
+
+**What moves around what** is the business of the motion: a body moves around its `parent` (a body), and an object
+(`ObjectService`) is anchored to anything, a vehicle included, with any motion law — a Kepler orbit around a station is a
+`Motion.kepler` on `Ref.vessel(id)`.
 
 Bodies can also be added, changed and removed while the game runs, with `SpaceApi.require(server).bodies()`; the
 change is kept with the world. The example does it with `/space moonlet add <name>`.
@@ -559,7 +570,9 @@ The numbers come from a law, the engine's `eriniumspace:daylight` unless the bod
 The air hides what it lights: under `reference_pressure` kPa at noon only the floor remains, at night (the star
 `night_degrees` under the horizon or lower) and without air everything is visible, and rain hides the sky as far as
 there is air. A law of your own is declared with `RegisterSpaceEvent.skyVisibility` (a `SkyVisibilityType`, called on
-the client): `visibility(starElevation, pressureKpa, rain, floor)`. A law that throws hides nothing.
+the client): `visibility(starElevation, pressureKpa, rain, floor)`, or, to know more, override
+`visibility(SkyConditions)`, which adds the body, the altitude, the time of day, the universe time and the universe (every
+body and where it is: an eclipse, a second sun). A law that throws hides nothing.
 
 What the example does with it (`client/SurfaceSky`), and what a mod replacing the sun of a world has to know:
 

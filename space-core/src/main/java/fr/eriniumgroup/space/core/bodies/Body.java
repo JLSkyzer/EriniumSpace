@@ -184,7 +184,7 @@ public interface Body {
         /**
          * {@return ce builder}
          *
-         * @param value la gravité de surface en m/s² ; par défaut zéro
+         * @param value la gravité de surface en m/s² ; par défaut zéro ; négative, elle repousse
          */
         public Builder gravity(double value) {
             gravity = value;
@@ -204,7 +204,7 @@ public interface Body {
         /**
          * {@return ce builder}
          *
-         * @param seconds la durée du jour ; par défaut zéro
+         * @param seconds la durée du jour ; par défaut zéro ; négative, l'astre tourne à l'envers
          */
         public Builder rotationPeriod(double seconds) {
             rotationPeriod = seconds;
@@ -265,14 +265,15 @@ public interface Body {
         /**
          * {@return l'astre}
          *
-         * @throws IllegalArgumentException si le rayon n'est pas positif, si une grandeur est négative ou infinie, ou
-         *                                  si l'astre est son propre parent
+         * @throws IllegalArgumentException si le rayon n'est pas positif, si la sphère d'influence ou la lumière est
+         *                                  négative, si une grandeur est infinie ou indéfinie, ou si l'astre est son
+         *                                  propre parent
          */
         public Body build() {
             require(radius > 0 && Double.isFinite(radius), "radius must be positive");
-            requireAtLeastZero(gravity, "gravity");
+            require(Double.isFinite(gravity), "gravity must be finite");
             requireAtLeastZero(sphereOfInfluence, "sphere_of_influence");
-            requireAtLeastZero(rotationPeriod, "rotation_period");
+            require(Double.isFinite(rotationPeriod), "rotation_period must be finite");
             requireAtLeastZero(luminosity, "luminosity");
             require(!id.equals(parent), "a body cannot be its own parent");
             return new BuiltBody(id, name, type, Optional.ofNullable(parent), system, motion, radius, gravity,

@@ -1,8 +1,11 @@
 package fr.eriniumgroup.space.api.client;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.bodies.Universe;
+import fr.eriniumgroup.space.core.environment.SkyConditions;
 import fr.eriniumgroup.space.core.environment.SkyVisibility;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Ce qu'on voit du ciel là où est le joueur, à la surface d'un astre qui porte {@code eriniumspace:environment} : de quoi
@@ -17,9 +20,14 @@ import java.util.Objects;
  *                      {@code environment.client.sky.worldFloor})
  * @param objectFloor   la même chose pour le reste : étoiles du fond, astéroïdes, comètes, stations (réglage
  *                      {@code environment.client.sky.objectFloor})
+ * @param altitude      l'altitude du joueur en mètres, {@code NaN} si elle n'est pas connue
+ * @param timeOfDay     la part du jour écoulée depuis midi, {@code NaN} si inconnue
+ * @param time          l'heure d'univers en secondes, {@code NaN} si inconnue
+ * @param universe      les astres et leurs places, si on les connaît
  */
 public record LocalSky(Id body, double starElevation, double pressureKpa, double rain, SkyVisibility law,
-        double worldFloor, double objectFloor) {
+        double worldFloor, double objectFloor, double altitude, double timeOfDay, double time,
+        Optional<Universe> universe) {
 
     /**
      * Vérifie les valeurs.
@@ -31,10 +39,32 @@ public record LocalSky(Id body, double starElevation, double pressureKpa, double
      * @param law           la loi
      * @param worldFloor    le plancher des planètes et des lunes
      * @param objectFloor   le plancher du reste
+     * @param altitude      l'altitude
+     * @param timeOfDay     la part du jour
+     * @param time          l'heure d'univers
+     * @param universe      l'univers
      */
     public LocalSky {
         Objects.requireNonNull(body, "body");
         Objects.requireNonNull(law, "law");
+        Objects.requireNonNull(universe, "universe");
+    }
+
+    /**
+     * Un ciel dont on ne connaît ni l'altitude, ni l'heure, ni l'univers.
+     *
+     * @param body          l'astre
+     * @param starElevation la hauteur du soleil
+     * @param pressureKpa   la pression
+     * @param rain          la pluie
+     * @param law           la loi
+     * @param worldFloor    le plancher des planètes et des lunes
+     * @param objectFloor   le plancher du reste
+     */
+    public LocalSky(Id body, double starElevation, double pressureKpa, double rain, SkyVisibility law,
+            double worldFloor, double objectFloor) {
+        this(body, starElevation, pressureKpa, rain, law, worldFloor, objectFloor, Double.NaN, Double.NaN, Double.NaN,
+                Optional.empty());
     }
 
     /**
@@ -45,7 +75,8 @@ public record LocalSky(Id body, double starElevation, double pressureKpa, double
      */
     public double visibility(double floor) {
         try {
-            double seen = law.visibility(starElevation, pressureKpa, rain, floor);
+            double seen = law.visibility(new SkyConditions(body, starElevation, pressureKpa, rain, floor, altitude,
+                    timeOfDay, time, universe));
             return Double.isFinite(seen) ? Math.max(0, Math.min(1, seen)) : 1;
         } catch (RuntimeException | LinkageError error) {
             return 1;

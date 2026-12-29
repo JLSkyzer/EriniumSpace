@@ -549,6 +549,44 @@ public final class EnvironmentApplyGameTests {
                 .thenSucceed();
     }
 
+    @GameTest(template = "empty", batch = "envApplyUpwards", timeoutTicks = 300)
+    public static void negativeGravityLiftsWhatRestsOnTheGround(GameTestHelper helper) {
+        fresh();
+        ServerLevel level = helper.getLevel();
+        Vec3 ground = surface(helper);
+        Zone[] zone = new Zone[1];
+        Entity[] things = new Entity[2];
+        double[] rest = new double[2];
+        helper.startSequence()
+                .thenExecute(guard(() -> {
+                    ItemEntity item = new ItemEntity(level, ground.x + 2, ground.y + 0.5, ground.z,
+                            new ItemStack(Items.STICK), 0, 0, 0);
+                    level.addFreshEntity(item);
+                    things[0] = item;
+                    things[1] = mob(level, EntityType.PIG, ground.add(-2, 0, 0));
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(things[0].onGround() && things[1].onGround(),
+                        "they should rest on the ground first: item " + (things[0].getY() - ground.y) + " "
+                                + things[0].onGround() + ", pig " + (things[1].getY() - ground.y) + " "
+                                + things[1].onGround() + ", ticked " + things[0].tickCount))
+                .thenExecute(guard(() -> {
+                    rest[0] = things[0].getY();
+                    rest[1] = things[1].getY();
+                    zone[0] = zone(helper, ground.add(0, 10, 0), 9, 40, 9, data("gravity", -EARTH));
+                }))
+                .thenIdle(30)
+                .thenExecute(guard(() -> {
+                    double item = things[0].getY() - rest[0];
+                    double pig = things[1].getY() - rest[1];
+                    remove(helper, zone[0]);
+                    things[0].discard();
+                    things[1].discard();
+                    helper.assertTrue(item > 1 && pig > 1, "the item rose " + item + " from " + (rest[0] - ground.y)
+                            + " and the pig " + pig + " from " + (rest[1] - ground.y));
+                }))
+                .thenSucceed();
+    }
+
     /** Une flèche plantée ne doit pas accumuler de vitesse : libérée, elle tombe, elle ne s'envole pas. */
     @GameTest(template = "empty", batch = "envApplyStuck", timeoutTicks = 300)
     public static void anArrowInTheGroundIsNotPushed(GameTestHelper helper) {

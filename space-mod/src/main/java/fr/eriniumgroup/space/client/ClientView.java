@@ -319,7 +319,7 @@ public final class ClientView implements ClientSpace {
                 .metres(seen.y());
         return Optional.of(new LocalSky(body.id(), BuiltinSkyVisibility.elevation(seen.timeOfDay()),
                 environment.atmosphere().pressureAt(altitude), seen.rain(), skyLaw(environment.sky()),
-                seen.worldFloor(), seen.objectFloor()));
+                seen.worldFloor(), seen.objectFloor(), altitude, seen.timeOfDay(), time(), Optional.of(universe)));
     }
 
     /** La loi nommée ; celle du moteur quand aucune ne l'est, ou quand elle manque ou ne se construit pas. */

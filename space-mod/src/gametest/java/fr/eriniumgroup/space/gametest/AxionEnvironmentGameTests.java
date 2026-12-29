@@ -599,6 +599,44 @@ public final class AxionEnvironmentGameTests {
                 .thenSucceed();
     }
 
+    /** Un astre de pesanteur négative repousse les engins : la même force, dans l'autre sens. */
+    @GameTest(template = "empty", batch = "axionEnvironmentRepulsive", timeoutTicks = 900)
+    public static void aBodyOfNegativeGravityPushesAVesselAway(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        World world = new World(helper);
+        FlightGameTests.Sky sky = new FlightGameTests.Sky(helper, 0);
+        world.sky = sky;
+        world.declare(air());
+        var bodies = fr.eriniumgroup.space.api.SpaceApi.require(helper.getLevel().getServer()).bodies();
+        UUID id = sky.craft(TestDeclarations.CRAFT);
+        double[] from = new double[2];
+        helper.startSequence()
+                .thenExecute(world.step(() -> {
+                    var home = fr.eriniumgroup.space.api.SpaceApi.require(helper.getLevel().getServer()).universe()
+                            .body(HOME).orElseThrow();
+                    bodies.put(home.toBuilder().gravity(-9.81).build());
+                    sky.fly(id, new Vec3d(0, 13_000, 0));
+                }))
+                .thenWaitUntil(() -> sky.ready(id))
+                .thenExecute(world.step(() -> sky.pilot(id, GameType.CREATIVE)))
+                .thenIdle(20)
+                .thenExecute(world.step(() -> sky.body(id).setMotion(Vec3d.ZERO, Vec3d.ZERO)))
+                .thenIdle(2)
+                .thenExecute(world.step(() -> from[0] = sky.body(id).velocity().y()))
+                .thenIdle(40)
+                .thenExecute(world.step(() -> {
+                    double gained = sky.body(id).velocity().y() - from[0];
+                    double expected = 9.81 * Math.pow(10_000.0 / 13_000, 2);
+                    bodies.reset(HOME);
+                    helper.assertTrue(gained > expected * 2 * 0.85 && gained < expected * 2 * 1.1,
+                            "speed gained away from the body " + gained);
+                    world.close();
+                }))
+                .thenSucceed();
+    }
+
     /**
      * La règle d'un mod décide engin par engin : le sien fait du vol stationnaire ou tombe à moitié, l'autre, du côté
      * opposé de Terra, tombe comme avant.

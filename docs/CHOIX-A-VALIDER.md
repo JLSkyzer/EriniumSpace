@@ -22,3 +22,5 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 13 | Plusieurs inventeurs d'étoiles (générateurs) peuvent remplir la même case de la galaxie, chacun avec ses étoiles ; un mod peut même en mettre un en route sans réglage, et on peut l'écarter | un seul à la fois, choisi par le serveur |
 | 14 | Ajouter un générateur à une partie (en gardant les anciens) remplit aussi les cases déjà explorées ; en remplacer un par un autre laisse les cases faites telles quelles | ne remplir que les cases jamais explorées |
 | 15 | Quand deux zones d'influence d'astres se recouvrent, le rang donné à l'astre passe avant la taille de la zone | la plus petite zone gagne toujours, sauf règle écrite par un mod |
+| 16 | Un astre à pesanteur négative repousse vraiment : même les joueurs et objets posés au sol décollent | qu'elle ne pousse que ce qui est déjà en l'air |
+| 17 | L'axe penché d'un astre est une information pour les mods (dessin, calculs) : le moteur n'en tire ni jours ni saisons | que le moteur calcule lui-même les saisons avec |

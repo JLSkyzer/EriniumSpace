@@ -19,4 +19,15 @@ public interface SkyVisibility {
      *                      who draws says which kind it draws
      */
     double visibility(double starElevation, double pressureKpa, double rain, double floor);
+
+    /**
+     * {@return la même chose en sachant tout de l'observateur} C'est celle-ci qui est demandée ; par défaut elle rend
+     * {@link #visibility(double, double, double, double)}. Une loi qui veut l'altitude, l'heure ou les astres la
+     * redéfinit.
+     *
+     * @param sky ce qu'on sait
+     */
+    default double visibility(SkyConditions sky) {
+        return visibility(sky.starElevation(), sky.pressureKpa(), sky.rain(), sky.floor());
+    }
 }

@@ -72,6 +72,7 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 13. Règle de l'« astre dominant » non remplaçable. `C\universe\Universes.java:287`. M
     - **Levé (29/12).** Composant `eriniumspace:dominance` (priorité, avant la taille de la sphère) et `RegisterSpaceEvent.dominanceRule`, appliquées après, côté serveur et client.
 14. Pas d'axe incliné ; rotation et gravité négatives refusées ; rien ne tourne autour d'un véhicule ; la loi du ciel ne reçoit que 4 nombres. `C\bodies\Body.java:275,284`, `C\motion\Motion.java:19`, `C\environment\SkyVisibility.java:21`. P à M
+    - **Levé (29/12).** Composant `eriniumspace:axial_tilt` et `BodySpin` ; gravité et rotation négatives acceptées (data pack et code), la gravité négative soulève entités et engins ; `SkyVisibility.visibility(SkyConditions)` reçoit astre, altitude, heure, temps et univers. « Rien ne tourne autour d'un véhicule » était **faux** pour les objets (ancre `Ref.vessel` + Kepler, essai `anObjectOrbitsAVehicle`) ; un astre, donnée de l'univers, ne tourne qu'autour d'un astre.
 15. Ni régler ni faire sauter l'heure de l'univers. `A\SpaceService.java:44`. P
 16. Une loi de jour ou de météo changée dans un data pack est ignorée pour un monde qui en a déjà une. `S\Levels.java:145,154`. P
 17. Un monde créé subit la bordure, les règles de jeu et la difficulté de l'Overworld, et manque à la liste `LEVEL_STEM`. `S\Worlds.java:190`, `S\EngineLevelData.java:22`. Détour : nos propres données de monde. M

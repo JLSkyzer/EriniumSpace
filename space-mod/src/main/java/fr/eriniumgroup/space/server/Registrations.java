@@ -52,6 +52,7 @@ import fr.eriniumgroup.space.core.weather.BuiltinSolarLaws;
 import fr.eriniumgroup.space.api.zones.ZoneShape;
 import fr.eriniumgroup.space.api.zones.ZoneShapes;
 import fr.eriniumgroup.space.api.zones.ZoneType;
+import fr.eriniumgroup.space.api.bodies.AxialTilts;
 import fr.eriniumgroup.space.api.bodies.Dominances;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.DominanceRule;
@@ -148,6 +149,7 @@ public final class Registrations extends RegisterSpaceEvent {
         components.add(BodyEnvironment.KEY.id(), BodyEnvironment.KEY, EriniumSpace.ID);
         components.add(AtmosphereEntry.KEY.id(), AtmosphereEntry.KEY, EriniumSpace.ID);
         components.add(LowOrbits.KEY.id(), LowOrbits.KEY, EriniumSpace.ID);
+        components.add(AxialTilts.KEY.id(), AxialTilts.KEY, EriniumSpace.ID);
         components.add(Dominances.KEY.id(), Dominances.KEY, EriniumSpace.ID);
         altitudeLaws.add(BuiltinAltitudeLaws.EXPONENTIAL_FADE, exponentialFade(), EriniumSpace.ID);
         skyLaws.add(BuiltinSkyVisibility.DAYLIGHT, daylight(), EriniumSpace.ID);

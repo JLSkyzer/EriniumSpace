@@ -233,6 +233,28 @@ public final class SyncGameTests {
         helper.succeed();
     }
 
+    /** Un objet tourne autour d'un véhicule, par une orbite de Kepler attachée à lui. */
+    @GameTest(template = "empty", batch = "sync_orbit_vessel")
+    public static void anObjectOrbitsAVehicle(GameTestHelper helper) {
+        SpaceService space = service(helper);
+        Vessel ship = space.vessels().request(TestDeclarations.SHIP).at(Destination.orbit(HOME)).create();
+        SpaceObject moon = space.objects().spawn(TestDeclarations.PROBE, new Anchor(Ref.vessel(ship.id()),
+                Motion.kepler(new fr.eriniumgroup.space.core.orbits.OrbitElements(1000, 0, 0, 0, 0, 0, 100))),
+                new CompoundTag(), Double.POSITIVE_INFINITY);
+        double now = space.time();
+        fr.eriniumgroup.space.core.coordinates.Vec3d around = space.poseOf(Ref.object(moon.id()), now).orElseThrow()
+                .position().relativeTo(space.poseOf(Ref.vessel(ship.id()), now).orElseThrow().position());
+        fr.eriniumgroup.space.core.coordinates.Vec3d later = space.poseOf(Ref.object(moon.id()), now + 25)
+                .orElseThrow().position()
+                .relativeTo(space.poseOf(Ref.vessel(ship.id()), now + 25).orElseThrow().position());
+        helper.assertTrue(Math.abs(around.length() - 1000) < 1e-3 && Math.abs(later.length() - 1000) < 1e-3,
+                "not a thousand metres away: " + around.length() + ", " + later.length());
+        helper.assertTrue(later.minus(around).length() > 1000, "it did not move around the vehicle");
+        space.objects().remove(moon.id());
+        space.vessels().remove(ship.id());
+        helper.succeed();
+    }
+
     @GameTest(template = "empty", batch = "sync_universe")
     public static void aNewBodyIsADifferenceAndAHiddenOneStaysHome(GameTestHelper helper) {
         SpaceService space = service(helper);

@@ -175,14 +175,16 @@ public final class GravityApplier {
         // Le tick qui libère une flèche ne la fait pas peser : il n'y a rien à lui rendre.
         boolean freed = one.stuck && !stuck;
         one.stuck = stuck;
-        if (elapsed <= 0 || stuck || freed || entity.onGround() || entity.isNoGravity() || entity.isPassenger()
+        if (elapsed <= 0 || stuck || freed || entity.isNoGravity() || entity.isPassenger()
                 || (entity instanceof ItemEntity || entity instanceof ExperienceOrb)
                         && (entity.isInWater() || entity.isInLava())
                 || entity.getType().is(EnvironmentTags.KEEPS_ITS_GRAVITY)) {
             return;
         }
         OptionalDouble ratio = ratios.apply(entity);
-        if (ratio.isEmpty() || Math.abs(ratio.getAsDouble() - 1) < SAME) {
+        // Posée, une chose ne pèse plus sur rien, sauf si la pesanteur est tournée vers le haut : elle décolle.
+        if (ratio.isEmpty() || Math.abs(ratio.getAsDouble() - 1) < SAME
+                || entity.onGround() && ratio.getAsDouble() >= 0) {
             return;
         }
         push(entity, pull(entity) * (1 - ratio.getAsDouble()) * elapsed);

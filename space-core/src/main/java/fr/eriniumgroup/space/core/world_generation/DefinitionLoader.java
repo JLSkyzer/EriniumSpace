@@ -222,13 +222,13 @@ public final class DefinitionLoader {
             builder.motion(motion(fields.object("motion")));
         }
         if (fields.has("gravity")) {
-            builder.gravity(fields.atLeastZero("gravity"));
+            builder.gravity(fields.number("gravity"));
         }
         if (fields.has("sphere_of_influence")) {
             builder.sphereOfInfluence(fields.atLeastZero("sphere_of_influence"));
         }
         if (fields.has("rotation_period")) {
-            builder.rotationPeriod(fields.atLeastZero("rotation_period"));
+            builder.rotationPeriod(fields.number("rotation_period"));
         }
         if (fields.has("luminosity")) {
             builder.luminosity(fields.atLeastZero("luminosity"));

@@ -58,6 +58,23 @@ public final class SkyGameTests {
                         throw new IllegalStateException("a law that fails");
                     };
                 }
+                if (params.has("conditions")) {
+                    // Une loi qui se sert de ce que les quatre nombres ne disent pas.
+                    return new SkyVisibility() {
+                        @Override
+                        public double visibility(double elevation, double pressure, double rain, double floor) {
+                            return 0;
+                        }
+
+                        @Override
+                        public double visibility(fr.eriniumgroup.space.core.environment.SkyConditions sky) {
+                            boolean here = sky.body().equals(HOME) && Math.abs(sky.altitude() - 100) < 1e-6
+                                    && sky.timeOfDay() == 0.25 && Double.isFinite(sky.time())
+                                    && sky.universe().flatMap(universe -> universe.body(HOME)).isPresent();
+                            return here ? 0.5 : 0.125;
+                        }
+                    };
+                }
                 double seen = params.get("seen").getAsDouble();
                 return (elevation, pressure, rain, floor) -> seen;
             }
@@ -160,6 +177,12 @@ public final class SkyGameTests {
             client.observe();
             client.home(environment -> environment.sky(new LawRef(MOD_SKY, "{\"seen\":0.375}")));
             client.sees(0.375, 0.375, "the law of a mod");
+            client.now[0] = ZERO + 100;
+            client.now[1] = 0.25;
+            client.home(environment -> environment.sky(new LawRef(MOD_SKY, "{\"conditions\":true}")));
+            client.sees(0.5, 0.5, "a law that knows the altitude, the time of day, the date and the bodies");
+            client.now[0] = ZERO;
+            client.now[1] = 0;
             client.home(environment -> environment.sky(new LawRef(MOD_SKY, "{\"fail\":true}")));
             client.sees(1, 1, "a law that throws");
             client.home(environment -> environment.sky(new LawRef(NOBODYS_SKY, "{}")));

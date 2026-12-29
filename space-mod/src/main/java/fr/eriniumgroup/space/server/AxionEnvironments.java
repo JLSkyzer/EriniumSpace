@@ -582,12 +582,13 @@ final class AxionEnvironments {
         // Ce que l'astre et les fournisseurs disent en ce point ; les zones et les mondes sont déjà chez AxionEngine.
         Reading here = space.environment().open(pose);
         double gravity = here.environment().gravity();
-        if (!here.applies(SpaceConfig.APPLY_GRAVITY.get(), Contribution.GRAVITY) || !(gravity > 0)) {
+        // Négative, elle repousse : la même force, dans l'autre sens.
+        if (!here.applies(SpaceConfig.APPLY_GRAVITY.get(), Contribution.GRAVITY) || gravity == 0 || Double.isNaN(gravity)) {
             return null;
         }
         // La part que les règles des mods laissent à cet engin-ci.
         gravity *= share(vessel, around);
-        if (!(gravity > 0) || Double.isInfinite(gravity)) {
+        if (gravity == 0 || !Double.isFinite(gravity)) {
             return null;
         }
         Vec3d toward = context.poseOf(Ref.body(around.id())).orElseThrow().position().relativeTo(pose.position());
