@@ -927,17 +927,25 @@ public final class DimensionGameTests {
         SpaceService service = service(helper);
         ResourceKey<Level> a = key("loaded_a");
         ResourceKey<Level> b = key("loaded_b");
-        Settings.hold(SpaceConfig.MAX_LOADED, (int) createdAndLoaded(server) + 1);
-        CompletableFuture<ServerLevel> first = service.dimensions().create(a, sky(helper), 20L);
-        CompletableFuture<ServerLevel> second = service.dimensions().create(b, sky(helper), 21L);
+        CompletableFuture<ServerLevel>[] first = new CompletableFuture[1];
+        CompletableFuture<ServerLevel>[] second = new CompletableFuture[1];
         CompletableFuture<Boolean>[] unloaded = new CompletableFuture[1];
         CompletableFuture<ServerLevel>[] third = new CompletableFuture[1];
         CompletableFuture<Optional<ServerLevel>>[] reload = new CompletableFuture[1];
+        // Le plafond se compte une fois les retraits en attente passés, et ne sert qu'une fois le réglage relu.
         helper.startSequence()
-                .thenWaitUntil(guard(() -> done(helper, second, "the second creation")))
+                .thenIdle(3)
+                .thenExecute(guard(() -> Settings.hold(SpaceConfig.MAX_LOADED, (int) createdAndLoaded(server) + 1)))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the setting is not written yet")))
+                .thenIdle(2)
                 .thenExecute(guard(() -> {
-                    check(helper, first.isDone() && !first.isCompletedExceptionally(), "the first creation failed");
-                    refusedWith(helper, second, "limit_reached");
+                    first[0] = service.dimensions().create(a, sky(helper), 20L);
+                    second[0] = service.dimensions().create(b, sky(helper), 21L);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, second[0], "the second creation")))
+                .thenExecute(guard(() -> {
+                    check(helper, first[0].isDone() && !first[0].isCompletedExceptionally(), "the first creation failed");
+                    refusedWith(helper, second[0], "limit_reached");
                     check(helper, server.getLevel(b) == null && recordOrNone(b).isEmpty(),
                             "the refused creation left a world or a record");
                     unloaded[0] = service.dimensions().unload(a);
@@ -967,16 +975,23 @@ public final class DimensionGameTests {
         SpaceService service = service(helper);
         ResourceKey<Level> a = key("created_a");
         ResourceKey<Level> b = key("created_b");
-        Settings.hold(SpaceConfig.MAX_CREATED, (int) createdNotRemoved(server) + 1);
-        CompletableFuture<ServerLevel> first = service.dimensions().create(a, sky(helper), 22L);
-        CompletableFuture<ServerLevel> second = service.dimensions().create(b, sky(helper), 23L);
+        CompletableFuture<ServerLevel>[] first = new CompletableFuture[1];
+        CompletableFuture<ServerLevel>[] second = new CompletableFuture[1];
         CompletableFuture<Boolean>[] removed = new CompletableFuture[1];
         CompletableFuture<ServerLevel>[] third = new CompletableFuture[1];
         helper.startSequence()
-                .thenWaitUntil(guard(() -> done(helper, second, "the second creation")))
+                .thenIdle(3)
+                .thenExecute(guard(() -> Settings.hold(SpaceConfig.MAX_CREATED, (int) createdNotRemoved(server) + 1)))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the setting is not written yet")))
+                .thenIdle(2)
                 .thenExecute(guard(() -> {
-                    check(helper, first.isDone() && !first.isCompletedExceptionally(), "the first creation failed");
-                    refusedWith(helper, second, "limit_reached");
+                    first[0] = service.dimensions().create(a, sky(helper), 22L);
+                    second[0] = service.dimensions().create(b, sky(helper), 23L);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, second[0], "the second creation")))
+                .thenExecute(guard(() -> {
+                    check(helper, first[0].isDone() && !first[0].isCompletedExceptionally(), "the first creation failed");
+                    refusedWith(helper, second[0], "limit_reached");
                     removed[0] = service.dimensions().remove(a);
                     third[0] = service.dimensions().create(b, sky(helper), 23L);
                 }))

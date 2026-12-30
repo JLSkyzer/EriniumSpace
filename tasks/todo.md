@@ -597,4 +597,8 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   passe suivante. Cause trouvée le 30/12 : un chunk du trajet arrivé en retard faisait tenir l'engin par AxionEngine
   (R-649) ; l'essai charge maintenant son trajet.
 - [x] A34 à A38 (« Protection, propriété, construction ») levées le 30/12 ; états et preuves dans l'audit, choix 38 à 46.
+- [x] Passes du 30/12 après A38 et la surveillance des volumes (mini PC) : moteur avec AxionEngine 646/646,
+  `-PaxionOff` 646/646, `-Palone` 6/6, exemple 43/43, `build listTemporary` vert (6 `@Temporary`). Deux passes
+  `-PaxionOff` précédentes ont chacune vu tomber un essai de plafond (deux essais de mondes, puis le quota
+  d'événements) : défauts des essais, corrigés.
 - [ ] Les autres lignes de l'audit (A39 et suite, reste de A9).

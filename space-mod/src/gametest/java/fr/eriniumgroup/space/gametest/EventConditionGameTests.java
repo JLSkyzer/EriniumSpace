@@ -440,7 +440,8 @@ public final class EventConditionGameTests {
         helper.startSequence()
                 .thenExecute(() -> {
                     events.start(WAIT.id);
-                    Settings.hold(SpaceConfig.EVENT_MAX_ACTIVE, events.active().size());
+                    // 1, et non le nombre d'événements en cours : ceux d'un autre essai peuvent finir pendant l'attente.
+                    Settings.hold(SpaceConfig.EVENT_MAX_ACTIVE, 1);
                 })
                 .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "setting"))
                 .thenIdle(2)
