@@ -8,4 +8,7 @@ public interface WeatherStrength {
      * @param thunder de 0 à 1
      */
     void eriniumspace$strength(float rain, float thunder);
+
+    /** Si une loi dit la météo de ce monde. */
+    boolean eriniumspace$driven();
 }

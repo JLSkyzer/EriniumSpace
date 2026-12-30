@@ -40,6 +40,7 @@ public final class Fleet {
     private static final String REPLACED = "fleet_replaced";
     /** Les passages d'un monde à l'autre pas encore terminés. */
     private static final String PASSAGES = "fleet_passages";
+    private static final String CONVOYS = "fleet_convoys";
     private static final int FORMAT = 1;
 
     /** Ce que l'enregistrement demande aux types déclarés. */
@@ -60,6 +61,7 @@ public final class Fleet {
     private final Set<UUID> abandoned = new HashSet<>();
     private final Set<UUID> replaced = new HashSet<>();
     private final Map<UUID, Passage> passages = new HashMap<>();
+    private final Map<UUID, Convoy> convoys = new HashMap<>();
     private final List<String> problems = new ArrayList<>();
 
     public Fleet(Records store, SaveRules rules) {
@@ -82,6 +84,15 @@ public final class Fleet {
                     passages.put(UUID.fromString(id), Wire.read(bytes, in -> passage(UUID.fromString(id), in)));
                 } catch (IOException | RuntimeException e) {
                     problems.add("passage of vessel " + id + " is unreadable and ignored: " + e.getMessage());
+                }
+            });
+        }
+        for (String shard : store.shards(CONVOYS)) {
+            store.readShard(CONVOYS, shard).forEach((id, bytes) -> {
+                try {
+                    convoys.put(UUID.fromString(id), Wire.read(bytes, Fleet::convoy));
+                } catch (IOException | RuntimeException e) {
+                    problems.add("convoy of vessel " + id + " is unreadable and ignored: " + e.getMessage());
                 }
             });
         }
@@ -138,6 +149,57 @@ public final class Fleet {
         if (passages.remove(id) != null) {
             store.commit(new Transaction().remove(passageKey(id)));
         }
+        if (convoys.remove(id) != null) {
+            store.commit(new Transaction().remove(convoyKey(id)));
+        }
+    }
+
+    /** Ce que les passages notés emmènent, par véhicule qui mène. */
+    public Map<UUID, Convoy> convoys() {
+        return Map.copyOf(convoys);
+    }
+
+    /** Note ce qu'un passage emmène ; s'efface avec la note de celui qui mène. */
+    public void convoy(UUID leader, Convoy convoy) {
+        convoys.put(leader, convoy);
+        store.commit(new Transaction().put(convoyKey(leader), Wire.bytes(out -> {
+            out.writeInt(convoy.followers().size());
+            for (UUID follower : convoy.followers()) {
+                Wire.uuid(out, follower);
+            }
+            out.writeInt(convoy.towed().size());
+            for (Map.Entry<UUID, WorldPos> towed : new TreeMap<>(convoy.towed()).entrySet()) {
+                Wire.uuid(out, towed.getKey());
+                Wire.worldPos(out, towed.getValue());
+            }
+            out.writeInt(convoy.ties().size());
+            for (Convoy.Tie tie : convoy.ties()) {
+                Wire.uuid(out, tie.holder());
+                Wire.text(out, tie.socket());
+                Wire.uuid(out, tie.other());
+                Wire.text(out, tie.otherSocket());
+            }
+        })));
+    }
+
+    private static Convoy convoy(DataInputStream in) throws IOException {
+        List<UUID> followers = new ArrayList<>();
+        for (int i = in.readInt(); i > 0; i--) {
+            followers.add(Wire.uuid(in));
+        }
+        Map<UUID, WorldPos> towed = new HashMap<>();
+        for (int i = in.readInt(); i > 0; i--) {
+            towed.put(Wire.uuid(in), Wire.worldPos(in));
+        }
+        List<Convoy.Tie> ties = new ArrayList<>();
+        for (int i = in.readInt(); i > 0; i--) {
+            ties.add(new Convoy.Tie(Wire.uuid(in), Wire.text(in), Wire.uuid(in), Wire.text(in)));
+        }
+        return new Convoy(followers, towed, ties);
+    }
+
+    private static Key convoyKey(UUID id) {
+        return new Key(CONVOYS, id.toString().substring(0, 1), id.toString());
     }
 
     private static Key passageKey(UUID id) {

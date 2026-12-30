@@ -371,7 +371,8 @@ public final class StructureServiceImpl implements StructureService {
         try {
             // Le volume permis est vérifié dès l'en-tête, avant toute allocation : un plan plus grand que le réglage n'est
             // jamais déplié.
-            return BlueprintCodec.read(files.read(id), Math.min(Blueprint.MAX_VOLUME, SpaceConfig.STRUCTURES_MAX_VOLUME.get()));
+            return BlueprintCodec.read(files.read(id), Math.min(Blueprint.MAX_VOLUME, SpaceConfig.STRUCTURES_MAX_VOLUME.get()),
+                    Nbts.margin());
         } catch (BlueprintCodec.TooBig e) {
             throw new SpaceRefusedException(SpaceRefusedException.TOO_LARGE, "the plan " + id + " is too large: "
                     + e.getMessage());
@@ -678,7 +679,7 @@ public final class StructureServiceImpl implements StructureService {
         Blueprint plan;
         try {
             plan = BlueprintCodec.read(files.read(blueprint), Math.min(Blueprint.MAX_VOLUME,
-                    SpaceConfig.STRUCTURES_MAX_VOLUME.get()));
+                    SpaceConfig.STRUCTURES_MAX_VOLUME.get()), Nbts.margin());
         } catch (BlueprintCodec.TooBig e) {
             throw new SpaceRefusedException(SpaceRefusedException.TOO_LARGE, "the plan " + blueprint + " is too large: "
                     + e.getMessage());

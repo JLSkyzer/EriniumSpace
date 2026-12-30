@@ -72,16 +72,16 @@ class ViewSyncTest {
     }
 
     @Test
-    void somethingTooBigForAPacketIsLeftOutAndSaid() {
+    void somethingBiggerThanAPacketGoesAloneInItsOwn() {
         ViewSync sync = new ViewSync();
-        sync.update(Map.of(entry("big"), new byte[10]), LIMIT);
-        ViewSync.Update update = sync.update(Map.of(entry("big"), new byte[2 * LIMIT], entry("small"), new byte[1]),
-                LIMIT);
-        assertEquals(List.of(entry("big")), update.oversized());
-        List<ViewSync.Change> sent = changes(update);
-        assertEquals(2, sent.size());
-        assertTrue(sent.stream().anyMatch(c -> c.entry().equals(entry("big")) && c.value() == null),
-                "the stale copy was not withdrawn");
+        Map<ViewSync.Entry, byte[]> visible = new LinkedHashMap<>();
+        visible.put(entry("small"), new byte[1]);
+        visible.put(entry("big"), new byte[2 * LIMIT]);
+        visible.put(entry("other"), new byte[1]);
+        ViewSync.Update update = sync.update(visible, LIMIT);
+        assertEquals(3, update.packets().size());
+        assertEquals(2 * LIMIT, update.packets().get(1).get(0).value().length);
+        assertEquals(3, changes(update).size());
     }
 
     @Test

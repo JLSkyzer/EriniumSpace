@@ -3,6 +3,10 @@ package fr.eriniumgroup.space.core.meteors;
 /**
  * La masse qu'un corps perd en brûlant dans un air : une part du travail de la traînée arrache de la matière.
  * Dans le vide, rien ne brûle.
+ *
+ * <p>Le travail compté est celui que la traînée fait vraiment pendant le pas, avec le freinage de
+ * {@link Trajectory} : {@code dm = -k·m·v·dv}, soit {@code m' = m·exp(-k(v² - v'²)/2)}. Un corps très rapide freiné dans
+ * le pas ne brûle donc jamais plus que l'énergie qu'il avait à perdre.
  */
 public final class Ablation {
     private Ablation() {
@@ -24,11 +28,12 @@ public final class Ablation {
             return 0;
         }
         double v = Math.abs(speed);
-        double power = 0.5 * Math.max(0, airDensity) * Math.max(0, dragArea) * v * v * v;
-        double lost = power * Math.max(0, kgPerJoule) * Math.max(0, seconds);
-        if (Double.isNaN(lost)) {
+        double braking = 0.5 * Math.max(0, airDensity) * Math.max(0, dragArea) / mass;
+        double after = v / (1 + braking * v * Math.max(0, seconds));
+        double burnt = Math.max(0, kgPerJoule) * 0.5 * (v - after) * (v + after);
+        if (Double.isNaN(burnt)) {
             return mass;
         }
-        return Math.max(0, mass - lost);
+        return mass * Math.exp(-Math.max(0, burnt));
     }
 }

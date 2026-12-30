@@ -867,15 +867,19 @@ final class Surfaces implements SurfaceService {
     // Pour les commandes et les essais
 
     /** Les surfaces de l'univers, avec leur état, pour {@code /space surface}. */
-    List<String> describe() {
-        List<String> lines = new ArrayList<>();
+    List<net.minecraft.network.chat.Component> describe() {
+        List<net.minecraft.network.chat.Component> lines = new ArrayList<>();
         for (Body body : universe().bodies()) {
             for (Surface surface : body.surfaces()) {
                 Found found = new Found(body, surface);
                 ServerLevel level = world(surface);
-                lines.add(body.id() + " " + surface.id() + ": " + lifecycle(found, level != null).name().toLowerCase()
-                        + (level != null ? ", loaded" : ", not loaded") + (surface.keepLoaded() ? ", keep_loaded" : "")
-                        + (preparing.containsKey(found.key()) ? ", preparing" : ""));
+                lines.add(Say.of("surface.line", "%1$s %2$s: %3$s, %4$s", body.id(), surface.id(),
+                        Say.word(lifecycle(found, level != null)),
+                        level != null ? Say.of("surface.loaded", "loaded") : Say.of("surface.not_loaded", "not loaded"))
+                        .append(surface.keepLoaded() ? net.minecraft.network.chat.Component.literal(", keep_loaded")
+                                : net.minecraft.network.chat.Component.empty())
+                        .append(preparing.containsKey(found.key()) ? Say.of("surface.preparing", ", preparing")
+                                : net.minecraft.network.chat.Component.empty()));
             }
         }
         return lines;

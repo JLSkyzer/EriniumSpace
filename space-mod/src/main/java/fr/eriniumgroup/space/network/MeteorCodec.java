@@ -63,7 +63,7 @@ public final class MeteorCodec {
         Vec3d velocity = new Vec3d(buffer.readFloat(), buffer.readFloat(), buffer.readFloat());
         long tick = buffer.readVarLong();
         float radius = buffer.readFloat();
-        CompoundTag data = stage == APPEAR ? buffer.readNbt() : null;
+        CompoundTag data = stage == APPEAR ? buffer.readAnySizeNbt() : null;
         return new Message(stage, id, kind, dimension, position, velocity, tick, radius, data);
     }
 

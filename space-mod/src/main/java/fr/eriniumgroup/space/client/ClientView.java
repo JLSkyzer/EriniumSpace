@@ -81,9 +81,6 @@ import net.minecraftforge.common.MinecraftForge;
  * les essais du serveur la lisent. Tout se passe sur le fil du client.
  */
 public final class ClientView implements ClientSpace {
-    /** Au-delà, une pose conduite de l'extérieur ne se prolonge plus. */
-    private static final double MAX_EXTRAPOLATION = 3;
-
     public static final ClientView INSTANCE =
             new ClientView(SpaceNetwork::sendRequest, ClientClock::time, ClientClock::rate);
 
@@ -307,6 +304,11 @@ public final class ClientView implements ClientSpace {
     /** {@return si le serveur dit que le joueur est dans le vide} */
     boolean inVacuum() {
         return vacuum;
+    }
+
+    /** {@return la pression autour du joueur, {@code NaN} si le serveur ne la dit pas} */
+    float pressureKpa() {
+        return pressure;
     }
 
     @Override
@@ -549,7 +551,7 @@ public final class ClientView implements ClientSpace {
     }
 
     private static Pose later(Pose pose, double seconds) {
-        double ahead = Math.max(0, Math.min(MAX_EXTRAPOLATION, seconds));
+        double ahead = Math.max(0, Math.min(ClientClock.extrapolation(), seconds));
         return new Pose(pose.position().plus(pose.velocity().scale(ahead)), pose.orientation(), pose.velocity(),
                 pose.angularVelocity());
     }

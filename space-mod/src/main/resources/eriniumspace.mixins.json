@@ -8,6 +8,7 @@
   "mixins": [
     "ChunkMapAccessor",
     "DispenserMixin",
+    "EntityHarmMixin",
     "FallingBlockMixin",
     "FireBlockMixin",
     "FlowingFluidMixin",
@@ -20,7 +21,9 @@
     "GuardPlayerMixin",
     "HopperBlockEntityMixin",
     "LevelChunkSectionMixin",
+    "LevelThunderMixin",
     "LevelWeatherAccessor",
+    "PalettedContainerMixin",
     "ServerLevelMixin",
     "ServerWeatherMixin"
   ],

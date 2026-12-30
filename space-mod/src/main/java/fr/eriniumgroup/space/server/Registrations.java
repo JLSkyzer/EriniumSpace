@@ -307,32 +307,32 @@ public final class Registrations extends RegisterSpaceEvent {
 
     @Override
     public void system(StarSystem system) {
-        systems.add(system.id(), system, mod());
+        add(systems, system.id(), system);
     }
 
     @Override
     public void body(Body body) {
-        bodies.add(body.id(), body, mod());
+        add(bodies, body.id(), body);
     }
 
     @Override
     public void scenario(Scenario scenario) {
-        scenarios.add(scenario.id(), scenario, mod());
+        add(scenarios, scenario.id(), scenario);
     }
 
     @Override
     public void eventCondition(Id id, Function<JsonElement, EventCondition> reader) {
-        eventConditions.add(id, reader, mod());
+        add(eventConditions, id, reader);
     }
 
     @Override
     public void zoneType(ZoneType type) {
-        zoneTypes.add(type.id(), type, mod());
+        add(zoneTypes, type.id(), type);
     }
 
     @Override
     public void zoneShape(ZoneShape.Factory factory) {
-        zoneShapes.add(factory.type(), factory, mod());
+        add(zoneShapes, factory.type(), factory);
     }
 
     @Override
@@ -342,32 +342,32 @@ public final class Registrations extends RegisterSpaceEvent {
                 || ZoneLayer.ID.equals(id)) {
             throw new IllegalStateException("environment provider " + id + " is a layer of the engine");
         }
-        environmentProviders.add(id, provider, mod());
+        add(environmentProviders, id, provider);
     }
 
     @Override
     public void breathRule(fr.eriniumgroup.space.api.environment.BreathRule rule) {
-        breathRules.add(rule.id(), rule, mod());
+        add(breathRules, rule.id(), rule);
     }
 
     @Override
     public void temperatureLaw(Id id, fr.eriniumgroup.space.api.environment.TemperatureLaw law) {
-        temperatureLaws.add(id, law, mod());
+        add(temperatureLaws, id, law);
     }
 
     @Override
     public void sunlightLaw(Id id, fr.eriniumgroup.space.api.environment.SunlightLaw law) {
-        sunlightLaws.add(id, law, mod());
+        add(sunlightLaws, id, law);
     }
 
     @Override
     public void starlightLaw(Id id, fr.eriniumgroup.space.api.environment.StarlightLaw law) {
-        starlightLaws.add(id, law, mod());
+        add(starlightLaws, id, law);
     }
 
     @Override
     public void leakLaw(Id id, fr.eriniumgroup.space.api.environment.LeakLaw law) {
-        leakLaws.add(id, law, mod());
+        add(leakLaws, id, law);
     }
 
     @Override
@@ -377,17 +377,17 @@ public final class Registrations extends RegisterSpaceEvent {
         if (List.of(Hazard.RADIATION, Hazard.COLD, Hazard.HEAT, Hazard.VACUUM).contains(hazard)) {
             throw new IllegalArgumentException("the engine reads " + hazard.id() + " itself");
         }
-        hazards.add(hazard.id(), new DeclaredHazard(hazard, source), mod());
+        add(hazards, hazard.id(), new DeclaredHazard(hazard, source));
     }
 
     @Override
     public void exposedEntities(Id id, java.util.function.Predicate<net.minecraft.world.entity.LivingEntity> exposed) {
-        exposedEntities.add(id, exposed, mod());
+        add(exposedEntities, id, exposed);
     }
 
     @Override
     public void fallingEntities(Id id, java.util.function.ToDoubleFunction<net.minecraft.world.entity.Entity> pull) {
-        fallingEntities.add(id, pull, mod());
+        add(fallingEntities, id, pull);
     }
 
     /**
@@ -409,6 +409,39 @@ public final class Registrations extends RegisterSpaceEvent {
             }
         }
         return 0;
+    }
+
+    /** Vrai pendant les déclarations d'un {@link #replacing}. */
+    private boolean replacing;
+    private boolean keptAwake;
+
+    @Override
+    public void replacing(Runnable declarations) {
+        boolean before = replacing;
+        replacing = true;
+        try {
+            declarations.run();
+        } finally {
+            replacing = before;
+        }
+    }
+
+    @Override
+    public void keepAwake() {
+        keptAwake = true;
+    }
+
+    /** Vrai si un mod demande que le moteur reste éveillé sans rien déclarer. */
+    public boolean keptAwake() {
+        return keptAwake;
+    }
+
+    private <T> boolean add(Registry<T> registry, Id id, T value) {
+        String owner = mod();
+        if (replacing) {
+            registry.get(id).ifPresent(before -> EriniumSpace.LOGGER.info("{} replaces the declaration of {}", owner, id));
+        }
+        return registry.add(id, value, owner, replacing);
     }
 
     @Override
@@ -440,188 +473,199 @@ public final class Registrations extends RegisterSpaceEvent {
 
     @Override
     public void solarLaw(Id id, SolarLaw law) {
-        solarLaws.add(id, law, mod());
+        add(solarLaws, id, law);
     }
 
     @Override
     public void meteorTrajectory(Id id, fr.eriniumgroup.space.api.meteors.MeteorTrajectory law) {
-        meteorTrajectories.add(id, law, mod());
+        add(meteorTrajectories, id, law);
     }
 
     @Override
     public void meteorCrater(Id id, fr.eriniumgroup.space.api.meteors.MeteorCraterLaw law) {
-        meteorCraters.add(id, law, mod());
+        add(meteorCraters, id, law);
     }
 
     @Override
     public void airtightRule(AirtightRule rule) {
-        airtightRules.add(rule.id(), rule, mod());
+        add(airtightRules, rule.id(), rule);
     }
 
     @Override
     public void environmentRule(EnvironmentRule rule) {
-        environmentRules.add(rule.id(), rule, mod());
+        add(environmentRules, rule.id(), rule);
     }
 
     @Override
     public void radialGravityRule(RadialGravityRule rule) {
-        radialGravityRules.add(rule.id(), rule, mod());
+        add(radialGravityRules, rule.id(), rule);
     }
 
     @Override
     public void atmosphereDragRule(AtmosphereDragRule rule) {
-        atmosphereDragRules.add(rule.id(), rule, mod());
+        add(atmosphereDragRules, rule.id(), rule);
     }
 
     @Override
     public void environmentProtection(EnvironmentProtection protection) {
-        environmentProtections.add(protection.id(), protection, mod());
+        add(environmentProtections, protection.id(), protection);
     }
 
     @Override
     public void breathableGas(Id gas) {
         // Deux mods peuvent dire le même gaz.
         if (breathableGases.get(gas).isEmpty()) {
-            breathableGases.add(gas, gas, mod());
+            add(breathableGases, gas, gas);
         }
     }
 
     @Override
     public void altitudeLaw(AltitudeLawType law) {
-        altitudeLaws.add(law.id(), law, mod());
+        add(altitudeLaws, law.id(), law);
     }
 
     @Override
     public void skyVisibility(SkyVisibilityType law) {
-        skyLaws.add(law.id(), law, mod());
+        add(skyLaws, law.id(), law);
     }
 
     @Override
     public void motionType(MotionType type) {
-        motionTypes.add(type.id(), type, mod());
-        motions.register(type);
+        if (!add(motionTypes, type.id(), type)) {
+            return;
+        }
+        if (replacing) {
+            motions.replace(type);
+        } else {
+            motions.register(type);
+        }
     }
 
     @Override
     public void flightZone(Id name, FlightZone zone) {
-        flightZones.add(name, zone, mod());
-        Definitions.flightZones.declare(name, zone);
+        if (add(flightZones, name, zone)) {
+            Definitions.flightZones.declare(name, zone);
+        }
     }
 
     @Override
     public void cellSpace(Id name, CellSpace space) {
-        cellSpaces.add(name, space, mod());
-        Definitions.spaces.declare(name, space);
+        if (add(cellSpaces, name, space)) {
+            Definitions.spaces.declare(name, space);
+        }
     }
 
     @Override
     public void flightArrangement(Id id, FlightArrangement arrangement) {
-        flightArrangements.add(id, arrangement, mod());
+        add(flightArrangements, id, arrangement);
     }
 
     @Override
     public void pilotableBodyDecorator(Id id, PilotableBodyDecorator decorator) {
-        bodyDecorators.add(id, decorator, mod());
+        add(bodyDecorators, id, decorator);
     }
 
     @Override
     public void component(ComponentKey<?> key) {
-        components.add(key.id(), key, mod());
+        add(components, key.id(), key);
     }
 
     @Override
     public void vesselType(VesselType type) {
-        vesselTypes.add(type.id(), type, mod());
+        add(vesselTypes, type.id(), type);
     }
 
     @Override
     public void destinationType(DestinationType type) {
-        destinationTypes.add(type.id(), type, mod());
+        add(destinationTypes, type.id(), type);
     }
 
     @Override
     public void trajectoryPlanner(TrajectoryPlanner planner) {
-        planners.add(planner.id(), planner, mod());
+        add(planners, planner.id(), planner);
     }
 
     @Override
     public void vesselAttachment(VesselAttachmentType type) {
-        attachments.add(type.id(), type, mod());
+        add(attachments, type.id(), type);
     }
 
     @Override
     public void visibilityFilter(VisibilityFilter filter) {
-        visibilityFilters.add(filter.id(), filter, mod());
+        add(visibilityFilters, filter.id(), filter);
     }
 
     @Override
     public void levelClock(LevelClock clock) {
-        levelClocks.add(clock.id(), clock, mod());
+        add(levelClocks, clock.id(), clock);
     }
 
     @Override
     public void levelWeather(LevelWeather weather) {
-        levelWeathers.add(weather.id(), weather, mod());
+        add(levelWeathers, weather.id(), weather);
     }
 
     @Override
     public void vesselBodyProvider(VesselBodyProvider provider) {
-        bodyProviders.add(provider.id(), provider, mod());
+        add(bodyProviders, provider.id(), provider);
     }
 
     @Override
     public void objectType(SpaceObjectType type) {
-        objectTypes.add(type.id(), type, mod());
+        add(objectTypes, type.id(), type);
     }
 
     @Override
     public void regionType(RegionType type) {
-        regionTypes.add(type.id(), type, mod());
+        add(regionTypes, type.id(), type);
     }
 
     @Override
     public void machineOwner(MachineOwners resolver) {
-        machineOwners.add(resolver.id(), resolver, mod());
+        add(machineOwners, resolver.id(), resolver);
     }
 
     @Override
     public void ownerLimit(Id id, OwnerLimit rule) {
-        ownerLimits.add(id, rule, mod());
+        add(ownerLimits, id, rule);
     }
 
     @Override
     public void overlapRule(OverlapRule rule) {
-        overlapRules.add(rule.id(), rule, mod());
+        add(overlapRules, rule.id(), rule);
     }
 
     @Override
     public void eventType(SpaceEventType type) {
-        eventTypes.add(type.id(), type, mod());
+        add(eventTypes, type.id(), type);
     }
 
     @Override
     public void ownershipProvider(OwnershipProvider provider) {
-        ownershipProviders.add(provider.id(), provider, mod());
+        add(ownershipProviders, provider.id(), provider);
     }
 
     @Override
     public void clockPolicy(ClockPolicy policy) {
-        clockPolicies.add(policy.id(), policy, mod());
+        add(clockPolicies, policy.id(), policy);
     }
 
     @Override
     public void storageBackend(Id id, StorageBackendFactory factory) {
-        storageBackends.add(id, factory, mod());
+        if (isFiles(id)) {
+            throw new IllegalStateException("the files backend is the engine's own: name another in storage.backend");
+        }
+        add(storageBackends, id, factory);
     }
 
     @Override
     public void systemGenerator(SystemGenerator generator) {
-        systemGenerators.add(generator.id(), generator, mod());
+        add(systemGenerators, generator.id(), generator);
     }
 
     @Override
     public void dominanceRule(DominanceRule rule) {
-        dominanceRules.add(rule.id(), rule, mod());
+        add(dominanceRules, rule.id(), rule);
     }
 
     /** {@return les règles de domination des mods} Le client s'en sert comme le serveur. */
@@ -631,12 +675,12 @@ public final class Registrations extends RegisterSpaceEvent {
 
     @Override
     public void surfaceProvider(SurfaceProvider provider) {
-        surfaceProviders.add(provider.id(), provider, mod());
+        add(surfaceProviders, provider.id(), provider);
     }
 
     @Override
     public void tableMigration(TableMigration migration) {
-        migrations.add(migration.table(), migration, mod());
+        add(migrations, migration.table(), migration);
     }
 
     /** {@return la loi d'altitude déclarée sous cet identifiant} Le client s'en sert comme le serveur. */

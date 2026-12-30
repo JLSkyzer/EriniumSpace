@@ -16,6 +16,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.forgespi.language.IModFileInfo;
 
@@ -143,11 +144,13 @@ public final class BlockGuard {
 
     /**
      * {@return le mod dont vient le changement en cours, vide quand seul Minecraft, Forge ou ce moteur est en cause} Le
-     * premier appelant qui n'est ni Minecraft ni Forge ni une bibliothèque, au-delà de la section de chunk.
+     * premier appelant qui n'est ni Minecraft ni Forge ni une bibliothèque, au-delà de la section de chunk ou de sa
+     * palette.
      */
     static Optional<String> caller() {
         return WALKER.walk(frames -> frames
-                        .dropWhile(frame -> frame.getDeclaringClass() != LevelChunkSection.class)
+                        .dropWhile(frame -> frame.getDeclaringClass() != LevelChunkSection.class
+                                && frame.getDeclaringClass() != PalettedContainer.class)
                         .map(BlockGuard::origin).filter(Objects::nonNull).findFirst())
                 .filter(mod -> !mod.equals(ENGINE));
     }

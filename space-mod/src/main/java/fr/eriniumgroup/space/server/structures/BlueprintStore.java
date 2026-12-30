@@ -167,7 +167,7 @@ final class BlueprintStore {
             if (known != null && known.bytes() == size) {
                 return;
             }
-            Blueprint plan = BlueprintCodec.read(Files.readAllBytes(path), Blueprint.MAX_VOLUME);
+            Blueprint plan = BlueprintCodec.read(Files.readAllBytes(path), Blueprint.MAX_VOLUME, Long.MAX_VALUE / 2);
             found.add(BlueprintEntry.of(id, plan, size, Files.getLastModifiedTime(path).toMillis() / 1000.0));
         } catch (IOException | RuntimeException e) {
             // Un fichier abîmé ou d'un format plus récent reste en place, et sa notice aussi : rien n'est effacé.

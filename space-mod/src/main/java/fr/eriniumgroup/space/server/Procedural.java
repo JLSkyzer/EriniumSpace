@@ -217,13 +217,13 @@ final class Procedural implements ProceduralService {
     // Pour les essais et les commandes
 
     /** Le côté d'une cellule, son générateur et son état, pour {@code /space procedural}. */
-    String describe() {
+    net.minecraft.network.chat.Component describe() {
         Set<Id> serving = serving();
-        return "seed " + seed + ", cells of " + grid.cellLightYears() + " ly, generator "
-                + (serving.isEmpty() ? "none" : serving.stream().map(Id::toString)
-                        .collect(java.util.stream.Collectors.joining(",")))
-                + ", " + cells.size() + " cell(s) realized (" + made.size() + " alive, " + failed.size() + " failed), "
-                + queued() + " waiting";
+        return Say.of("procedural.line",
+                "seed %1$s, cells of %2$s ly, generator %3$s, %4$s cell(s) realized (%5$s alive, %6$s failed), %7$s waiting",
+                seed, grid.cellLightYears(), serving.isEmpty() ? Say.of("procedural.none", "none")
+                        : serving.stream().map(Id::toString).collect(java.util.stream.Collectors.joining(",")),
+                cells.size(), made.size(), failed.size(), queued());
     }
 
     /** Le nombre de cellules en attente d'être réalisées. */

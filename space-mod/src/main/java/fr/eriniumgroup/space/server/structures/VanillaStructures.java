@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server.structures;
 
+import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.blueprint.Blueprint;
 import fr.eriniumgroup.space.core.blueprint.EntityData;
 import java.io.ByteArrayOutputStream;
@@ -107,7 +108,7 @@ final class VanillaStructures {
                 data.remove("y");
                 data.remove("z");
                 byte[] bytes = Nbts.bytes(data);
-                if (bytes.length > Blueprint.MAX_NBT) {
+                if (bytes.length > SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()) {
                     throw new TooLarge("block " + i + " has " + bytes.length + " bytes of data");
                 }
                 builder.data(x, y, z, bytes);
@@ -126,7 +127,7 @@ final class VanillaStructures {
             CompoundTag data = entity.getCompound("nbt").copy();
             Nbts.forgetIdentity(data);
             byte[] bytes = Nbts.bytes(data);
-            if (bytes.length > Blueprint.MAX_NBT) {
+            if (bytes.length > SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()) {
                 throw new TooLarge("entity " + i + " has " + bytes.length + " bytes of data");
             }
             builder.entity(pos.getDouble(0), pos.getDouble(1), pos.getDouble(2), bytes);

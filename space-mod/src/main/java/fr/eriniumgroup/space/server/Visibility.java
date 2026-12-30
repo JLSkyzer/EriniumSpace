@@ -30,7 +30,6 @@ import fr.eriniumgroup.space.core.view.ViewSync;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,12 +49,11 @@ import net.minecraft.server.level.ServerPlayer;
  */
 final class Visibility {
     /** Bien sous la limite d'un paquet de Minecraft (1 Mio). */
-    static final int MAX_PACKET = 256 * 1024;
+    static final int PACKET = 256 * 1024;
 
     private final SpaceServer space;
     private final Registrations types = EriniumSpace.registrations();
     private final Map<UUID, ViewSync> sent = new HashMap<>();
-    private final Set<ViewSync.Entry> tooBig = new HashSet<>();
     /** La forme écrite des astres et systèmes, tant que l'univers ne change pas. */
     private final Map<ViewSync.Entry, byte[]> written = new HashMap<>();
     private Universe writtenFor;
@@ -239,14 +237,7 @@ final class Visibility {
         Map<ViewSync.Entry, byte[]> seen = visible(player);
         boolean first = !sent.containsKey(player.getUUID());
         ViewSync view = sent.computeIfAbsent(player.getUUID(), id -> new ViewSync());
-        ViewSync.Update update = view.update(seen, MAX_PACKET);
-        for (ViewSync.Entry entry : update.oversized()) {
-            if (tooBig.add(entry)) {
-                EriniumSpace.LOGGER.error("{} {} is too big to be sent to clients: shorten its client data",
-                        entry.kind(), entry.id());
-            }
-        }
-        List<List<ViewSync.Change>> packets = update.packets();
+        List<List<ViewSync.Change>> packets = view.update(seen, PACKET).packets();
         if (first && packets.isEmpty()) {
             packets = List.of(List.of());
         }
@@ -271,7 +262,7 @@ final class Visibility {
             return;
         }
         ToIntFunction<Id> laws = law -> types.motions().type(law).map(MotionType::version).orElse(-1);
-        view.update(entry(ViewSync.Kind.VESSEL, id), ViewCodec.encode(data(sight, vessel), laws), MAX_PACKET)
+        view.update(entry(ViewSync.Kind.VESSEL, id), ViewCodec.encode(data(sight, vessel), laws))
                 .ifPresent(change -> fr.eriniumgroup.space.network.SpaceNetwork.sendView(player,
                         ViewCodec.packet(false, true, List.of(change))));
     }

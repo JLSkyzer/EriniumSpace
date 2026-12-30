@@ -23,4 +23,12 @@ public abstract class RegisterSpaceClientEvent extends Event implements IModBusE
      * @throws IllegalStateException si l'identifiant est déjà pris
      */
     public abstract void passage(Id effect, PassageVeil veil);
+
+    /**
+     * Ajoute une règle sur les sons selon la pression (voir {@link VacuumSoundRule}). Le client demande alors la
+     * pression au serveur, quel que soit son réglage.
+     *
+     * @param rule la règle
+     */
+    public abstract void vacuumSound(VacuumSoundRule rule);
 }

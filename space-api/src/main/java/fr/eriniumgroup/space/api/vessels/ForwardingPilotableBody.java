@@ -187,6 +187,11 @@ public class ForwardingPilotableBody implements PilotableBody {
     }
 
     @Override
+    public boolean anchor(String socket, net.minecraft.core.BlockPos block) {
+        return delegate.anchor(socket, block);
+    }
+
+    @Override
     public boolean undock(String socket) {
         return delegate.undock(socket);
     }

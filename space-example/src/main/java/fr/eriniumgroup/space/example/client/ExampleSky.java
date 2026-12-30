@@ -28,6 +28,7 @@ import fr.eriniumgroup.space.example.common.Ids;
 import fr.eriniumgroup.space.example.common.Looks;
 import fr.eriniumgroup.space.example.common.Motes;
 import fr.eriniumgroup.space.example.common.SkyFrame;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -358,11 +359,13 @@ final class ExampleSky {
         double distance = far.offset().length();
         double scale = SHELL * 0.9 / distance;
         byte[] shape = far.silhouette();
-        double size = shape.length > 0 ? shape[0] : 4;
+        ByteBuffer bytes = ByteBuffer.wrap(shape);
+        double size = shape.length > 0 ? 1 << bytes.get() : 4;
         double extent = 0;
         List<Vec3d> cubes = new ArrayList<>();
-        for (int i = 1; i + 2 < shape.length; i += 3) {
-            Vec3d cube = new Vec3d((shape[i] + 0.5) * size, (shape[i + 1] + 0.5) * size, (shape[i + 2] + 0.5) * size);
+        while (bytes.remaining() >= 6) {
+            Vec3d cube = new Vec3d((bytes.getShort() + 0.5) * size, (bytes.getShort() + 0.5) * size,
+                    (bytes.getShort() + 0.5) * size);
             cubes.add(cube);
             extent = Math.max(extent, cube.length());
         }

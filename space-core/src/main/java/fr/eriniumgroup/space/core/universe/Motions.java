@@ -44,6 +44,11 @@ public final class Motions {
         }
     }
 
+    /** Met cette loi à la place de celle du même identifiant, qu'un mod remplace. */
+    public void replace(MotionType type) {
+        types.put(Objects.requireNonNull(type.id(), "id"), type);
+    }
+
     public Optional<MotionType> type(Id id) {
         return Optional.ofNullable(types.get(id));
     }

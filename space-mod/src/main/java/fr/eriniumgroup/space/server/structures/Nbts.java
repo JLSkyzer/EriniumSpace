@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server.structures;
 
+import fr.eriniumgroup.space.config.SpaceConfig;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -14,10 +15,12 @@ import net.minecraft.nbt.Tag;
 
 /** Les données de Minecraft (NBT) d'un plan : écrites en octets, lues avec une borne. */
 final class Nbts {
-    /** Ce qu'une lecture de données d'un bloc ou d'une entité peut consommer : plus que la limite du plan, pour la marge. */
-    private static final long QUOTA = 4L << 20;
-
     private Nbts() {
+    }
+
+    /** {@return ce qu'un plan peut porter de plus que ses places une fois déplié, pour le lire} */
+    static long margin() {
+        return Math.max(64L << 20, 16L * SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get());
     }
 
     static byte[] bytes(CompoundTag tag) {
@@ -36,7 +39,8 @@ final class Nbts {
             return new CompoundTag();
         }
         try {
-            return NbtIo.read(new DataInputStream(new ByteArrayInputStream(bytes)), new NbtAccounter(QUOTA));
+            // Déjà bornés par la taille du plan qui les porte : des octets non compressés, lus tels quels.
+            return NbtIo.read(new DataInputStream(new ByteArrayInputStream(bytes)), NbtAccounter.UNLIMITED);
         } catch (IOException | RuntimeException e) {
             throw new IllegalArgumentException("unreadable data: " + e.getMessage(), e);
         }

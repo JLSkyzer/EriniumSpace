@@ -22,7 +22,7 @@ import net.minecraftforge.eventbus.api.EventPriority;
  * tomber pendant la sienne et lever {@link WritingException}. Elle est alors refaite.
  */
 public final class Settings {
-    private static final List<Setting<?>> TOUCHED = List.of(SpaceConfig.METEOR_MAX_ACTIVE,
+    private static final List<Setting<?>> TOUCHED = List.of(SpaceConfig.MAX_REQUEST_BYTES, SpaceConfig.METEOR_MAX_ACTIVE,
             SpaceConfig.METEOR_MAX_PER_AREA, SpaceConfig.METEOR_IMPULSE_EFFICIENCY, SpaceConfig.METEOR_ANNOUNCE,
             SpaceConfig.METEOR_CRATER_BLOCKS_PER_TICK,
             SpaceConfig.METEOR_STOP_AT_ENTITIES,
@@ -35,6 +35,7 @@ public final class Settings {
             SpaceConfig.SURFACE_RECLAIM_UNVISITED,
             SpaceConfig.REGIONS_PER_OWNER, SpaceConfig.HOLD_MAX_PER_OWNER, SpaceConfig.HOLD_MAX_TOTAL, SpaceConfig.HOLD_ALLOW_TICKING,
             SpaceConfig.HOLD_LAID_PER_TICK, SpaceConfig.PROTECTION_PRIORITY, SpaceConfig.GUARD_DIRECT_CHANGES, SpaceConfig.STRUCTURES_MAX_VOLUME,
+            SpaceConfig.STRUCTURES_MAX_DATA_BYTES,
             SpaceConfig.STRUCTURES_MAX_ENTITIES, SpaceConfig.STRUCTURES_NANOS_PER_TICK,
             SpaceConfig.STRUCTURES_BLOCKS_PER_TICK, SpaceConfig.STRUCTURES_JOBS_PER_OWNER, SpaceConfig.STRUCTURES_MAX_QUEUED,
             SpaceConfig.PROCEDURAL_GENERATOR, SpaceConfig.PROCEDURAL_EXCLUDED_GENERATORS, SpaceConfig.PROCEDURAL_AUTO_RADIUS, SpaceConfig.PROCEDURAL_MAX_CELLS,

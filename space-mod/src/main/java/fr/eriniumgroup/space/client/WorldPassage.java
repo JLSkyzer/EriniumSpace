@@ -29,12 +29,6 @@ import net.minecraftforge.fml.common.Mod;
  */
 @Mod.EventBusSubscriber(modid = EriniumSpace.ID, value = Dist.CLIENT)
 public final class WorldPassage {
-    /** Après la section du joueur compilée, le temps que ses voisines suivent. */
-    private static final double SETTLE = 0.35;
-    private static final double GIVE_UP = 35;
-    private static final long TERRAIN_GIVE_UP_NANOS = 8_000_000_000L;
-    private static final long HARD_LIMIT_NANOS = 60_000_000_000L;
-
     /** Celui du passage en cours. Sans voile, le changement de monde reste celui du jeu. */
     private static PassageVeil veil;
     private static boolean active;
@@ -168,10 +162,10 @@ public final class WorldPassage {
         }
         if (swapped && !leaving) {
             waitForTerrain(mc, now);
-        } else if (!swapped && !leaving && clock > GIVE_UP) {
+        } else if (!swapped && !leaving && clock > veil.giveUpSeconds()) {
             giveUp();
         }
-        if (now - startNanos > HARD_LIMIT_NANOS) {
+        if (now - startNanos > veil.hardLimitSeconds() * 1e9) {
             end();
             return;
         }
@@ -194,12 +188,13 @@ public final class WorldPassage {
             compiledAt = clock;
             terrainNanos = now - respawnNanos;
         }
-        boolean late = now - respawnNanos > TERRAIN_GIVE_UP_NANOS;
+        boolean late = now - respawnNanos > veil.terrainTimeoutSeconds() * 1e9;
         if (late && compiledAt < 0) {
             EriniumSpace.LOGGER.warn("[transit] terrain still not compiled, showing the world anyway");
             terrainNanos = now - respawnNanos;
         }
-        if (late || compiledAt >= 0 && clock - compiledAt >= SETTLE) {
+        // Après la section du joueur compilée, le temps que ses voisines suivent.
+        if (late || compiledAt >= 0 && clock - compiledAt >= veil.settleSeconds()) {
             leaving = true;
             veil.reveal();
         }

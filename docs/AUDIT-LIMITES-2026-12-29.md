@@ -61,6 +61,7 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
    - **Levé (29/12)** : composant `eriniumspace:low_orbit` par astre (rayon, période, excentricité, plan, phase) ; sans lui, les valeurs d'avant.
 9. Le type d'un véhicule ne change jamais, ses états sont une liste fermée, un véhicule amarré ne se pose pas seul. `C\vessels\VesselState.java:19`, `S\VesselServiceImpl.java:690`. P à G
    - **Levé en partie (29/12)** : `VesselService.retype`. Restent : deux véhicules amarrés ne se posent pas ensemble (les désamarrer, les poser, les réamarrer ; travail chez nous, pas une limite de Minecraft) ; la liste des états (`VesselState`) reste fermée, un mod garde les siens dans `data()`.
+   - **Levé (30/12)** : ce qui est amarré se pose, vole, décolle, change de monde et voyage d'un bloc, avec les charges traînées ; reprise après arrêt ; `VesselTowEvent`, `VesselTowLoadEvent`, `vessels.dockedMoveTogether`. Un ancrage défait par un passage raté est refait (`PilotableBody.anchor`). Essais `DockingGameTests`, `PassageGameTests`. **Reste, choix à nous** : la liste des états (`VesselState`, où est un véhicule) est fermée ; un mod ajoute ses destinations (`DestinationType`), ses trajets (`TrajectoryPlanner`) et garde ses états dans `data()`.
 10. Un corps de véhicule d'un mod qui ne « dure » pas n'emporte pas son équipage en trajet. MODDING.md:633. M
    - **Levé (29/12)** : `VesselBodyProvider.travelsWithCrew()` (faux par défaut).
 11. Le corps AxionEngine du moteur ne peut pas être complété ; détection du sol en dur ; deux fournisseurs sans priorité. `M\bridge\axion\AxionBody.java:52-54`. M
@@ -135,19 +136,30 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 **Protection, propriété, constructions**
 34. Joueurs et monstres jamais protégés par une région ; un chevauchement exige l'accord des deux types ; les opérateurs passent partout. `S\RegionProtection.java:401`, `S\RegionServiceImpl.java:367-376`, `S\VesselServiceImpl.java:1630`. P
    - **Levé (30/12).** `RegionType.protects` (joueurs et monstres protégeables) et `mayHarm` (tout dégât d'une entité vivante, `LivingAttackEvent`) ; chevauchement tranché par un `OverlapRule` avant les types ; opérateurs soumis aux droits par `permissions.operator_bypass` ou `operatorsBypass` du type (régions, véhicules, pose, capture, rappel). Reste une limite de Forge : les entités non vivantes n'ont pas d'événement de dégât (gestes, projectiles et explosions sont couverts). Essais `ProtectionRulesGameTests` (rouges code neutralisé).
+   - **Complété (30/12)** : cette « limite de Forge » levée par un mixin sur `Entity.isInvulnerableTo` : cadres, tableaux, bateaux, wagonnets, cristaux, objets, orbes et porte-armures passent par `mayHarm`. Reste : un bateau qui se brise en tombant (Minecraft le détruit sans dégât) et une entité de mod qui ne demande pas à Minecraft si elle est insensible.
 35. Un `setBlock` direct d'un autre mod n'est pas arrêté. Possible avec un mixin optionnel (coût en performance à mesurer). MODDING.md:1264. M
    - **Levé (30/12).** Mixin optionnel sur `LevelChunkSection.setBlockState` : un type qui le demande (`guardsModChanges`) juge chaque changement fait par un mod, avec qui agissait (geste de joueur, entité, bloc) ; `RegionService.actingAs` pour le reste ; les zones d'un travail de construction le refusent aussi. Mesuré au mini PC : environ 21 µs par `setBlock` jugé contre 0,5 à 0,8 µs ailleurs (un seul passage). Reste : une écriture directe dans la palette d'une section (`getStates().set`) n'est pas vue. Essais `BlockGuardGameTests`.
+   - **Complété (30/12)** : écritures dans la palette d'une section jugées (mixin sur `PalettedContainer`, 18 µs jugée contre 1,4 µs sinon, une passe) ; ce que Minecraft change seul depuis l'extérieur, et la neige et la glace de la météo, jugés pour les types qui le demandent (`guardsNaturalChanges`). Reste : un mod qui remplace l'objet section d'un chunk (écriture de tableau Java, aucun point d'accroche).
 36. Limites de véhicules et de régions par réglage ou Rank seulement ; pas de permissions Forge. `S\VesselServiceImpl.java:425`, `S\RegionServiceImpl.java:388`, `S\Permissions.java:23`. P
     - **Levé (30/12).** `RegisterSpaceEvent.ownerLimit` : un mod décide les plafonds (véhicules, régions, zones, chunks tenus, poses en cours) pour n'importe quel propriétaire ; nœuds de permission Forge `eriniumspace.admin`, `.command.*`, `.limit.*` pour un gestionnaire sans Erinium Rank. Essais `OwnerLimitGameTests` (un gestionnaire qui accorde un nœud n'est pas essayé).
 37. Parcelle libérée toujours vidée (inventaires compris) ; région à parcelles non sortable de ses parcelles ; miniature limitée à 2000 cubes. `S\RegionServiceImpl.java:823`, `S\RegionMirrors.java:47`. P
     - **Levé (30/12).** `releaseCells` (vider, laisser, garder) et `RegionRemoveEvent.setCells` ; `reservedCells`, `inReserved`, `freeReserved` ; `CellEraseEvent` garde un bloc ou une entité ; `mayLeaveCells` ; `miniatureCubes` (jusqu'à 60 000, la maille grandit au lieu de perdre des blocs ; un paquet plus grand attend A39) ; `limits.regionCellsPerSide` (64 était en dur). Essais `CellReleaseGameTests`, `BlockMirrorTest` ; la miniature réglée par un type n'est pas essayée en jeu.
 38. Pose et capture : pas de traitement bloc par bloc, pas de relecture d'un plan, voisins non mis à jour, laisses perdues, chunk non chargé refusé. `S\structures\Cells.java:26`. P à M
     - **Levé (30/12).** `processor` (bloc et entité, en capture, pose, déplacement), `StructureService.read`, `updateNeighbors`, laisses portées, `loadChunks` et `structures.chunkWaitTicks`. Essais `StructureOptionsGameTests`. Restent, propres à Minecraft : une place absolue écrite dans des données (bloc de commande, aimant) n'est pas réécrite (`processor` permet de le faire) ; une laisse tenue hors de la zone n'est pas copiée.
+    - **Complété (30/12)** : les données d'un bloc ou d'une entité n'ont plus de plafond fixe de 1 Mio (`structures.maxDataBytes`, 16 Mio par défaut, réglable sans plafond).
 
 **Client, réseau, divers**
 39. Liste de destinations coupée sans le dire (1000 / 512 Kio), envoi limité à 256 Kio : découper en plusieurs paquets. `S\ClientRequests.java:35-36`, `S\Visibility.java:53`. P
+    - **Levé (30/12).** Plus de plafond : envois découpés en plusieurs paquets dans les deux sens (protocole réseau 9), demandes d'un client reconstituées jusqu'à `clients.maxRequestBytes` ; miniature au-delà de 60 000 cubes (la maille grandit), données de météorite sans taille maximale. Essais `FragmentsTest`, `ViewSyncTest`, `SyncGameTests`.
 40. Attentes de passage (35, 8, 60 s), cadences et son dans le vide figés. `M\client\WorldPassage.java:33-36`, `M\client\VacuumSound.java:26`. P
+    - **Levé (30/12).** Attentes par voile (`PassageVeil`), réglages `transit.timeoutSeconds`, `vessels.passageTimeoutSeconds`, `passageRetryTicks`, `tripCheckTicks`, `watchTicks`, `clients.clockSyncTicks`, `maxExtrapolationSeconds`, `miniatureTicks` ; `VacuumSoundRule` (`RegisterSpaceClientEvent.vacuumSound`). Le rendu sur un vrai client n'a pas été regardé.
 41. Moteur endormi si rien n'est déclaré au démarrage ; pas de `setSeed` dans l'API ; commandes en anglais non désactivables ; une déclaration d'un autre mod ne se remplace pas. `S\SpaceServer.java:763`, `C\registration\Registry.java:27`. P
+    - **Levé (30/12).** `RegisterSpaceEvent.keepAwake()` / réglage `keepAwake` ; `DimensionService.setSeed` ; `permissions.disabled_commands` ; messages des commandes en clés de traduction (français dans le mod d'exemple) ; `RegisterSpaceEvent.replacing(...)`.
+
+## Restes à nous, non levés au 30/12 (dits tels quels, absents de la section « Limits » de la doc)
+- `VesselState` fermée (voir A9).
+- Un plan de construction tient au plus 2^26 places (un seul tableau en mémoire) ; au-delà, plusieurs travaux. De là aussi le rayon de cratère maximal de 192.
+- Tout ce que dit la section B ci-dessous : déclaré ou annoncé par l'API et pas encore fourni.
 
 ## B. Prévu dans un lot à venir
 1. **Lot 5** : requêtes spatiales et collisions. `SpatialService` n'est fourni par aucun accès ; `ProximityEvent` et `CollisionEvent` ne sont jamais publiés. Un mod qui les écoute ne reçoit rien, sans erreur. `A\spatial\SpatialService.java:11`. G
@@ -180,11 +192,12 @@ La gravité centrée, le profil d'air et les 64 zones ne sont pas ici : on peut 
 4. Deux mondes affichés à la fois ; distance de dessin.
 5. Rien ne tourne serveur éteint.
 6. Tuyaux et convoyeurs d'autres mods invisibles aux protections.
-7. Courte fenêtre d'écriture disque ; monde d'un mod retiré qui ne charge plus ; pas de météo sans ciel.
+7. Courte fenêtre d'écriture disque ; monde d'un mod retiré qui ne charge plus. (« Pas de météo sans ciel » y figurait à tort : levé le 30/12, un monde sans lumière du ciel ou sous plafond prend la météo d'une loi.)
 
 Les astres ronds sont une décision du propriétaire, pas comptée.
 
 ## Phrases de la doc à changer
+**Fait (30/12)** : « Limits » de `MODDING.md` réécrite, elle ne liste que ce que Minecraft, Forge ou AxionEngine empêchent.
 Elles présentent comme impossible ce qui vient de nous.
 
 `M:\srv\projet\ModSpatial\docs\MODDING.md`

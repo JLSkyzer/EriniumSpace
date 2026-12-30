@@ -41,8 +41,6 @@ public record Blueprint(int sizeX, int sizeY, int sizeZ, List<String> palette, s
     public static final int MAX_PALETTE = 65_536;
     /** La plus longue écriture d'un état, en caractères. */
     public static final int MAX_STATE = 1024;
-    /** Le plus d'octets de données d'un bloc ou d'une entité. */
-    public static final int MAX_NBT = 1 << 20;
     /** Le plus d'entités d'un plan. */
     public static final int MAX_ENTITIES = 100_000;
     /** Le plus d'ancres d'un plan. */
@@ -443,13 +441,11 @@ public record Blueprint(int sizeX, int sizeY, int sizeZ, List<String> palette, s
          * @param y   y dans le plan
          * @param z   z dans le plan
          * @param nbt les données
-         * @throws IllegalArgumentException si la place est hors du plan ou les données trop longues
+         * @throws IllegalArgumentException si la place est hors du plan ou les données manquent
          */
         public Builder data(int x, int y, int z, byte[] nbt) {
             int index = index(x, y, z);
-            if (Objects.requireNonNull(nbt, "nbt").length > MAX_NBT) {
-                throw new IllegalArgumentException("block data of " + nbt.length + " bytes, at most " + MAX_NBT);
-            }
+            Objects.requireNonNull(nbt, "nbt");
             data.put(index, nbt.clone());
             return this;
         }

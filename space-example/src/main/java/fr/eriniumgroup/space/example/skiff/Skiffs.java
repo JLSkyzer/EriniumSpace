@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.example.skiff;
 
+import fr.eriniumgroup.space.example.server.Say;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -215,14 +216,14 @@ public final class Skiffs {
     private static int run(CommandContext<CommandSourceStack> context, Action action) throws CommandSyntaxException {
         SpaceService space = SpaceApi.of(context.getSource().getServer()).orElse(null);
         if (space == null) {
-            context.getSource().sendFailure(Component.literal("Erinium Space is not running on this server"));
+            context.getSource().sendFailure(Say.of("not_running", "Erinium Space is not running on this server"));
             return 0;
         }
         return action.run(context, space);
     }
 
-    private static void reply(CommandContext<CommandSourceStack> context, String text) {
-        context.getSource().sendSuccess(() -> Component.literal(text), false);
+    private static void reply(CommandContext<CommandSourceStack> context, Component text) {
+        context.getSource().sendSuccess(() -> text, false);
     }
 
     private static Vessel mine(CommandContext<CommandSourceStack> context, SpaceService space)
@@ -235,7 +236,7 @@ public final class Skiffs {
             throws CommandSyntaxException {
         ServerPlayer player = context.getSource().getPlayerOrException();
         Vessel skiff = spawn(space, player, spot(player));
-        reply(context, "Skiff made (" + skiff.id() + "); /space skiff board to take the seat");
+        reply(context, Say.of("skiff.made", "Skiff made (%1$s); /space skiff board to take the seat", skiff.id()));
         return 1;
     }
 
@@ -244,10 +245,10 @@ public final class Skiffs {
         ServerPlayer player = context.getSource().getPlayerOrException();
         Vessel skiff = mine(context, space);
         if (!space.vessels().board(skiff.id(), player, role)) {
-            context.getSource().sendFailure(Component.literal("Could not take the seat: is the craft there yet?"));
+            context.getSource().sendFailure(Say.of("skiff.no_seat", "Could not take the seat: is the craft there yet?"));
             return 0;
         }
-        reply(context, "Aboard as " + role.path());
+        reply(context, Say.of("skiff.aboard", "Aboard as %1$s", role.path()));
         return 1;
     }
 
@@ -256,18 +257,18 @@ public final class Skiffs {
         var name = ResourceLocationArgument.getId(context, "body");
         Id id = new Id(name.getNamespace(), name.getPath());
         if (space.universe().body(id).isEmpty()) {
-            context.getSource().sendFailure(Component.literal("Unknown body " + id));
+            context.getSource().sendFailure(Say.of("unknown_body", "Unknown body %1$s", id));
             return 0;
         }
         goTo(space, mine(context, space), Optional.of(id));
-        reply(context, "The autopilot flies to " + id + "; it never fights a pilot at the wheel");
+        reply(context, Say.of("skiff.autopilot", "The autopilot flies to %1$s; it never fights a pilot at the wheel", id));
         return 1;
     }
 
     private static int stopCommand(CommandContext<CommandSourceStack> context, SpaceService space)
             throws CommandSyntaxException {
         goTo(space, mine(context, space), Optional.empty());
-        reply(context, "Autopilot off");
+        reply(context, Say.of("skiff.autopilot_off", "Autopilot off"));
         return 1;
     }
 
@@ -275,7 +276,8 @@ public final class Skiffs {
             throws CommandSyntaxException {
         ServerPlayer player = context.getSource().getPlayerOrException();
         DockResult result = dock(space, player, mine(context, space));
-        reply(context, "Dock: " + result.reason().path());
+        reply(context, Say.of("skiff.dock", "Dock: %1$s", Component.translatableWithFallback("eriniumspace.command.dock." + result.reason().path(),
+                result.reason().path())));
         return result.equals(DockResult.DOCKED) ? 1 : 0;
     }
 
@@ -283,7 +285,7 @@ public final class Skiffs {
             throws CommandSyntaxException {
         boolean freed = space.vessels().undock(context.getSource().getPlayerOrException(),
                 mine(context, space).id(), SOCKET);
-        reply(context, freed ? "Rope untied" : "Nothing was tied");
+        reply(context, freed ? Say.of("skiff.untied", "Rope untied") : Say.of("skiff.not_tied", "Nothing was tied"));
         return freed ? 1 : 0;
     }
 }

@@ -42,3 +42,14 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 45 | Déplacement : ce que le traitement d'un mod refuse reste à la source | le détruire avec le reste de la source |
 | 46 | Voisins mis à jour et chunks chargés seulement si la demande le dit | l'un ou l'autre d'office |
 | 47 | Les pistons et les explosions sont surveillés d'office autour des volumes étanches (`environment.volume.watchPistonsAndExplosions`) | revus seulement quand un mod le demande (`recheck`) |
+| 48 | Une demande d'un client plus grosse qu'un paquet est reconstituée jusqu'à 1 Mio (`clients.maxRequestBytes`) | aucune limite (un client pourrait saturer la mémoire) |
+| 49 | Un mod remplace la déclaration d'un autre en le disant (`replacing`) ; de deux remplacements, le dernier l'emporte | le premier l'emporte, ou démarrage refusé |
+| 50 | Le moteur dort tant que rien n'est déclaré, sauf `keepAwake` (mod ou réglage) | toujours éveillé |
+| 51 | Les commandes `/space` se masquent une à une ou toutes (`permissions.disabled_commands`) | seulement par les droits |
+| 52 | Les messages des commandes sont des clés de traduction, anglais de secours dans le moteur, français dans le mod d'exemple | traductions françaises dans le jar du moteur |
+| 53 | Changer la graine d'un monde déjà généré demande de le dire (`setSeed(…, true)`) ; la commande ne le fait pas | la commande le permet avec un mot de plus |
+| 54 | La brûlure des météorites se compte sur le travail réel de la traînée : une météorite très rapide et lourde arrive maintenant au sol au lieu de disparaître en un tick | l'ancien calcul, qui brûlait plus que l'énergie disponible |
+| 55 | Un véhicule amarré emmène les autres (et ses charges) quand il se pose, vole ou change de monde ; réglable (`vessels.dockedMoveTogether`) et véhicule par véhicule (`VesselTowEvent`) | refuser tant qu'on n'a pas désamarré (avant) |
+| 56 | Un type de région peut aussi arrêter ce que Minecraft fait tout seul depuis l'extérieur (arbre qui pousse par-dessus la limite, bulles, neige) : `guardsNaturalChanges`, non par défaut | toujours laisser faire |
+| 57 | Les régions gardent aussi cadres, bateaux, wagonnets et objets à terre quand leur type refuse les dégâts (`mayHarm`) | seulement les êtres vivants |
+| 58 | Les données d'un coffre ou d'une machine emportées par un plan vont jusqu'à 16 Mio (`structures.maxDataBytes`, réglable sans plafond) au lieu de 1 Mio fixe | 1 Mio comme avant |

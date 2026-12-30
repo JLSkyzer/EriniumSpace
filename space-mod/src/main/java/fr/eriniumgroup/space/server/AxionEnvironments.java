@@ -200,15 +200,15 @@ final class AxionEnvironments {
     }
 
     /** {@return ce qu'un monde a des zones du moteur, pour la commande ; vide s'il n'en est pas question} */
-    Optional<String> describe(ServerLevel level) {
+    Optional<net.minecraft.network.chat.Component> describe(ServerLevel level) {
         EnvironmentPush.Status here = status(level);
         if (here.equals(EnvironmentPush.Status.NONE)) {
             return Optional.empty();
         }
-        return Optional.of("AxionEngine: " + here.pushed() + " zones here, " + here.overLimit()
-                + " over environment.axion.maxZones, " + here.refused() + " refused, " + here.hidden() + " hidden, "
-                + here.approximated() + " approximated, " + here.waiting()
-                + " waiting for environment.axion.maxChangesPerRefresh");
+        return Optional.of(Say.of("axion.line",
+                "AxionEngine: %1$s zones here, %2$s over environment.axion.maxZones, %3$s refused, %4$s hidden, "
+                        + "%5$s approximated, %6$s waiting for environment.axion.maxChangesPerRefresh",
+                here.pushed(), here.overLimit(), here.refused(), here.hidden(), here.approximated(), here.waiting()));
     }
 
     private void refresh(ServerLevel level, List<EnvironmentPush.Zone> air) {

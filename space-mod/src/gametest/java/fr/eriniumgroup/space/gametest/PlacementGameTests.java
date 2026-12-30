@@ -2568,7 +2568,7 @@ public final class PlacementGameTests {
         BlockPos to = at.offset(8, 0, 0);
         Box zone = box(at, 1, 0, 1);
         Box target = box(to, 1, 0, 1);
-        // Un coffre dont les données (1,2 Mo) dépassent ce qu'un plan peut porter (1 Mio).
+        // Un coffre dont les données (1,2 Mo) dépassent ce que le réglage laisse porter (1 Mio ici).
         level.setBlock(at, Blocks.CHEST.defaultBlockState(), 2);
         ChestBlockEntity chest = (ChestBlockEntity) level.getBlockEntity(at);
         ItemStack heavy = new ItemStack(Items.DIAMOND, 3);
@@ -2578,6 +2578,8 @@ public final class PlacementGameTests {
         chest.setItem(0, heavy);
         StructureJob<StructureResult>[] job = new StructureJob[1];
         helper.startSequence()
+                .thenExecute(guard(() -> Settings.hold(SpaceConfig.STRUCTURES_MAX_DATA_BYTES, 1 << 20)))
+                .thenWaitUntil(guard(() -> helper.assertTrue(Settings.settled(), "the settings are not in place yet")))
                 .thenExecute(guard(() -> job[0] = structures(helper).move().from(OVERWORLD, zone).to(OVERWORLD, to).submit()))
                 .thenWaitUntil(guard(() -> helper.assertTrue(finished(job[0]), "the job is " + job[0].state())))
                 .thenExecute(guard(() -> {
@@ -2594,6 +2596,7 @@ public final class PlacementGameTests {
                     level.removeBlockEntity(at);
                     level.setBlock(at, Blocks.AIR.defaultBlockState(), 2 | 16);
                     discard(zone, level);
+                    Settings.release(SpaceConfig.STRUCTURES_MAX_DATA_BYTES);
                 }))
                 .thenSucceed();
     }

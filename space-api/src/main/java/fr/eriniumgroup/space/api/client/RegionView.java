@@ -39,8 +39,9 @@ public interface RegionView {
 
     /**
      * {@return la forme grossière de ses blocs quand son type est {@code mirrored} ; vide sinon, ou tant que rien n'a
-     * été relevé} Le premier octet donne le côté d'un cube en blocs, puis viennent trois octets signés par cube
-     * occupé : sa position, en cubes, depuis le centre de la première boîte. Relevée aux sauvegardes du jeu.
+     * été relevé} Le premier octet est la puissance de deux qu'est le côté d'un cube en blocs ({@code 1 << octet}), puis
+     * viennent, pour chaque cube occupé, trois {@code short} (poids fort d'abord) : sa position, en cubes, depuis le
+     * centre de la première boîte. Relevée aux sauvegardes du jeu.
      */
     Optional<byte[]> miniature();
 }

@@ -7,7 +7,7 @@ import java.util.Objects;
  * Les données d'un bloc d'un plan (un coffre et son contenu, un panneau et son texte), telles que le jeu les écrit.
  *
  * @param index la place du bloc dans le plan ({@link Blueprint#index})
- * @param nbt   les données, opaques pour ce paquet ; copiées, {@value Blueprint#MAX_NBT} octets au plus
+ * @param nbt   les données, opaques pour ce paquet ; copiées
  */
 public record BlockData(int index, byte[] nbt) {
     /**
@@ -15,15 +15,12 @@ public record BlockData(int index, byte[] nbt) {
      *
      * @param index la place du bloc dans le plan
      * @param nbt   les données
-     * @throws IllegalArgumentException si la place est négative ou les données trop longues
+     * @throws IllegalArgumentException si la place est négative
      */
     public BlockData {
         Objects.requireNonNull(nbt, "nbt");
         if (index < 0) {
             throw new IllegalArgumentException("a block index is not negative, got " + index);
-        }
-        if (nbt.length > Blueprint.MAX_NBT) {
-            throw new IllegalArgumentException("block data of " + nbt.length + " bytes, at most " + Blueprint.MAX_NBT);
         }
         nbt = nbt.clone();
     }

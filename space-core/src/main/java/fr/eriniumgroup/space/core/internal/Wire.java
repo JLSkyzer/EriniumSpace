@@ -23,9 +23,6 @@ import java.util.function.ToIntFunction;
 
 /** La forme écrite des valeurs du cœur, commune aux registres de véhicules, d'objets et de régions. */
 public final class Wire {
-    /** Une longueur au-delà de laquelle un enregistrement est forcément abîmé. */
-    private static final int MAX_BLOB = 1 << 24;
-
     private Wire() {
     }
 
@@ -87,7 +84,7 @@ public final class Wire {
     public static byte[] blob(DataInputStream in) throws IOException {
         int length = in.readInt();
         // Tout se lit depuis un tableau en mémoire : ce qui reste est connu, et rien n'est alloué au-delà.
-        if (length < 0 || length > MAX_BLOB || length > in.available()) {
+        if (length < 0 || length > in.available()) {
             throw new IOException("invalid length " + length);
         }
         byte[] bytes = new byte[length];

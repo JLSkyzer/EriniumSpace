@@ -2,9 +2,14 @@ package fr.eriniumgroup.space.network;
 
 import net.minecraft.world.entity.Entity;
 import fr.eriniumgroup.space.client.ClientGravity;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
+import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.view.Fragments;
+import io.netty.buffer.Unpooled;
 import fr.eriniumgroup.space.api.client.LocalEnvironment;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.client.ClientClock;
@@ -12,6 +17,9 @@ import fr.eriniumgroup.space.client.ClientView;
 import fr.eriniumgroup.space.client.WorldPassage;
 import fr.eriniumgroup.space.server.SpaceServer;
 import java.util.Optional;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
@@ -29,14 +37,23 @@ import net.minecraftforge.network.simple.SimpleChannel;
 /**
  * Canal du moteur, version dans le nom du protocole. Le serveur envoie l'heure, ce que chaque joueur voit et les
  * passages d'un monde à un autre ; le client calcule lui-même les orbites et ne fait que demander, revérifié côté
- * serveur.
+ * serveur. Aucun message n'a de taille maximale de notre fait : ce qui dépasse un paquet part en morceaux.
  */
 public final class SpaceNetwork {
-    private static final String PROTOCOL = "8";
+    private static final String PROTOCOL = "9";
     private static final ResourceLocation NAME = ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "main");
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(NAME, () -> PROTOCOL,
             PROTOCOL::equals, PROTOCOL::equals);
-    private static final int MAX_REQUEST = 32 * 1024;
+    /** Au-delà, un message du serveur part en morceaux : bien sous la limite d'un paquet de Minecraft (1 Mio). */
+    private static final int PART = 512 * 1024;
+    /** Vers le serveur, Minecraft n'accepte que 32 767 octets par paquet. */
+    private static final int UPWARD_PART = 30_000;
+    /** Les messages du serveur qui peuvent partir en morceaux, par leur classe et par leur numéro. */
+    private static final Map<Class<?>, Splittable<?>> SPLITTABLE = new HashMap<>();
+    private static final Map<Integer, Splittable<?>> BY_ID = new HashMap<>();
+    /** Ce que le client a reçu d'un message en morceaux. */
+    private static final Fragments.Joiner RECEIVING = new Fragments.Joiner();
+    private static int cut;
     private static long sequence;
     private static int viewIndex;
     private static int replyIndex;
@@ -45,8 +62,9 @@ public final class SpaceNetwork {
     private static int meteorIndex;
     private static int surroundingsIndex;
     private static int entityGravityIndex;
+    private static int partIndex;
 
-    public record Clock(long sequence, double time, double rate) {
+    public record Clock(long sequence, double time, double rate, double extrapolation) {
     }
 
     public static final byte TRANSIT_START = 0;
@@ -100,6 +118,43 @@ public final class SpaceNetwork {
     public record MeteorMessage(byte[] meteor) {
     }
 
+    /**
+     * Un morceau d'un message trop gros pour un paquet.
+     *
+     * @param message le numéro du message dans le canal
+     * @param sequence le même pour tous les morceaux d'un message
+     */
+    public record Part(int message, int sequence, int index, int count, byte[] bytes) {
+    }
+
+    /** Un morceau d'une demande du client trop grosse pour un paquet. */
+    public record RequestPart(int sequence, int index, int count, byte[] bytes) {
+    }
+
+    private record Splittable<M>(int id, BiConsumer<M, FriendlyByteBuf> write, Function<FriendlyByteBuf, M> read,
+            Consumer<M> handle) {
+        private Object read(byte[] whole) {
+            return read.apply(new FriendlyByteBuf(Unpooled.wrappedBuffer(whole)));
+        }
+
+        @SuppressWarnings("unchecked")
+        private void handle(Object message) {
+            handle.accept((M) message);
+        }
+    }
+
+    private static <M> void splittable(int id, Class<M> type, BiConsumer<M, FriendlyByteBuf> write,
+            Function<FriendlyByteBuf, M> read, Consumer<M> handle) {
+        CHANNEL.messageBuilder(type, id, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(write)
+                .decoder(read)
+                .consumerMainThread((message, context) -> handled(context, () -> handle.accept(message)))
+                .add();
+        Splittable<M> splittable = new Splittable<>(id, write, read, handle);
+        SPLITTABLE.put(type, splittable);
+        BY_ID.put(id, splittable);
+    }
+
     private SpaceNetwork() {
     }
 
@@ -110,42 +165,30 @@ public final class SpaceNetwork {
                     buffer.writeVarLong(message.sequence);
                     buffer.writeDouble(message.time);
                     buffer.writeDouble(message.rate);
+                    buffer.writeDouble(message.extrapolation);
                 })
-                .decoder(buffer -> new Clock(buffer.readVarLong(), buffer.readDouble(), buffer.readDouble()))
-                .consumerMainThread((message, context) -> handled(context,
-                        () -> ClientClock.receive(message.sequence, message.time, message.rate)))
+                .decoder(buffer -> new Clock(buffer.readVarLong(), buffer.readDouble(), buffer.readDouble(),
+                        buffer.readDouble()))
+                .consumerMainThread((message, context) -> handled(context, () -> ClientClock.receive(message.sequence,
+                        message.time, message.rate, message.extrapolation)))
                 .add();
         transitIndex = id;
-        CHANNEL.messageBuilder(Transit.class, id++, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((message, buffer) -> {
-                    buffer.writeByte(message.stage);
-                    buffer.writeResourceLocation(message.dimension);
-                    buffer.writeNullable(message.effect, FriendlyByteBuf::writeResourceLocation);
-                    buffer.writeNbt(message.data);
-                })
-                .decoder(buffer -> new Transit(buffer.readByte(), buffer.readResourceLocation(),
-                        buffer.readNullable(FriendlyByteBuf::readResourceLocation), buffer.readNbt()))
-                .consumerMainThread((message, context) -> handled(context,
-                        () -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> WorldPassage.receive(
-                                message.stage, message.dimension, message.effect, message.data))))
-                .add();
+        splittable(id++, Transit.class, (message, buffer) -> {
+            buffer.writeByte(message.stage);
+            buffer.writeResourceLocation(message.dimension);
+            buffer.writeNullable(message.effect, FriendlyByteBuf::writeResourceLocation);
+            buffer.writeNbt(message.data);
+        }, SpaceNetwork::transit, message -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> WorldPassage.receive(
+                message.stage, message.dimension, message.effect, message.data)));
         viewIndex = id;
-        CHANNEL.messageBuilder(View.class, id++, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((message, buffer) -> buffer.writeByteArray(message.changes))
-                .decoder(buffer -> new View(buffer.readByteArray()))
-                .consumerMainThread((message, context) -> handled(context,
-                        () -> ClientView.INSTANCE.receive(message.changes)))
-                .add();
+        splittable(id++, View.class, (message, buffer) -> buffer.writeByteArray(message.changes),
+                buffer -> new View(buffer.readByteArray()), message -> ClientView.INSTANCE.receive(message.changes));
         replyIndex = id;
-        CHANNEL.messageBuilder(Reply.class, id++, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((message, buffer) -> buffer.writeByteArray(message.reply))
-                .decoder(buffer -> new Reply(buffer.readByteArray()))
-                .consumerMainThread((message, context) -> handled(context,
-                        () -> ClientView.INSTANCE.reply(message.reply)))
-                .add();
+        splittable(id++, Reply.class, (message, buffer) -> buffer.writeByteArray(message.reply),
+                buffer -> new Reply(buffer.readByteArray()), message -> ClientView.INSTANCE.reply(message.reply));
         CHANNEL.messageBuilder(Request.class, id++, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((message, buffer) -> buffer.writeByteArray(message.request))
-                .decoder(buffer -> new Request(buffer.readByteArray(MAX_REQUEST)))
+                .decoder(buffer -> new Request(buffer.readByteArray(UPWARD_PART)))
                 .consumerMainThread((message, context) -> handled(context, () -> {
                     ServerPlayer sender = context.get().getSender();
                     if (sender != null && SpaceServer.get() != null) {
@@ -178,12 +221,9 @@ public final class SpaceNetwork {
                         () -> ClientView.INSTANCE.pressure(message.kpa, message.vacuum)))
                 .add();
         surroundingsIndex = id;
-        CHANNEL.messageBuilder(Surroundings.class, id++, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((message, buffer) -> write(buffer, message.environment))
-                .decoder(buffer -> new Surroundings(read(buffer)))
-                .consumerMainThread((message, context) -> handled(context,
-                        () -> ClientView.INSTANCE.environment(message.environment)))
-                .add();
+        splittable(id++, Surroundings.class, (message, buffer) -> write(buffer, message.environment),
+                buffer -> new Surroundings(read(buffer)),
+                message -> ClientView.INSTANCE.environment(message.environment));
         entityGravityIndex = id;
         CHANNEL.messageBuilder(EntityGravity.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder((message, buffer) -> {
@@ -196,12 +236,74 @@ public final class SpaceNetwork {
                                 () -> () -> ClientGravity.set(message.entity, message.ratio))))
                 .add();
         meteorIndex = id;
-        CHANNEL.messageBuilder(MeteorMessage.class, id, NetworkDirection.PLAY_TO_CLIENT)
-                .encoder((message, buffer) -> buffer.writeByteArray(message.meteor))
-                .decoder(buffer -> new MeteorMessage(buffer.readByteArray()))
-                .consumerMainThread((message, context) -> handled(context,
-                        () -> ClientView.INSTANCE.meteor(message.meteor)))
+        splittable(id++, MeteorMessage.class, (message, buffer) -> buffer.writeByteArray(message.meteor),
+                buffer -> new MeteorMessage(buffer.readByteArray()),
+                message -> ClientView.INSTANCE.meteor(message.meteor));
+        partIndex = id;
+        CHANNEL.messageBuilder(Part.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder((message, buffer) -> {
+                    buffer.writeVarInt(message.message);
+                    buffer.writeVarInt(message.sequence);
+                    buffer.writeVarInt(message.index);
+                    buffer.writeVarInt(message.count);
+                    buffer.writeByteArray(message.bytes);
+                })
+                .decoder(SpaceNetwork::part)
+                .consumerMainThread((message, context) -> handled(context, () -> receive(message)))
                 .add();
+        CHANNEL.messageBuilder(RequestPart.class, id, NetworkDirection.PLAY_TO_SERVER)
+                .encoder((message, buffer) -> {
+                    buffer.writeVarInt(message.sequence);
+                    buffer.writeVarInt(message.index);
+                    buffer.writeVarInt(message.count);
+                    buffer.writeByteArray(message.bytes);
+                })
+                .decoder(buffer -> new RequestPart(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(),
+                        buffer.readByteArray(UPWARD_PART)))
+                .consumerMainThread((message, context) -> handled(context, () -> {
+                    ServerPlayer sender = context.get().getSender();
+                    if (sender != null && SpaceServer.get() != null) {
+                        SpaceServer.guard("request", () -> SpaceServer.get().handleRequestPart(sender,
+                                message.sequence, message.index, message.count, message.bytes));
+                    }
+                }))
+                .add();
+    }
+
+    private static Transit transit(FriendlyByteBuf buffer) {
+        // Sans la borne de 2 Mio de Minecraft : ce qu'un mod montre avec son voile n'en a pas, les morceaux le portent.
+        return new Transit(buffer.readByte(), buffer.readResourceLocation(),
+                buffer.readNullable(FriendlyByteBuf::readResourceLocation), buffer.readAnySizeNbt());
+    }
+
+    private static Part part(FriendlyByteBuf buffer) {
+        return new Part(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(),
+                buffer.readByteArray(PART));
+    }
+
+    private static void receive(Part part) {
+        joined(part, RECEIVING).ifPresent(message -> BY_ID.get(part.message).handle(message));
+    }
+
+    /** {@return le message entier quand ce morceau était le dernier} ; sert aussi aux essais. */
+    public static Optional<Object> joined(Part part, Fragments.Joiner joiner) {
+        Splittable<?> splittable = BY_ID.get(part.message);
+        if (splittable == null) {
+            return Optional.empty();
+        }
+        return joiner.add(part.sequence, part.index, part.count, part.bytes, Long.MAX_VALUE).map(splittable::read);
+    }
+
+    /** Le morceau que porte ce paquet, s'il en est un ; pour les essais. */
+    public static Optional<Part> part(ResourceLocation channel, FriendlyByteBuf data) {
+        FriendlyByteBuf copy = new FriendlyByteBuf(data.duplicate());
+        return channel.equals(NAME) && copy.readableBytes() > 1 && copy.readUnsignedByte() == partIndex
+                ? Optional.of(part(copy)) : Optional.empty();
+    }
+
+    /** À la déconnexion du client : un message à moitié reçu est abandonné. */
+    public static void forgetParts() {
+        RECEIVING.forget();
     }
 
     /** Le client de ce joueur a le canal du mod : il saura masquer un changement de monde. */
@@ -243,7 +345,7 @@ public final class SpaceNetwork {
         FriendlyByteBuf copy = new FriendlyByteBuf(data.duplicate());
         return channel.equals(NAME) && copy.readableBytes() > 1 && copy.readUnsignedByte() == transitIndex
                 ? Optional.of(new Transit(copy.readByte(), copy.readResourceLocation(),
-                        copy.readNullable(FriendlyByteBuf::readResourceLocation), copy.readNbt()))
+                        copy.readNullable(FriendlyByteBuf::readResourceLocation), copy.readAnySizeNbt()))
                 : Optional.empty();
     }
 
@@ -254,7 +356,15 @@ public final class SpaceNetwork {
     }
 
     public static void sendRequest(byte[] request) {
-        CHANNEL.sendToServer(new Request(request));
+        if (request.length <= UPWARD_PART - 8) {
+            CHANNEL.sendToServer(new Request(request));
+            return;
+        }
+        List<byte[]> parts = Fragments.split(request, UPWARD_PART);
+        int number = ++cut;
+        for (int i = 0; i < parts.size(); i++) {
+            CHANNEL.sendToServer(new RequestPart(number, i, parts.size(), parts.get(i)));
+        }
     }
 
     /** L'annonce des conditions que porte ce paquet, s'il en est une ; pour les essais. */
@@ -334,14 +444,43 @@ public final class SpaceNetwork {
     }
 
     public static void sendClock(ServerPlayer player, double time, double rate) {
-        send(player, new Clock(++sequence, time, rate));
+        send(player, clock(time, rate));
     }
 
     public static void broadcastClock(double time, double rate) {
-        CHANNEL.send(PacketDistributor.ALL.noArg(), new Clock(++sequence, time, rate));
+        CHANNEL.send(PacketDistributor.ALL.noArg(), clock(time, rate));
+    }
+
+    private static Clock clock(double time, double rate) {
+        return new Clock(++sequence, time, rate, SpaceConfig.MAX_EXTRAPOLATION_SECONDS.get());
     }
 
     private static void send(ServerPlayer player, Object message) {
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), message);
+        for (Object packet : packets(message)) {
+            CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), packet);
+        }
+    }
+
+    /** Le message tel quel, ou en morceaux s'il ne tient pas dans un paquet. */
+    @SuppressWarnings("unchecked")
+    private static <M> List<Object> packets(M message) {
+        Splittable<M> splittable = (Splittable<M>) SPLITTABLE.get(message.getClass());
+        if (splittable == null) {
+            return List.of(message);
+        }
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        splittable.write.accept(message, buffer);
+        if (buffer.readableBytes() <= PART) {
+            return List.of(message);
+        }
+        byte[] whole = new byte[buffer.readableBytes()];
+        buffer.readBytes(whole);
+        List<byte[]> parts = Fragments.split(whole, PART);
+        int number = ++cut;
+        List<Object> packets = new ArrayList<>(parts.size());
+        for (int i = 0; i < parts.size(); i++) {
+            packets.add(new Part(splittable.id, number, i, parts.size(), parts.get(i)));
+        }
+        return packets;
     }
 }

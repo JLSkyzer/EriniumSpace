@@ -370,12 +370,15 @@ public final class BlueprintCodec {
 
     private static byte[] nbt(DataInputStream in, Bounded body) throws IOException {
         int length = varint(in);
-        if (length > Blueprint.MAX_NBT || length > body.remaining()) {
-            throw new IllegalArgumentException("data of " + length + " bytes, at most " + Blueprint.MAX_NBT + " and "
-                    + body.remaining() + " are left in the plan");
+        if (length < 0 || length > body.remaining()) {
+            throw new IllegalArgumentException("data of " + length + " bytes, " + body.remaining()
+                    + " are left in the plan");
         }
-        byte[] raw = new byte[length];
-        in.readFully(raw);
+        // Lu par morceaux : la longueur annoncée ne réserve rien avant que les octets soient là.
+        byte[] raw = in.readNBytes(length);
+        if (raw.length != length) {
+            throw new EOFException("data of " + length + " bytes, " + raw.length + " found");
+        }
         return raw;
     }
 

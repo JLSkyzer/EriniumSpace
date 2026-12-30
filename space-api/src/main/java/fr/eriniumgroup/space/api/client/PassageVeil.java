@@ -44,4 +44,30 @@ public interface PassageVeil {
 
     /** Couper net. */
     void stop();
+
+    /**
+     * {@return les secondes d'animation laissées, une fois le terrain d'arrivée prêt, à ce qui l'entoure avant de se
+     * retirer}
+     */
+    default double settleSeconds() {
+        return 0.35;
+    }
+
+    /** {@return les secondes d'attente du changement de monde annoncé avant d'abandonner le voile} */
+    default double giveUpSeconds() {
+        return 35;
+    }
+
+    /** {@return les secondes d'attente du terrain d'arrivée avant de montrer le monde quand même} */
+    default double terrainTimeoutSeconds() {
+        return 8;
+    }
+
+    /**
+     * {@return les secondes au bout desquelles le voile est coupé quoi qu'il arrive} : le passage d'un serveur lent
+     * (réglages {@code transit.timeoutSeconds}, {@code vessels.passageTimeoutSeconds}) peut en demander plus.
+     */
+    default double hardLimitSeconds() {
+        return 60;
+    }
 }

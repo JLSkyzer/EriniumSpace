@@ -710,16 +710,19 @@ public final class DockingGameTests {
                 .thenSucceed();
     }
 
-    /**
-     * Un véhicule amarré n'est pas déplacé seul : son partenaire resterait avec un état faux. Refusé, avec ce qu'il
-     * faut faire, avant tout événement ; défait, il peut l'être.
-     */
+    /** Poser ailleurs un véhicule amarré emmène l'autre, à sa place par rapport à lui ; un mod peut le laisser. */
     @GameTest(template = "empty", batch = "docking", timeoutTicks = 800)
-    public static void aDockedVesselIsNotLandedElsewhereAlone(GameTestHelper helper) {
+    public static void aDockedPairLandsTogetherUnlessAModLeavesOneBehind(GameTestHelper helper) {
         Yard yard = new Yard(helper, 15);
         UUID[] id = new UUID[2];
         int[] placed = new int[1];
+        int[] asked = new int[1];
+        boolean[] leave = new boolean[1];
         Consumer<fr.eriniumgroup.space.api.event.VesselPlaceEvent> seen = own(id, event -> placed[0]++);
+        Consumer<fr.eriniumgroup.space.api.event.VesselTowEvent> tow = own(id, event -> {
+            asked[0]++;
+            event.setFollows(!leave[0]);
+        });
         helper.startSequence()
                 .thenWaitUntil(yard::loaded)
                 .thenExecute(() -> {
@@ -730,26 +733,32 @@ public final class DockingGameTests {
                         && TestDrone.CRAFTS.containsKey(id[1]), "no drones yet"))
                 .thenExecute(() -> {
                     TestDrone first = TestDrone.CRAFTS.get(id[0]);
-                    first.links.add(BodyLink.builder("winch").otherVessel(id[1]).otherBody(UUID.randomUUID())
-                            .otherSocket("hook").build());
-                    WorldPos before = first.location;
+                    TestDrone second = TestDrone.CRAFTS.get(id[1]);
+                    helper.assertTrue(DockResult.DOCKED.equals(yard.vessels.dock(id[0], "winch", id[1], "hook")),
+                            "docked");
                     listen(fr.eriniumgroup.space.api.event.VesselPlaceEvent.class, seen);
-                    boolean refused = false;
-                    try {
-                        yard.vessels.land(id[0], HOME, Surface.MAIN, yard.site.at(12));
-                    } catch (SpaceRefusedException e) {
-                        refused = true;
-                        helper.assertTrue(e.reason().equals(SpaceRefusedException.BUSY), "refused for " + e.reason());
-                    }
-                    helper.assertTrue(refused, "a docked vessel was landed on its own: now at " + first.location);
-                    helper.assertTrue(first.location.equals(before), "it moved to " + first.location);
-                    helper.assertTrue(placed[0] == 0, "the mods were asked about a move that cannot happen");
-                    // Défait, il peut aller où l'on veut.
-                    first.links.clear();
+                    listen(fr.eriniumgroup.space.api.event.VesselTowEvent.class, tow);
+                    double apart = second.location.position().x() - first.location.position().x();
                     yard.vessels.land(id[0], HOME, Surface.MAIN, yard.site.at(12));
-                    MinecraftForge.EVENT_BUS.unregister(seen);
                     helper.assertTrue(Math.abs(first.location.position().x() - yard.site.at(12).position().x()) < 0.01,
-                            "it did not go once free: " + first.location);
+                            "the leader is at " + first.location);
+                    helper.assertTrue(Math.abs(second.location.position().x() - first.location.position().x() - apart)
+                            < 0.01, "the other was left at " + second.location);
+                    helper.assertTrue(first.links.size() == 1 && asked[0] == 1 && placed[0] == 2,
+                            "links " + first.links + ", asked " + asked[0] + ", placed " + placed[0]);
+                    fr.eriniumgroup.space.core.vessels.VesselState state = yard.vessels.get(id[1]).orElseThrow()
+                            .state();
+                    helper.assertTrue(state instanceof fr.eriniumgroup.space.core.vessels.VesselState.Landed landed
+                            && landed.at().equals(second.location), "its state is " + state);
+                    // Un mod le laisse : l'amarrage est défait, il reste.
+                    leave[0] = true;
+                    WorldPos stays = second.location;
+                    yard.vessels.land(id[0], HOME, Surface.MAIN, yard.site.at(2));
+                    helper.assertTrue(second.location.equals(stays) && first.links.isEmpty(),
+                            "left behind: at " + second.location + ", links " + first.links);
+                    MinecraftForge.EVENT_BUS.unregister(seen);
+                    MinecraftForge.EVENT_BUS.unregister(tow);
+                    yard.vessels.remove(id[1]);
                     yard.close();
                 })
                 .thenSucceed();

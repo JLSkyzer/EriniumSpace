@@ -25,4 +25,19 @@ class RegistryTest {
         assertEquals("first", registry.get(ship).orElseThrow());
         assertTrue(registry.declaredByOtherThan("engine"));
     }
+
+    @Test
+    void aReplacementWinsWhoeverComesFirst() {
+        Registry<String> registry = new Registry<>("vessel type");
+        Id ship = Id.parse("a:ship");
+        registry.add(ship, "declared", "engine");
+        assertTrue(registry.add(ship, "replaced", "other", true));
+        assertEquals("replaced", registry.get(ship).orElseThrow());
+        Id boat = Id.parse("a:boat");
+        assertTrue(registry.add(boat, "early", "other", true));
+        assertFalse(registry.add(boat, "declared", "engine", false));
+        assertEquals("early", registry.get(boat).orElseThrow());
+        assertTrue(registry.add(boat, "later", "third", true));
+        assertEquals(List.of("replaced", "later"), registry.all());
+    }
 }

@@ -235,7 +235,7 @@ class BlueprintCodecTest {
     @Test
     void bigDataAndManyEntitiesRoundTrip() {
         Blueprint.Builder builder = Blueprint.builder(3, 1, 1).block(0, 0, 0, "minecraft:chest").block(1, 0, 0, "minecraft:barrel");
-        byte[] big = new byte[Blueprint.MAX_NBT];
+        byte[] big = new byte[3 << 20];
         new Random(1).nextBytes(big);
         builder.data(0, 0, 0, big).data(1, 0, 0, new byte[] {1});
         for (int i = 0; i < 2000; i++) {
@@ -424,11 +424,9 @@ class BlueprintCodecTest {
         refused(file(2, 1, 1, new Payload().varint(2).varint(Integer.MAX_VALUE).done()), "at most");
         refused(file(2, 1, 1, new Payload().varint(2).varint(1 << 30).done()), "at most");
         refused(file(2, 1, 1, new Payload().varint(2).varint(Blueprint.MAX_STATE * 3 + 1).done()), "at most");
-        // Un bloc dont les données annoncent un gigaoctet, ou un octet de plus que la limite.
+        // Un bloc dont les données annoncent un gigaoctet, plus que le fichier ne porte.
         Payload prefix = new Payload().paletteAndRun(TWO, 2, 1).varint(1).varint(0);
         refused(file(2, 1, 1, prefix.varint(1 << 30).done()), "data of");
-        refused(file(2, 1, 1, new Payload().paletteAndRun(TWO, 2, 1).varint(1).varint(0).varint(Blueprint.MAX_NBT + 1).done()),
-                "data of");
         // Une entité de même.
         refused(file(2, 1, 1, new Payload().paletteAndRun(TWO, 2, 1).varint(0).varint(1).dbl(0).dbl(0).dbl(0).varint(1 << 30)
                 .done()), "data of");
@@ -510,7 +508,7 @@ class BlueprintCodecTest {
         // Six entités de 1 Mio de zéros : six Mio une fois dépliés, pour un fichier minuscule ; la marge est de quatre.
         Payload payload = new Payload().paletteAndRun(TWO, 2, 1).varint(0).varint(6);
         for (int i = 0; i < 6; i++) {
-            payload.dbl(0).dbl(0).dbl(0).varint(Blueprint.MAX_NBT).zeros(Blueprint.MAX_NBT);
+            payload.dbl(0).dbl(0).dbl(0).varint(1 << 20).zeros(1 << 20);
         }
         byte[] file = file(2, 1, 1, payload.varint(0).varint(0).done());
         assertTrue(file.length < 64 << 10, "the hostile file itself is small: " + file.length);

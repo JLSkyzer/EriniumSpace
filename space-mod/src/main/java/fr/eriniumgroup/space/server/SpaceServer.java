@@ -77,7 +77,6 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
  * tant qu'aucun mod ne déclare rien et qu'aucun data pack n'a de fichier pour lui.
  */
 public final class SpaceServer {
-    private static final int CLOCK_SYNC_TICKS = 20;
     private static final LevelResource DIRECTORY = new LevelResource(EriniumSpace.ID);
 
     private static volatile SpaceServer current;
@@ -294,7 +293,7 @@ public final class SpaceServer {
 
     /** Change la graine d'un monde pour le prochain démarrage : refusé s'il a déjà du terrain. */
     public void setDimensionSeed(net.minecraft.resources.ResourceKey<Level> key, long seed) {
-        levels.setSeed(key, seed);
+        levels.setSeed(key, seed, false);
     }
 
     RegionMirrors mirrors() {
@@ -322,6 +321,11 @@ public final class SpaceServer {
     /** Une demande venue du client de ce joueur, telle que reçue. */
     public void handleRequest(ServerPlayer player, byte[] request) {
         requests.handle(player, request);
+    }
+
+    /** Un morceau d'une demande trop grosse pour un paquet. */
+    public void handleRequestPart(ServerPlayer player, int sequence, int index, int count, byte[] bytes) {
+        requests.part(player, sequence, index, count, bytes);
     }
 
     RegionServiceImpl regions() {
@@ -464,6 +468,24 @@ public final class SpaceServer {
         // Comme passTo : le véhicule a déjà l'état d'arrivée quand la note s'écrit.
         vessels.setState(vessel, arrival);
         vessels.notePassage(vessel, new Passage(departure, arrival, from, arrival.at(), Map.of()));
+    }
+
+    /**
+     * Écrit les notes d'un passage à deux comme si le serveur s'était arrêté au milieu, pour les essais : le meneur va à
+     * l'état donné, son partenaire à la même chose à la place dite, et un lien les tient.
+     */
+    public void forceConvoyNote(UUID leader, UUID follower, String socket, String otherSocket,
+            VesselState.Flying arrival, fr.eriniumgroup.space.core.coordinates.WorldPos beside, Id from) {
+        VesselState departure = vessels.record(leader).orElseThrow().state();
+        VesselState other = vessels.record(follower).orElseThrow().state();
+        VesselState.Flying next = new VesselState.Flying(arrival.around(), arrival.offset(), arrival.orientation(),
+                arrival.velocity(), beside);
+        vessels.noteConvoy(leader, new fr.eriniumgroup.space.core.fleet.Convoy(java.util.List.of(follower), java.util.Map.of(),
+                java.util.List.of(new fr.eriniumgroup.space.core.fleet.Convoy.Tie(leader, socket, follower, otherSocket))));
+        vessels.setState(leader, arrival);
+        vessels.notePassage(leader, new Passage(departure, arrival, from, arrival.at(), java.util.Map.of()));
+        vessels.setState(follower, next);
+        vessels.notePassage(follower, new Passage(other, next, from, beside, java.util.Map.of()));
     }
 
     /** Vrai tant que l'engin de ce véhicule est entre deux mondes, pour les essais. */
@@ -696,10 +718,12 @@ public final class SpaceServer {
             levelsCalls++;
         });
         transits.tick();
-        if (ticks % 5 == 0) {
-            guard("trips", () -> vessels.tickTrips(ticks % 100 == 0));
+        int trips = SpaceConfig.TRIP_CHECK_TICKS.get();
+        if (ticks % trips == 0) {
+            // Une destination disparue n'est cherchée qu'un tour sur vingt : c'est plus cher.
+            guard("trips", () -> vessels.tickTrips(ticks / trips % 20 == 0));
         }
-        if (ticks % 10 == 0) {
+        if (ticks % SpaceConfig.VESSEL_WATCH_TICKS.get() == 0) {
             guard("vessel bodies", vessels::tickBodies);
             guard("passages", () -> passages.tick());
             guard("ground watch", ground::tick);
@@ -716,7 +740,7 @@ public final class SpaceServer {
         // Après les vols : la pesanteur d'un astre suit la place que le tick vient de donner à chaque engin.
         guard("AxionEngine environment", () -> axionEnvironments.tick(ticks));
         guard("vessel seats", vessels::tickSeats);
-        if (ticks % 5 == 0) {
+        if (ticks % trips == 0) {
             guard("region confinement", regions::recall);
         }
         guard("cell erasing", regions::erase);
@@ -727,7 +751,7 @@ public final class SpaceServer {
         long applying = System.nanoTime();
         guard("environment effects", () -> effects.tick());
         effectsNanos = System.nanoTime() - applying;
-        if (ticks % 100 == 0) {
+        if (ticks % SpaceConfig.MINIATURE_TICKS.get() == 0) {
             guard("region miniatures", mirrors::refresh);
         }
         if (ticks % SpaceConfig.EVENT_CHECK_TICKS.get() == 0) {
@@ -747,7 +771,7 @@ public final class SpaceServer {
             averageFlightMillis = flightNanos / 20 / 1e6;
             flightNanos = 0;
         }
-        if (ticks % CLOCK_SYNC_TICKS == 0) {
+        if (ticks % SpaceConfig.CLOCK_SYNC_TICKS.get() == 0) {
             SpaceNetwork.broadcastClock(simulation.clock().time(), simulation.clock().rate());
         }
         if (ticks % (SpaceConfig.FLUSH_SECONDS.get() * 20) == 0) {
@@ -789,12 +813,14 @@ public final class SpaceServer {
             RegionProtection.subscribe();
             // Avant que le premier chunk se charge : ses sections sont alors suivies.
             BlockGuard.arm(EriniumSpace.registrations().regionTypes.all().stream().anyMatch(type ->
-                    ModCalls.ask("guard of " + type.id(), false, type::guardsModChanges)));
+                    ModCalls.ask("guard of " + type.id(), false, type::guardsModChanges)
+                            || ModCalls.ask("guard of " + type.id(), false, type::guardsNaturalChanges)));
             if (!SpaceConfig.ENABLED.get()) {
                 EriniumSpace.LOGGER.info("Erinium Space is disabled by configuration; saved data is left untouched");
                 return;
             }
-            if (!Definitions.declaredByData() && !EriniumSpace.registrations().any()) {
+            if (!Definitions.declaredByData() && !EriniumSpace.registrations().any()
+                    && !EriniumSpace.registrations().keptAwake() && !SpaceConfig.KEEP_AWAKE.get()) {
                 dormant = true;
                 EriniumSpace.LOGGER.info("Erinium Space sleeps: no mod or data pack declares anything for it");
                 return;
@@ -1116,6 +1142,7 @@ public final class SpaceServer {
                 }
                 current.regions.forget(event.getEntity().getUUID());
                 current.visibility.forget(event.getEntity().getUUID());
+                current.requests.forget(event.getEntity().getUUID());
                 guard("zones", () -> current.zones.left(event.getEntity().getUUID()));
                 if (event.getEntity() instanceof ServerPlayer player) {
                     guard("environment effects", () -> current.effects.forget(player));

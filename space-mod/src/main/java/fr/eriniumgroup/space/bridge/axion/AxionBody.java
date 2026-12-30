@@ -307,6 +307,12 @@ final class AxionBody implements PilotableBody {
         }
     }
 
+    /** {@return le corps d'AxionEngine qui porte cette clé, s'il est chargé} */
+    static Optional<PilotableBody> loose(UUID key) {
+        return AxionApi.get().assemblies().byId(key).map(found -> new AxionBody(found, () -> null, to -> {
+        }));
+    }
+
     /** {@return ce que cet engin traîne sans être un véhicule du moteur} */
     List<Assembly> towed() {
         return assembly.isValid() ? attached().stream().filter(other -> other.isValid() && mark(other).isEmpty())
@@ -420,6 +426,12 @@ final class AxionBody implements PilotableBody {
         Optional<EnergyStore> found = store(store);
         found.ifPresent(one -> one.set(amount));
         return found.isPresent();
+    }
+
+    @Override
+    public boolean anchor(String socket, BlockPos block) {
+        return AxionLinks.INSTANCE.quietly(() -> assembly.attachments()
+                .anchor(socket, block.getX(), block.getY(), block.getZ())).status() == AttachResult.Status.ATTACHED;
     }
 
     @Override

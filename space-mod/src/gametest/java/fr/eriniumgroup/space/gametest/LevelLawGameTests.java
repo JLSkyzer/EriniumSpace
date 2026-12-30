@@ -434,24 +434,26 @@ public final class LevelLawGameTests {
                 .thenSucceed();
     }
 
-    /** Minecraft ne fait pas de météo sans ciel : le moteur le dit au lieu de régler pour rien. */
-    @GameTest(template = "empty", batch = "levelNoSky", timeoutTicks = 100)
-    public static void weatherNeedsASky(GameTestHelper helper) {
+    /** Un monde sans ciel, où Minecraft ne calcule aucune météo, prend celle de sa loi et la rend ensuite. */
+    @GameTest(template = "empty", batch = "levelNoSky", timeoutTicks = 600)
+    public static void aWorldWithoutASkyTakesAWeather(GameTestHelper helper) {
         MinecraftServer server = server(helper);
         SpaceService service = service(helper);
-        check(helper, server.getLevel(Level.NETHER) != null, "no Nether in this server");
-        try {
-            service.dimensions().setWeather(Level.NETHER, FIXED_WEATHER, rain(1, 0));
-            throw new AssertionError("a world without sky took a weather");
-        } catch (IllegalArgumentException expected) {
-            check(helper, expected.getMessage().contains("sky"), "the message says why: " + expected.getMessage());
-        }
-        check(helper, !server.getLevel(Level.NETHER).getLevelData().isRaining(), "the Nether rains");
-        // Une horloge, elle, se règle partout.
+        ServerLevel nether = server.getLevel(Level.NETHER);
+        check(helper, nether != null, "no Nether in this server");
+        service.dimensions().setWeather(Level.NETHER, FIXED_WEATHER, rain(1, 1));
         service.dimensions().setClock(Level.NETHER, FIXED, time(1_000));
-        check(helper, server.getLevel(Level.NETHER).getDayTime() == 1_000, "the Nether clock");
-        clean(server, Level.NETHER);
-        helper.succeed();
+        helper.startSequence()
+                .thenWaitUntil(() -> check(helper, close(nether.getRainLevel(1), 1) && nether.isThundering(),
+                        "rain " + nether.getRainLevel(1) + ", thunder " + nether.getThunderLevel(1)))
+                .thenExecute(() -> {
+                    check(helper, nether.isRaining() && nether.getDayTime() == 1_000, "the Nether rain or clock");
+                    service.dimensions().setWeather(Level.NETHER, null, new CompoundTag());
+                })
+                .thenWaitUntil(() -> check(helper, nether.getRainLevel(1) == 0 && !nether.isThundering()
+                        && !nether.isRaining(), "the weather stayed: " + nether.getRainLevel(1)))
+                .thenExecute(() -> clean(server, Level.NETHER))
+                .thenSucceed();
     }
 
     /**

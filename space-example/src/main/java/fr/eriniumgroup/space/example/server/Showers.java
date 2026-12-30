@@ -2,6 +2,8 @@ package fr.eriniumgroup.space.example.server;
 
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.SpaceService;
+import fr.eriniumgroup.space.api.meteors.Meteor;
+import fr.eriniumgroup.space.api.meteors.MeteorEndEvent;
 import fr.eriniumgroup.space.api.meteors.MeteorSpec;
 import fr.eriniumgroup.space.api.spaceevents.EventCondition;
 import fr.eriniumgroup.space.api.spaceevents.EventConditions;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Random;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -118,6 +121,19 @@ final class Showers {
             space.events().setData(event.id(), data);
         } catch (SpaceRefusedException | IllegalArgumentException refused) {
             // Trop de météorites à la fois, ou place refusée : on retentera.
+        }
+    }
+
+    /** Une météorite consumée en l'air laisse un éclat, visible même si elle n'a volé qu'un instant. */
+    static void burnedOut(MeteorEndEvent event) {
+        if (event.meteor().state() != Meteor.State.BURNED) {
+            return;
+        }
+        Vec3d at = event.meteor().position();
+        for (ServerPlayer player : event.level().players()) {
+            event.level().sendParticles(player, ParticleTypes.FLASH, true, at.x(), at.y(), at.z(), 1, 0, 0, 0, 0);
+            event.level().sendParticles(player, ParticleTypes.FIREWORK, true, at.x(), at.y(), at.z(), 40, 0.5, 0.5,
+                    0.5, 0.25);
         }
     }
 

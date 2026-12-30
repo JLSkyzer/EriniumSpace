@@ -232,6 +232,17 @@ public interface PilotableBody extends VesselBody {
     }
 
     /**
+     * {@return {@code true} si cette prise est maintenant ancrée à ce bloc du monde du corps ; {@code false} par défaut}
+     * Le moteur s'en sert pour refaire un ancrage qu'il avait défait pour un changement de monde qui n'a pas eu lieu.
+     *
+     * @param socket une prise de ce corps
+     * @param block  le bloc
+     */
+    default boolean anchor(String socket, net.minecraft.core.BlockPos block) {
+        return false;
+    }
+
+    /**
      * Détache ce qui tient à cette prise.
      *
      * @param socket une prise de ce corps

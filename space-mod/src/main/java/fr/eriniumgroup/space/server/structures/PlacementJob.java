@@ -886,8 +886,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
                 continue;
             }
             byte[] original = Nbts.bytes(tag);
-            if (original.length > Blueprint.MAX_NBT) {
-                skipped.add("the entity " + type + " is " + original.length + " bytes, over the " + Blueprint.MAX_NBT
+            if (original.length > SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()) {
+                skipped.add("the entity " + type + " is " + original.length + " bytes, over the " + SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()
                         + " a journal can keep: left where it is");
                 continue;
             }

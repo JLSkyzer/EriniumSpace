@@ -21,14 +21,14 @@ public final class ClientEvents {
     }
 
     /**
-     * La pression n'est demandée que si le réglage la veut, les conditions que si un mod les regarde, et redemandées
+     * La pression n'est demandée que si le réglage la veut ou qu'un mod a une règle de son, les conditions que si un mod les regarde, et redemandées
      * quand l'un change.
      */
     @SubscribeEvent
     public static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase == TickEvent.Phase.END && Minecraft.getInstance().player != null
                 && Minecraft.getInstance().getConnection() != null) {
-            boolean wanted = SpaceClientConfig.VACUUM_SOUND.get();
+            boolean wanted = SpaceClientConfig.VACUUM_SOUND.get() || !PassageVeils.INSTANCE.vacuumSounds().isEmpty();
             boolean environment = ClientView.INSTANCE.watchingEnvironment();
             if (wanted != asked || environment != askedEnvironment) {
                 asked = wanted;
@@ -56,5 +56,6 @@ public final class ClientEvents {
         askedEnvironment = false;
         ClientClock.reset();
         ClientView.INSTANCE.reset();
+        SpaceNetwork.forgetParts();
     }
 }

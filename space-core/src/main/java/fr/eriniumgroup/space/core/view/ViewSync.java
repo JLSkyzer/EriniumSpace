@@ -10,7 +10,8 @@ import java.util.Optional;
 
 /**
  * Ce qu'un joueur a déjà reçu : on ne lui envoie que les différences, en paquets bornés. Une chose qui n'est plus
- * visible est retirée.
+ * visible est retirée. Rien n'est laissé de côté pour sa taille : ce qui dépasse un paquet en occupe un à lui seul, que
+ * le réseau coupe en morceaux ({@link Fragments}).
  */
 public final class ViewSync {
     /** Ce dont on parle. L'ordre est écrit dans les paquets. */
@@ -25,11 +26,8 @@ public final class ViewSync {
     public record Change(Entry entry, byte[] value) {
     }
 
-    /**
-     * @param packets   les changements, répartis ; vide s'il n'y a rien à dire
-     * @param oversized ce qui ne tient dans aucun paquet et n'est donc pas envoyé
-     */
-    public record Update(List<List<Change>> packets, List<Entry> oversized) {
+    /** @param packets les changements, répartis ; vide s'il n'y a rien à dire */
+    public record Update(List<List<Change>> packets) {
     }
 
     private final Map<Entry, byte[]> sent = new HashMap<>();
@@ -42,22 +40,19 @@ public final class ViewSync {
 
     /**
      * @param visible  tout ce que le joueur doit connaître maintenant
-     * @param maxBytes la taille d'un paquet, en-tête compris
+     * @param maxBytes la taille visée d'un paquet, en-tête compris
      */
     public Update update(Map<Entry, byte[]> visible, int maxBytes) {
         int room = maxBytes - ViewCodec.PACKET_HEADER;
         List<Change> changes = new ArrayList<>();
-        List<Entry> oversized = new ArrayList<>();
         visible.forEach((entry, value) -> {
-            if (size(new Change(entry, value)) > room) {
-                oversized.add(entry);
-            } else if (!Arrays.equals(value, sent.get(entry))) {
+            if (!Arrays.equals(value, sent.get(entry))) {
                 changes.add(new Change(entry, value));
                 sent.put(entry, value);
             }
         });
         sent.keySet().removeIf(entry -> {
-            boolean gone = !visible.containsKey(entry) || oversized.contains(entry);
+            boolean gone = !visible.containsKey(entry);
             if (gone) {
                 changes.add(new Change(entry, null));
             }
@@ -79,20 +74,16 @@ public final class ViewSync {
         if (!packet.isEmpty()) {
             packets.add(packet);
         }
-        return new Update(packets, oversized);
+        return new Update(packets);
     }
 
-    /**
-     * {@return ce qu'il faut envoyer d'une seule chose, vide si le joueur la connaît déjà telle qu'elle est ou si elle
-     * ne tient dans aucun paquet}
-     */
-    public Optional<Change> update(Entry entry, byte[] value, int maxBytes) {
-        Change change = new Change(entry, value);
-        if (size(change) > maxBytes - ViewCodec.PACKET_HEADER || Arrays.equals(value, sent.get(entry))) {
+    /** {@return ce qu'il faut envoyer d'une seule chose, vide si le joueur la connaît déjà telle qu'elle est} */
+    public Optional<Change> update(Entry entry, byte[] value) {
+        if (Arrays.equals(value, sent.get(entry))) {
             return Optional.empty();
         }
         sent.put(entry, value);
-        return Optional.of(change);
+        return Optional.of(new Change(entry, value));
     }
 
     /** Oublie ce qui a été envoyé : tout le sera de nouveau. */

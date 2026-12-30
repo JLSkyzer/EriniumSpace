@@ -420,6 +420,11 @@ class FleetTest {
                 new WorldPos(from, new Vec3d(9, 8, 7), Quat.IDENTITY));
         fleet.note(ship.id(), new Passage(landed, flying, from, at, Map.of(pilot, "seat")));
         fleet.note(other.id(), new Passage(parked(), parked(), from, at, Map.of()));
+        UUID cargo = UUID.randomUUID();
+        Convoy convoy = new Convoy(List.of(other.id()), Map.of(cargo, at),
+                List.of(new Convoy.Tie(ship.id(), "port", cargo, "")));
+        fleet.convoy(ship.id(), convoy);
+        fleet.convoy(other.id(), convoy);
         fleet.remove(other.id());
         first.flush();
 
@@ -429,6 +434,8 @@ class FleetTest {
         // Ce qu'il était avant le passage, et d'où partait l'engin : de quoi revenir en arrière.
         assertEquals(landed, second.passage(ship.id()).orElseThrow().departure());
         assertEquals(from, second.passage(ship.id()).orElseThrow().from());
+        // Ce qu'il emmenait, tant que sa note est là ; celui du véhicule retiré est parti avec lui.
+        assertEquals(Map.of(ship.id(), convoy), second.convoys());
         // La note ne change rien au véhicule lui-même.
         assertEquals(parked(), second.get(ship.id()).orElseThrow().state());
         second.clearPassage(ship.id());

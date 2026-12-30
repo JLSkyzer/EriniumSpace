@@ -9,9 +9,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
-/** Ce que les mods déclarent d'une sorte, dans l'ordre des déclarations ; un identifiant ne sert qu'une fois. */
+/**
+ * Ce que les mods déclarent d'une sorte, dans l'ordre des déclarations ; un identifiant ne sert qu'une fois, sauf à
+ * dire qu'on remplace.
+ */
 public final class Registry<T> {
-    private record Entry<T>(T value, String owner) {
+    private record Entry<T>(T value, String owner, boolean replaces) {
     }
 
     private final String kind;
@@ -26,13 +29,32 @@ public final class Registry<T> {
      * @throws IllegalStateException si l'identifiant est déjà pris ; le message nomme les deux mods
      */
     public synchronized void add(Id id, T value, String owner) {
+        add(id, value, owner, false);
+    }
+
+    /**
+     * Déclare, ou remplace ce qu'un autre a déclaré sous le même identifiant, qu'il soit passé avant ou après. De deux
+     * remplacements, le dernier l'emporte.
+     *
+     * @param owner    le mod qui déclare
+     * @param replaces vrai pour prendre la place de ce qui porte cet identifiant
+     * @return vrai si cette valeur est celle qui compte désormais, faux si un remplacement la devançait
+     * @throws IllegalStateException sans remplacement, si l'identifiant est déjà pris par une déclaration simple
+     */
+    public synchronized boolean add(Id id, T value, String owner, boolean replaces) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(value, "value");
-        Entry<T> taken = entries.putIfAbsent(id, new Entry<>(value, Objects.requireNonNull(owner, "owner")));
-        if (taken != null) {
+        Entry<T> entry = new Entry<>(value, Objects.requireNonNull(owner, "owner"), replaces);
+        Entry<T> taken = entries.get(id);
+        if (taken != null && !replaces) {
+            if (taken.replaces()) {
+                return false;
+            }
             throw new IllegalStateException(kind + " " + id + " is declared by both " + taken.owner() + " and "
                     + owner);
         }
+        entries.put(id, entry);
+        return true;
     }
 
     public synchronized Optional<T> get(Id id) {

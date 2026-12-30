@@ -43,7 +43,6 @@ import net.minecraft.world.level.Level;
  */
 final class Transits implements TransitService {
     /** Au-delà, l'arrivée ne se chargera pas : on renonce. En temps réel, les tests tournent plus vite que 20 Hz. */
-    private static final long MAXIMUM_NANOS = 30_000_000_000L;
     /** Une clé par passage : à clé égale, deux passages vers le même lieu partageraient un seul ticket. */
     private static final TicketType<Integer> TICKET =
             TicketType.create("eriniumspace_transit", Comparator.<Integer>naturalOrder(), 20 * 60);
@@ -287,7 +286,7 @@ final class Transits implements TransitService {
         boolean loaded = loaded(transit);
         if (transit.ticks >= transit.minimumTicks && loaded) {
             depart(transit);
-        } else if (!loaded && System.nanoTime() - transit.started > MAXIMUM_NANOS) {
+        } else if (!loaded && System.nanoTime() - transit.started > SpaceConfig.TRANSIT_TIMEOUT_SECONDS.get() * 1_000_000_000L) {
             cancel(transit, "arrival chunks not loaded in time");
         }
     }

@@ -1394,7 +1394,9 @@ public final class AxionEnvironmentGameTests {
                 }))
                 .thenIdle(40)
                 .thenExecute(world.step(() -> System.arraycopy(SpaceServer.get().axionRadialCost(), 0, before, 0, 3)))
-                .thenIdle(400)
+                // Cent tics : les engins pilotés tombent, et chaque tick de plus charge des chunks sur leur route (400 tics
+                // épuisaient la mémoire d'une passe complète).
+                .thenIdle(100)
                 .thenExecute(world.step(() -> {
                     long[] after = SpaceServer.get().axionRadialCost();
                     long ticks = after[0] - before[0];

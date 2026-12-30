@@ -1,7 +1,11 @@
 package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.event.VesselTowLoadEvent;
 import fr.eriniumgroup.space.api.event.VesselUndockEvent;
+import fr.eriniumgroup.space.bridge.axion.AxionBridge;
+import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
 import fr.eriniumgroup.space.api.vessels.DockResult;
 import fr.eriniumgroup.space.api.vessels.BodySeat;
@@ -12,6 +16,7 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.fleet.Convoy;
 import fr.eriniumgroup.space.core.fleet.FleetVessel;
 import fr.eriniumgroup.space.core.fleet.Passage;
 import fr.eriniumgroup.space.core.vessels.VesselState;
@@ -25,6 +30,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -47,6 +53,9 @@ import net.minecraft.world.level.ChunkPos;
  * soit), une note est écrite, les attaches sont défaites, les occupants descendent, l'engin change de monde, et chacun
  * retrouve sa place. Un échec laisse tout au départ : occupants rassis, attaches refaites, voile levé.
  *
+ * <p>Ce qui est amarré à l'engin passe avec lui, d'un bloc ({@link Convoy}) : les liens sont défaits, chacun change de
+ * monde à sa place relative, et les liens sont refaits. Qu'un seul ne passe pas, tous reviennent.
+ *
  * <p>La note reste écrite après un passage réussi jusqu'à ce que les deux mondes aient été sauvegardés : la flotte est
  * écrite aussitôt, mais les chunks et les joueurs seulement à la sauvegarde suivante, et un arrêt brutal entre-temps
  * laisse l'engin dans un monde et le véhicule dans l'autre. Une note trouvée au démarrage est résolue par l'endroit où
@@ -57,9 +66,6 @@ final class Passages {
     /** La cause d'immobilisation d'un engin pendant son passage, puis tant que son véhicule n'est pas en vol. */
     static final Id HELD = new Id(EriniumSpace.ID, "passage");
     private static final int ARRIVAL_RADIUS = 2;
-    /** Les ticks avant de retenter un passage qui a échoué. */
-    private static final int RETRY_TICKS = 100;
-    private static final long MAXIMUM_NANOS = 30_000_000_000L;
     /** Au-delà, une note dont l'engin ne se montre pas ne tient plus de chunks ; elle reste. */
     private static final int SEARCH_TICKS = 600;
     private static final TicketType<ChunkPos> TICKET =
@@ -113,6 +119,9 @@ final class Passages {
         private Passage previous;
         /** Vrai une fois l'engin copié dans l'autre monde. */
         private boolean copied;
+        /** Les véhicules emmenés, décidés au départ, et ceux qui restent. */
+        private Set<UUID> followers = Set.of();
+        private Set<UUID> stays = Set.of();
 
         private Run(Order order, ServerLevel from) {
             this.order = order;
@@ -134,6 +143,7 @@ final class Passages {
     /** Les vitesses choisies par un mod qu'un engin arrivé n'a pas encore prises. */
     private final Map<UUID, Insisted> insisted = new LinkedHashMap<>();
     private static final int INSIST_TICKS = 100;
+    private final List<Loose> loose = new ArrayList<>();
 
     private static final class Insisted {
         private final Vec3d motion;
@@ -152,6 +162,7 @@ final class Passages {
     /** Vrai tant que l'engin de ce véhicule est entre deux mondes, ou qu'on ne sait pas encore où il est. */
     boolean passing(UUID vessel) {
         return pending.containsKey(vessel)
+                || pending.values().stream().anyMatch(run -> run.followers.contains(vessel))
                 || space.vessels().passageNote(vessel).isPresent() && !awaiting.containsKey(vessel);
     }
 
@@ -234,8 +245,31 @@ final class Passages {
             return false;
         }
         ServerLevel from = departure.from();
-        List<Entity> occupants = departure.occupants();
+        VesselServiceImpl.Company company;
+        try {
+            company = space.vessels().company(id, departure.body());
+        } catch (SpaceRefusedException refused) {
+            EriniumSpace.LOGGER.info("[passage] vessel {} stays: {}", id, refused.getMessage());
+            blocked.put(id, (int) space.server().getTickCount() + SpaceConfig.PASSAGE_RETRY_TICKS.get());
+            return false;
+        }
+        Map<UUID, Entity> aboard = new LinkedHashMap<>();
+        departure.occupants().forEach(entity -> aboard.put(entity.getUUID(), entity));
+        for (UUID follower : company.followers().keySet()) {
+            if (passing(follower)) {
+                return false;
+            }
+            Departure other = look(follower);
+            if (other == null || other.from() != from) {
+                return false;
+            }
+            other.occupants().forEach(entity -> aboard.put(entity.getUUID(), entity));
+        }
+        List<Entity> occupants = aboard.values().stream()
+                .sorted(Comparator.comparing(entity -> entity instanceof ServerPlayer)).toList();
         Run run = new Run(order, from);
+        run.followers = Set.copyOf(company.followers().keySet());
+        run.stays = Set.copyOf(company.stays());
         pending.put(id, run);
         if (!occupants.isEmpty()) {
             run.veiled = true;
@@ -283,6 +317,17 @@ final class Passages {
 
     /** À chaque tick. */
     void repeatMotions() {
+        for (Iterator<Loose> all = loose.iterator(); all.hasNext(); ) {
+            Loose wanted = all.next();
+            PilotableBody holder = member(wanted.tie.holder());
+            PilotableBody other = member(wanted.tie.other());
+            if (holder != null && other != null && dock(wanted.tie, holder, other)) {
+                all.remove();
+            } else if (wanted.left-- <= 0) {
+                EriniumSpace.LOGGER.warn("[passage] the link {} could not be made again", wanted.tie.socket());
+                all.remove();
+            }
+        }
         for (Iterator<Map.Entry<UUID, Insisted>> all = insisted.entrySet().iterator(); all.hasNext(); ) {
             Map.Entry<UUID, Insisted> entry = all.next();
             Insisted wanted = entry.getValue();
@@ -309,8 +354,18 @@ final class Passages {
             SpaceServer.guard("passage of vessel " + run.order.vessel(), () -> tick(run));
         }
         awaiting.keySet().removeIf(id -> space.vessels().passageNote(id).isEmpty());
+        Map<UUID, Convoy> convoys = space.vessels().convoys();
+        Set<UUID> followers = new HashSet<>();
+        convoys.forEach((leader, convoy) -> followers.addAll(convoy.followers()));
         for (Map.Entry<UUID, Passage> note : space.vessels().passageNotes().entrySet()) {
-            if (!pending.containsKey(note.getKey()) && !awaiting.containsKey(note.getKey())) {
+            Convoy convoy = convoys.get(note.getKey());
+            if (pending.containsKey(note.getKey()) || awaiting.containsKey(note.getKey())) {
+                continue;
+            }
+            if (convoy != null) {
+                SpaceServer.guard("convoy of vessel " + note.getKey(),
+                        () -> resolve(note.getKey(), note.getValue(), convoy));
+            } else if (!followers.contains(note.getKey())) {
                 SpaceServer.guard("passage note of vessel " + note.getKey(),
                         () -> resolve(note.getKey(), note.getValue()));
             }
@@ -331,7 +386,7 @@ final class Passages {
         order.to().getChunkSource().addRegionTicket(TICKET, chunk, ARRIVAL_RADIUS + 1, chunk);
         if (order.to().isPositionEntityTicking(block(order.at()))) {
             swap(run, List.of());
-        } else if (System.nanoTime() - run.started > MAXIMUM_NANOS) {
+        } else if (System.nanoTime() - run.started > SpaceConfig.PASSAGE_TIMEOUT_SECONDS.get() * 1_000_000_000L) {
             fail(run, "arrival chunks not loaded in time", List.of());
         }
     }
@@ -357,6 +412,152 @@ final class Passages {
         }
     }
 
+    /** Un membre de ce qui passe : le véhicule qui mène, un véhicule emmené, ou un corps traîné qui n'en est pas un. */
+    private static final class Member {
+        /** Le véhicule, ou la clé du corps quand ce n'en est pas un. */
+        private final UUID id;
+        private final boolean vessel;
+        private PilotableBody body;
+        private final WorldPos now;
+        private final WorldPos target;
+        private boolean lasting = true;
+        private VesselState departure;
+        private VesselState arrival;
+        private Map<UUID, Entity> riders = Map.of();
+        private final Map<UUID, String> seats = new LinkedHashMap<>();
+        private Vec3d motion;
+        private Vec3d before;
+        private Vec3d spin;
+        private PilotableBody copy;
+
+        private Member(UUID id, boolean vessel, PilotableBody body, WorldPos now, WorldPos target) {
+            this.id = id;
+            this.vessel = vessel;
+            this.body = body;
+            this.now = now;
+            this.target = target;
+        }
+    }
+
+    /** Un lien à défaire, vu du membre qui le porte, et ce qu'il faut pour le refaire. */
+    private record Undone(UUID owner, BodyLink link, @Nullable Convoy.Tie tie, boolean byOther) {
+    }
+
+    /** La place d'un membre à l'arrivée : la même par rapport au meneur, tournée comme lui. */
+    static WorldPos beside(WorldPos member, WorldPos leader, WorldPos target) {
+        Quat turn = target.orientation().multiply(leader.orientation().conjugate());
+        return new WorldPos(target.dimension(),
+                target.position().plus(turn.rotate(member.position().minus(leader.position()))),
+                turn.multiply(member.orientation()));
+    }
+
+    /**
+     * L'état de celui qu'on emmène, d'après celui du meneur.
+     *
+     * @param at    la place de son engin
+     * @param aside de la place du meneur à la sienne, en blocs
+     */
+    static VesselState follow(VesselState leader, WorldPos at, Vec3d aside) {
+        if (leader instanceof VesselState.Flying flying) {
+            return new VesselState.Flying(flying.around(), flying.offset().plus(aside), at.orientation(),
+                    flying.velocity(), at);
+        }
+        if (leader instanceof VesselState.Landed landed) {
+            return new VesselState.Landed(landed.body(), landed.surface(), at);
+        }
+        return leader;
+    }
+
+    /** Les membres après le meneur : ses véhicules, puis ce qu'ils traînent. {@code null} s'il en manque un. */
+    @Nullable
+    private List<Member> gather(Run run, Member leader, WorldPos target) {
+        List<Member> members = new ArrayList<>(List.of(leader));
+        if (!space.vessels().docked(leader.id, leader.body, run.stays).equals(run.followers)) {
+            return null;
+        }
+        for (UUID follower : run.followers) {
+            PilotableBody body = space.vessels().pilotable(follower).orElse(null);
+            WorldPos at = body == null ? null : ModCalls.ask("body of vessel " + follower, null, body::location);
+            FleetVessel record = space.vessels().record(follower).orElse(null);
+            if (at == null || record == null || !at.dimension().equals(leader.now.dimension())) {
+                return null;
+            }
+            Member member = new Member(follower, true, body, at, beside(at, leader.now, target));
+            member.lasting = space.vessels().keepsBody(follower);
+            member.departure = record.state();
+            members.add(member);
+        }
+        // Ce que les membres traînent sans être un véhicule, de proche en proche.
+        Set<UUID> known = new HashSet<>();
+        members.forEach(member -> member.body.key().ifPresent(known::add));
+        for (int i = 0; i < members.size(); i++) {
+            for (BodyLink link : linksOf(members.get(i))) {
+                UUID other = link.otherBody().orElse(null);
+                if (other == null || link.otherVessel().isPresent() || !known.add(other)) {
+                    continue;
+                }
+                PilotableBody body = AxionBridge.loose(other).orElse(null);
+                WorldPos at = body == null ? null : body.location();
+                if (at == null || !at.dimension().equals(leader.now.dimension())) {
+                    continue;
+                }
+                FleetVessel holder = space.vessels().record(members.get(i).id)
+                        .or(() -> space.vessels().record(leader.id)).orElse(null);
+                if (holder == null) {
+                    return null;
+                }
+                VesselTowLoadEvent event = new VesselTowLoadEvent(space.vessels().view(holder), link,
+                        SpaceConfig.DOCKED_MOVE_TOGETHER.get());
+                if (!ModCalls.accepted(event)) {
+                    return null;
+                }
+                if (event.follows()) {
+                    members.add(new Member(other, false, body, at, beside(at, leader.now, target)));
+                }
+            }
+        }
+        return members;
+    }
+
+    private List<BodyLink> linksOf(Member member) {
+        return member.vessel ? space.vessels().linksOf(member.id, member.body)
+                : ModCalls.ask("links of a body", List.<BodyLink>of(), member.body::links);
+    }
+
+    /** Tous les liens des membres : ceux entre eux seront refaits, les autres restent défaits. */
+    private List<Undone> links(List<Member> members) {
+        Map<UUID, UUID> byKey = new HashMap<>();
+        Set<UUID> ids = new HashSet<>();
+        members.forEach(member -> {
+            ids.add(member.id);
+            member.body.key().ifPresent(key -> byKey.put(key, member.id));
+        });
+        List<Undone> found = new ArrayList<>();
+        Set<Set<String>> seen = new HashSet<>();
+        for (Member member : members) {
+            for (BodyLink link : linksOf(member)) {
+                UUID other = link.anchor().isPresent() ? null
+                        : link.otherVessel().filter(ids::contains)
+                                .orElseGet(() -> link.otherBody().map(byKey::get).orElse(null));
+                // Lu tout de suite : défaire le lien l'oublie.
+                boolean outward = other == null && !space.vessels().initiated(member.id, link.socket())
+                        && link.otherVessel().map(vessel -> space.vessels().initiated(vessel, link.otherSocket()))
+                                .orElse(false);
+                if (other == null) {
+                    found.add(new Undone(member.id, link, null, outward));
+                } else if (seen.add(Set.of(member.id + "/" + link.socket(), other + "/" + link.otherSocket()))) {
+                    // Depuis le bout qui l'avait faite : AxionEngine garde les paramètres de sa prise.
+                    boolean byOther = !space.vessels().initiated(member.id, link.socket())
+                            && space.vessels().initiated(other, link.otherSocket());
+                    found.add(new Undone(member.id, link, byOther
+                            ? new Convoy.Tie(other, link.otherSocket(), member.id, link.socket())
+                            : new Convoy.Tie(member.id, link.socket(), other, link.otherSocket()), byOther));
+                }
+            }
+        }
+        return found;
+    }
+
     private void exchange(Run run, List<Entity> veiled) {
         Order order = run.order;
         UUID id = order.vessel();
@@ -371,153 +572,325 @@ final class Passages {
         // L'orientation de maintenant : l'engin a pu tourner pendant que le voile se levait.
         WorldPos target = order.heading() == null ? order.at()
                 : new WorldPos(order.at().dimension(), order.at().position(), order.heading().apply(now.orientation()));
-        boolean lasting = space.vessels().keepsBody(id);
-        // Rien n'est touché avant de savoir que le corps peut partir : ni siège, ni attache, ni événement.
-        if (lasting && !ModCalls.allows("body of vessel " + id, () -> body.canChangeWorld(to, target))) {
-            fail(run, "its body cannot change world", veiled);
+        Member leader = new Member(id, true, body, now, target);
+        leader.lasting = space.vessels().keepsBody(id);
+        leader.departure = order.departure();
+        List<Member> members = gather(run, leader, target);
+        if (members == null) {
+            fail(run, "what is docked to it changed or may not move", veiled);
             return;
         }
-        to.getChunk(block(target));
-
-        VesselState arrival = order.arrival().apply(body, target);
+        // Rien n'est touché avant de savoir que tous les corps peuvent partir : ni siège, ni attache, ni événement.
+        for (Member member : members) {
+            if (member.lasting && !ModCalls.allows("body of vessel " + member.id,
+                    () -> member.body.canChangeWorld(to, member.target))) {
+                fail(run, "its body cannot change world", veiled);
+                return;
+            }
+            to.getChunk(block(member.target));
+        }
+        leader.arrival = order.arrival().apply(body, target);
         // Ce qu'on emmène, relu à l'instant : quelqu'un a pu monter ou descendre pendant le chargement. Personne si le
         // véhicule n'aura aucun corps là-bas : on ne fait pas descendre qui n'ira nulle part.
-        boolean carries = lasting || arrival instanceof VesselState.Flying || arrival instanceof VesselState.Landed
-                || space.vessels().carriedOnTrips(id);
-        Map<UUID, Entity> riders = carries ? occupants(body, run.from) : Map.of();
-        Map<UUID, String> seats = new LinkedHashMap<>();
-        if (carries) {
-            for (BodySeat seat : body.seats()) {
-                body.occupant(seat.name()).filter(riders::containsKey)
-                        .ifPresent(entity -> seats.put(entity, seat.name()));
+        boolean carries = leader.lasting || leader.arrival instanceof VesselState.Flying
+                || leader.arrival instanceof VesselState.Landed || space.vessels().carriedOnTrips(id);
+        Set<UUID> taken = new HashSet<>();
+        for (Member member : members) {
+            if (member != leader && member.vessel) {
+                member.arrival = follow(leader.arrival, member.target, member.target.position().minus(target.position()));
+            }
+            if (carries) {
+                Map<UUID, Entity> riders = occupants(member.body, run.from);
+                riders.keySet().removeIf(entity -> !taken.add(entity));
+                member.riders = riders;
+                for (BodySeat seat : member.body.seats()) {
+                    member.body.occupant(seat.name()).filter(riders::containsKey)
+                            .ifPresent(entity -> member.seats.put(entity, seat.name()));
+                }
+            }
+            member.motion = order.velocity() == null ? null : order.velocity().apply(member.body);
+            member.before = member.body.velocity();
+            member.spin = member.body.angularVelocity();
+        }
+
+        // Les liens, et les accords qu'il faut pour défaire ceux qui ne seront pas refaits, avant de rien écrire.
+        List<Undone> links = links(members);
+        for (Undone undone : links) {
+            FleetVessel owner = space.vessels().record(undone.owner()).orElse(null);
+            if (undone.tie() == null && owner != null && !ModCalls.accepted(
+                    new VesselUndockEvent(space.vessels().view(owner), undone.link(), null))) {
+                fail(run, "a link may not be undone", veiled);
+                return;
             }
         }
-        Vec3d motion = order.velocity() == null ? null : order.velocity().apply(body);
-        Vec3d before = body.velocity();
-        Vec3d spin = body.angularVelocity();
 
         // La note d'abord, sur le disque : arrêté au milieu, on saura où chercher. Si un passage précédent attend encore
         // sa sauvegarde, c'est son départ qui compte : c'est ce que les fichiers du monde disent encore.
-        Passage previous = awaiting.containsKey(id) ? space.vessels().passageNote(id).orElse(null) : null;
-        run.previous = previous;
-        Passage note = previous == null
-                ? new Passage(order.departure(), arrival, Convert.dimension(run.from), target, seats)
-                : new Passage(previous.departure(), arrival, previous.from(), target, seats);
-        space.vessels().notePassage(id, note);
-
-        List<Undone> links = detach(vessel, body);
-        if (links == null) {
-            fail(run, "a link may not be undone", veiled);
-            return;
+        run.previous = awaiting.containsKey(id) ? space.vessels().passageNote(id).orElse(null) : null;
+        Map<UUID, WorldPos> cargo = new LinkedHashMap<>();
+        members.stream().filter(member -> !member.vessel).forEach(member -> cargo.put(member.id, member.target));
+        Convoy convoy = new Convoy(members.stream().filter(member -> member != leader && member.vessel)
+                .map(member -> member.id).toList(), cargo,
+                links.stream().map(Undone::tie).filter(Objects::nonNull).toList());
+        if (!convoy.empty()) {
+            space.vessels().noteConvoy(id, convoy);
         }
-        body.hold(HELD);
-        riders.values().stream().filter(entity -> seats.containsKey(entity.getUUID()))
-                .forEach(entity -> space.vessels().acting(() -> body.unseat(entity)));
+        for (Member member : members) {
+            if (!member.vessel) {
+                continue;
+            }
+            Passage previous = awaiting.containsKey(member.id)
+                    ? space.vessels().passageNote(member.id).orElse(null) : null;
+            space.vessels().notePassage(member.id, previous == null
+                    ? new Passage(member.departure, member.arrival, Convert.dimension(run.from), member.target,
+                            member.seats)
+                    : new Passage(previous.departure(), member.arrival, previous.from(), member.target, member.seats));
+        }
 
-        PilotableBody copy = ModCalls.ask("body of vessel " + id, Optional.<PilotableBody>empty(),
-                () -> body.changeWorld(to, target)).orElse(null);
-        if (copy == null && lasting) {
-            // Refusé malgré tout (un autre mod a annulé le changement de monde) : chacun est remis comme il était.
-            seats.forEach((entity, seat) -> space.vessels().acting(() -> body.sit(seat, riders.get(entity))));
-            body.unhold(HELD);
-            body.setMotion(before, spin);
-            redock(id, body, links);
-            fail(run, "the craft could not change world", veiled);
-            return;
+        Map<UUID, Member> byId = new LinkedHashMap<>();
+        members.forEach(member -> byId.put(member.id, member));
+        for (Undone undone : links) {
+            Member owner = byId.get(undone.owner());
+            space.vessels().acting(() -> owner.body.undock(undone.link().socket()));
+            if (owner.vessel) {
+                space.vessels().unlinked(owner.id, undone.link());
+            }
+        }
+        for (Member member : members) {
+            member.body.hold(HELD);
+            member.riders.values().stream().filter(entity -> member.seats.containsKey(entity.getUUID()))
+                    .forEach(entity -> space.vessels().acting(() -> member.body.unseat(entity)));
+        }
+
+        for (Member member : members) {
+            member.copy = ModCalls.ask("body of vessel " + member.id, Optional.<PilotableBody>empty(),
+                    () -> member.body.changeWorld(to, member.target)).orElse(null);
+            if (member.copy == null && member.lasting) {
+                // Refusé malgré tout (un autre mod a annulé le changement de monde) : chacun est remis comme il était.
+                if (restore(run, members, byId, links)) {
+                    fail(run, "the craft could not change world", veiled);
+                } else {
+                    run.copied = true;
+                    pending.remove(id);
+                    lift(veiled, run);
+                }
+                return;
+            }
         }
         run.copied = true;
-        if (copy != null) {
-            space.vessels().adopt(id, copy);
-        }
-        space.vessels().setState(id, arrival);
-        if (copy == null) {
-            // Un corps qui ne dure pas : retiré ici, refait là-bas.
-            if (arrival instanceof VesselState.Travelling) {
-                space.vessels().travelPlace(id, target);
+        for (Member member : members) {
+            if (!member.vessel) {
+                continue;
             }
-            space.vessels().rebody(id);
+            if (member.copy != null) {
+                space.vessels().adopt(member.id, member.copy);
+            }
+            space.vessels().setState(member.id, member.arrival);
+            if (member.copy == null) {
+                // Un corps qui ne dure pas : retiré ici, refait là-bas.
+                if (member.arrival instanceof VesselState.Travelling) {
+                    space.vessels().travelPlace(member.id, member.target);
+                }
+                space.vessels().rebody(member.id);
+            }
         }
 
-        Vec3d origin = target.position();
-        // Ce qui est debout sur l'engin tourne avec lui s'il a tourné pendant l'attente.
-        Quat turn = target.orientation().multiply(now.orientation().conjugate());
-        for (Entity entity : riders.values()) {
-            Vec3d offset = seats.containsKey(entity.getUUID()) ? new Vec3d(0, 1, 0)
-                    : turn.rotate(new Vec3d(entity.getX(), entity.getY(), entity.getZ()).minus(now.position()));
-            SpaceServer.guard("passage of " + entity.getScoreboardName(),
-                    () -> carry(entity, to, origin.plus(offset)));
+        Set<UUID> carried = new HashSet<>();
+        for (Member member : members) {
+            // Ce qui est debout sur un engin tourne avec lui s'il a tourné pendant l'attente.
+            Quat turn = member.target.orientation().multiply(member.now.orientation().conjugate());
+            for (Entity entity : member.riders.values()) {
+                Vec3d offset = member.seats.containsKey(entity.getUUID()) ? new Vec3d(0, 1, 0)
+                        : turn.rotate(new Vec3d(entity.getX(), entity.getY(), entity.getZ())
+                                .minus(member.now.position()));
+                carried.add(entity.getUUID());
+                SpaceServer.guard("passage of " + entity.getScoreboardName(),
+                        () -> carry(entity, to, member.target.position().plus(offset)));
+            }
+            member.seats.forEach((entity, seat) -> space.vessels().wantSeat(member.id, entity, seat));
         }
-        seats.forEach((entity, seat) -> space.vessels().wantSeat(id, entity, seat));
         // Prévenu derrière le voile mais resté au départ : le voile se lève.
-        lift(veiled.stream().filter(entity -> !riders.containsKey(entity.getUUID())).toList(), run);
+        lift(veiled.stream().filter(entity -> !carried.contains(entity.getUUID())).toList(), run);
 
-        if (copy != null && motion != null) {
-            copy.unhold(HELD);
-            copy.setMotion(motion, order.keepSpin() ? spin : Vec3d.ZERO);
+        members.forEach(member -> {
+            // Refait par son fournisseur, un corps qui ne dure pas peut ne pas être encore là.
+            member.body = member.copy != null ? member.copy
+                    : member.vessel ? space.vessels().pilotable(member.id).orElse(null) : member.body;
+        });
+        tie(links, byId);
+        for (Member member : members) {
+            if (member.copy != null && member.motion != null) {
+                member.copy.unhold(HELD);
+                member.copy.setMotion(member.motion, order.keepSpin() ? member.spin : Vec3d.ZERO);
+            }
         }
-        // La flotte est écrite, mais pas les mondes : la note attend leur sauvegarde pour s'effacer.
-        Set<Id> unsaved = new HashSet<>(Set.of(Convert.dimension(run.from), Convert.dimension(to)));
-        Set<Id> earlier = awaiting.get(id);
-        if (earlier != null) {
-            unsaved.addAll(earlier);
+        // La flotte est écrite, mais pas les mondes : les notes attendent leur sauvegarde pour s'effacer.
+        for (Member member : members) {
+            if (!member.vessel) {
+                continue;
+            }
+            Set<Id> unsaved = new HashSet<>(Set.of(Convert.dimension(run.from), Convert.dimension(to)));
+            Set<Id> earlier = awaiting.get(member.id);
+            if (earlier != null) {
+                unsaved.addAll(earlier);
+            }
+            awaiting.put(member.id, unsaved);
         }
-        awaiting.put(id, unsaved);
         pending.remove(id);
-        EriniumSpace.LOGGER.info("[passage] vessel {} is in {}", id, order.at().dimension());
+        EriniumSpace.LOGGER.info("[passage] vessel {} is in {}{}", id, order.at().dimension(),
+                members.size() > 1 ? " with " + (members.size() - 1) + " docked to it" : "");
         ModCalls.tell("arrival of vessel " + id, order.arrived());
+        // Ceux qui voyageaient avec lui sont arrivés du même coup.
+        if (leader.departure instanceof VesselState.Travelling leg
+                && !(leader.arrival instanceof VesselState.Travelling)) {
+            for (Member member : members) {
+                if (member != leader && member.vessel && member.departure instanceof VesselState.Travelling) {
+                    ModCalls.tell("arrival of vessel " + member.id,
+                            () -> space.vessels().arrived(member.id, member.arrival, leg.to()));
+                }
+            }
+        }
     }
 
     /**
-     * Défait ce qui tient à l'engin et rend ce qu'il tenait. {@code null}, sans rien défaire, si un mod s'y oppose.
+     * Un des membres n'a pas pu partir : ceux déjà passés reviennent, chacun retrouve sa place, ses liens et son élan.
+     * Faux si l'un d'eux ne peut pas revenir : les notes restent, et la reprise amènera tout le monde à l'arrivée.
      */
-    @Nullable
-    private List<Undone> detach(FleetVessel vessel, PilotableBody body) {
-        List<BodyLink> links = space.vessels().linksOf(vessel.id(), body);
-        for (BodyLink link : links) {
-            if (!ModCalls.accepted(new VesselUndockEvent(space.vessels().view(vessel), link, null))) {
-                return null;
+    private boolean restore(Run run, List<Member> members, Map<UUID, Member> byId, List<Undone> links) {
+        boolean all = true;
+        for (Member member : members) {
+            if (member.copy == null) {
+                continue;
+            }
+            PilotableBody back = ModCalls.ask("body of vessel " + member.id, Optional.<PilotableBody>empty(),
+                    () -> member.copy.changeWorld(run.from, member.now)).orElse(null);
+            if (back == null) {
+                EriniumSpace.LOGGER.error("[passage] {} could not be brought back to {}", member.id,
+                        run.from.dimension().location());
+                all = false;
+                continue;
+            }
+            member.body = back;
+            member.copy = null;
+            if (member.vessel) {
+                space.vessels().adopt(member.id, back);
             }
         }
-        List<Undone> undone = new ArrayList<>();
-        links.forEach(link -> {
-            // Qui l'a faite, à lire avant que le service oublie la prise.
-            boolean byOther = !space.vessels().initiated(vessel.id(), link.socket())
-                    && link.otherVessel().map(other -> space.vessels().initiated(other, link.otherSocket())).orElse(false);
-            undone.add(new Undone(link, byOther));
-            space.vessels().acting(() -> body.undock(link.socket()));
-            space.vessels().unlinked(vessel.id(), link);
-        });
-        return undone;
+        if (!all) {
+            return false;
+        }
+        for (Member member : members) {
+            member.seats.forEach((entity, seat) -> space.vessels()
+                    .acting(() -> member.body.sit(seat, member.riders.get(entity))));
+            member.body.unhold(HELD);
+            member.body.setMotion(member.before, member.spin);
+        }
+        redock(links, byId);
+        return true;
     }
 
-    /** Une attache défaite pour un passage, et si elle avait été faite depuis l'autre bout. */
-    private record Undone(BodyLink link, boolean byOther) {
+    /** Refait les liens entre membres ; ceux qui ne prennent pas tout de suite sont retentés. */
+    private void tie(List<Undone> links, Map<UUID, Member> byId) {
+        for (Undone undone : links) {
+            Convoy.Tie tie = undone.tie();
+            if (tie == null) {
+                continue;
+            }
+            PilotableBody holder = byId.get(tie.holder()).body;
+            PilotableBody other = byId.get(tie.other()).body;
+            if (holder == null || other == null || !dock(tie, holder, other)) {
+                loose.add(new Loose(tie));
+            }
+        }
     }
 
     /**
      * Un passage qui n'a pas eu lieu : les attaches défaites sont refaites, avec ce que le corps sait refaire, depuis le
-     * bout qui les avait faites (AxionEngine garde les paramètres de la prise d'où l'attache part), et dites rétablies.
+     * bout qui les avait faites, et dites rétablies.
      */
-    private void redock(UUID vessel, PilotableBody body, List<Undone> links) {
+    private void redock(List<Undone> links, Map<UUID, Member> byId) {
+        tie(links, byId);
         for (Undone undone : links) {
             BodyLink link = undone.link();
+            if (undone.tie() != null) {
+                continue;
+            }
+            Member owner = byId.get(undone.owner());
+            if (link.anchor().isPresent()) {
+                boolean[] held = {false};
+                ModCalls.tell("anchor of a body", () -> space.vessels().acting(
+                        () -> held[0] = owner.body.anchor(link.socket(), link.anchor().get())));
+                if (held[0] && owner.vessel) {
+                    space.vessels().relinked(owner.id, link, false);
+                } else if (!held[0]) {
+                    EriniumSpace.LOGGER.warn("[passage] the anchor {} could not be made again", link.socket());
+                }
+                continue;
+            }
+            // Vers l'extérieur du convoi.
             PilotableBody other = link.otherVessel().flatMap(space.vessels()::pilotable).orElse(null);
             if (other == null) {
                 EriniumSpace.LOGGER.warn("[passage] the link {} could not be made again: nothing to hold it to",
                         link.socket());
                 continue;
             }
+            boolean byOther = undone.byOther();
             DockResult[] result = {DockResult.REFUSED};
             ModCalls.tell("dock of a body", () -> space.vessels().acting(
-                    () -> result[0] = undone.byOther() ? other.dock(link.otherSocket(), body, link.socket())
-                            : body.dock(link.socket(), other, link.otherSocket())));
+                    () -> result[0] = byOther ? other.dock(link.otherSocket(), owner.body, link.socket())
+                            : owner.body.dock(link.socket(), other, link.otherSocket())));
             if (DockResult.DOCKED.equals(result[0])) {
-                space.vessels().relinked(vessel, link, undone.byOther());
+                space.vessels().relinked(owner.id, link, byOther);
             } else {
                 EriniumSpace.LOGGER.warn("[passage] the link {} could not be made again: {}", link.socket(),
                         result[0].reason());
             }
         }
+    }
+
+    /** Refait un lien du convoi et le dit aux véhicules qu'il tient ; faux s'il n'a pas pris. */
+    private boolean dock(Convoy.Tie tie, PilotableBody holder, PilotableBody other) {
+        UUID holds = holder.key().orElse(null);
+        UUID held = other.key().orElse(null);
+        boolean there = holds != null && held != null && ModCalls.ask("links of a body", List.<BodyLink>of(),
+                holder::links).stream().anyMatch(link -> link.socket().equals(tie.socket())
+                        && link.otherBody().map(held::equals).orElse(false));
+        DockResult[] result = {there ? DockResult.DOCKED : DockResult.REFUSED};
+        if (!there) {
+            ModCalls.tell("dock of a body", () -> space.vessels().acting(
+                    () -> result[0] = holder.dock(tie.socket(), other, tie.otherSocket())));
+        }
+        if (!DockResult.DOCKED.equals(result[0])) {
+            return false;
+        }
+        boolean holderVessel = space.vessels().record(tie.holder()).isPresent();
+        boolean otherVessel = space.vessels().record(tie.other()).isPresent();
+        if (holderVessel) {
+            space.vessels().relinked(tie.holder(), BodyLink.builder(tie.socket())
+                    .otherVessel(otherVessel ? tie.other() : null).otherBody(held).otherSocket(tie.otherSocket())
+                    .build(), false);
+        } else if (otherVessel) {
+            space.vessels().relinked(tie.other(), BodyLink.builder(tie.otherSocket()).otherBody(holds)
+                    .otherSocket(tie.socket()).build(), false);
+        }
+        return true;
+    }
+
+    /** Un lien qu'on n'a pas encore pu refaire. */
+    private static final class Loose {
+        private final Convoy.Tie tie;
+        private int left = INSIST_TICKS;
+
+        private Loose(Convoy.Tie tie) {
+            this.tie = tie;
+        }
+    }
+
+    /** Le corps d'un membre, véhicule ou non. */
+    @Nullable
+    private PilotableBody member(UUID id) {
+        return space.vessels().record(id).isPresent() ? space.vessels().pilotable(id).orElse(null)
+                : AxionBridge.loose(id).orElse(null);
     }
 
     /** Le voile levé pour ceux qui l'attendent : un client resterait couvert jusqu'à son délai sans cela. */
@@ -548,12 +921,17 @@ final class Passages {
             return;
         }
         lift(veiled, run);
+        for (UUID follower : run.followers) {
+            if (!awaiting.containsKey(follower)) {
+                space.vessels().clearPassage(follower);
+            }
+        }
         if (run.previous != null) {
             space.vessels().notePassage(id, run.previous);
         } else if (!awaiting.containsKey(id)) {
             space.vessels().clearPassage(id);
         }
-        blocked.put(id, ticks + RETRY_TICKS);
+        blocked.put(id, ticks + SpaceConfig.PASSAGE_RETRY_TICKS.get());
         EriniumSpace.LOGGER.info("[passage] vessel {} stays: {}", id, reason);
         ModCalls.tell("failed passage of vessel " + id, run.order.failed());
     }
@@ -593,6 +971,86 @@ final class Passages {
             body.unhold(HELD);
         }
         space.vessels().clearPassage(id);
+    }
+
+    /**
+     * Les notes d'un convoi, d'avant un arrêt : une fois tous les engins là, si l'un est arrivé les autres le
+     * rejoignent, sinon tous restent ; puis les liens sont refaits. Rien ne se décide tant qu'il en manque un.
+     */
+    private void resolve(UUID leader, Passage note, Convoy convoy) {
+        Map<UUID, Passage> notes = new LinkedHashMap<>();
+        notes.put(leader, note);
+        convoy.followers().forEach(id -> space.vessels().passageNote(id).ifPresent(found -> notes.put(id, found)));
+        notes.keySet().removeIf(id -> space.vessels().record(id).isEmpty());
+        Map<UUID, PilotableBody> bodies = new LinkedHashMap<>();
+        boolean missing = false;
+        List<UUID> ids = new ArrayList<>(notes.keySet());
+        ids.addAll(convoy.towed().keySet());
+        for (UUID id : ids) {
+            PilotableBody body = member(id);
+            if (body == null) {
+                missing = true;
+            } else {
+                bodies.put(id, body);
+            }
+        }
+        if (notes.isEmpty()) {
+            space.vessels().clearPassage(leader);
+            return;
+        }
+        if (missing) {
+            if (ticks - searching.computeIfAbsent(leader, unused -> ticks) < SEARCH_TICKS) {
+                notes.values().forEach(each -> {
+                    load(each.at());
+                    departure(each).ifPresent(this::load);
+                });
+                convoy.towed().values().forEach(this::load);
+            }
+            return;
+        }
+        searching.remove(leader);
+        Id destination = note.at().dimension();
+        boolean arrived = bodies.values().stream().anyMatch(body -> body.location().dimension().equals(destination));
+        if (arrived) {
+            ServerLevel to = Convert.level(space.server(), destination);
+            for (Map.Entry<UUID, PilotableBody> entry : bodies.entrySet()) {
+                WorldPos at = notes.containsKey(entry.getKey()) ? notes.get(entry.getKey()).at()
+                        : convoy.towed().get(entry.getKey());
+                if (entry.getValue().location().dimension().equals(destination)) {
+                    continue;
+                }
+                PilotableBody copy = to == null ? null : ModCalls.ask("body of vessel " + entry.getKey(),
+                        Optional.<PilotableBody>empty(), () -> entry.getValue().changeWorld(to, at)).orElse(null);
+                if (copy == null) {
+                    load(at);
+                    return;
+                }
+                entry.setValue(copy);
+            }
+        }
+        notes.forEach((id, each) -> {
+            PilotableBody body = bodies.get(id);
+            space.vessels().setState(id, arrived ? each.arrival() : each.departure());
+            space.vessels().adopt(id, body);
+            if (arrived) {
+                each.seats().forEach((entity, seat) -> space.vessels().wantSeat(id, entity, seat));
+            }
+            VesselState state = space.vessels().record(id).orElseThrow().state();
+            if (state instanceof VesselState.Flying || state instanceof VesselState.Landed) {
+                body.unhold(HELD);
+            }
+        });
+        for (Convoy.Tie tie : convoy.ties()) {
+            PilotableBody holder = bodies.get(tie.holder());
+            PilotableBody other = bodies.get(tie.other());
+            if (holder != null && other != null && !dock(tie, holder, other)) {
+                loose.add(new Loose(tie));
+            }
+        }
+        convoy.followers().forEach(space.vessels()::clearPassage);
+        space.vessels().clearPassage(leader);
+        EriniumSpace.LOGGER.warn("[passage] vessel {} and what was docked to it were found {}", leader,
+                arrived ? "arrived, or brought to where the others are" : "where they left from");
     }
 
     /** La place que le véhicule avait au départ, quand l'état d'avant la dit. */

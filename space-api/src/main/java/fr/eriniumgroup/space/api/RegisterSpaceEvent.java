@@ -58,7 +58,8 @@ import net.minecraftforge.fml.event.IModBusEvent;
  * }</pre>
  *
  * <p>Deux déclarations du même identifiant dans le même registre lèvent {@link IllegalStateException}, qui nomme les
- * deux mods. Un identifiant prend l'espace de noms de son mod. Le moteur en publie la seule implémentation.
+ * deux mods, sauf à dire qu'on remplace ({@link #replacing}). Un identifiant prend l'espace de noms de son mod. Le
+ * moteur en publie la seule implémentation.
  */
 public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
 
@@ -528,4 +529,21 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @throws IllegalArgumentException si la clé n'existe pas, ne vaut pas par lieu, ou si la valeur ne lui convient pas
      */
     public abstract void setting(String path, Id dimension, Object value);
+
+    /**
+     * Les déclarations faites ici prennent la place de celles du même identifiant, d'un autre mod ou du moteur, que
+     * celles-ci soient faites avant ou après, à cette occasion seulement. De deux remplacements d'un même identifiant,
+     * le dernier l'emporte : ordonner les mods avec {@code ordering} dans {@code mods.toml}. Le journal nomme ce qui est
+     * remplacé. Les fichiers ({@code eriniumspace:files}) sont ouverts par le moteur et ne se remplacent pas : nommer
+     * un autre support dans {@code storage.backend}.
+     *
+     * @param declarations les appels à cet événement
+     */
+    public abstract void replacing(Runnable declarations);
+
+    /**
+     * Garde le moteur éveillé même si aucun mod ni data pack ne déclare rien : un mod qui ne se sert que de l'API en
+     * cours de jeu. Le réglage {@code keepAwake} fait de même.
+     */
+    public abstract void keepAwake();
 }

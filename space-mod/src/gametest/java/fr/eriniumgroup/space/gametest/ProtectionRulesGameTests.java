@@ -205,6 +205,42 @@ public final class ProtectionRulesGameTests {
         helper.succeed();
     }
 
+    /** Ce qui n'est pas vivant, et le porte-armure, ne subit rien non plus là où le type refuse tout dégât. */
+    @GameTest(template = "empty", batch = "protection_rules", timeoutTicks = 100)
+    public static void aTypeMayKeepObjectsFromDamage(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos at = new BlockPos(1, 2, 1);
+        List<net.minecraft.world.entity.Entity> things = List.of(helper.spawn(EntityType.BOAT, at),
+                helper.spawn(EntityType.MINECART, at), helper.spawn(EntityType.END_CRYSTAL, at),
+                helper.spawn(EntityType.ARMOR_STAND, at),
+                helper.spawnItem(net.minecraft.world.item.Items.STICK, 1.5f, 2, 1.5f));
+        things.forEach(thing -> thing.setNoGravity(true));
+        List<String> asked = new ArrayList<>();
+        Consumer<RegionProtectionEvent> listener = event -> {
+            if (event.access().action().equals(RegionType.HARM)
+                    && event.access().target().filter(things::contains).isPresent()) {
+                asked.add(event.allowed() ? "allowed" : "refused");
+            }
+        };
+        MinecraftForge.EVENT_BUS.addListener(listener);
+        Region peace = region(helper, PEACE, new BlockPos(0, 0, 0), new BlockPos(2, 4, 2));
+        List<Boolean> hit = things.stream().map(thing -> thing.hurt(level.damageSources().generic(), 1000)).toList();
+        boolean kept = things.stream().allMatch(net.minecraft.world.entity.Entity::isAlive);
+        space(helper).regions().remove(peace.id());
+        MinecraftForge.EVENT_BUS.unregister(listener);
+        // Hors de la région, les mêmes coups les détruisent : c'est bien elle qui les gardait.
+        things.forEach(thing -> thing.hurt(level.damageSources().genericKill(), 1000));
+        things.forEach(thing -> thing.hurt(level.damageSources().generic(), 1000));
+        boolean gone = things.stream().noneMatch(net.minecraft.world.entity.Entity::isAlive);
+        things.forEach(net.minecraft.world.entity.Entity::discard);
+        helper.assertTrue(kept && hit.stream().noneMatch(Boolean::booleanValue), "damaged in a peaceful region: " + hit
+                + ", kept " + kept);
+        helper.assertTrue(asked.size() == things.size() && asked.stream().allMatch("refused"::equals),
+                "RegionProtectionEvent said " + asked);
+        helper.assertTrue(gone, "nothing harms them outside the region either");
+        helper.succeed();
+    }
+
     /** Un type peut refuser tout dégât : monstres, chutes, joueurs ; hors de sa région rien ne change. */
     @GameTest(template = "empty", batch = "protection_rules", timeoutTicks = 100)
     public static void aTypeMayRefuseEveryHarm(GameTestHelper helper) {

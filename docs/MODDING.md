@@ -144,6 +144,19 @@ Its use of the environment, to copy from:
 | A storm with conditions, a meteor alert chained to a shower | `server/Events`, `server/Showers` |
 | Distant craft, meteor trails, dust in flight, the nebula | `client/ExampleSky`, `client/Nearby` |
 
+**Taking someone else's place.** A second declaration under an id already taken stops the game, naming both mods. To
+replace on purpose what the engine or another mod declared — a type, a law, a provider, a rule — declare it inside
+`event.replacing(() -> event.vesselType(...))`: yours counts whichever mod comes first, and of two replacements the last
+one wins. The server log says each replacement. The one thing that cannot be replaced is the storage of the engine's own
+files (`storageBackend` takes a new id, chosen by the setting `storage.backend`).
+
+**Without a declaration.** The engine sleeps when no mod and no data pack gives it anything. A mod that only listens to
+its events or calls its services says `event.keepAwake()`.
+
+**Commands and messages.** `permissions.disabled_commands` hides any subcommand of `/space`, or all of it. What the
+commands say is sent as translation keys `eriniumspace.command.*` with the English text as fallback: a mod or a resource
+pack translates or rewords them (the example mod's `lang` files list every key).
+
 ## Space event types (Java)
 
 A space event is something that happens in the universe: a comet, a storm, a wreck drifting by. Register the type on
@@ -579,7 +592,13 @@ What is sent is decided on the server:
   is anchored to it, and the state of a vehicle that is there or going there.
 - `clientData` of the types: the only data of yours a client gets. `data()` stays on the server.
 - `RegionType.mirrored()`: `RegionView.miniature()` gives the rough shape of the blocks, refreshed as the game saves
-  chunks.
+  chunks. `miniatureCubes(region)` says how many cubes it may hold (2 000), `miniatureCubeSize(region)` how fine they
+  may be (4 blocks; 1 is block by block). The first byte of the miniature is the power of two of a cube's side, then
+  come three big-endian `short` per cube, its position in cubes from the centre of the first box.
+
+Nothing sent has a size limit of ours: what does not fit in one packet travels in parts and is put together again before
+your code sees it (client data of any size, any number of destinations, a miniature of any size, the data of a veil or
+of a meteor). It still costs what it weighs, on each sync that changes it.
 
 Things whose mod is missing are not sent. `DestinationType.anchor` and `TrajectoryPlanner.position` also run on the
 client, to place what it sees: keep them free of server-only state.
@@ -587,6 +606,14 @@ client, to place what it sees: keep them free of server-only state.
 A passage between worlds is hidden only if asked for: declare a `PassageVeil` in `RegisterSpaceClientEvent` (mod bus,
 client only) and name it in `TransitRequest.effect`. The engine asks for `eriniumspace:atmosphere` when entering or
 leaving an atmosphere.
+
+Your veil also says how long the client waits (`PassageVeil.giveUpSeconds`, `terrainTimeoutSeconds`,
+`hardLimitSeconds`, `settleSeconds`), and the server's waits are the settings `transit.timeoutSeconds`,
+`vessels.passageTimeoutSeconds` and `vessels.passageRetryTicks`: raise both sides for a slow world generation.
+
+**Sounds and pressure.** `RegisterSpaceClientEvent.vacuumSound(rule)` adds a `VacuumSoundRule` over the engine's (which
+follows the client setting `environment.client.vacuumSound`): it is asked for every sound that starts, with the pressure
+around the player, and decides whether it is heard.
 
 A passage with a player waits `transit.playerMinimumTicks` (44) before it moves anyone, the time a veil takes to cover
 the screen; `TransitRequest.minimumTicks(n)` asks for more, or for less (the player then sees the change of world: your
@@ -633,7 +660,7 @@ MeteorSpec spec = MeteorSpec.builder(Id.parse("yourmod:iron"), new Vec3d(x, 400,
         .block("yourmod:meteor_rock")          // what is seen flying; none: nothing is drawn
         .particle("minecraft:large_smoke", 6)  // its trail for the players nearby
         .resource("minecraft:iron_ore", 12)    // what the built-in crater leaves at its bottom
-        .data(myTag)                           // yours, up to 32 KiB, sent to the clients with the announcement
+        .data(myTag)                           // yours, any size, sent to the clients with the announcement
         .build();
 Meteor meteor = SpaceApi.require(server).meteors().spawn(level, spec);
 ```
@@ -791,12 +818,20 @@ A `VesselType` names the AxionEngine definition of its body (`definition`), or a
     (the refusal is the translation key `eriniumspace.dock.not_allowed`, to translate in your mod), and an attach
     between two vessels of the engine asks `VesselDockEvent` (`by` is the player, empty for another mod). A detach by
     gesture is not offered to `VesselUndockEvent` (D6).
-  - Docked vessels are one body for AxionEngine: moving one (`moveTo`, recentring) moves them all, and whoever
-    stands on or sits in any of them, turned with them when the orientation changes. A docked vessel is therefore not
-    moved on its own by `land` (in its own world) or `fly` (inside the flight zone): both answer `SpaceRefusedException`
-    (`BUSY`) before any event, `undock` first. A vessel that changes world is undocked first (`VesselUndockEvent`, `by`
-    empty) and the links are lost if it goes (a failed passage docks them again, from the end that had made them, and
-    tells both vessels `Restored`).
+  - **Docked vessels move as one.** Moving one (`moveTo`, recentring, `land`, `fly`, take-off, atmosphere exit and
+    entry, voyages) takes everything tied to it, directly or through others: same relative places, same crews on their
+    seats, whoever stands on any of them, and, for a change of world, the links undone and made again on the other side.
+    A vehicle's loose loads (winch load, crate) come too, changing world with it (`VesselTowLoadEvent`, per load:
+    `setFollows(false)` leaves it, cancel stops the move). The vehicle you move decides where; the others get the state
+    that goes with its own (flying beside it, landed beside it, travelling with it), and `VesselPlaceEvent` is posted
+    for each.
+  - **What follows is yours to choose.** `VesselTowEvent` is posted for each docked vehicle before anything is touched:
+    `setFollows(false)` leaves that one (and what only it holds) behind, its link to the set undone with
+    `VesselUndockEvent`; cancel the event to stop the whole move. The server setting `vessels.dockedMoveTogether = false`
+    makes "behind" the default. Cancel the `VesselUndockEvent` of a link that must be undone and nothing moves.
+  - The whole set passes or none does: if one body cannot change world (`canChangeWorld`, or a `changeWorld` that fails),
+    all stay, or come back, and are tied again (`VesselLinkEvent.Restored`). After a stop in the middle, the set is
+    brought together where the first of them arrived, then tied again.
 - **Energy**: `PilotableBody.energy()` lists the stores the body declares (name, carrier, amount, capacity); empty for a
   body without any. `setEnergy(store, amount)` and `fillEnergy(store, carrier, amount)` act on one. `/space energy
   <vessel>` reads them.
@@ -857,11 +892,12 @@ A pilotable craft goes from a surface to the flight zone and back with its crew,
 - `travel`, `park`, `release`, `land` and `fly` take the craft with them; during a trip it waits, held, in the zone.
   Without a flight zone, a craft whose body lasts cannot leave its world (`UNREACHABLE`).
 - **A vessel whose craft is between two worlds refuses `travel`, `park`, `release`, `land`, `fly` and `abort` (`BUSY`).**
-- Attachments are undone first (`VesselUndockEvent`, cancel it to keep the craft where it is), and only once the body has
-  said it can change world. If the change then fails, the attachments to another vessel's body are made again with
+- What is docked to the craft goes with it (see **Coupling**). Attachments that cannot go (to a block, or to a vehicle
+  left behind) are undone first (`VesselUndockEvent`, cancel it to keep the craft where it is), and only once every body
+  has said it can change world. If the change then fails, the attachments to another vessel's body are made again with
   `PilotableBody.dock`, from the end that had made them when the service knows it (a link read back after a restart
-  is made again from the end in transit); one anchored to a block cannot be made again through the API and stays
-  undone. Both vessels are told `VesselLinkEvent.Restored` for each link made again. A failed passage
+  is made again from the end in transit); one anchored to a block is made again with
+  `PilotableBody.anchor` (the engine's AxionEngine body has it; write it in your own body). Both vessels are told `VesselLinkEvent.Restored` for each link made again. A failed passage
   puts the crew back in their seats and lifts the veil of every client. `EntityTravelToDimensionEvent` is posted for
   AxionEngine craft; cancelling it leaves craft and crew where they were.
 - The craft arrives as it is at the moment of the copy, not as it was when the passage was asked: the veil lasts, and a
@@ -897,7 +933,8 @@ Overworld included.
   command, or a surface that declares one): **every world without a law of its own then follows the Overworld's law**, as
   they follow its time and weather otherwise. The Overworld's data is not replaced: the engine writes the day after each
   of its ticks and the weather at each reading, so a `/time set` or a sleep is taken back. A
-  weather cannot be set where the dimension type has no sky (`has_skylight: false`), because Minecraft makes none there.
+  world without sky (`has_skylight: false`) or under a roof takes a weather too: rain and lightning follow the highest
+  block of a column and the biome, as elsewhere, so nothing falls under a roof.
 - Built-in laws, under `eriniumspace:`: `body_rotation` (`{body, ticksPerDay, phase}`: the day follows the rotation
   period of the body, by default the one this world is the surface of), `fixed` (`{time}`), `fixed_weather` (`{rain,
   thunder}`), `seeded_cycle` (`{period, rain, thunder}`: weather drawn from the seed of the world and the universe
@@ -1116,7 +1153,7 @@ space.structures().exportVanilla(id, path);        // a structure block can load
   entities of the zone without identity (`UUID`, `Pos`). A place a region mask leaves out is **empty** (`eriniumspace:void`),
   which is not air: a placement lays air on air and leaves an empty place alone.
 - **What a plan leaves out, and says so in `job.notes()`**: players, always; entities that do not save; the data of a block
-  over 1 MiB (its state is kept). Entities that are passengers are saved with their vehicle. A leash held by a fence knot
+  over `structures.maxDataBytes` (its state is kept). Entities that are passengers are saved with their vehicle. A leash held by a fence knot
   or by an entity **of the zone** is kept; one held outside is not (named in `job.notes()`). Other references to a place in
   the world, written inside block or entity data, are **kept as written** and not rewritten.
 - **Block by block.** `processor(StructureProcessor)` on a capture, a placement or a move sees every block (state and
@@ -1215,7 +1252,7 @@ job.cancel();                                      // ROLLING_BACK, then CANCELL
   same identifier undoes what the present worlds allow (a world that is missing is waited for; its part is undone when it
   comes back), then retries. `/space structure jobs` shows it and says which world it waits for.
 - **A move never moves or discards a player**: players in the zone stay, a player riding a moved entity is set down (named in
-  `skipped`). A move whose block data cannot be carried (over 1 MiB, or not savable) **fails before writing anything**. Its
+  `skipped`). A move whose block data cannot be carried (over `structures.maxDataBytes`, or not savable) **fails before writing anything**. Its
   entities are taken one batch at a time, alive, and copied and removed in the same step: one that is gone by then is not
   copied. An entity too big to journal is left where it is and named.
 - **Events** (on `MinecraftForge.EVENT_BUS`, server thread): `StructureStartEvent` (cancelable; before the first write, a
@@ -1256,17 +1293,17 @@ answer, so another mod can change it.
 
 ### What is protected, and what is not
 
-| Protected by the engine | Not protected (the engine cannot see it) |
-|---|---|
-| Everything Forge reports as an event (list above) | Pipes, conveyors, cables, item or fluid transport of other mods |
-| Hoppers and hopper minecarts (cause `RegionType.ITEMS`) | `Level.setBlock` called directly by a mod, unless the region type asks (below) |
-| Dispensers, fire, fluids, falling blocks (targeted mixins) | Contraptions that move blocks themselves (Create-like), or growth that comes from outside the region |
-| Fake players (machines) of mods that follow the rule below | A mod that does not ask, whatever it is |
+| Always | When the region type asks | Never |
+|---|---|---|
+| Everything Forge reports as an event (list above) | `guardsModChanges()`: every block a mod changes itself (`setBlock`, a write into a chunk section), contraptions included | Pipes, conveyors, cables, item or fluid transport of other mods: Forge says nobody who takes |
+| Hoppers and hopper minecarts (cause `RegionType.ITEMS`) | `guardsNaturalChanges()`: what vanilla does by itself from outside (tree growth, spreading, bubble columns), and the snow and ice of the weather | |
+| Dispensers, fire, fluids, falling blocks (targeted mixins) | | |
+| Fake players (machines) of mods that follow the rule below | | |
 
-This is a **documented limit, not a universal interception**: a mod that moves items without an event can only be held back
-by that mod asking the engine first (`RegionService.mayChange`, below). A hopper is stopped by a mixin that applies only
-while no other mod has replaced the same code: if it did not apply, the engine says so once in the log (`Another mod replaced
-code of ... (eriniumspace$eject did not apply)`) and hoppers are then free.
+A mod that moves items without an event can only be held back by that mod asking the engine first
+(`RegionService.mayChange`, below). A hopper is stopped by a mixin that applies only while no other mod has replaced the
+same code: if it did not apply, the engine says so once in the log (`Another mod replaced code of ...
+(eriniumspace$eject did not apply)`) and hoppers are then free.
 
 ### Who is protected, and against what
 
@@ -1275,13 +1312,14 @@ Each of these is the type's to decide; the defaults are what most games want.
 - `protects(region, entity)`: whether an entity of the region is protected against a player's hits, uses and projectiles,
   and against explosions (which then ask `mayAffect`, cause `EXPLOSION`). Default: everything except players and monsters.
   Return `true` for them too to protect players and monsters as well.
-- `mayHarm(region, access)`: whether a living entity of the region may be hurt at all, asked for every damage Forge
-  announces (`LivingAttackEvent`: blows, projectiles, explosions, falls, fire, monsters). Action `RegionType.HARM`,
-  `access.target()`, `access.actor()`, `access.damage()`. Default: yes. Returning `false` makes a safe zone; returning
-  `false` when the damage comes from a player forbids PvP. `/kill` and the void go through it too: let them by with
+- `mayHarm(region, access)`: whether an entity of the region may be damaged at all, whatever the damage: blows,
+  projectiles, explosions, falls, fire, monsters. Living entities are asked through Forge's `LivingAttackEvent`; frames,
+  paintings, boats, minecarts, end crystals, dropped items, experience orbs and armour stands are asked where Minecraft
+  asks them whether they are invulnerable (mixin), so a mod's entity that follows that habit is covered too. Action
+  `RegionType.HARM`, `access.target()`, `access.actor()`, `access.damage()`. Default: yes. Returning `false` makes a safe
+  zone (an owner cannot break their own boat in it either: look at `access.actor()`); returning `false` when the damage
+  comes from a player forbids PvP. `/kill` and the void go through it too: let them by with
   `access.damage().get().is(DamageTypeTags.BYPASSES_INVULNERABILITY)`.
-- Non-living entities (frames, minecarts) get no damage event from Forge: `protects` covers them against players,
-  projectiles and explosions, not against the rest.
 
 ```java
 @Override
@@ -1318,9 +1356,12 @@ in the order they were declared.
 
 A zone that a structure job holds refuses these changes too, for every mod. Beyond that,
 a region type that answers `guardsModChanges()` with `true` also has the engine judge every block a mod changes without a
-Forge event (`Level.setBlock`, `LevelChunk.setBlockState`, a write into a chunk section). Refused, the block does not change
-and `setBlock` answers `false`. Vanilla alone (growth, water, redstone) is not judged there: its mechanisms are protected
-above. The change is judged with action `RegionType.MOD_CHANGE`: `access.previous()`, `access.state()` (the new one),
+Forge event (`Level.setBlock`, `LevelChunk.setBlockState`, a write into a chunk section or into its palette). Refused,
+the block does not change and `setBlock` answers `false`. Vanilla alone (growth, water, redstone) is not judged there: its mechanisms are protected
+above. A type that answers `guardsNaturalChanges()` has it judged too, whenever a block, a fluid, an entity or a player is
+acting (`access.mod()` is then `minecraft`): a tree planted outside no longer grows into the region, while the region's
+own farms still work. Snow and ice laid by the weather start from the place they take: let by default, refused by a type
+that looks at `access.state()`. The change is judged with action `RegionType.MOD_CHANGE`: `access.previous()`, `access.state()` (the new one),
 `access.mod()` (the mod id, or `mixin` for code a mod added to the game), and what was running:
 
 | What was running | Judged by |
@@ -1336,9 +1377,8 @@ player included. A type may also trust some mods: `access.mod().filter("mymod"::
 `RegionProtectionEvent`. `protection.guardDirectChanges = false` turns it all off.
 
 **Cost.** When no registered type asks, a block change costs one field read more. Where a type watches, a change by a mod
-walks the call stack: measured on the mini PC by `BlockGuardGameTests.theGuardCostIsSaid`, roughly 21 µs per judged
-`setBlock` against 0.5 to 0.8 µs outside any region (one run, not a benchmark). Not seen: a write straight into a section's
-palette (`getStates().set`), which skips the section.
+walks the call stack: measured on the mini PC by `BlockGuardGameTests.theGuardCostIsSaid` over two runs, 21 to 35 µs per
+judged `setBlock` (18 µs per judged palette write) against 0.5 to 1.5 µs outside any region (not a benchmark).
 
 ### Machines are fake players
 
@@ -1593,77 +1633,44 @@ visited: remove one yourself with `DimensionService.remove`.
 
 ## Limits
 
-What the engine cannot do, as opposed to what it has not been asked to do yet. Each item says where it comes from.
+Only what Minecraft or AxionEngine do not allow. Everything else the engine leaves to you, through a setting or the API.
 
-**Worlds.**
-- A new dimension type, biome or damage type cannot be created during play (Minecraft synchronises those registries to
-  clients when they connect). A created world reuses a type and biomes declared in advance; the *terrain* is free.
-- A created world is not in the frozen `LEVEL_STEM` registry; `DimensionService.all()` lists both kinds and `stem(key)`
-  gives its stem. The type of a world never changes: remove it and create it again under another key.
-- The client shows one difficulty, the server's, whatever a world has of its own.
-- With a clock on a world, sleeping does not skip the night unless `dimensions.sleepSkipsClockedNights` is `true`. A clock that
-  does not run at one tick per tick may look jerky on a client (the client advances by itself between two updates, every 20
-  ticks); not judged on a real client yet.
-- Command suggestions (`/execute in …`) of a client that was already connected do not know a world created after it connected.
-- Memory and start-up time grow with the number of **loaded** worlds. The engine caps them (`dimensions.maxLoaded`) and unloads
-  surface worlds at rest; the real cost per world is in the measurements, it is not a promise.
+**Minecraft and Forge.**
+- A new dimension type, biome or damage type cannot be created during play: those registries are sent to a client when it
+  connects. A created world reuses a type and biomes declared in advance; its terrain is free.
+- A created world is not in the `LEVEL_STEM` registry, which is frozen and written into `level.dat`: code that walks that
+  registry does not see it (`DimensionService.all()` and `stem(key)` do). The type of a world never changes: remove it and
+  create it again under another key.
+- A client shows one difficulty, the server's. A client that was already connected does not suggest, in its commands, a
+  world created since.
+- Gravity has a strength and a sign, not a direction: players and entities only fall up or down, and nobody walks on the
+  side of a round body.
+- A client shows one world at a time; a world is at most 4064 blocks tall and about 60 million wide.
+- Nothing runs while the server is stopped.
+- Pipes and conveyors of other mods take from an inventory through capabilities, with no event: no one can tell who is
+  taking, so a region cannot hold them back. A mod that moves things asks first (`RegionService.mayChange`).
+- A removed mod or pack takes its dimension types with it: a world made from them no longer loads (see below).
+- Minecraft announces a save before the region files are written: a power cut in that instant can lose the last writes of
+  a finished construction job. Likewise, two worlds are saved one after the other: stopped hard between the two, a craft
+  that was changing world may be on the disk of one only.
 
-**Gravity, air and craft.** The six things that are not possible today:
-
-1. **No oriented gravity for players**: Minecraft only knows "down"; gravity is a strength, not a direction.
-2. **No zone gravity on players through AxionEngine**: the engine applies its own attribute to them, without the
-   continuity of a real physics.
-3. **No gravity centred on a body for craft** before AxionEngine has it: a force pushed every tick stands in for it.
-4. **A zone given to AxionEngine is a static box or sphere**: a moving zone is posted again, a free shape approximated,
-   and AxionEngine takes **64 zones at most** per world, all mods together.
-5. **No impact damage by the engine** from a meteor, on a craft or anything else: a craft gets an impulse, and a mod
-   does the damage from the hit events.
-6. **A sealed volume is measured by walking blocks**: bounded by `environment.volume.maxBlocks`, checked again after a
-   broken or placed block, a piston or an explosion, and at its own pace otherwise (a liquid, a door, fire, a block a mod
-   writes), unless the mod asks (`VolumeService.recheck`).
-
-**More on gravity and air.**
-- Minecraft writes the gravity of items, arrows and falling blocks in its code: the engine pushes them every tick, on
-  the server and on the clients it tells.
-- A non-living entity of another mod that falls by its own code keeps the gravity of Earth until its type is tagged
-  `eriniumspace:falls` or designated (`RegisterSpaceEvent.fallingEntities`). Living things follow through
-  `forge:entity_gravity`.
-- Fake players are neither weighed nor suffocated.
-- By default, craft of AxionEngine do not feel regions, nor zones attached to a craft or to a point of space; and only
-  zones visible to players reach them, unless `environment.axion.hiddenZones`. `environment.axion.localGravity` gives
-  them the gravity of all of these (not their air).
-- The atmosphere brakes craft of AxionEngine only: a body of your own (`VesselBodyProvider`) reads the air from
-  `EnvironmentService.at` and brakes itself.
-- A craft in a flight world near a body is pulled by it, but its vehicle controller reads a zero gravity: the skiff of
-  the example does not hover there: released, it falls toward the planet, and braking it still sinks slowly.
-  A mod that wants a craft to hover takes the pull away with `radialGravityRule` ("Deciding the pull of one craft").
-
-**Protection.**
-- Transport by capabilities (pipes, item, fluid and energy conveyors) is not seen; blocks a mod changes directly are only
-  judged in region types that ask (`guardsModChanges`) and in zones a structure job holds. A mod that moves things asks
-  first: `RegionService.mayChange`.
-- A fake player a mod keeps after its world is closed holds that world in memory: give it back (see above).
-
-**Constructions.**
-- A craft of AxionEngine cannot be captured yet (the engine has no `capture()` / `restore()`); a placement or a move refuses a zone
-  that holds one (`IN_USE`).
-- A plan is placed like `/place` unless the request asks `updateNeighbors(true)`. Only a craft whose entity touches a zone is seen, because
-  AxionEngine does not give the extent of a craft.
-- Residual durability window: the journal of a finished job is dropped once every world it touched has received a Minecraft save
-  event, which is posted before the region files are really written; a power cut in that instant can lose the job's last
-  writes (its length is the I/O worker's latency, not measured).
-
-**Surfaces and the procedural universe.**
-- A surface world made by the engine is removed by it only if `surfaces.reclaimUnvisited` is on (off by default) and nobody ever
-  visited nor changed it; a surface a player changed is never regenerated. A changed `template`, `seed` or law in a
-  definition does not touch a world that already exists.
-- A player logging in to a world the engine had unloaded makes it reopen at that moment, which costs the opening of a world
-  during the login; with `dimensions.maxLoaded` met and nothing to evict, he is sent to the Overworld spawn.
-- The game tests run on one server that is never restarted: the reopening of a recorded state after a real restart is covered
-  by unit tests on the stored format, not by a test that stops and starts the game.
-- The preparation distance (`surfaces.prepareFactor`) and the idle delay (`dimensions.unloadIdleSeconds`) are starting values, not
-  measured ones.
-- Generated bodies are materialised by a sweep every second; the cells realised are read whole at start-up.
+**AxionEngine** (each is a request in `BESOINS-AXIONENGINE.md`; the engine will use it when it ships).
+- A craft cannot be captured nor copied (M10): a construction capture, placement or move refuses a zone that holds one.
+  AxionEngine does not say how big a craft is: only a craft whose entity is in the zone is seen.
+- Nothing damages a craft from outside (M6): a meteor gives it an impulse, and the hit events are yours.
+- The air a craft feels is given to AxionEngine as fixed boxes and spheres, at most 64 per world for all mods, with one
+  exponential profile of altitude (D12, D13, D17): a moving or free-shaped zone is approximated, and the air of regions and
+  of zones attached to a craft or a point of space does not reach craft. Their gravity does, with
+  `environment.axion.localGravity`.
+- A vehicle controller reads a zero gravity where the engine pulls the craft itself (near a body in a flight world, or
+  under `localGravity`) (D11): the craft falls, its controller does not know it. A mod that wants a craft to hover takes
+  the pull away (`radialGravityRule`, "Deciding the pull of one craft").
+- A detach by a player's gesture cannot be refused with `VesselUndockEvent`: AxionEngine does not say which socket before
+  it happens (D6). The right to command the vessel is checked; a mod that wants more registers its own AxionEngine
+  `InteractionListener`.
+- Another mod that sets AxionEngine's environment of a world replaces what was there, the engine's gravity included,
+  until the next pass (D15).
+- Walking around inside a large craft in motion is AxionEngine's M13. What stands on a craft is carried.
 
 ## What the engine leaves to a mod
 

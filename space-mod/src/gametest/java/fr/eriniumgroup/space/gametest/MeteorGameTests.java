@@ -644,7 +644,7 @@ public final class MeteorGameTests {
                 .thenExecute(step(area, () -> {
                     meteor[0] = area.spawn(meteor(area.at(-6, 30, 0), new Vec3d(0, -80, 0), 1000)
                             .crater(MeteorSpec.NO_CRATER));
-                    meteor[1] = area.spawn(MeteorSpec.builder(KIND, area.at(6, 35, 0), new Vec3d(0, -500, 0), 50, 0.3)
+                    meteor[1] = area.spawn(MeteorSpec.builder(KIND, area.at(6, 35, 0), new Vec3d(0, -900, 0), 50, 0.3)
                             .crater(MeteorSpec.NO_CRATER));
                 }))
                 .thenWaitUntil(until(() -> {
@@ -653,7 +653,7 @@ public final class MeteorGameTests {
                 }))
                 .thenExecute(step(area, () -> {
                     EriniumSpace.LOGGER.info("[meteor] thick air: 1000 kg at 80 m/s arrived with {} kg at {} m/s; 50 kg at"
-                            + " 500 m/s ended {} after {} ticks", meteor[0].mass(), meteor[0].velocity().length(),
+                            + " 900 m/s ended {} after {} ticks", meteor[0].mass(), meteor[0].velocity().length(),
                             meteor[1].state(), meteor[1].age());
                     helper.assertTrue(meteor[0].state() == Meteor.State.IMPACTED, "the big one ended " + meteor[0].state());
                     helper.assertTrue(meteor[0].mass() < 990, "no mass burnt: " + meteor[0].mass());
@@ -1057,9 +1057,6 @@ public final class MeteorGameTests {
                             .trajectory(new Id(EriniumSpace.ID, "nothing"))));
                     invalid(helper, () -> area.spawn(meteor(area.at(4_000, 300, 0), Vec3d.ZERO, 100)
                             .crater(new Id(EriniumSpace.ID, "nothing"))));
-                    net.minecraft.nbt.CompoundTag heavy = new net.minecraft.nbt.CompoundTag();
-                    heavy.putByteArray("x", new byte[MeteorSpec.MAX_DATA_BYTES]);
-                    invalid(helper, () -> area.spawn(meteor(area.at(4_000, 300, 0), Vec3d.ZERO, 100).data(heavy)));
                     area.close();
                 }))
                 .thenSucceed();

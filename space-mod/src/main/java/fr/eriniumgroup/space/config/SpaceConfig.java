@@ -16,6 +16,8 @@ public final class SpaceConfig {
     public static final ForgeConfigSpec SPEC;
     private static final Map<String, Setting<?>> SETTINGS = new LinkedHashMap<>();
     public static final Setting<Boolean> ENABLED;
+    public static final Setting<Boolean> KEEP_AWAKE;
+    public static final Setting<java.util.List<? extends String>> COMMANDS_DISABLED;
 
     public static final Setting<String> STORAGE_BACKEND;
     public static final Setting<Integer> FLUSH_SECONDS;
@@ -99,6 +101,7 @@ public final class SpaceConfig {
     public static final Setting<Boolean> METEOR_STOP_AT_ENTITIES;
     public static final Setting<fr.eriniumgroup.space.api.meteors.MeteorSpec.UnloadedChunks> METEOR_UNLOADED_CHUNKS;
     public static final Setting<Integer> STRUCTURES_MAX_VOLUME;
+    public static final Setting<Integer> STRUCTURES_MAX_DATA_BYTES;
     public static final Setting<Integer> STRUCTURES_MAX_ENTITIES;
     public static final Setting<Integer> STRUCTURES_MAX_FILE_BYTES;
     public static final Setting<Integer> STRUCTURES_NANOS_PER_TICK;
@@ -124,7 +127,17 @@ public final class SpaceConfig {
     public static final Setting<Integer> SYNC_INTERVAL_TICKS;
     public static final Setting<Integer> REQUESTS_PER_SECOND;
     public static final Setting<Integer> DESTINATION_LISTS_PER_SECOND;
+    public static final Setting<Integer> MAX_REQUEST_BYTES;
     public static final Setting<Integer> FLIGHT_SYNC_TICKS;
+    public static final Setting<Integer> CLOCK_SYNC_TICKS;
+    public static final Setting<Double> MAX_EXTRAPOLATION_SECONDS;
+    public static final Setting<Integer> MINIATURE_TICKS;
+    public static final Setting<Integer> TRANSIT_TIMEOUT_SECONDS;
+    public static final Setting<Integer> PASSAGE_TIMEOUT_SECONDS;
+    public static final Setting<Integer> PASSAGE_RETRY_TICKS;
+    public static final Setting<Boolean> DOCKED_MOVE_TOGETHER;
+    public static final Setting<Integer> TRIP_CHECK_TICKS;
+    public static final Setting<Integer> VESSEL_WATCH_TICKS;
 
     public static final Setting<Double> RECENTER_RADIUS;
     public static final Setting<Double> RECENTER_HEIGHT;
@@ -203,6 +216,9 @@ public final class SpaceConfig {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
         ENABLED = global(builder.comment("false: the space features stay idle. Saved data is left untouched.")
                 .define("enabled", true));
+        KEEP_AWAKE = global(builder.comment("true: the engine runs even when no mod or data pack declares anything for it (a mod that",
+                "only uses the API in play can also ask with RegisterSpaceEvent.keepAwake).")
+                .define("keepAwake", false));
 
         builder.push("storage");
         STORAGE_BACKEND = global(builder.comment("Where space data is kept. If the backend named here is not registered or "
@@ -248,6 +264,9 @@ public final class SpaceConfig {
         PLAYER_TRANSIT_TICKS = global(builder.comment("Server ticks a change of world with a player waits at least, the time the",
                 "client veil takes to cover the screen. A mod can ask for more or less for one passage.")
                 .defineInRange("playerMinimumTicks", 44, 0, 72_000));
+        TRANSIT_TIMEOUT_SECONDS = global(builder.comment("Real seconds a change of world waits for the chunks it arrives in before",
+                "it is cancelled. Raise it for a world generation that is slow.")
+                .defineInRange("timeoutSeconds", 30, 1, Integer.MAX_VALUE));
         builder.pop();
 
         builder.push("vessels");
@@ -259,6 +278,18 @@ public final class SpaceConfig {
         LINK_WATCH_TICKS = global(builder.comment("Ticks between two readings of the docked vessels, which tell the mods about",
                 "a dock found again after a reload (VesselLinkEvent.Restored).")
                 .defineInRange("linkWatchTicks", 10, 1, 1200));
+        PASSAGE_TIMEOUT_SECONDS = global(builder.comment("Real seconds a craft with nobody aboard waits for the chunks it changes",
+                "world to before the passage is given up.").defineInRange("passageTimeoutSeconds", 30, 1, Integer.MAX_VALUE));
+        PASSAGE_RETRY_TICKS = global(builder.comment("Ticks before a passage that failed is tried again.")
+                .defineInRange("passageRetryTicks", 100, 1, Integer.MAX_VALUE));
+        DOCKED_MOVE_TOGETHER = global(builder.comment("Whether the craft docked to a vessel go with it when it lands, moves or",
+                "changes world, still docked. false: their docking is undone and they stay where they are.",
+                "A listener of VesselTowEvent decides otherwise for each.").define("dockedMoveTogether", true));
+        TRIP_CHECK_TICKS = global(builder.comment("Ticks between two looks for voyages that are over.")
+                .defineInRange("tripCheckTicks", 5, 1, 1200));
+        VESSEL_WATCH_TICKS = global(builder.comment("Ticks between two looks at the craft, their take-offs and landings, the ways in",
+                "and out of atmospheres, the passages, the objects and the regions.")
+                .defineInRange("watchTicks", 10, 1, 1200));
         builder.pop();
 
         builder.push("permissions");
@@ -272,6 +303,10 @@ public final class SpaceConfig {
         DEFAULT_OWNER = global(builder.comment("Ownership provider of what a player creates, for example "
                 + "eriniumspace:player or eriniumspace:team. A player the provider gives nothing keeps it.")
                 .define("default_owner", "eriniumspace:player"));
+        COMMANDS_DISABLED = global(builder.comment("Subcommands of /space that nobody may run (for example \"time\", \"meteor\"), or \"*\"",
+                "for the whole command: a server or a mod that has its own.")
+                .defineListAllowEmpty(java.util.List.of("disabled_commands"), java.util.List::of,
+                        value -> value instanceof String));
         builder.pop();
 
         builder.push("limits");
@@ -295,8 +330,18 @@ public final class SpaceConfig {
                 .defineInRange("requestsPerSecond", 20, 1, 1000));
         DESTINATION_LISTS_PER_SECOND = global(builder.comment("Destination lists computed per player and second.")
                 .defineInRange("destinationListsPerSecond", 4, 1, 1000));
+        MAX_REQUEST_BYTES = global(builder.comment("Largest request the server rebuilds from a client's parts, in bytes."
+                        + " Raise it if your destination keys are huge.")
+                .defineInRange("maxRequestBytes", 1 << 20, 32768, Integer.MAX_VALUE));
         FLIGHT_SYNC_TICKS = global(builder.comment("Ticks between two updates of the pose of a flying vessel sent to its crew.")
                 .defineInRange("flightSyncTicks", 2, 1, 200));
+        CLOCK_SYNC_TICKS = global(builder.comment("Ticks between two sendings of the universe time to the clients.")
+                .defineInRange("clockSyncTicks", 20, 1, 72_000));
+        MAX_EXTRAPOLATION_SECONDS = global(builder.comment("Real seconds a client keeps the orbits and the poses moving without news from",
+                "the server, before they stop instead of drifting. Raise it with clockSyncTicks.")
+                .defineInRange("maxExtrapolationSeconds", 3.0, 0.0, 1.0e9));
+        MINIATURE_TICKS = global(builder.comment("Ticks between two rebuildings of the miniatures of the mirrored regions.")
+                .defineInRange("miniatureTicks", 100, 1, 72_000));
         builder.pop();
 
         builder.comment("Flight zones (data/<ns>/eriniumspace/flight/*.json). A zone these distances do not fit is",
@@ -441,6 +486,9 @@ public final class SpaceConfig {
         STRUCTURES_MAX_FILE_BYTES = global(builder.comment("Biggest plan file, or structure file to import, in bytes (a structure",
                 "file is also read no further than this many bytes once unpacked). Refused beyond: too_large.",
                 "Not measured: a starting value (64 MiB).").defineInRange("maxFileBytes", 64 << 20, 1024, Integer.MAX_VALUE));
+        STRUCTURES_MAX_DATA_BYTES = global(builder.comment("Most bytes of data one block (a chest, a drive) or one entity may carry into a plan.",
+                "Over it, a capture keeps the block without its data and a move refuses. Not measured: a starting value (16 MiB).")
+                .defineInRange("maxDataBytes", 16 << 20, 1, Integer.MAX_VALUE));
         STRUCTURES_NANOS_PER_TICK = global(builder.comment("Nanoseconds of each server tick that captures, placements and moves may spend together (shared between the jobs",
                 "running), so that a big zone is handled over many ticks. Not measured: a starting value (2 ms).")
                 .defineInRange("nanosPerTick", 2_000_000, 100_000, 50_000_000));

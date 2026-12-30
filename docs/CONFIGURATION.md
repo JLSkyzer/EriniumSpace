@@ -31,6 +31,7 @@ Every other setting is the same for the whole server.
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | `false`: the space features stay idle. Saved data is left untouched |
+| `keepAwake` | `false` | The engine works even though no mod registers anything and no data pack has a file of its own (`RegisterSpaceEvent.keepAwake` does the same) |
 | `storage.backend` | `eriniumspace:files` | Where space data is kept. A mod may register another one; if the one named here is not registered, or cannot be opened, the server does not start |
 | `storage.flushSeconds` | `30` | Real seconds between two grouped writes. Everything is also written when the world saves and when the server stops |
 | `storage.backupIntervalMinutes` | `30` | Real minutes between automatic backups, `0` to disable them. Only the built-in `files` backend is backed up by the engine |
@@ -47,19 +48,30 @@ Every other setting is the same for the whole server.
 | `travel.defaultSpeed` | `8000` | Metres per universe second of a voyage, when nothing else decides |
 | `travel.minimumSeconds` | `30` | Duration of the shortest voyage, in universe seconds; `0` to allow instant ones. A `TrajectoryPlanner` can set its own (`minimumDuration`), and `VesselDepartEvent.setDuration` is not bound by it |
 | `transit.playerMinimumTicks` | `44` | Server ticks a change of world with a player waits at least, so that the client veil covers the screen; a passage can ask for more or less (`TransitRequest.minimumTicks`) |
+| `transit.timeoutSeconds` | `30` | Real seconds a change of world waits for the chunks it arrives in before it is cancelled |
 | `vessels.reseatSeconds` | `15` | Seconds a player who was seated has to be seated again after rejoining, before leaving the crew (a cancelable `VesselLeaveEvent`); `0` keeps them aboard for ever |
 | `vessels.dockReach` | `64` | Blocks between the origins of two vessels' bodies (not between their sockets) beyond which `VesselService.dock` answers `UNREACHABLE`, before any mod is asked (AxionEngine itself has no distance check, and two craft in different cells of the flight zone are millions of blocks apart); `0` for no limit. It applies to `dock` only: an attach made by a player's gesture, by another mod straight through AxionEngine, or judged by `AxionLinks`, is not measured |
-| `vessels.linkWatchTicks` | `10` | Server ticks between two readings of the docked vessels (the reading runs with the vessel-body tick, every 10 ticks, so a smaller value reads as often as that tick); what appears between two readings without a dock call or a gesture is told to the mods as `VesselLinkEvent.Restored` (a dock found again after a reload or a restart); a body that cannot read its links at a reading is skipped, not taken for undocked |
+| `vessels.dockedMoveTogether` | `true` | A vehicle that lands, flies, takes off or changes world takes what is docked to it, and its loose loads. `false`: it goes alone, the links undone. A mod decides vehicle by vehicle with `VesselTowEvent` |
+| `vessels.linkWatchTicks` | `10` | Server ticks between two readings of the docked vessels (the reading runs with the vessel-body tick, every `vessels.watchTicks`, so a smaller value reads as often as that tick); what appears between two readings without a dock call or a gesture is told to the mods as `VesselLinkEvent.Restored` (a dock found again after a reload or a restart); a body that cannot read its links at a reading is skipped, not taken for undocked |
+| `vessels.passageTimeoutSeconds` | `30` | Real seconds a craft with nobody aboard waits for the chunks it changes world to |
+| `vessels.passageRetryTicks` | `100` | Ticks before a passage that failed is tried again |
+| `vessels.tripCheckTicks` | `5` | Ticks between two looks for voyages that are over |
+| `vessels.watchTicks` | `10` | Ticks between two looks at the craft: take-offs and landings, ways in and out of atmospheres, passages, objects, regions |
 | `limits.vesselsPerOwner` | `0` | Vehicles one owner may have, `0` for no limit |
 | `limits.regionsPerOwner` | `0` | Regions one owner may have, `0` for no limit. Prototype stations are regions and count too |
 | `limits.regionCellsPerSide` | `64` | Most parcels one region takes along x, and along z, from 1 to 4096 |
 | `permissions.operator_level` | `2` | Minecraft permission level that counts as operator: acting on what others own, administration commands (backup and station restore need at least 3) |
 | `permissions.operator_bypass` | `true` | Operators pass the rules of regions and vessels without their owner's rights. `false`: they need the rights like anyone (administration commands stay theirs). A type refuses them on its own with `operatorsBypass` |
 | `permissions.default_owner` | `eriniumspace:player` | Ownership provider of what a player creates; a player it gives nothing keeps it |
+| `permissions.disabled_commands` | `[]` | Commands of the engine nobody sees: subcommand names (`"meteor"`, `"zone"`…) or `"*"` for `/space` altogether, for a mod or a pack that brings its own |
 | `objects.sectorSize` | `1024` | Edge in metres of the sectors free objects are sorted in for searches; changes search speed only |
 | `clients.syncIntervalTicks` | `20` | Ticks between two updates of what each player's client knows. Players are spread over the interval, so they are not all updated on the same tick |
 | `clients.requestsPerSecond` | `20` | Request packets read per player and second, departure orders included. Past it a few are answered `busy`, the rest are dropped unread |
 | `clients.destinationListsPerSecond` | `4` | Destination lists computed per player and second: each one costs an estimate per destination |
+| `clients.maxRequestBytes` | `1048576` | Largest request the server rebuilds from a client's parts. Minecraft takes at most 32 767 bytes from a client in one packet: beyond that the request travels in parts, and this is how much of them the server keeps |
+| `clients.clockSyncTicks` | `20` | Ticks between two sendings of the universe time to the clients |
+| `clients.maxExtrapolationSeconds` | `3.0` | Real seconds a client keeps orbits and poses moving without news from the server, before they stop instead of drifting. Raise it with `clockSyncTicks` |
+| `clients.miniatureTicks` | `100` | Ticks between two rebuildings of the miniatures of the mirrored regions |
 | `clients.flightSyncTicks` | `2` | Ticks between two updates of the pose of a flying vessel sent to its crew. Their client interpolates between two |
 | `flight.recenterRadius` | `1500` | Blocks a group of craft may drift sideways from the origin of its cell before it is brought back. The universe position does not change |
 | `flight.recenterHeight` | `1500` | Blocks the lowest craft of a group may be under or over the height of its cell before the group is brought back to that height, without moving it sideways, so that a diving craft never reaches the void of the dimension. Where the floor of the flight dimension is closer than that under the cells, the distance to the floor is used instead and the log says so |
@@ -100,6 +112,7 @@ Every other setting is the same for the whole server.
 | `protection.priority` | `NORMAL` | Priority (`HIGHEST`, `HIGH`, `NORMAL`, `LOW`, `LOWEST`) of the engine's listeners on Forge's events (breaking, placing, using, pistons, explosions, projectiles, mob griefing...), read when the server starts. The engine registers them when the server starts, so at the same priority it runs after the mods that registered at load. A listener never receives an event another mod has cancelled: that refusal or claim stands. A mod that allows by force (`Event.Result.ALLOW`) **before** the engine does not lift a region's refusal, the engine sets `DENY` after it; one that runs **after** the engine does lift it. `LOWEST` makes the engine the last word on these results (but it then sees the events of mods at every other priority, and a mod also at `LOWEST` and registered later still wins); `HIGHEST` the first. Not measured with a real claim mod |
 | `structures.maxVolume` | `1000000` | Most places (blocks of the box, air and empty ones included) a capture or an import may cover, from 1 to 67108864. Beyond it: `too_large`. A starting value, not measured |
 | `structures.maxEntities` | `1000` | Most entities a plan may hold, captured or imported, from 0 to 100000. Beyond it: `too_large`. A starting value, not measured |
+| `structures.maxDataBytes` | `16777216` | Most bytes of data one block or one entity may carry into a plan (16 MiB). Over it, a capture keeps the block without its data and a move refuses. A starting value, not measured |
 | `structures.maxFileBytes` | `67108864` | Biggest plan file written or structure file imported, in bytes (64 MiB), from 1024. A structure file is read no further than this once unpacked. Beyond it: `too_large`. A starting value, not measured |
 | `structures.nanosPerTick` | `2000000` | Nanoseconds of each server tick that the running construction jobs (captures, placements, moves, undoing) spend together, from 100000 to 50000000: each job gets its share, never less than 50 microseconds. A bigger zone just takes more ticks. A starting value: no cost per block has been measured |
 | `structures.blocksPerTick` | `4096` | Most places one placement or move writes in a server tick, from 1 to 1000000. Beyond the time budget, this is the other brake: a job's batch never goes above it. A starting value, **not measured** |
@@ -255,7 +268,7 @@ capture of more chunks than `chunks.maxPerOwner` / `chunks.maxTotal` allow is re
   (`in_use`), a region of the zone that refuses the player (`not_allowed`; operators pass), **an AxionEngine craft in the
   zone** (`in_use`: AxionEngine cannot copy a craft yet, so a plan would hold half of it; this changes with its M10).
 - **Never captured**: players; the entities that do not save (they are named in the job's notes); a block whose data is over
-  1 MiB keeps its state, not its data.
+  `structures.maxDataBytes` keeps its state, not its data.
 - **A craft that enters the zone during the capture** makes the capture fail (nothing is written), and **a craft whose hull
   reaches the zone but whose entity is outside it is not seen** (AxionEngine does not say how big a craft is).
 - A restart: files and notices are matched again at startup, and a capture that was stopped leaves its chunk holds released at
@@ -306,7 +319,7 @@ it is over.
   header it finds damaged, is kept (`*.undo.incomplete` for a damaged header or an undo with problems) and listed as a
   problem in `/space structure jobs`; **a journal it cannot read does not lock its zone** (nothing says where it is).
 - A move **never moves a player**: a player in the zone stays where they are, a player riding a moved entity is set down
-  (noted in `skipped`). A move **refuses** a block whose data it cannot carry (over 1 MiB, or that cannot be saved): it fails
+  (noted in `skipped`). A move **refuses** a block whose data it cannot carry (over `structures.maxDataBytes`, or that cannot be saved): it fails
   before writing anything. An entity too big or that does not save is left where it is, and named. Entities are taken at their
   turn, alive, and copied and removed in the same step: what is gone by then is not copied. Limit: one tick separates the
   journal's snapshot of a batch from its write.
@@ -615,7 +628,7 @@ given up. A vessel it hits receives an impulse and an event, never damage.
 | `meteors.unsaidGravity` | `9.80665` | Gravity, in m/s², where the environment says none |
 | `meteors.unsaidPressureKpa` | `101.325` | Pressure, in kPa, where the environment says none; `0`: no air there |
 | `meteors.dragCoefficient` | `1.0` | Drag coefficient of the built-in trajectory |
-| `meteors.ablationKgPerJoule` | `2.0E-5` | Kilograms burnt off per joule of drag work; `0`: no ablation |
+| `meteors.ablationKgPerJoule` | `2.0E-5` | Kilograms burnt off per joule of drag work, counted on the work the drag really does during the tick (a meteor braked in one tick never burns more than its speed could pay for); `0`: no ablation |
 | `meteors.burnedBelowKg` | `1.0` | A meteor lighter than this is burnt up |
 | `meteors.craterScale` | `0.04` | Blocks of crater radius per cube root of joule, divided by the cube root of the hardness of the block hit |
 | `meteors.maxCraterRadius` | `16` | Widest crater of the built-in law, in blocks of radius, up to 192 (past it a crater no longer fits in a construction plan); `0`: no crater. A wide one costs memory and time |

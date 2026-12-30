@@ -16,6 +16,7 @@ import fr.eriniumgroup.space.api.client.VesselView;
 import fr.eriniumgroup.space.api.objects.SpaceObject;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RegionType;
+import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselType;
 import fr.eriniumgroup.space.client.ClientView;
@@ -28,25 +29,32 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
+import fr.eriniumgroup.space.core.motion.MotionContext;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.view.ViewCodec;
 import fr.eriniumgroup.space.core.view.ViewData;
+import fr.eriniumgroup.space.core.view.Fragments;
 import fr.eriniumgroup.space.core.view.ViewSync;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.server.SpaceServer;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -66,6 +74,9 @@ public final class SyncGameTests {
     /** Les véhicules de ce type qui ne se montrent à personne, et les astres que le filtre cache. */
     static final Set<UUID> HIDDEN_VESSELS = new HashSet<>();
     static final Set<Id> HIDDEN_BODIES = new HashSet<>();
+    /** La taille des données d'un véhicule de ce type qui en a de grosses, et ceux à qui le monde entier est offert. */
+    static final Map<UUID, Integer> HEAVY = new HashMap<>();
+    static final Set<UUID> MANY = new HashSet<>();
 
     static VesselType secretType() {
         return new VesselType() {
@@ -83,7 +94,35 @@ public final class SyncGameTests {
             public CompoundTag clientData(ServerPlayer player, Vessel vessel) {
                 CompoundTag data = new CompoundTag();
                 data.putString("Note", "shown");
+                if (HEAVY.containsKey(vessel.id())) {
+                    data.putByteArray("Heavy", new byte[HEAVY.get(vessel.id())]);
+                }
                 return data;
+            }
+        };
+    }
+
+    /** Une liste de lieux bien plus longue qu'un paquet, pour les véhicules qu'on y met. */
+    static DestinationType manyType() {
+        return new DestinationType() {
+            @Override
+            public Id id() {
+                return new Id(EriniumSpace.ID, "test_many");
+            }
+
+            @Override
+            public List<Destination> list(Vessel vessel) {
+                return MANY.contains(vessel.id()) ? Collections.nCopies(2_500, Destination.orbit(HOME)) : List.of();
+            }
+
+            @Override
+            public Optional<Anchor> anchor(String key, MotionContext context) {
+                return Optional.empty();
+            }
+
+            @Override
+            public Label name(String key) {
+                return Label.literal(key);
             }
         };
     }
@@ -133,14 +172,30 @@ public final class SyncGameTests {
     }
 
     static Received received(ServerPlayer player) {
+        return received(player, new int[1]);
+    }
+
+    /** Le même, en comptant les morceaux : les messages trop gros pour un paquet sont rassemblés comme le client le fait. */
+    private static Received received(ServerPlayer player, int[] parts) {
         EmbeddedChannel channel = (EmbeddedChannel) player.connection.connection.channel();
         channel.runPendingTasks();
         Received received = new Received(new ArrayList<>(), new ArrayList<>());
+        Fragments.Joiner joiner = new Fragments.Joiner();
         Object message;
         while ((message = channel.readOutbound()) != null) {
             if (message instanceof ClientboundCustomPayloadPacket payload) {
                 SpaceNetwork.view(payload.getIdentifier(), payload.getData()).ifPresent(received.views()::add);
                 SpaceNetwork.reply(payload.getIdentifier(), payload.getData()).ifPresent(received.replies()::add);
+                SpaceNetwork.part(payload.getIdentifier(), payload.getData()).ifPresent(part -> {
+                    parts[0]++;
+                    SpaceNetwork.joined(part, joiner).ifPresent(whole -> {
+                        if (whole instanceof SpaceNetwork.View view) {
+                            received.views().add(view.changes());
+                        } else if (whole instanceof SpaceNetwork.Reply reply) {
+                            received.replies().add(reply.reply());
+                        }
+                    });
+                });
             }
         }
         return received;
@@ -495,6 +550,110 @@ public final class SyncGameTests {
         } finally {
             HIDDEN_BODIES.remove(cinder);
         }
+        leave(helper, player);
+        helper.succeed();
+    }
+
+    // Rien n'est coupé ni laissé de côté pour sa taille
+
+    @GameTest(template = "empty", batch = "sync_big", timeoutTicks = 200)
+    public static void aThingBiggerThanAPacketArrivesInPieces(GameTestHelper helper) {
+        SpaceService space = service(helper);
+        ServerPlayer player = TestPlayers.connected(helper);
+        Vessel vessel = space.vessels().request(SECRET).owner(Owner.player(player.getUUID()))
+                .at(Destination.orbit(HOME)).create();
+        // Plus qu'un paquet de Minecraft (1 Mio) et que la borne de lecture d'un bloc d'avant (16 Mio).
+        int heavy = 17 << 20;
+        HEAVY.put(vessel.id(), heavy);
+        sync(player);
+        int[] parts = new int[1];
+        Received received = received(player, parts);
+        ViewSync.Change change = received.change(ViewSync.Kind.VESSEL, vessel.id()).orElseThrow(
+                () -> new GameTestAssertException("the heavy vessel was not sent"));
+        helper.assertTrue(parts[0] > 1, "sent in " + parts[0] + " parts");
+        ClientView client = new ClientView(request -> {
+        }, space::time);
+        received.views().forEach(client::receive);
+        helper.assertTrue(client.vessels().stream().anyMatch(seen -> seen.id().equals(vessel.id())
+                && seen.clientData().getByteArray("Heavy").length == heavy), "the client did not read it");
+        helper.assertTrue(change.value().length > heavy, "shorter than its data");
+        HEAVY.remove(vessel.id());
+        space.vessels().remove(vessel.id());
+        leave(helper, player);
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "sync_big", timeoutTicks = 200)
+    public static void everyDestinationIsListedHoweverMany(GameTestHelper helper) {
+        SpaceService space = service(helper);
+        ServerPlayer player = TestPlayers.connected(helper);
+        Vessel vessel = space.vessels().request(SECRET).owner(Owner.player(player.getUUID()))
+                .at(Destination.orbit(HOME)).create();
+        MANY.add(vessel.id());
+        sync(player);
+        received(player);
+        SpaceServer.get().handleRequest(player, ViewCodec.encode(
+                new ViewData.RequestData(1, vessel.id(), Optional.empty())));
+        ViewData.ReplyData reply = ViewCodec.reply(received(player).replies().get(0));
+        helper.assertTrue(reply.entries().size() >= 2_500, reply.entries().size() + " destinations");
+        MANY.remove(vessel.id());
+        space.vessels().remove(vessel.id());
+        leave(helper, player);
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "sync_big_request", timeoutTicks = 200)
+    public static void aRequestBiggerThanAPacketIsRebuiltWithinTheSetLimit(GameTestHelper helper) {
+        service(helper);
+        ServerPlayer player = TestPlayers.connected(helper);
+        byte[] request = ViewCodec.encode(new ViewData.RequestData(7, UUID.randomUUID(),
+                Optional.of(new Destination(new Id(EriniumSpace.ID, "test_many"), "k".repeat(70_000)))));
+        sendInParts(player, request);
+        helper.assertTrue(received(player).replies().stream().map(ViewCodec::reply)
+                .anyMatch(reply -> reply.number() == 7), "no answer to the rebuilt request");
+        Settings.hold(SpaceConfig.MAX_REQUEST_BYTES, 40_000);
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "the setting"))
+                .thenIdle(25)
+                .thenExecute(() -> {
+                    received(player);
+                    sendInParts(player, request);
+                    helper.assertTrue(received(player).replies().isEmpty(), "rebuilt beyond the limit");
+                    Settings.release(SpaceConfig.MAX_REQUEST_BYTES);
+                    leave(helper, player);
+                })
+                .thenSucceed();
+    }
+
+    private static void sendInParts(ServerPlayer player, byte[] request) {
+        List<byte[]> parts = Fragments.split(request, 30_000);
+        for (int i = 0; i < parts.size(); i++) {
+            SpaceServer.get().handleRequestPart(player, 1, i, parts.size(), parts.get(i));
+        }
+    }
+
+    @GameTest(template = "empty", batch = "sync_big", timeoutTicks = 100)
+    public static void aVeilsDataOfAnySizeCrosses(GameTestHelper helper) {
+        ServerPlayer player = TestPlayers.connected(helper);
+        received(player);
+        CompoundTag data = new CompoundTag();
+        data.putByteArray("Heavy", new byte[3 << 20]);
+        ResourceLocation world = helper.getLevel().dimension().location();
+        SpaceNetwork.transit(player, SpaceNetwork.TRANSIT_ABORT, world, null, data);
+        EmbeddedChannel channel = (EmbeddedChannel) player.connection.connection.channel();
+        channel.runPendingTasks();
+        Fragments.Joiner joiner = new Fragments.Joiner();
+        List<SpaceNetwork.Transit> whole = new ArrayList<>();
+        Object message;
+        while ((message = channel.readOutbound()) != null) {
+            if (message instanceof ClientboundCustomPayloadPacket payload) {
+                SpaceNetwork.part(payload.getIdentifier(), payload.getData())
+                        .flatMap(part -> SpaceNetwork.joined(part, joiner))
+                        .ifPresent(read -> whole.add((SpaceNetwork.Transit) read));
+            }
+        }
+        helper.assertTrue(whole.size() == 1 && whole.get(0).data().getByteArray("Heavy").length == 3 << 20,
+                "the veil did not arrive whole: " + whole.size());
         leave(helper, player);
         helper.succeed();
     }

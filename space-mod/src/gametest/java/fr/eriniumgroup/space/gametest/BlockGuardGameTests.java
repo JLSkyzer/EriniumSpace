@@ -43,10 +43,22 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class BlockGuardGameTests {
     static final Id GUARDED = new Id(EriniumSpace.ID, "test_guarded_region");
+    static final Id NATURAL = new Id(EriniumSpace.ID, "test_natural_region");
     private static final Id OVERWORLD = new Id("minecraft", "overworld");
     private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 
     static void declare(RegisterSpaceEvent event) {
+        event.regionType(new RegionType() {
+            @Override
+            public Id id() {
+                return NATURAL;
+            }
+
+            @Override
+            public boolean guardsNaturalChanges() {
+                return true;
+            }
+        });
         event.regionType(new RegionType() {
             @Override
             public Id id() {
@@ -112,6 +124,12 @@ public final class BlockGuardGameTests {
         int index = chunk.getSectionIndex(inside.getY());
         chunk.getSections()[index].setBlockState(inside.getX() & 15, inside.getY() & 15, inside.getZ() & 15,
                 Blocks.STONE.defaultBlockState());
+        // Et par la palette de la section, des trois façons qu'elle offre.
+        var states = chunk.getSections()[index].getStates();
+        states.set(inside.getX() & 15, inside.getY() & 15, inside.getZ() & 15, Blocks.STONE.defaultBlockState());
+        states.getAndSet(inside.getX() & 15, inside.getY() & 15, inside.getZ() & 15, Blocks.STONE.defaultBlockState());
+        states.getAndSetUnchecked(inside.getX() & 15, inside.getY() & 15, inside.getZ() & 15,
+                Blocks.STONE.defaultBlockState());
         boolean stillAir = level.getBlockState(inside).isAir();
         boolean free = put(level, outside, Blocks.STONE);
         put(level, outside, Blocks.AIR);
@@ -138,7 +156,7 @@ public final class BlockGuardGameTests {
                     helper.assertTrue(free && unguarded && off, "refused where it should pass: outside " + free
                             + ", type that does not watch " + unguarded + ", setting off " + off);
                     String expected = "gametest " + Blocks.AIR + " " + Blocks.STONE + " false";
-                    helper.assertTrue(seen.size() == 3 && seen.stream().allMatch(expected::equals),
+                    helper.assertTrue(seen.size() == 6 && seen.stream().allMatch(expected::equals),
                             "the events said " + seen);
                 })
                 .thenSucceed();
@@ -271,6 +289,46 @@ public final class BlockGuardGameTests {
     }
 
     /** Ce que coûte la surveillance à un {@code setBlock}, dit au journal (rien n'est exigé : la machine varie). */
+    /**
+     * Une colonne de bulles qui monte d'un bloc d'âme posé sous la région : Minecraft seul, au tick d'un bloc. Un type qui
+     * ne le demande pas laisse faire ; un type qui le demande l'arrête.
+     */
+    @GameTest(template = "empty", batch = "guard", timeoutTicks = 200)
+    public static void whatMinecraftGrowsFromOutsideIsStopped(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos kept = new BlockPos(0, 2, 0);
+        BlockPos open = new BlockPos(2, 2, 2);
+        for (BlockPos column : List.of(kept, open)) {
+            for (int up = 0; up < 3; up++) {
+                BlockPos at = column.above(up);
+                for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                    helper.setBlock(at.relative(side), Blocks.GLASS);
+                }
+                helper.setBlock(at, Blocks.WATER);
+            }
+        }
+        Region natural = region(helper, NATURAL, kept.above(), kept.above(2), UUID.randomUUID(), "gt");
+        Region plain = region(helper, RegionGameTests.PLAIN, open.above(), open.above(2), UUID.randomUUID(), "gt");
+        helper.setBlock(kept.below(), Blocks.SOUL_SAND);
+        helper.setBlock(open.below(), Blocks.SOUL_SAND);
+        for (BlockPos column : List.of(kept, open)) {
+            level.scheduleTick(helper.absolutePos(column.below()), Blocks.SOUL_SAND, 2);
+        }
+        helper.startSequence()
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    boolean outside = helper.getBlockState(kept).is(Blocks.BUBBLE_COLUMN);
+                    boolean inside = helper.getBlockState(kept.above()).is(Blocks.BUBBLE_COLUMN);
+                    boolean elsewhere = helper.getBlockState(open.above()).is(Blocks.BUBBLE_COLUMN);
+                    space(helper).regions().remove(natural.id());
+                    space(helper).regions().remove(plain.id());
+                    helper.assertTrue(outside && elsewhere, "no bubbles where nothing stops them: " + outside + ", "
+                            + elsewhere);
+                    helper.assertTrue(!inside, "the column grew into the region");
+                })
+                .thenSucceed();
+    }
+
     @GameTest(template = "empty", batch = "guardCost", timeoutTicks = 100)
     public static void theGuardCostIsSaid(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
@@ -284,13 +342,32 @@ public final class BlockGuardGameTests {
         Region guarded = region(helper, GUARDED, new BlockPos(0, 1, 0), new BlockPos(2, 2, 2), owner.getUUID(), "gt");
         double[] watched = new double[1];
         space(helper).regions().actingAs(owner, () -> watched[0] = nanos(level, at));
+        double[] palette = new double[1];
+        space(helper).regions().actingAs(owner, () -> palette[0] = paletteNanos(level, at));
         space(helper).regions().remove(guarded.id());
+        double unwatched = paletteNanos(level, at);
         put(level, at, Blocks.AIR);
         helper.getLevel().getServer().getPlayerList().remove(owner);
         EriniumSpace.LOGGER.info("guard cost per setBlock: {} ns outside any region, {} ns in a region that does not "
-                        + "watch, {} ns judged in a watching region", Math.round(unguarded), Math.round(other),
-                Math.round(watched[0]));
+                        + "watch, {} ns judged in a watching region; per palette write: {} ns judged, {} ns not",
+                Math.round(unguarded), Math.round(other), Math.round(watched[0]), Math.round(palette[0]),
+                Math.round(unwatched));
         helper.succeed();
+    }
+
+    private static double paletteNanos(ServerLevel level, BlockPos at) {
+        BlockState one = Blocks.STONE.defaultBlockState();
+        BlockState two = Blocks.DIRT.defaultBlockState();
+        LevelChunk chunk = level.getChunkAt(at);
+        var states = chunk.getSections()[chunk.getSectionIndex(at.getY())].getStates();
+        for (int i = 0; i < 2000; i++) {
+            states.set(at.getX() & 15, at.getY() & 15, at.getZ() & 15, (i & 1) == 0 ? one : two);
+        }
+        long start = System.nanoTime();
+        for (int i = 0; i < 2000; i++) {
+            states.set(at.getX() & 15, at.getY() & 15, at.getZ() & 15, (i & 1) == 0 ? one : two);
+        }
+        return (System.nanoTime() - start) / 2000.0;
     }
 
     private static double nanos(ServerLevel level, BlockPos at) {

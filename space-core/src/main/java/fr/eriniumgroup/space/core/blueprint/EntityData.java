@@ -9,7 +9,7 @@ import java.util.Objects;
  * @param x   sa place dans le plan, en blocs depuis son coin de plus petites coordonnées (fractions comprises)
  * @param y   idem
  * @param z   idem
- * @param nbt ses données, opaques pour ce paquet ; copiées, {@value Blueprint#MAX_NBT} octets au plus
+ * @param nbt ses données, opaques pour ce paquet ; copiées
  */
 public record EntityData(double x, double y, double z, byte[] nbt) {
     /**
@@ -19,15 +19,12 @@ public record EntityData(double x, double y, double z, byte[] nbt) {
      * @param y   sa place en y
      * @param z   sa place en z
      * @param nbt ses données
-     * @throws IllegalArgumentException si une coordonnée n'est pas un nombre fini ou si les données sont trop longues
+     * @throws IllegalArgumentException si une coordonnée n'est pas un nombre fini ou 
      */
     public EntityData {
         Objects.requireNonNull(nbt, "nbt");
         if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
             throw new IllegalArgumentException("an entity stands at a finite place, got " + x + ", " + y + ", " + z);
-        }
-        if (nbt.length > Blueprint.MAX_NBT) {
-            throw new IllegalArgumentException("entity data of " + nbt.length + " bytes, at most " + Blueprint.MAX_NBT);
         }
         nbt = nbt.clone();
     }

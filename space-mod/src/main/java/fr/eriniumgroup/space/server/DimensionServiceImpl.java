@@ -100,6 +100,12 @@ final class DimensionServiceImpl implements DimensionService {
     }
 
     @Override
+    public void setSeed(ResourceKey<Level> key, long seed, boolean evenWithTerrain) {
+        onServerThread();
+        levels.setSeed(key, seed, evenWithTerrain);
+    }
+
+    @Override
     public WorldBorder ownBorder(ResourceKey<Level> key) {
         onServerThread();
         return levels.ownBorder(key);

@@ -31,6 +31,7 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.piston.PistonStructureResolver;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
@@ -239,15 +240,29 @@ public final class RegionProtection {
         }
         RegionType type = EriniumSpace.registrations().regionTypes.get(here.get(0).type()).orElse(null);
         // Sans message composé : ce chemin passe à chaque bloc changé dans une région.
-        if (type == null || !ModCalls.ask("guard of a region type", false, type::guardsModChanges)) {
+        if (type == null) {
+            return true;
+        }
+        boolean mods = ModCalls.ask("guard of a region type", false, type::guardsModChanges);
+        // Minecraft seul n'est jugé que si le type le demande, et quand quelque chose est en train d'agir ; la neige et
+        // la glace de la météo, qui n'ont pas d'auteur, partent de la place qu'elles prennent.
+        boolean weather = running == null && (after.is(Blocks.SNOW) || after.is(Blocks.ICE)
+                || after.is(Blocks.POWDER_SNOW));
+        boolean natural = (running != null || weather)
+                && ModCalls.ask("guard of a region type", false, type::guardsNaturalChanges);
+        if (!mods && !natural) {
             return true;
         }
         String mod = BlockGuard.caller().orElse(null);
-        if (mod == null) {
+        if (mod == null ? !natural : !mods) {
             return true;
         }
+        if (mod == null) {
+            mod = "minecraft";
+        }
         Entity actor = running == null ? null : running.entity();
-        BlockPos from = running == null || running.pos() == null || running.level() != level ? null : running.pos();
+        BlockPos from = weather ? pos
+                : running == null || running.pos() == null || running.level() != level ? null : running.pos();
         return decide(new Attempt(RegionType.MOD_CHANGE, Actions.BUILD, level, pos, from, after, null, actor, null,
                 before, mod));
     }
@@ -529,31 +544,38 @@ public final class RegionProtection {
 
     /** Une entité vivante d'une région va être blessée : son type peut l'empêcher. */
     public void harmed(LivingAttackEvent event) {
-        LivingEntity target = event.getEntity();
+        if (!mayBeHarmed(event.getEntity(), event.getSource())) {
+            event.setCanceled(true);
+        }
+    }
+
+    /**
+     * Faux si la région où est cette entité refuse ce dégât. Demandé pour les vivantes par Forge, pour les autres et les
+     * porte-armures par {@code EntityHarmMixin}.
+     */
+    public static boolean mayBeHarmed(Entity target, DamageSource source) {
         ServerLevel world = server(target.level()).orElse(null);
         // Les régions ne se lisent que du fil du serveur.
         if (world == null || !world.getServer().isSameThread()) {
-            return;
+            return true;
         }
         Region region = regionAt(world, target.blockPosition()).orElse(null);
         if (region == null) {
-            return;
+            return true;
         }
         RegionType type = EriniumSpace.registrations().regionTypes.get(region.type()).orElse(null);
         if (type == null) {
-            return;
+            return true;
         }
-        Entity actor = event.getSource().getEntity();
+        Entity actor = source.getEntity();
         if (actor instanceof ServerPlayer real && !(real instanceof FakePlayer)
                 && SpaceServer.get().operatorBypass(real, region)) {
-            return;
+            return true;
         }
         Attempt attempt = new Attempt(RegionType.HARM, null, world, target.blockPosition(), null, null, target, actor,
-                event.getSource(), null, null);
+                source, null, null);
         boolean allowed = ModCalls.allows("harm rule of " + region.type(), () -> type.mayHarm(region, attempt));
-        if (!judged(region, attempt, allowed)) {
-            event.setCanceled(true);
-        }
+        return judged(region, attempt, allowed);
     }
 
     public void attacked(AttackEntityEvent event) {

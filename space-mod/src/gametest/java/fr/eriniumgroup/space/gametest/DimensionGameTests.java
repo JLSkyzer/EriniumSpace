@@ -534,6 +534,16 @@ public final class DimensionGameTests {
                     check(helper, level.getBlockState(GOLD).is(Blocks.GOLD_BLOCK), "the block was lost: "
                             + level.getBlockState(GOLD));
                     check(helper, level.getDayTime() == 9_000, "the clock did not come back: " + level.getDayTime());
+                    boolean kept = false;
+                    try {
+                        service.dimensions().setSeed(key, 7L);
+                    } catch (IllegalStateException e) {
+                        kept = true;
+                    }
+                    check(helper, kept && record(key).seed() == 6L, "the seed changed under terrain nobody gave up");
+                    service.dimensions().setSeed(key, 7L, true);
+                    check(helper, record(key).seed() == 7L, "the asked seed was not kept: " + record(key).seed());
+                    service.dimensions().setSeed(key, 6L, true);
                     level.setChunkForced(0, 0, false);
                     service.dimensions().setClock(key, null, new CompoundTag());
                     service.dimensions().remove(key);

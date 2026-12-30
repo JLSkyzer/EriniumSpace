@@ -140,9 +140,6 @@ final class Levels {
 
     void setWeather(ResourceKey<Level> key, @Nullable Id weather, CompoundTag params) {
         ServerLevel level = loaded(key);
-        if (weather != null && !level.dimensionType().hasSkyLight()) {
-            throw new IllegalArgumentException("world " + key.location() + " has no sky: Minecraft makes no weather there");
-        }
         Law law = law(weather, EriniumSpace.registrations().levelWeathers, "level weather", params);
         DimensionRecord record = recordOf(level).withWeather(law);
         registry.put(record);
@@ -217,12 +214,12 @@ final class Levels {
      *                                  partie
      * @throws IllegalStateException    s'il a déjà du terrain
      */
-    void setSeed(ResourceKey<Level> key, long seed) {
+    void setSeed(ResourceKey<Level> key, long seed, boolean evenWithTerrain) {
         ServerLevel level = loaded(key);
         if (key == Level.OVERWORLD) {
             throw new IllegalArgumentException("the Overworld keeps the seed of the game");
         }
-        if (generated(level)) {
+        if (!evenWithTerrain && generated(level)) {
             throw new IllegalStateException("world " + key.location() + " already has terrain: its seed cannot change");
         }
         registry.put(recordOf(level).withSeed(seed));
@@ -362,7 +359,7 @@ final class Levels {
                 failed(pilot, true, now, record, e);
             }
         }
-        if (pilot.weather == null || !level.dimensionType().hasSkyLight()) {
+        if (pilot.weather == null) {
             weathered(data, false);
             strength(level, -1, -1);
         } else if (now >= pilot.nextWeather) {

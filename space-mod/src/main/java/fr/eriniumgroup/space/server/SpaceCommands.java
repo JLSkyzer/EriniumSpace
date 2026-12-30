@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import java.util.function.Predicate;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -62,6 +63,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -87,17 +89,30 @@ public final class SpaceCommands {
         }
     }
 
+    /** Faux pour ce que le réglage {@code permissions.disabled_commands} retire. */
+    private static boolean enabled(String command) {
+        // Les fonctions des packs de données sont lues avant que les réglages du serveur existent.
+        if (!SpaceConfig.SPEC.isLoaded()) {
+            return true;
+        }
+        return !SpaceConfig.COMMANDS_DISABLED.get().contains(command);
+    }
+
+    private static Predicate<CommandSourceStack> gate(String command, Predicate<CommandSourceStack> allowed) {
+        return source -> enabled(command) && allowed.test(source);
+    }
+
     private static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         // Moteur endormi : la commande n'existe pas.
-        dispatcher.register(Commands.literal("space").requires(source -> !SpaceServer.dormant())
-                .then(Commands.literal("bodies").executes(context -> run(context, SpaceCommands::bodies)))
-                .then(Commands.literal("body").then(Commands.argument("id", ResourceLocationArgument.id())
+        dispatcher.register(Commands.literal("space").requires(source -> !SpaceServer.dormant() && enabled("*"))
+                .then(Commands.literal("bodies").requires(source -> enabled("bodies")).executes(context -> run(context, SpaceCommands::bodies)))
+                .then(Commands.literal("body").requires(source -> enabled("body")).then(Commands.argument("id", ResourceLocationArgument.id())
                         .suggests((context, builder) -> {
                             suggestBodies(context.getSource(), builder);
                             return builder.buildFuture();
                         })
                         .executes(context -> run(context, SpaceCommands::body))))
-                .then(Commands.literal("environment")
+                .then(Commands.literal("environment").requires(source -> enabled("environment"))
                         .executes(context -> run(context, (command, space) -> environment(command, space,
                                 BlockPos.containing(command.getSource().getPosition()))))
                         // Sonder un autre bloc dirait l'air d'une base ennemie : réservé comme le reste.
@@ -105,7 +120,7 @@ public final class SpaceCommands {
                                 .requires(Permissions.command("environment", 0))
                                 .executes(context -> run(context, (command, space) -> environment(command, space,
                                         BlockPosArgument.getBlockPos(command, "pos"))))))
-                .then(Commands.literal("zone").requires(Permissions.command("zone", 0))
+                .then(Commands.literal("zone").requires(gate("zone", Permissions.command("zone", 0)))
                         .then(Commands.literal("list")
                                 .executes(context -> run(context, (command, space) -> zones(command, space, 1)))
                                 .then(Commands.argument("page", IntegerArgumentType.integer(1))
@@ -137,7 +152,7 @@ public final class SpaceCommands {
                         .then(Commands.literal("move").requires(Permissions.command("zone", 3)).then(zone("id")
                                 .then(Commands.argument("pos", BlockPosArgument.blockPos())
                                         .executes(context -> run(context, SpaceCommands::moveZone))))))
-                .then(Commands.literal("event").requires(Permissions.command("event", 0))
+                .then(Commands.literal("event").requires(gate("event", Permissions.command("event", 0)))
                         .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::events)))
                         .then(Commands.literal("start").then(Commands.argument("type", ResourceLocationArgument.id())
                                 .suggests((context, builder) -> {
@@ -146,7 +161,7 @@ public final class SpaceCommands {
                                     return builder.buildFuture();
                                 })
                                 .executes(context -> run(context, SpaceCommands::startEvent)))))
-                .then(Commands.literal("scenario").requires(Permissions.command("event", 0))
+                .then(Commands.literal("scenario").requires(gate("scenario", Permissions.command("event", 0)))
                         .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::scenarios)))
                         .then(Commands.literal("start").then(Commands.argument("id", ResourceLocationArgument.id())
                                 .suggests((context, builder) -> {
@@ -162,7 +177,7 @@ public final class SpaceCommands {
                                 .executes(context -> run(context, SpaceCommands::stopScenario))
                                 .then(Commands.argument("instance", StringArgumentType.word())
                                         .executes(context -> run(context, SpaceCommands::stopNamedScenario))))))
-                .then(Commands.literal("time").executes(context -> run(context, SpaceCommands::time))
+                .then(Commands.literal("time").requires(source -> enabled("time")).executes(context -> run(context, SpaceCommands::time))
                         .then(Commands.literal("set").requires(Permissions.command("time", 0))
                                 .then(Commands.argument("seconds", DoubleArgumentType.doubleArg())
                                         .executes(context -> run(context, SpaceCommands::setTime))))
@@ -172,7 +187,7 @@ public final class SpaceCommands {
                         .then(Commands.literal("rate").requires(Permissions.command("time", 0))
                                 .then(Commands.argument("rate", DoubleArgumentType.doubleArg(0))
                                         .executes(context -> run(context, SpaceCommands::rate)))))
-                .then(Commands.literal("dimension").requires(Permissions.command("dimension", 3))
+                .then(Commands.literal("dimension").requires(gate("dimension", Permissions.command("dimension", 3)))
                         .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::dimensions)))
                         .then(Commands.literal("info").then(world("key")
                                 .executes(context -> run(context, SpaceCommands::dimensionInfo))))
@@ -204,7 +219,7 @@ public final class SpaceCommands {
                                 .executes(context -> run(context, SpaceCommands::unloadWorld))))
                         .then(Commands.literal("remove").then(world("key")
                                 .executes(context -> run(context, SpaceCommands::removeWorld)))))
-                .then(Commands.literal("surface").requires(Permissions.command("surface", 3))
+                .then(Commands.literal("surface").requires(gate("surface", Permissions.command("surface", 3)))
                         .executes(context -> run(context, SpaceCommands::surfaces))
                         .then(Commands.literal("prepare").then(Commands.argument("body", ResourceLocationArgument.id())
                                 .then(Commands.argument("surface", ResourceLocationArgument.id())
@@ -212,11 +227,11 @@ public final class SpaceCommands {
                         .then(Commands.literal("unload").then(Commands.argument("body", ResourceLocationArgument.id())
                                 .then(Commands.argument("surface", ResourceLocationArgument.id())
                                         .executes(context -> run(context, SpaceCommands::unloadSurface))))))
-                .then(Commands.literal("holds").requires(Permissions.command("holds", 3))
+                .then(Commands.literal("holds").requires(gate("holds", Permissions.command("holds", 3)))
                         .executes(context -> run(context, SpaceCommands::holds))
                         .then(Commands.literal("release").then(Commands.argument("id", UuidArgument.uuid())
                                 .executes(context -> run(context, SpaceCommands::releaseHold)))))
-                .then(Commands.literal("procedural").requires(Permissions.command("procedural", 3))
+                .then(Commands.literal("procedural").requires(gate("procedural", Permissions.command("procedural", 3)))
                         .executes(context -> run(context, SpaceCommands::procedural))
                         .then(Commands.literal("realize").then(Commands.argument("x", DoubleArgumentType.doubleArg())
                                 .then(Commands.argument("y", DoubleArgumentType.doubleArg())
@@ -226,7 +241,7 @@ public final class SpaceCommands {
                                                         .executes(context -> run(context, SpaceCommands::realizeCells)))))))
                         .then(Commands.literal("materialize").then(Commands.argument("body", ResourceLocationArgument.id())
                                 .executes(context -> run(context, SpaceCommands::materializeBody)))))
-                .then(Commands.literal("meteor").requires(Permissions.command("meteor", 3))
+                .then(Commands.literal("meteor").requires(gate("meteor", Permissions.command("meteor", 3)))
                         .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::meteors)))
                         .then(Commands.literal("clear").executes(context -> run(context, SpaceCommands::clearMeteors)))
                         .then(Commands.literal("spawn").then(Commands.argument("entry", Vec3Argument.vec3(false))
@@ -240,7 +255,7 @@ public final class SpaceCommands {
                                                                                 ResourceLocationArgument.id())
                                                                                 .executes(context -> run(context,
                                                                                         SpaceCommands::spawnMeteor)))))))))))
-                .then(Commands.literal("structure").requires(Permissions.command("structure", 3))
+                .then(Commands.literal("structure").requires(gate("structure", Permissions.command("structure", 3)))
                         .then(Commands.literal("list").executes(context -> run(context, SpaceCommands::plans)))
                         .then(Commands.literal("jobs").executes(context -> run(context, SpaceCommands::structureJobs)))
                         .then(Commands.literal("capture").then(Commands.argument("id", ResourceLocationArgument.id())
@@ -259,22 +274,22 @@ public final class SpaceCommands {
                                 .executes(context -> run(context, SpaceCommands::exportPlan))))
                         .then(Commands.literal("cancel").then(Commands.argument("job", UuidArgument.uuid())
                                 .executes(context -> run(context, SpaceCommands::cancelJob)))))
-                .then(Commands.literal("stats").requires(Permissions.command("stats", 0))
+                .then(Commands.literal("stats").requires(gate("stats", Permissions.command("stats", 0)))
                         .executes(context -> run(context, SpaceCommands::stats)))
-                .then(Commands.literal("check").requires(Permissions.command("check", 0))
+                .then(Commands.literal("check").requires(gate("check", Permissions.command("check", 0)))
                         .executes(context -> run(context, SpaceCommands::check)))
-                .then(Commands.literal("backup").requires(Permissions.command("backup", 3))
+                .then(Commands.literal("backup").requires(gate("backup", Permissions.command("backup", 3)))
                         .executes(context -> run(context, SpaceCommands::backup)))
-                .then(Commands.literal("dock").requires(Permissions.command("dock", 0))
+                .then(Commands.literal("dock").requires(gate("dock", Permissions.command("dock", 0)))
                         .then(vessel("vessel").then(Commands.argument("socket", StringArgumentType.word())
                                 .then(vessel("other").then(Commands.argument("otherSocket", StringArgumentType.word())
                                         .executes(context -> run(context, SpaceCommands::dock)))))))
-                .then(Commands.literal("undock").requires(Permissions.command("undock", 0))
+                .then(Commands.literal("undock").requires(gate("undock", Permissions.command("undock", 0)))
                         .then(vessel("vessel").then(Commands.argument("socket", StringArgumentType.word())
                                 .executes(context -> run(context, SpaceCommands::undock)))))
-                .then(Commands.literal("links").requires(Permissions.command("links", 0))
+                .then(Commands.literal("links").requires(gate("links", Permissions.command("links", 0)))
                         .then(vessel("vessel").executes(context -> run(context, SpaceCommands::links))))
-                .then(Commands.literal("energy").requires(Permissions.command("energy", 0))
+                .then(Commands.literal("energy").requires(gate("energy", Permissions.command("energy", 0)))
                         .then(vessel("vessel").executes(context -> run(context, SpaceCommands::energy)))));
     }
 
@@ -319,51 +334,64 @@ public final class SpaceCommands {
         int shown = Math.min(page, pages);
         zones.stream().skip((long) (shown - 1) * ZONES_PER_PAGE).limit(ZONES_PER_PAGE)
                 .forEach(zone -> reply(context, said(space, zone)));
-        reply(context, zones.size() + " zones, page " + shown + " of " + pages
-                + (shown < pages ? " (/space zone list " + (shown + 1) + ")" : ""));
+        reply(context, Say.of("zone.count", "%1$s zones, page %2$s of %3$s", zones.size(), shown, pages)
+                .append(shown < pages ? Component.literal(" (/space zone list " + (shown + 1) + ")")
+                        : Component.empty()));
         return zones.size();
     }
 
-    private static String said(SpaceServer space, Zone zone) {
-        return zone.id() + " " + zone.type() + " " + zone.shape().type() + " " + summary(zone.shape()) + " around "
-                + zone.anchor().around().kind() + " " + zone.anchor().around().key()
-                + (space.zones().fromPack(zone.id())
-                        ? space.zones().changedPack(zone.id()) ? " (data pack, changed)" : " (data pack)" : "")
-                + (zone.priority() == 0 ? "" : " priority " + zone.priority())
-                + (EriniumSpace.registrations().zoneTypes.get(zone.type()).isEmpty() ? " (unknown type: no effect)" : "");
+    private static MutableComponent said(SpaceServer space, Zone zone) {
+        MutableComponent line = Say.of("zone.line", "%1$s %2$s %3$s %4$s around %5$s %6$s", zone.id(), zone.type(),
+                zone.shape().type(), summary(zone.shape()), zone.anchor().around().kind(),
+                zone.anchor().around().key());
+        if (space.zones().fromPack(zone.id())) {
+            line.append(space.zones().changedPack(zone.id()) ? Say.of("zone.pack_changed", " (data pack, changed)")
+                    : Say.of("zone.pack", " (data pack)"));
+        }
+        if (zone.priority() != 0) {
+            line.append(Say.of("zone.priority", " priority %1$s", zone.priority()));
+        }
+        if (EriniumSpace.registrations().zoneTypes.get(zone.type()).isEmpty()) {
+            line.append(Say.of("zone.unknown_type", " (unknown type: no effect)"));
+        }
+        return line;
     }
 
     /** Les paramètres d'une forme s'ils sont courts ; sinon le nombre de ses cellules, ou leur longueur. */
-    private static String summary(ZoneShape shape) {
+    private static Object summary(ZoneShape shape) {
         if (shape.type().equals(ZoneShapes.CELLS)) {
             int[] runs = VolumeServiceImpl.runs(shape.params());
             long cells = 0;
             for (int i = 3; i < runs.length; i += 4) {
                 cells += runs[i];
             }
-            return cells + " cells";
+            return Say.of("zone.cells", "%1$s cells", cells);
         }
         return cut(shape.params(), 100);
     }
 
     /** Ce texte, coupé à cette longueur en disant ce qui manque. */
-    private static String cut(String text, int most) {
-        return text.length() <= most ? text : text.substring(0, most) + "... (" + text.length() + " characters)";
+    private static Object cut(String text, int most) {
+        return text.length() <= most ? text
+                : Say.of("cut", "%1$s... (%2$s characters)", text.substring(0, most), text.length());
     }
 
     private static int zoneInfo(CommandContext<CommandSourceStack> context, SpaceServer space) {
         UUID id = UuidArgument.getUuid(context, "id");
         Zone zone = space.zones().get(id).orElse(null);
         if (zone == null) {
-            context.getSource().sendFailure(Component.literal("No zone " + id));
-            return 0;
+            return fail(context, Say.of("zone.missing", "No zone %1$s", id));
         }
         reply(context, said(space, zone));
-        reply(context, "motion " + zone.anchor().motion().type() + " " + cut(zone.anchor().motion().params(), 200));
-        zone.owner().ifPresent(owner -> reply(context, "owner " + owner.provider() + " " + owner.key()));
-        reply(context, "data " + cut(zone.data().toString(), 800) + " (version " + zone.dataVersion() + ")");
+        reply(context, Say.of("zone.motion", "motion %1$s %2$s", zone.anchor().motion().type(),
+                cut(zone.anchor().motion().params(), 200)));
+        zone.owner().ifPresent(owner -> reply(context,
+                Say.of("zone.owner", "owner %1$s %2$s", owner.provider(), owner.key())));
+        reply(context, Say.of("zone.data", "data %1$s (version %2$s)", cut(zone.data().toString(), 800),
+                zone.dataVersion()));
         Set<UUID> inside = space.zones().occupants(zone);
-        reply(context, "inside " + inside.size() + " " + inside.stream().limit(ZONES_PER_PAGE).toList());
+        reply(context, Say.of("zone.inside", "inside %1$s %2$s", inside.size(),
+                inside.stream().limit(ZONES_PER_PAGE).toList()));
         return 1;
     }
 
@@ -382,9 +410,9 @@ public final class SpaceCommands {
         CommandSourceStack source = context.getSource();
         Id type = Convert.id(ResourceLocationArgument.getId(context, "type"));
         Vec3 at = source.getPosition();
-        return changeZone(context, () -> "Zone " + space.zones().create(type,
+        return changeZone(context, () -> Say.of("zone.created", "Zone %1$s created", space.zones().create(type,
                 new Anchor(Ref.level(Convert.dimension(source.getLevel())), Motion.fixed(at.x, at.y, at.z)),
-                shape.get(), new CompoundTag()).id() + " created");
+                shape.get(), new CompoundTag()).id()));
     }
 
     private static int moveZone(CommandContext<CommandSourceStack> context, SpaceServer space) {
@@ -394,7 +422,7 @@ public final class SpaceCommands {
         return changeZone(context, () -> {
             space.zones().move(id, new Anchor(Ref.level(dimension),
                     Motion.fixed(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)));
-            return "Zone " + id + " moved";
+            return Say.of("zone.moved", "Zone %1$s moved", id);
         });
     }
 
@@ -402,7 +430,7 @@ public final class SpaceCommands {
         UUID id = UuidArgument.getUuid(context, "id");
         return changeZone(context, () -> {
             space.zones().remove(id);
-            return "Zone " + id + " removed";
+            return Say.of("zone.removed", "Zone %1$s removed", id);
         });
     }
 
@@ -410,18 +438,17 @@ public final class SpaceCommands {
         UUID id = UuidArgument.getUuid(context, "id");
         return changeZone(context, () -> {
             space.zones().restore(id);
-            return "Zone " + id + " restored from its data pack";
+            return Say.of("zone.restored", "Zone %1$s restored from its data pack", id);
         });
     }
 
     private static int changeZone(CommandContext<CommandSourceStack> context,
-            java.util.function.Supplier<String> change) {
+            java.util.function.Supplier<Component> change) {
         try {
             reply(context, change.get());
             return 1;
         } catch (IllegalArgumentException | SpaceRefusedException e) {
-            context.getSource().sendFailure(Component.literal(e.getMessage()));
-            return 0;
+            return fail(context, Say.refused(e));
         }
     }
 
@@ -438,20 +465,22 @@ public final class SpaceCommands {
 
     private static int meteors(CommandContext<CommandSourceStack> context, SpaceServer space) {
         Collection<Meteor> flying = space.meteors().active();
-        flying.forEach(meteor -> reply(context, String.format(Locale.ROOT,
-                "%s %s in %s at %.1f %.1f %.1f, %.0f m/s, %.1f kg, %s", meteor.id(), meteor.spec().kind(),
-                meteor.dimension(), meteor.position().x(), meteor.position().y(), meteor.position().z(),
-                meteor.velocity().length(), meteor.mass(), meteor.state().name().toLowerCase(Locale.ROOT))));
-        reply(context, flying.size() + " meteor(s) in flight; since start: " + Stream.of(Meteor.State.IMPACTED,
-                Meteor.State.BURNED, Meteor.State.ABANDONED, Meteor.State.CANCELLED)
-                .map(state -> space.meteors().count(state) + " " + state.name().toLowerCase(Locale.ROOT))
-                .collect(Collectors.joining(", ")));
+        flying.forEach(meteor -> reply(context, Say.of("meteor.line", "%1$s %2$s in %3$s at %4$s, %5$s m/s, %6$s kg, %7$s",
+                meteor.id(), meteor.spec().kind(), meteor.dimension(),
+                String.format(Locale.ROOT, "%.1f %.1f %.1f", meteor.position().x(), meteor.position().y(),
+                        meteor.position().z()),
+                String.format(Locale.ROOT, "%.0f", meteor.velocity().length()),
+                String.format(Locale.ROOT, "%.1f", meteor.mass()), Say.word(meteor.state()))));
+        reply(context, Say.of("meteor.count", "%1$s meteor(s) in flight; since start: %2$s", flying.size(),
+                Say.join(Stream.of(Meteor.State.IMPACTED, Meteor.State.BURNED, Meteor.State.ABANDONED,
+                        Meteor.State.CANCELLED).map(state -> Say.of("meteor.since", "%1$s %2$s",
+                                space.meteors().count(state), Say.word(state))).toList(), ", ")));
         return flying.size();
     }
 
     private static int clearMeteors(CommandContext<CommandSourceStack> context, SpaceServer space) {
         int cleared = space.meteors().clear();
-        reply(context, cleared + " meteor(s) cancelled");
+        reply(context, Say.of("meteor.cleared", "%1$s meteor(s) cancelled", cleared));
         return cleared;
     }
 
@@ -465,11 +494,10 @@ public final class SpaceCommands {
                     DoubleArgumentType.getDouble(context, "mass"), DoubleArgumentType.getDouble(context, "radius"))
                     .block(ResourceLocationArgument.getId(context, "block").toString()).build();
             Meteor meteor = space.meteors().spawn(context.getSource().getLevel(), spec);
-            reply(context, "meteor " + meteor.id() + " spawned");
+            reply(context, Say.of("meteor.spawned", "meteor %1$s spawned", meteor.id()));
             return 1;
         } catch (IllegalArgumentException | SpaceRefusedException e) {
-            context.getSource().sendFailure(Component.literal(e.getMessage()));
-            return 0;
+            return fail(context, Say.refused(e));
         }
     }
 
@@ -477,14 +505,19 @@ public final class SpaceCommands {
             ToIntBiFunction<CommandContext<CommandSourceStack>, SpaceServer> action) {
         SpaceServer space = SpaceServer.get();
         if (space == null) {
-            context.getSource().sendFailure(Component.literal("Erinium Space is disabled on this server"));
+            context.getSource().sendFailure(Say.of("disabled", "Erinium Space is disabled on this server"));
             return 0;
         }
         return action.applyAsInt(context, space);
     }
 
-    private static void reply(CommandContext<CommandSourceStack> context, String text) {
-        context.getSource().sendSuccess(() -> Component.literal(text), false);
+    private static void reply(CommandContext<CommandSourceStack> context, Component text) {
+        context.getSource().sendSuccess(() -> text, false);
+    }
+
+    private static int fail(CommandContext<CommandSourceStack> context, Component text) {
+        context.getSource().sendFailure(text);
+        return 0;
     }
 
     /** La console, les blocs de commande et les opérateurs voient tout ; un joueur, ce que les mods lui montrent. */
@@ -513,45 +546,49 @@ public final class SpaceCommands {
     private static int environment(CommandContext<CommandSourceStack> context, SpaceServer space, BlockPos pos) {
         ServerLevel level = context.getSource().getLevel();
         List<Contribution> layers = space.environment().explain(level, pos);
-        layers.forEach(layer -> reply(context, layer.source() + ": " + said(layer.after(), layer.changed())));
+        layers.forEach(layer -> reply(context, Say.of("env.layer", "%1$s: %2$s", layer.source(), said(layer.after(), layer.changed()))));
         Environment here = space.environment().at(level, pos);
         Set<Id> all = new LinkedHashSet<>(List.of(Contribution.GRAVITY, Contribution.PRESSURE,
                 Contribution.TEMPERATURE, Contribution.RADIATION, Contribution.COMPOSITION));
         all.addAll(here.valueKeys());
-        reply(context, "environment at " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + ": "
-                + said(here, all));
+        reply(context, Say.of("env.at", "environment at %1$s %2$s %3$s: %4$s", pos.getX(), pos.getY(), pos.getZ(),
+                said(here, all)));
         space.axionEnvironments().describe(level).ifPresent(line -> reply(context, line));
         return layers.size();
     }
 
-    private static String said(Environment environment, Set<Id> quantities) {
-        return quantities.stream().map(quantity -> {
+    private static MutableComponent said(Environment environment, Set<Id> quantities) {
+        return Say.join(quantities.stream().map(quantity -> {
             if (quantity.equals(Contribution.GRAVITY)) {
-                return String.format(Locale.ROOT, "gravity %.2f m/s2", environment.gravity());
+                return Say.of("env.gravity", "gravity %1$s m/s2",
+                        String.format(Locale.ROOT, "%.2f", environment.gravity()));
             }
             if (quantity.equals(Contribution.PRESSURE)) {
-                return String.format(Locale.ROOT, "pressure %.2f kPa", environment.pressure());
+                return Say.of("env.pressure", "pressure %1$s kPa",
+                        String.format(Locale.ROOT, "%.2f", environment.pressure()));
             }
             if (quantity.equals(Contribution.TEMPERATURE)) {
-                return String.format(Locale.ROOT, "temperature %.1f K", environment.temperature());
+                return Say.of("env.temperature", "temperature %1$s K",
+                        String.format(Locale.ROOT, "%.1f", environment.temperature()));
             }
             if (quantity.equals(Contribution.RADIATION)) {
-                return String.format(Locale.ROOT, "radiation %.3g Sv/h", environment.radiation());
+                return Say.of("env.radiation", "radiation %1$s Sv/h",
+                        String.format(Locale.ROOT, "%.3g", environment.radiation()));
             }
             if (quantity.equals(Contribution.COMPOSITION)) {
-                return "air " + environment.composition();
+                return Say.of("env.air", "air %1$s", environment.composition());
             }
-            return quantity + " " + environment.value(quantity).orElse(0);
-        }).collect(Collectors.joining(", "));
+            return Say.of("env.value", "%1$s %2$s", quantity, environment.value(quantity).orElse(0));
+        }).toList(), ", ");
     }
 
     private static int bodies(CommandContext<CommandSourceStack> context, SpaceServer space) {
         List<Body> bodies = visibleBodies(context.getSource(), space);
-        bodies.forEach(body -> reply(context, body.id() + " - " + body.name().fallback() + " (" + body.type()
-                + (body.surfaces().isEmpty() ? "" : ", landable") + ")"));
+        bodies.forEach(body -> reply(context, Say.of("body.line", "%1$s - %2$s (%3$s)", body.id(), name(body),
+                body.type()).append(body.surfaces().isEmpty() ? Component.empty() : Say.of("body.landable", " landable"))));
         // Les défauts des data packs nomment des astres : ils ne regardent que les opérateurs.
         if (everything(context.getSource(), space)) {
-            Definitions.problems().forEach(problem -> context.getSource().sendFailure(Component.literal(problem)));
+            Definitions.problems().forEach(problem -> context.getSource().sendFailure(problem(problem)));
         }
         return bodies.size();
     }
@@ -563,7 +600,7 @@ public final class SpaceCommands {
         Body body = visibleBodies(context.getSource(), space).stream().filter(found -> found.id().equals(id))
                 .findFirst().orElse(null);
         if (body == null) {
-            context.getSource().sendFailure(Component.literal("Unknown body " + id));
+            context.getSource().sendFailure(Say.of("body.missing", "Unknown body %1$s", id));
         }
         return body;
     }
@@ -575,15 +612,17 @@ public final class SpaceCommands {
         }
         SpacePos position = space.universe().universe()
                 .poseOf(Ref.body(body.id()), space.simulation().clock().time()).map(Pose::position).orElse(null);
-        reply(context, String.format(Locale.ROOT, "%s: radius %.0f, gravity %.2f m/s2, position %s",
-                body.name().fallback(), body.radius(), body.gravity(), position == null ? "unknown"
+        reply(context, Say.of("body.about", "%1$s: radius %2$s, gravity %3$s m/s2, position %4$s", name(body),
+                String.format(Locale.ROOT, "%.0f", body.radius()), String.format(Locale.ROOT, "%.2f", body.gravity()),
+                position == null ? Say.of("unknown", "unknown")
                         : position.x() + " " + position.y() + " " + position.z()));
         return 1;
     }
 
     private static int time(CommandContext<CommandSourceStack> context, SpaceServer space) {
         UniverseClock clock = space.simulation().clock();
-        reply(context, String.format(Locale.ROOT, "Universe time %.0f s, rate x%s", clock.time(), clock.rate()));
+        reply(context, Say.of("time", "Universe time %1$s s, rate x%2$s",
+                String.format(Locale.ROOT, "%.0f", clock.time()), clock.rate()));
         return (int) Math.min(Integer.MAX_VALUE, clock.time());
     }
 
@@ -600,8 +639,7 @@ public final class SpaceCommands {
         try {
             space.setTime(to);
         } catch (IllegalArgumentException e) {
-            context.getSource().sendFailure(Component.literal(e.getMessage()));
-            return 0;
+            return fail(context, Say.refused(e));
         }
         return time(context, space);
     }
@@ -610,8 +648,7 @@ public final class SpaceCommands {
         try {
             space.setTimeRate(DoubleArgumentType.getDouble(context, "rate"));
         } catch (IllegalArgumentException e) {
-            context.getSource().sendFailure(Component.literal(e.getMessage()));
-            return 0;
+            return fail(context, Say.refused(e));
         }
         return time(context, space);
     }
@@ -620,15 +657,16 @@ public final class SpaceCommands {
         double now = space.simulation().clock().time();
         List<SpaceEventImpl> active = space.events().running();
         for (SpaceEventImpl event : active) {
-            String left = event.end() == Double.POSITIVE_INFINITY ? "lasting"
-                    : "ends in " + Math.round(event.end() - now) + " universe seconds";
-            String where = event.anchor() == null ? "nowhere in particular" : "around " + event.anchor().around().key();
-            reply(context, event.type() + ", " + left + ", " + where);
+            Component left = event.end() == Double.POSITIVE_INFINITY ? Say.of("event.lasting", "lasting")
+                    : Say.of("event.ends", "ends in %1$s universe seconds", Math.round(event.end() - now));
+            Component where = event.anchor() == null ? Say.of("event.nowhere", "nowhere in particular")
+                    : Say.of("event.around", "around %1$s", event.anchor().around().key());
+            reply(context, Say.of("event.line", "%1$s, %2$s, %3$s", event.type(), left, where));
         }
         int past = space.events().finished();
         int waiting = space.events().pendingChains();
-        context.getSource().sendSuccess(() -> Component.literal(active.size() + " active, " + past + " in history, "
-                + waiting + " chained waiting"), false);
+        reply(context, Say.of("event.count", "%1$s active, %2$s in history, %3$s chained waiting", active.size(),
+                past, waiting));
         return active.size();
     }
 
@@ -636,29 +674,29 @@ public final class SpaceCommands {
         ResourceLocation id = ResourceLocationArgument.getId(context, "type");
         Id type = new Id(id.getNamespace(), id.getPath());
         if (EriniumSpace.registrations().eventTypes.get(type).isEmpty()) {
-            context.getSource().sendFailure(Component.literal("Unknown event type " + id));
+            context.getSource().sendFailure(Say.of("event.unknown_type", "Unknown event type %1$s", id));
             return 0;
         }
         try {
             space.events().start(type);
         } catch (SpaceRefusedException e) {
-            context.getSource().sendFailure(Component.literal("Refused: " + e.getMessage()));
-            return 0;
+            return fail(context, Say.refused(e));
         }
-        context.getSource().sendSuccess(() -> Component.literal("Started " + id), true);
+        context.getSource().sendSuccess(() -> Say.of("event.started", "Started %1$s", id), true);
         return 1;
     }
 
     private static int scenarios(CommandContext<CommandSourceStack> context, SpaceServer space) {
         Collection<ScenarioProgress> running = space.events().scenarios();
         for (ScenarioProgress progress : running) {
-            String where = progress.steps() == 0 ? "suspended, nothing declares it"
-                    : "step " + (progress.step() + 1) + " of " + progress.steps()
-                            + (progress.event().isPresent() ? ", running" : ", waiting");
+            Component where = progress.steps() == 0 ? Say.of("scenario.suspended", "suspended, nothing declares it")
+                    : Say.of("scenario.step", "step %1$s of %2$s", progress.step() + 1, progress.steps())
+                            .append(progress.event().isPresent() ? Say.of("scenario.running", ", running")
+                                    : Say.of("scenario.waiting", ", waiting"));
             String name = progress.instance().isEmpty() ? "" : " " + progress.instance();
-            reply(context, progress.scenario() + name + ", " + where);
+            reply(context, Say.of("scenario.line", "%1$s%2$s, %3$s", progress.scenario(), name, where));
         }
-        context.getSource().sendSuccess(() -> Component.literal(running.size() + " scenario(s)"), false);
+        reply(context, Say.of("scenario.count", "%1$s scenario(s)", running.size()));
         return running.size();
     }
 
@@ -675,11 +713,10 @@ public final class SpaceCommands {
         try {
             space.events().startScenario(new Id(id.getNamespace(), id.getPath()), ScenarioStart.named(instance));
         } catch (SpaceRefusedException | IllegalArgumentException e) {
-            context.getSource().sendFailure(Component.literal("Refused: " + e.getMessage()));
-            return 0;
+            return fail(context, Say.refused(e));
         }
-        context.getSource().sendSuccess(() -> Component.literal("Started scenario " + id + (instance.isEmpty() ? ""
-                : " " + instance)), true);
+        context.getSource().sendSuccess(() -> Say.of("scenario.started", "Started scenario %1$s%2$s", id,
+                instance.isEmpty() ? "" : " " + instance), true);
         return 1;
     }
 
@@ -696,10 +733,10 @@ public final class SpaceCommands {
 
     private static int stopped(CommandContext<CommandSourceStack> context, ResourceLocation id, boolean stopped) {
         if (!stopped) {
-            context.getSource().sendFailure(Component.literal("Scenario " + id + " is not running"));
+            context.getSource().sendFailure(Say.of("scenario.not_running", "Scenario %1$s is not running", id));
             return 0;
         }
-        context.getSource().sendSuccess(() -> Component.literal("Stopped scenario " + id), true);
+        context.getSource().sendSuccess(() -> Say.of("scenario.stopped", "Stopped scenario %1$s", id), true);
         return 1;
     }
 
@@ -709,11 +746,11 @@ public final class SpaceCommands {
         return ResourceKey.create(Registries.DIMENSION, ResourceLocationArgument.getId(context, "key"));
     }
 
-    private static String describe(DimensionInfo info) {
-        return info.key().location() + ": " + info.origin().name().toLowerCase(Locale.ROOT) + ", "
-                + info.phase().name().toLowerCase(Locale.ROOT) + ", seed " + info.seed()
-                + ", clock " + info.clock().map(Id::toString).orElse("minecraft")
-                + ", weather " + info.weather().map(Id::toString).orElse("minecraft");
+    private static Component describe(DimensionInfo info) {
+        return Say.of("world.line", "%1$s: %2$s, %3$s, seed %4$s, clock %5$s, weather %6$s", info.key().location(),
+                Say.word(info.origin()), Say.word(info.phase()), info.seed(),
+                info.clock().map(Id::toString).orElse("minecraft"),
+                info.weather().map(Id::toString).orElse("minecraft"));
     }
 
     private static int dimensions(CommandContext<CommandSourceStack> context, SpaceServer space) {
@@ -726,7 +763,7 @@ public final class SpaceCommands {
         ResourceKey<Level> key = worldKey(context);
         Optional<DimensionInfo> info = space.levels().info(key);
         if (info.isEmpty()) {
-            context.getSource().sendFailure(Component.literal("Unknown world " + key.location()));
+            context.getSource().sendFailure(Say.of("world.missing", "Unknown world %1$s", key.location()));
             return 0;
         }
         reply(context, describe(info.get()));
@@ -750,8 +787,7 @@ public final class SpaceCommands {
         try {
             change.run();
         } catch (IllegalArgumentException | IllegalStateException e) {
-            context.getSource().sendFailure(Component.literal(e.getMessage()));
-            return 0;
+            return fail(context, Say.refused(e));
         }
         return dimensionInfo(context, space);
     }
@@ -776,22 +812,22 @@ public final class SpaceCommands {
 
     private static int setSeed(CommandContext<CommandSourceStack> context, SpaceServer space) {
         int done = setting(context, space, () -> space.levels().setSeed(worldKey(context),
-                Seeds.parse(StringArgumentType.getString(context, "seed"))));
+                Seeds.parse(StringArgumentType.getString(context, "seed")), false));
         if (done > 0) {
-            reply(context, "The seed is kept for the next start: a world is built with its seed");
+            reply(context, Say.of("world.seed_kept", "The seed is kept for the next start: a world is built with its seed"));
         }
         return done;
     }
 
     /** Dit le résultat d'une demande de monde quand elle s'achève, à la fin du tick. */
     private static <T> void answer(CommandContext<CommandSourceStack> context,
-            java.util.concurrent.CompletableFuture<T> future, java.util.function.Function<T, String> success) {
+            java.util.concurrent.CompletableFuture<T> future, java.util.function.Function<T, Component> success) {
         CommandSourceStack source = context.getSource();
         future.whenComplete((result, error) -> {
             if (error != null) {
-                source.sendFailure(Component.literal(error.getMessage() == null ? error.toString() : error.getMessage()));
+                source.sendFailure(Say.refused(error));
             } else {
-                source.sendSuccess(() -> Component.literal(success.apply(result)), true);
+                source.sendSuccess(() -> success.apply(result), true);
             }
         });
     }
@@ -801,8 +837,8 @@ public final class SpaceCommands {
         ResourceLocation template = ResourceLocationArgument.getId(context, "template");
         LevelStem stem = context.getSource().registryAccess().registryOrThrow(Registries.LEVEL_STEM).get(template);
         if (stem == null) {
-            context.getSource().sendFailure(Component.literal("No world template " + template
-                    + ": it is a dimension a data pack or a mod declares"));
+            context.getSource().sendFailure(Say.of("world.no_template",
+                    "No world template %1$s: it is a dimension a data pack or a mod declares", template));
             return 0;
         }
         long seed;
@@ -814,35 +850,37 @@ public final class SpaceCommands {
         long chosen = seed;
         try {
             answer(context, space.dimensions().create(key, stem, seed),
-                    level -> "World " + key.location() + " is ready (seed " + chosen + ")");
+                    level -> Say.of("world.ready", "World %1$s is ready (seed %2$s)", key.location(), chosen));
         } catch (IllegalArgumentException e) {
-            context.getSource().sendFailure(Component.literal(e.getMessage()));
-            return 0;
+            return fail(context, Say.refused(e));
         }
-        reply(context, "Creating " + key.location() + " at the end of the tick");
+        reply(context, Say.of("world.creating", "Creating %1$s at the end of the tick", key.location()));
         return 1;
     }
 
     private static int loadWorld(CommandContext<CommandSourceStack> context, SpaceServer space) {
         ResourceKey<Level> key = worldKey(context);
         answer(context, space.dimensions().load(key), level -> level.isPresent()
-                ? "World " + key.location() + " is loaded" : "No world " + key.location() + " to load");
+                ? Say.of("world.loaded", "World %1$s is loaded", key.location())
+                : Say.of("world.nothing_to_load", "No world %1$s to load", key.location()));
         return 1;
     }
 
     private static int unloadWorld(CommandContext<CommandSourceStack> context, SpaceServer space) {
         ResourceKey<Level> key = worldKey(context);
         answer(context, space.dimensions().unload(key), done -> done
-                ? "World " + key.location() + " is unloaded"
-                : "World " + key.location() + " stays: a player or a craft is in it, or it is not a created world");
+                ? Say.of("world.unloaded", "World %1$s is unloaded", key.location())
+                : Say.of("world.stays", "World %1$s stays: a player or a craft is in it, or it is not a created world",
+                        key.location()));
         return 1;
     }
 
     private static int removeWorld(CommandContext<CommandSourceStack> context, SpaceServer space) {
         ResourceKey<Level> key = worldKey(context);
         answer(context, space.dimensions().remove(key), done -> done
-                ? "World " + key.location() + " is removed; its folder is set aside under eriniumspace/removed"
-                : "No created world " + key.location() + " to remove");
+                ? Say.of("world.removed", "World %1$s is removed; its folder is set aside under eriniumspace/removed",
+                        key.location())
+                : Say.of("world.nothing_to_remove", "No created world %1$s to remove", key.location()));
         return 1;
     }
 
@@ -855,11 +893,10 @@ public final class SpaceCommands {
         Id body = Convert.id(ResourceLocationArgument.getId(context, "body"));
         Id surface = Convert.id(ResourceLocationArgument.getId(context, "surface"));
         try {
-            answer(context, space.surfaces().prepare(body, surface),
-                    level -> "The world of " + body + " " + surface + " is " + level.dimension().location());
+            answer(context, space.surfaces().prepare(body, surface), level -> Say.of("surface.world",
+                    "The world of %1$s %2$s is %3$s", body, surface, level.dimension().location()));
         } catch (IllegalArgumentException e) {
-            context.getSource().sendFailure(Component.literal(e.getMessage()));
-            return 0;
+            return fail(context, Say.refused(e));
         }
         return 1;
     }
@@ -869,36 +906,43 @@ public final class SpaceCommands {
         Id surface = Convert.id(ResourceLocationArgument.getId(context, "surface"));
         try {
             answer(context, space.surfaces().unload(body, surface), done -> done
-                    ? "The world of " + body + " " + surface + " is unloaded"
-                    : "The world of " + body + " " + surface + " stays: something holds it, it is keep_loaded, or the "
-                            + "engine did not create it");
+                    ? Say.of("surface.unloaded", "The world of %1$s %2$s is unloaded", body, surface)
+                    : Say.of("surface.stays", "The world of %1$s %2$s stays: something holds it, it is keep_loaded, or "
+                            + "the engine did not create it", body, surface));
         } catch (IllegalArgumentException e) {
-            context.getSource().sendFailure(Component.literal(e.getMessage()));
-            return 0;
+            return fail(context, Say.refused(e));
         }
         return 1;
     }
 
     private static int holds(CommandContext<CommandSourceStack> context, SpaceServer space) {
         List<ChunkHold> all = space.holds().all();
-        all.forEach(hold -> reply(context, hold.id() + ": " + hold.dimension() + " chunks x " + hold.minX() + ".."
-                + hold.maxX() + " z " + hold.minZ() + ".." + hold.maxZ() + (hold.ticking() ? ", ticking" : ", loaded")
-                + ", owner " + hold.owner()
-                + (hold.expires() ? String.format(Locale.ROOT, ", ends in %.0f s",
-                        Math.max(0, hold.expiresAt() - System.currentTimeMillis() / 1000.0)) : "")
-                + (hold.reason().isEmpty() ? "" : ", " + hold.reason())));
-        reply(context, all.size() + " hold(s), " + space.chunkLedger().chunksTotal() + " chunk(s) held");
+        all.forEach(hold -> {
+            MutableComponent line = Say.of("hold.line", "%1$s: %2$s chunks x %3$s..%4$s z %5$s..%6$s, %7$s, owner %8$s",
+                    hold.id(), hold.dimension(), hold.minX(), hold.maxX(), hold.minZ(), hold.maxZ(),
+                    hold.ticking() ? Say.of("hold.ticking", "ticking") : Say.of("hold.loaded", "loaded"), hold.owner());
+            if (hold.expires()) {
+                line.append(Say.of("hold.ends", ", ends in %1$s s", String.format(Locale.ROOT, "%.0f",
+                        Math.max(0, hold.expiresAt() - System.currentTimeMillis() / 1000.0))));
+            }
+            if (!hold.reason().isEmpty()) {
+                line.append(", " + hold.reason());
+            }
+            reply(context, line);
+        });
+        reply(context, Say.of("hold.count", "%1$s hold(s), %2$s chunk(s) held", all.size(),
+                space.chunkLedger().chunksTotal()));
         return all.size();
     }
 
     private static int releaseHold(CommandContext<CommandSourceStack> context, SpaceServer space) {
         UUID id = UuidArgument.getUuid(context, "id");
         if (space.holds().get(id).isEmpty()) {
-            context.getSource().sendFailure(Component.literal("No chunk hold " + id));
+            context.getSource().sendFailure(Say.of("hold.missing", "No chunk hold %1$s", id));
             return 0;
         }
         space.holds().release(id);
-        reply(context, "Released the chunk hold " + id);
+        reply(context, Say.of("hold.released", "Released the chunk hold %1$s", id));
         return 1;
     }
 
@@ -914,10 +958,9 @@ public final class SpaceCommands {
             GalacticPos centre = new GalacticPos(DoubleArgumentType.getDouble(context, "x"),
                     DoubleArgumentType.getDouble(context, "y"), DoubleArgumentType.getDouble(context, "z"));
             answer(context, space.procedural().realize(centre, IntegerArgumentType.getInteger(context, "radius")),
-                    count -> count + " cell(s) realized");
+                    count -> Say.of("procedural.realized", "%1$s cell(s) realized", count));
         } catch (IllegalArgumentException e) {
-            context.getSource().sendFailure(Component.literal("Refused: " + e.getMessage()));
-            return 0;
+            return fail(context, Say.refused(e));
         }
         return 1;
     }
@@ -925,10 +968,11 @@ public final class SpaceCommands {
     private static int materializeBody(CommandContext<CommandSourceStack> context, SpaceServer space) {
         Id body = Convert.id(ResourceLocationArgument.getId(context, "body"));
         if (!space.procedural().materialize(body)) {
-            context.getSource().sendFailure(Component.literal(body + " is not a generated body that nobody has kept yet"));
+            context.getSource().sendFailure(Say.of("procedural.not_generated",
+                    "%1$s is not a generated body that nobody has kept yet", body));
             return 0;
         }
-        reply(context, body + " is kept: the generator no longer changes it");
+        reply(context, Say.of("procedural.kept", "%1$s is kept: the generator no longer changes it", body));
         return 1;
     }
 
@@ -953,33 +997,34 @@ public final class SpaceCommands {
             java.util.function.IntSupplier call) {
         try {
             return call.getAsInt();
-        } catch (SpaceRefusedException e) {
-            context.getSource().sendFailure(Component.literal("Refused (" + e.reason() + "): " + e.getMessage()));
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            context.getSource().sendFailure(Component.literal(e.getMessage()));
+        } catch (SpaceRefusedException | IllegalArgumentException | IllegalStateException e) {
+            context.getSource().sendFailure(Say.refused(e));
         }
         return 0;
     }
 
     private static int plans(CommandContext<CommandSourceStack> context, SpaceServer space) {
         var all = space.structures().blueprints();
-        all.forEach(plan -> reply(context, plan.id() + ": " + plan.sizeX() + " x " + plan.sizeY() + " x " + plan.sizeZ()
-                + ", " + plan.blocks() + " block(s), " + plan.entities() + " entit(ies), " + plan.bytes() + " bytes"
-                + (plan.meta().isEmpty() ? "" : ", " + plan.meta())));
-        reply(context, all.size() + " plan(s)");
+        all.forEach(plan -> reply(context, Say.of("plan.line",
+                "%1$s: %2$s x %3$s x %4$s, %5$s block(s), %6$s entit(ies), %7$s bytes", plan.id(), plan.sizeX(),
+                plan.sizeY(), plan.sizeZ(), plan.blocks(), plan.entities(), plan.bytes())
+                .append(plan.meta().isEmpty() ? "" : ", " + plan.meta())));
+        reply(context, Say.of("plan.count", "%1$s plan(s)", all.size()));
         return all.size();
     }
 
     private static int structureJobs(CommandContext<CommandSourceStack> context, SpaceServer space) {
         var all = space.structures().jobs();
-        all.forEach(job -> reply(context, job.id() + ": " + job.state() + String.format(Locale.ROOT, " %.0f%%",
-                100 * job.progress()) + job.failure().map(failure -> ", " + failure).orElse("")));
-        space.structures().problems().forEach(problem -> reply(context, "problem: " + problem));
+        all.forEach(job -> reply(context, Say.of("job.line", "%1$s: %2$s %3$s%%", job.id(), Say.word(job.state()),
+                String.format(Locale.ROOT, "%.0f", 100 * job.progress()))
+                .append(job.failure().map(failure -> ", " + failure).orElse(""))));
+        space.structures().problems().forEach(problem -> reply(context, problem(problem)));
         int waiting = space.structures().pendingJournals();
         if (waiting > 0) {
-            reply(context, waiting + " finished job(s) keep their undo journal until their worlds are saved");
+            reply(context, Say.of("job.journals",
+                    "%1$s finished job(s) keep their undo journal until their worlds are saved", waiting));
         }
-        reply(context, all.size() + " job(s)");
+        reply(context, Say.of("job.count", "%1$s job(s)", all.size()));
         return all.size();
     }
 
@@ -1000,15 +1045,16 @@ public final class SpaceCommands {
                     .box(fr.eriniumgroup.space.core.coordinates.Box.between(from.getX(), from.getY(), from.getZ(),
                             to.getX(), to.getY(), to.getZ()))
                     .overwrite(overwrite).actor(source.getEntity() instanceof ServerPlayer player ? player : null).submit();
-            reply(context, "Capturing " + id + ": job " + job.id() + " (see /space structure jobs)");
+            reply(context, Say.of("capture.started", "Capturing %1$s: job %2$s (see /space structure jobs)", id, job.id()));
             job.result().whenComplete((info, error) -> {
                 job.notes().forEach(note -> source.sendSuccess(() -> Component.literal("  " + note), false));
                 if (error == null) {
-                    source.sendSuccess(() -> Component.literal("Captured " + info.id() + ": " + info.blocks()
-                            + " block(s), " + info.entities() + " entit(ies), " + info.bytes() + " bytes"), true);
+                    source.sendSuccess(() -> Say.of("capture.done",
+                            "Captured %1$s: %2$s block(s), %3$s entit(ies), %4$s bytes", info.id(), info.blocks(),
+                            info.entities(), info.bytes()), true);
                 } else if (!(error instanceof java.util.concurrent.CancellationException)) {
-                    source.sendFailure(Component.literal("The capture of " + id + " failed: " + job.failure().orElse(
-                            String.valueOf(error))));
+                    source.sendFailure(Say.of("capture.failed", "The capture of %1$s failed: %2$s", id,
+                            job.failure().orElse(String.valueOf(error))));
                 }
             });
             return 1;
@@ -1019,11 +1065,11 @@ public final class SpaceCommands {
         return structureCall(context, () -> {
             Id id = planId(context, "id");
             if (space.structures().blueprint(id).isEmpty()) {
-                context.getSource().sendFailure(Component.literal("No plan named " + id));
+                context.getSource().sendFailure(Say.of("plan.missing", "No plan named %1$s", id));
                 return 0;
             }
             space.structures().delete(id);
-            reply(context, "Deleted the plan " + id);
+            reply(context, Say.of("plan.deleted", "Deleted the plan %1$s", id));
             return 1;
         });
     }
@@ -1031,7 +1077,7 @@ public final class SpaceCommands {
     private static int importStructure(CommandContext<CommandSourceStack> context, SpaceServer space) {
         return structureCall(context, () -> {
             Id id = space.structures().importResource(planId(context, "structure"));
-            reply(context, "Imported the structure as the plan " + id);
+            reply(context, Say.of("plan.imported", "Imported the structure as the plan %1$s", id));
             return 1;
         });
     }
@@ -1041,7 +1087,7 @@ public final class SpaceCommands {
             Id id = planId(context, "id");
             java.nio.file.Path file = space.structures().exportPath(id);
             space.structures().exportVanilla(id, file);
-            reply(context, "Wrote " + file);
+            reply(context, Say.of("plan.exported", "Wrote %1$s", file));
             return 1;
         });
     }
@@ -1050,19 +1096,19 @@ public final class SpaceCommands {
         UUID id = UuidArgument.getUuid(context, "job");
         var job = space.structures().job(id);
         if (job.isEmpty()) {
-            context.getSource().sendFailure(Component.literal("No job " + id));
+            context.getSource().sendFailure(Say.of("job.missing", "No job %1$s", id));
             return 0;
         }
         job.get().cancel();
-        reply(context, "Job " + id + ": " + job.get().state());
+        reply(context, Say.of("job.state", "Job %1$s: %2$s", id, Say.word(job.get().state())));
         return 1;
     }
 
     private static int stats(CommandContext<CommandSourceStack> context, SpaceServer space) {
-        reply(context, String.format(Locale.ROOT, "tick %.3f ms (average of the last second), free objects %d,"
-                        + " bodies %d", space.averageTickMillis(), space.objects().all().size(),
+        reply(context, Say.of("stats.load", "tick %1$s ms (average of the last second), free objects %2$s, bodies %3$s",
+                String.format(Locale.ROOT, "%.3f", space.averageTickMillis()), space.objects().all().size(),
                 space.universe().universe().bodies().size()));
-        reply(context, String.format(Locale.ROOT, "regions %d, vehicles %d (%d travelling), active events %d",
+        reply(context, Say.of("stats.content", "regions %1$s, vehicles %2$s (%3$s travelling), active events %4$s",
                 space.regions().records().size(), space.vessels().all().size(),
                 space.vessels().all().stream().filter(v -> v.state() instanceof VesselState.Travelling).count(),
                 space.events().running().size()));
@@ -1077,24 +1123,24 @@ public final class SpaceCommands {
         problems.addAll(space.zoneProblems());
         problems.addAll(space.effects().problems());
         if (problems.isEmpty()) {
-            reply(context, "Space data: no problem found");
+            reply(context, Say.of("check.clean", "Space data: no problem found"));
         }
-        problems.forEach(problem -> context.getSource().sendFailure(Component.literal(problem)));
+        problems.forEach(problem -> context.getSource().sendFailure(problem(problem)));
         return problems.isEmpty() ? 1 : 0;
     }
 
     private static int backup(CommandContext<CommandSourceStack> context, SpaceServer space) {
         CommandSourceStack source = context.getSource();
         if (!space.simulation().canBackup()) {
-            source.sendFailure(Component.literal("The configured storage backend makes its own backups"));
+            source.sendFailure(Say.of("backup.own", "The configured storage backend makes its own backups"));
             return 0;
         }
         space.backup().whenComplete((path, error) -> source.getServer().execute(() -> {
             if (error != null) {
                 EriniumSpace.LOGGER.error("Space backup failed", error);
-                source.sendFailure(Component.literal("Backup failed, see the log"));
+                source.sendFailure(Say.of("backup.failed", "Backup failed, see the log"));
             } else {
-                source.sendSuccess(() -> Component.literal("Backup written: " + path.getFileName()), true);
+                source.sendSuccess(() -> Say.of("backup.written", "Backup written: %1$s", path.getFileName()), true);
             }
         }));
         return 1;
@@ -1107,7 +1153,7 @@ public final class SpaceCommands {
         if (space.vessels().get(id).isPresent()) {
             return true;
         }
-        context.getSource().sendFailure(Component.literal("Unknown vessel " + id));
+        context.getSource().sendFailure(Say.of("vessel.missing", "Unknown vessel %1$s", id));
         return false;
     }
 
@@ -1120,11 +1166,14 @@ public final class SpaceCommands {
                 StringArgumentType.getString(context, "socket"), UuidArgument.getUuid(context, "other"),
                 StringArgumentType.getString(context, "otherSocket"), by);
         if (DockResult.DOCKED.equals(result)) {
-            reply(context, "Docked");
+            reply(context, Say.of("dock.done", "Docked"));
             return 1;
         }
-        context.getSource().sendFailure(Component.literal("Dock refused: " + result.reason().path()
-                + (DockResult.NO_BODY.equals(result) ? " (a vessel has no physical body, or AxionEngine is off)" : "")));
+        context.getSource().sendFailure(Say.of("dock.refused", "Dock refused: %1$s",
+                Say.of("dock." + result.reason().path(), result.reason().path().replace('_', ' ')))
+                .append(DockResult.NO_BODY.equals(result)
+                        ? Say.of("dock.no_body_hint", " (a vessel has no physical body, or AxionEngine is off)")
+                        : Component.empty()));
         return 0;
     }
 
@@ -1135,11 +1184,11 @@ public final class SpaceCommands {
         ServerPlayer by = context.getSource().getEntity() instanceof ServerPlayer player ? player : null;
         String socket = StringArgumentType.getString(context, "socket");
         if (space.vessels().undock(UuidArgument.getUuid(context, "vessel"), socket, by)) {
-            reply(context, "Undocked " + socket);
+            reply(context, Say.of("undock.done", "Undocked %1$s", socket));
             return 1;
         }
-        context.getSource().sendFailure(Component.literal("Nothing undocked at " + socket
-                + ": the socket is free, the vessel has no body, or a mod refused"));
+        context.getSource().sendFailure(Say.of("undock.nothing",
+                "Nothing undocked at %1$s: the socket is free, the vessel has no body, or a mod refused", socket));
         return 0;
     }
 
@@ -1149,12 +1198,15 @@ public final class SpaceCommands {
         }
         List<BodyLink> links = space.vessels().links(UuidArgument.getUuid(context, "vessel"));
         if (links.isEmpty()) {
-            reply(context, "No link");
+            reply(context, Say.of("links.none", "No link"));
         }
-        links.forEach(link -> reply(context, link.socket() + " -> "
-                + link.otherVessel().map(UUID::toString).or(() -> link.otherBody().map(id -> "body " + id))
-                        .orElse(link.anchor().map(block -> "block " + block.toShortString()).orElse("nothing"))
-                + (link.otherSocket().isEmpty() ? "" : " (" + link.otherSocket() + ")")));
+        links.forEach(link -> reply(context, Say.of("links.line", "%1$s -> %2$s", link.socket(),
+                link.otherVessel().<Object>map(UUID::toString)
+                        .or(() -> link.otherBody().map(id -> Say.of("links.body", "body %1$s", id)))
+                        .orElseGet(() -> link.anchor()
+                                .map(block -> Say.of("links.block", "block %1$s", block.toShortString()))
+                                .orElse(Say.of("links.nothing", "nothing"))))
+                .append(link.otherSocket().isEmpty() ? "" : " (" + link.otherSocket() + ")")));
         return links.size();
     }
 
@@ -1165,13 +1217,23 @@ public final class SpaceCommands {
         UUID id = UuidArgument.getUuid(context, "vessel");
         Optional<EnergyReading> reading = space.vessels().pilotable(id).flatMap(PilotableBody::energy);
         if (reading.isEmpty()) {
-            reply(context, "No energy: the vessel has no body that holds any");
+            reply(context, Say.of("energy.none", "No energy: the vessel has no body that holds any"));
             return 0;
         }
-        reading.get().stores().forEach(store -> reply(context, String.format(Locale.ROOT, "%s %s/%s%s",
-                store.name(), trimmed(store.amount()), trimmed(store.capacity()),
-                store.carrier().isEmpty() ? "" : " (" + store.carrier() + ")")));
+        reading.get().stores().forEach(store -> reply(context, Component.literal(String.format(Locale.ROOT,
+                "%s %s/%s%s", store.name(), trimmed(store.amount()), trimmed(store.capacity()),
+                store.carrier().isEmpty() ? "" : " (" + store.carrier() + ")"))));
         return reading.get().stores().size();
+    }
+
+    /** Le nom d'un astre, traduit si un mod le traduit. */
+    private static Component name(Body body) {
+        return Component.translatableWithFallback(body.name().key(), body.name().fallback());
+    }
+
+    /** Un défaut de données, dit par le cœur en anglais. */
+    private static Component problem(String problem) {
+        return Say.of("problem", "Problem: %1$s", problem);
     }
 
     private static String trimmed(double value) {

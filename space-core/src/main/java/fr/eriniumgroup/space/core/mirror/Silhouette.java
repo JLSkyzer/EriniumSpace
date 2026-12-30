@@ -1,24 +1,30 @@
 package fr.eriniumgroup.space.core.mirror;
 
+import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.TreeSet;
 
 /**
- * La forme grossière d'une région, pour la dessiner de loin. Le premier octet donne le côté d'un cube en blocs,
- * puis viennent trois octets signés par cube occupé : sa position, en cubes, depuis le point donné.
+ * La forme grossière d'une région, pour la dessiner de loin. Le premier octet donne la puissance de deux qu'est le côté
+ * d'un cube en blocs (2 pour 4 blocs), puis viennent, pour chaque cube occupé, trois entiers de deux octets (poids fort
+ * d'abord) : sa position, en cubes, depuis le point donné.
  */
 public final class Silhouette {
+    /** La plus grosse maille : au-delà, une région ne se coarsit plus. */
+    private static final int LARGEST_POWER = 30;
+
     private Silhouette() {
     }
 
     /**
-     * La maille la plus fine (à partir de 4 blocs) qui tient dans {@code limit} cubes et où chaque bloc se place : la
-     * maille grandit tant qu'il en reste hors de portée, jusqu'à 64 blocs de côté (8192 blocs de part et d'autre).
+     * La maille la plus fine, à partir de {@code finest} blocs de côté, qui tient dans {@code limit} cubes et où chaque
+     * bloc se place : la maille double tant qu'il y a trop de cubes ou qu'il en reste hors de portée. Seule une limite
+     * trop petite pour toute maille (moins de huit cubes) fait laisser des cubes.
      */
-    public static byte[] of(Map<BlockMirror.CellPos, MirrorCell> cells, int fromX, int fromY, int fromZ,
-            int limit) {
-        for (int size = 4; ; size *= 2) {
-            TreeSet<Integer> cubes = new TreeSet<>();
+    public static byte[] of(Map<BlockMirror.CellPos, MirrorCell> cells, int fromX, int fromY, int fromZ, int limit,
+            int finest) {
+        for (int power = 31 - Integer.numberOfLeadingZeros(Math.max(1, finest)); ; power++) {
+            TreeSet<Long> cubes = new TreeSet<>();
             boolean outside = false;
             for (Map.Entry<BlockMirror.CellPos, MirrorCell> entry : cells.entrySet()) {
                 BlockMirror.CellPos cell = entry.getKey();
@@ -26,29 +32,26 @@ public final class Silhouette {
                     if (entry.getValue().stateAt(at).equals(MirrorCell.AIR)) {
                         continue;
                     }
-                    int x = Math.floorDiv((cell.x() << 4) + (at & 15) - fromX, size);
-                    int y = Math.floorDiv((cell.y() << 4) + (at >> 8) - fromY, size);
-                    int z = Math.floorDiv((cell.z() << 4) + (at >> 4 & 15) - fromZ, size);
-                    if (x >= -128 && x < 128 && y >= -128 && y < 128 && z >= -128 && z < 128) {
-                        cubes.add((x & 255) << 16 | (y & 255) << 8 | z & 255);
+                    int x = (cell.x() << 4) + (at & 15) - fromX >> power;
+                    int y = (cell.y() << 4) + (at >> 8) - fromY >> power;
+                    int z = (cell.z() << 4) + (at >> 4 & 15) - fromZ >> power;
+                    if (x == (short) x && y == (short) y && z == (short) z) {
+                        cubes.add((x & 0xFFFFL) << 32 | (y & 0xFFFFL) << 16 | z & 0xFFFFL);
                     } else {
                         outside = true;
                     }
                 }
             }
-            if (cubes.size() <= limit && !outside || size >= 64) {
-                byte[] result = new byte[1 + Math.min(cubes.size(), limit) * 3];
-                result[0] = (byte) size;
-                int i = 1;
-                for (int cube : cubes) {
-                    if (i >= result.length) {
+            if (cubes.size() <= limit && !outside || power >= LARGEST_POWER) {
+                int count = Math.min(cubes.size(), limit);
+                ByteBuffer result = ByteBuffer.allocate(1 + count * 6).put((byte) power);
+                for (long cube : cubes) {
+                    if (!result.hasRemaining()) {
                         break;
                     }
-                    result[i++] = (byte) (cube >> 16);
-                    result[i++] = (byte) (cube >> 8);
-                    result[i++] = (byte) cube;
+                    result.putShort((short) (cube >>> 32)).putShort((short) (cube >>> 16)).putShort((short) cube);
                 }
-                return result;
+                return result.array();
             }
         }
     }

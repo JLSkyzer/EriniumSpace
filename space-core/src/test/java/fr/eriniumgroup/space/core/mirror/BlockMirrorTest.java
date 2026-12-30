@@ -7,8 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.eriniumgroup.space.core.storage.RecordStore;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -27,13 +30,36 @@ class BlockMirrorTest {
         }
         Map<BlockMirror.CellPos, MirrorCell> cells = Map.of(new BlockMirror.CellPos(0, 6, 0),
                 new MirrorCell(List.of(MirrorCell.AIR, "minecraft:stone"), blocks, Map.of()));
-        assertArrayEquals(new byte[] {4, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0}, Silhouette.of(cells, 0, 96, 0, 100));
-        assertArrayEquals(new byte[] {8, 0, 0, 0, 1, 0, 0}, Silhouette.of(cells, 0, 96, 0, 2));
-        assertArrayEquals(new byte[] {4, 0, 0, 0, 1, 0, 0, -2, 0, 0, -1, 0, 0}, Silhouette.of(cells, 8, 96, 0, 100));
-        // Trop loin du point pour des cubes de 4 : la maille grandit au lieu de perdre des blocs.
-        byte[] far = Silhouette.of(cells, -1000, 96, 0, 100);
-        assertEquals(8, far[0]);
-        assertEquals(1 + 3 * 2, far.length);
+        assertArrayEquals(shape(2, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0), Silhouette.of(cells, 0, 96, 0, 100, 4));
+        assertArrayEquals(shape(3, 0, 0, 0, 1, 0, 0), Silhouette.of(cells, 0, 96, 0, 2, 4));
+        assertArrayEquals(shape(2, 0, 0, 0, 1, 0, 0, -2, 0, 0, -1, 0, 0), Silhouette.of(cells, 8, 96, 0, 100, 4));
+        // Bloc par bloc quand on le demande.
+        assertEquals(1 + 16 * 6, Silhouette.of(cells, 0, 96, 0, 100, 1).length);
+        // Loin du point : la maille fine tient toujours ; au-delà de 32 767 cubes elle grandit sans perdre de blocs.
+        assertEquals(2, Silhouette.of(cells, -100_000, 96, 0, 100, 4)[0]);
+        byte[] far = Silhouette.of(cells, -200_000, 96, 0, 100, 4);
+        assertEquals(3, far[0]);
+        assertEquals(1 + 6 * 2, far.length);
+    }
+
+    @Test
+    void aSilhouetteOfAnyNumberOfCubesIsKeptWhole() {
+        short[] full = new short[MirrorCell.VOLUME];
+        Arrays.fill(full, (short) 1);
+        Map<BlockMirror.CellPos, MirrorCell> cells = new HashMap<>();
+        for (int i = 0; i < 16; i++) {
+            cells.put(new BlockMirror.CellPos(i, 6, 0),
+                    new MirrorCell(List.of(MirrorCell.AIR, "minecraft:stone"), full, Map.of()));
+        }
+        assertEquals(1 + 16 * MirrorCell.VOLUME * 6, Silhouette.of(cells, 0, 96, 0, Integer.MAX_VALUE, 1).length);
+    }
+
+    private static byte[] shape(int power, int... coordinates) {
+        ByteBuffer bytes = ByteBuffer.allocate(1 + coordinates.length * 2).put((byte) power);
+        for (int coordinate : coordinates) {
+            bytes.putShort((short) coordinate);
+        }
+        return bytes.array();
     }
 
     @Test

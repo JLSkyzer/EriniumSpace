@@ -601,4 +601,8 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   `-PaxionOff` 646/646, `-Palone` 6/6, exemple 43/43, `build listTemporary` vert (6 `@Temporary`). Deux passes
   `-PaxionOff` précédentes ont chacune vu tomber un essai de plafond (deux essais de mondes, puis le quota
   d'événements) : défauts des essais, corrigés.
-- [ ] Les autres lignes de l'audit (A39 et suite, reste de A9).
+- [x] A39 à A41 levées le 30/12 (messages adressés au joueur traduits, météorites rapides : l'ancien calcul brûlait
+  plus que l'énergie de la traînée).
+- [x] Reste de A9 (ensembles amarrés d'un bloc, reprise après arrêt), compléments A34 (entités non vivantes), A35
+  (palette, changements naturels, neige), A38 (données de plus de 1 Mio), section « Limits » de `MODDING.md` réécrite.
+- Restes à nous, dits dans l'audit : `VesselState` fermée, 2^26 places par plan, lots 5 à 10 (section B).

@@ -18,9 +18,14 @@ public final class SpaceMixinPlugin implements IMixinConfigPlugin {
     private static final Map<String, List<String>> OPTIONAL = Map.ofEntries(
             Map.entry("FireBlockMixin", List.of("eriniumspace$burn", "eriniumspace$from", "eriniumspace$spread")),
             Map.entry("FallingBlockMixin", List.of("eriniumspace$land")),
+            Map.entry("EntityHarmMixin", List.of("eriniumspace$spare")),
+            Map.entry("PalettedContainerMixin", List.of("eriniumspace$set", "eriniumspace$swap",
+                    "eriniumspace$swapUnchecked")),
             Map.entry("HopperBlockEntityMixin", List.of("eriniumspace$eject", "eriniumspace$suck")),
             Map.entry("ServerLevelMixin", List.of("eriniumspace$seed")),
-            Map.entry("ServerWeatherMixin", List.of("eriniumspace$thunderCap", "eriniumspace$rainCap")),
+            Map.entry("ServerWeatherMixin", List.of("eriniumspace$thunderCap", "eriniumspace$rainCap",
+                    "eriniumspace$skylessCycle")),
+            Map.entry("LevelThunderMixin", List.of("eriniumspace$thundering", "eriniumspace$rainingAt")),
             Map.entry("LevelChunkSectionMixin", List.of("eriniumspace$guard")),
             Map.entry("GuardLevelMixin", List.of("eriniumspace$enterEntity", "eriniumspace$leaveEntity",
                     "eriniumspace$enterRider", "eriniumspace$leaveRider")),
@@ -36,8 +41,11 @@ public final class SpaceMixinPlugin implements IMixinConfigPlugin {
     /** Ce qui se perd sans elles, quand ce n'est pas une protection. */
     private static final Map<String, String> CONSEQUENCE = Map.ofEntries(
             Map.entry("ServerLevelMixin", "worlds keep the seed of the Minecraft world instead of their own"),
-            Map.entry("ServerWeatherMixin", "the rain and thunder of a weather law are all or nothing"),
+            Map.entry("ServerWeatherMixin", "the rain and thunder of a weather law are all or nothing, and none without sky"),
+            Map.entry("LevelThunderMixin", "a world without sky or under a roof has no lightning or wetting rain"),
             Map.entry("LevelChunkSectionMixin", "blocks a mod changes directly are no longer judged"),
+            Map.entry("PalettedContainerMixin", "blocks a mod writes into a section's palette are no longer judged"),
+            Map.entry("EntityHarmMixin", "regions no longer keep frames, boats, minecarts and dropped items from damage"),
             Map.entry("GuardLevelMixin", BLAMELESS), Map.entry("GuardBlockEntityMixin", BLAMELESS),
             Map.entry("GuardBlockStateMixin", BLAMELESS), Map.entry("GuardFluidMixin", BLAMELESS),
             Map.entry("GuardGestureMixin", BLAMELESS), Map.entry("GuardPacketMixin", BLAMELESS),

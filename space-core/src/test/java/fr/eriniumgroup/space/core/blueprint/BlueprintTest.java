@@ -187,8 +187,6 @@ class BlueprintTest {
                 meta), "meta");
         refused(() -> Blueprint.builder(1, 1, 1).meta("k", "v".repeat(Blueprint.MAX_VALUE + 1)).build(), "meta value");
         refused(() -> Blueprint.builder(1, 1, 1).meta("", "v").build(), "meta key");
-        refused(() -> new BlockData(0, new byte[Blueprint.MAX_NBT + 1]), "block data");
-        refused(() -> new EntityData(0, 0, 0, new byte[Blueprint.MAX_NBT + 1]), "entity data");
         refused(() -> new BlockData(-1, new byte[0]), "negative");
     }
 

@@ -53,8 +53,6 @@ public record MeteorSpec(Id kind, Vec3d entry, Vec3d velocity, double mass, doub
     public static final Id BOWL = new Id("eriniumspace", "crater");
     /** Aucun cratère. */
     public static final Id NO_CRATER = new Id("eriniumspace", "no_crater");
-    /** La plus grande taille des données d'un mod, en octets. */
-    public static final int MAX_DATA_BYTES = 32 * 1024;
 
     /**
      * Vérifie et copie.

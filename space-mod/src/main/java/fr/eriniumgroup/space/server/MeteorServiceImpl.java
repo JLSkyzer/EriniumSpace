@@ -22,7 +22,6 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.meteors.Ablation;
 import fr.eriniumgroup.space.core.meteors.Trajectory;
-import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
@@ -41,7 +40,6 @@ import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.common.MinecraftForge;
@@ -107,11 +105,6 @@ final class MeteorServiceImpl implements MeteorService {
         if (!spec.crater().equals(MeteorSpec.BOWL) && !spec.crater().equals(MeteorSpec.NO_CRATER)
                 && crater(spec.crater()) == null) {
             throw new IllegalArgumentException("no crater law named " + spec.crater());
-        }
-        int bytes = size(spec);
-        if (bytes > MeteorSpec.MAX_DATA_BYTES) {
-            throw new IllegalArgumentException("the data of a meteor take " + bytes + " bytes, at most "
-                    + MeteorSpec.MAX_DATA_BYTES);
         }
         Id dimension = Convert.dimension(level);
         limits(from, dimension, spec.kind(), spec.entry());
@@ -192,16 +185,6 @@ final class MeteorServiceImpl implements MeteorService {
                     level.holderLookup(Registries.PARTICLE_TYPE));
         } catch (CommandSyntaxException e) {
             throw new IllegalArgumentException("unknown particle '" + spec.particle().get() + "': " + e.getMessage());
-        }
-    }
-
-    private static int size(MeteorSpec spec) {
-        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
-        try {
-            buffer.writeNbt(spec.data());
-            return buffer.readableBytes();
-        } finally {
-            buffer.release();
         }
     }
 

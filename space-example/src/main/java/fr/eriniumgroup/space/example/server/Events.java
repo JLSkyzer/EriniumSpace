@@ -232,6 +232,11 @@ public final class Events {
      * axes de l'espace sont ceux du vaisseau (+Y en haut) et il monte encore, la planète est donc sous lui et il s'en
      * éloigne. Priorité haute : un autre mod, à la priorité normale, garde le dernier mot.
      */
+    @SubscribeEvent
+    public void meteorEnded(fr.eriniumgroup.space.api.meteors.MeteorEndEvent event) {
+        Showers.burnedOut(event);
+    }
+
     @SubscribeEvent(priority = EventPriority.HIGH)
     public void leftAtmosphere(AtmosphereExitEvent event) {
         if (event.vessel().map(vessel -> vessel.type().equals(Ids.SKIFF)).orElse(false)) {

@@ -19,8 +19,7 @@ public interface MeteorService {
      * @param level le monde
      * @param spec  ce qu'elle est
      * @throws IllegalArgumentException si sa description ne convient pas : bloc, particule ou ressource inconnus, loi
-     *                                  inconnue, vitesse au-delà de {@code meteors.maxSpeed}, données de plus de
-     *                                  {@link MeteorSpec#MAX_DATA_BYTES} octets
+     *                                  inconnue, vitesse au-delà de {@code meteors.maxSpeed}
      * @throws fr.eriniumgroup.space.api.SpaceRefusedException {@code LIMIT_REACHED} si {@code meteors.maxActive} ou
      *                                  {@code meteors.maxPerChunkRadius} l'interdit ; {@code UNREACHABLE} si elle part sous
      *                                  le haut du monde dans un chunk non chargé sans l'attendre ni le charger

@@ -92,8 +92,9 @@ public final class Commands {
         SiteKey key = Sites.find(server, name).orElseThrow(() -> new IllegalArgumentException("There is no asteroid " + name));
         Sites.Opened site = Sites.open(server, key.write())
                 .orElseThrow(() -> new IllegalArgumentException("The place " + name + " cannot be opened"));
-        reply(context, Sites.building(site) ? "Building " + name + "..." : name + " is already built");
-        Sites.whenReady(site, built -> reply(context, built ? name + " is built" : name + " could not be built"));
+        reply(context, Sites.building(site) ? Say.of("site.building", "Building %1$s...", name) : Say.of("site.already", "%1$s is already built", name));
+        Sites.whenReady(site, built -> reply(context, built ? Say.of("site.built", "%1$s is built", name)
+                : Say.of("site.failed", "%1$s could not be built", name)));
         return 1;
     }
 
@@ -101,7 +102,7 @@ public final class Commands {
     private static int buildHabitat(CommandContext<CommandSourceStack> context, SpaceService space)
             throws CommandSyntaxException {
         Habitats.build(context.getSource().getPlayerOrException(), space);
-        reply(context, "The habitat is sealed and pressurized");
+        reply(context, Say.of("habitat", "The habitat is sealed and pressurized"));
         return 1;
     }
 
@@ -112,7 +113,7 @@ public final class Commands {
                 new Anchor(Ref.body(Ids.id("home")),
                         Motion.kepler(new OrbitElements(18_000, 0, 0.6, 0, 0, phase, 900))),
                 new CompoundTag(), Double.POSITIVE_INFINITY);
-        reply(context, "Probe launched");
+        reply(context, Say.of("probe", "Probe launched"));
         return 1;
     }
 
@@ -136,7 +137,7 @@ public final class Commands {
                 .parent(Ids.id("home")).radius(900).gravity(0.4).rotationPeriod(2400)
                 .motion(Motion.kepler(new OrbitElements(55_000, 0, 0.25, 0, 0, phase, 4200)))
                 .component(Looks.COLORS.id(), "{\"color\":\"#b9a58c\",\"secondary_color\":\"#8c7a66\"}").build());
-        reply(context, name + " now circles Terra");
+        reply(context, Say.of("moonlet.added", "%1$s now circles Terra", name));
         return 1;
     }
 
@@ -144,7 +145,7 @@ public final class Commands {
         if (!space.bodies().remove(moonlet(context), RemovalPolicy.REFUSE)) {
             throw new IllegalArgumentException("No moonlet of that name");
         }
-        reply(context, "Removed");
+        reply(context, Say.of("moonlet.removed", "Removed"));
         return 1;
     }
 
@@ -206,10 +207,10 @@ public final class Commands {
         StructureJob<?> job = space.structures().capture(plan, dimension(context.getSource()))
                 .box(Box.between(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ())).submit();
         jobsOf(context.getSource()).add(job);
-        reply(context, "Capturing " + plan.path() + "...");
+        reply(context, Say.of("base.capturing", "Capturing %1$s...", plan.path()));
         job.result().whenComplete((info, failure) -> context.getSource().getServer().execute(() -> context.getSource()
-                .sendSystemMessage(Component.literal(failure == null ? "Captured " + plan.path() : "Capture failed: "
-                        + failure.getMessage()))));
+                .sendSystemMessage(failure == null ? Say.of("base.captured", "Captured %1$s", plan.path())
+                        : Say.of("base.capture_failed", "Capture failed: %1$s", failure.getMessage()))));
         return 1;
     }
 
@@ -220,10 +221,10 @@ public final class Commands {
         Id plan = base(context);
         StructureJob<?> job = space.structures().place(plan).at(dimension(context.getSource()), at).pace(pace).submit();
         jobsOf(context.getSource()).add(job);
-        reply(context, "Placing " + plan.path() + " at " + pace + " blocks per second...");
+        reply(context, Say.of("base.placing", "Placing %1$s at %2$s blocks per second...", plan.path(), pace));
         job.result().whenComplete((result, failure) -> context.getSource().getServer().execute(() -> context.getSource()
-                .sendSystemMessage(Component.literal(failure == null ? "Placed " + plan.path() + ": " + result
-                        : "Placement ended: " + (failure.getCause() == null ? failure : failure.getCause())))));
+                .sendSystemMessage(failure == null ? Say.of("base.placed", "Placed %1$s: %2$s", plan.path(), result)
+                        : Say.of("base.ended", "Placement ended: %1$s", failure.getCause() == null ? failure : failure.getCause()))));
         return 1;
     }
 
@@ -232,13 +233,13 @@ public final class Commands {
         int cancelled = mine.size();
         mine.forEach(StructureJob::cancel);
         mine.clear();
-        reply(context, cancelled + " job(s) cancelled");
+        reply(context, Say.of("base.cancelled", "%1$s job(s) cancelled", cancelled));
         return cancelled;
     }
 
     private static int forgetBase(CommandContext<CommandSourceStack> context, SpaceService space) {
         space.structures().delete(base(context));
-        reply(context, "Forgotten");
+        reply(context, Say.of("base.forgotten", "Forgotten"));
         return 1;
     }
 
@@ -294,13 +295,13 @@ public final class Commands {
     private static int run(CommandContext<CommandSourceStack> context, Action action) throws CommandSyntaxException {
         SpaceService space = Game.running().orElse(null);
         if (space == null) {
-            context.getSource().sendFailure(Component.literal("Erinium Space is not running on this server"));
+            context.getSource().sendFailure(Say.of("not_running", "Erinium Space is not running on this server"));
             return 0;
         }
         try {
             return action.run(context, space);
         } catch (IllegalArgumentException | SpaceRefusedException e) {
-            context.getSource().sendFailure(Component.literal(e.getMessage()));
+            context.getSource().sendFailure(Say.of("refused", "Refused: %1$s", e.getMessage()));
             return 0;
         }
     }
@@ -341,8 +342,12 @@ public final class Commands {
         return station;
     }
 
-    private static void reply(CommandContext<CommandSourceStack> context, String text) {
-        context.getSource().sendSuccess(() -> Component.literal(text), false);
+    private static void reply(CommandContext<CommandSourceStack> context, Component text) {
+        context.getSource().sendSuccess(() -> text, false);
+    }
+
+    private static Component visibility(boolean open) {
+        return open ? Say.of("station.public", "public") : Say.of("station.private", "private");
     }
 
     private static String ownerName(CommandSourceStack source, Region station) {
@@ -367,10 +372,9 @@ public final class Commands {
 
     private static int list(CommandContext<CommandSourceStack> context, SpaceService space) {
         List<Region> stations = visible(context.getSource());
-        stations.forEach(s -> reply(context, s.name().fallback() + " - " + ownerName(context.getSource(), s)
-                + (isOpen(s) ? ", public" : ", private") + ", around " + around(s)));
+        stations.forEach(s -> reply(context, Say.of("station.line", "%1$s - %2$s, %3$s, around %4$s", s.name().fallback(), ownerName(context.getSource(), s), visibility(isOpen(s)), around(s))));
         if (stations.isEmpty()) {
-            reply(context, "No station");
+            reply(context, Say.of("station.none", "No station"));
         }
         return stations.size();
     }
@@ -383,7 +387,7 @@ public final class Commands {
         Region station = Stations.create(player, StringArgumentType.getString(context, "name"), body);
         Shuttles.leave(player);
         Stations.sendTo(player, station);
-        reply(context, "Station " + station.name().fallback() + " created around " + body.name().fallback());
+        reply(context, Say.of("station.created", "Station %1$s created around %2$s", station.name().fallback(), body.name().fallback()));
         return 1;
     }
 
@@ -393,15 +397,13 @@ public final class Commands {
         Region station = named(context);
         Shuttles.leave(player);
         Stations.sendTo(player, station);
-        reply(context, "Docked at " + station.name().fallback());
+        reply(context, Say.of("station.docked", "Docked at %1$s", station.name().fallback()));
         return 1;
     }
 
     private static int info(CommandContext<CommandSourceStack> context, SpaceService space) {
         Region s = named(context);
-        reply(context, s.name().fallback() + " (" + s.id() + "), owner " + ownerName(context.getSource(), s) + ", "
-                + (isOpen(s) ? "public" : "private") + ", " + Areas.members(s.data()).size() + " guest(s), around "
-                + around(s));
+        reply(context, Say.of("station.info", "%1$s (%2$s), owner %3$s, %4$s, %5$s guest(s), around %6$s", s.name().fallback(), s.id(), ownerName(context.getSource(), s), visibility(isOpen(s)), Areas.members(s.data()).size(), around(s)));
         return 1;
     }
 
@@ -412,8 +414,9 @@ public final class Commands {
             Stations.invite(context.getSource().getServer(),
                     Stations.get(context.getSource().getServer(), station.id()).orElseThrow(), profile.getId(),
                     invite);
-            reply(context, profile.getName() + (invite ? " can now build at " : " no longer a guest of ")
-                    + station.name().fallback());
+            reply(context, invite
+                    ? Say.of("station.invited", "%1$s can now build at %2$s", profile.getName(), station.name().fallback())
+                    : Say.of("station.uninvited", "%1$s no longer a guest of %2$s", profile.getName(), station.name().fallback()));
         }
         return 1;
     }
@@ -422,21 +425,21 @@ public final class Commands {
         Region station = owned(context);
         boolean open = BoolArgumentType.getBool(context, "open");
         Stations.setOpen(context.getSource().getServer(), station, open);
-        reply(context, station.name().fallback() + " is now " + (open ? "public" : "private"));
+        reply(context, Say.of("station.now", "%1$s is now %2$s", station.name().fallback(), visibility(open)));
         return 1;
     }
 
     private static int rename(CommandContext<CommandSourceStack> context, SpaceService space) {
         String name = StringArgumentType.getString(context, "newName");
         Stations.rename(context.getSource().getServer(), owned(context), name);
-        reply(context, "Station renamed to " + Stations.cleanName(name));
+        reply(context, Say.of("station.renamed", "Station renamed to %1$s", Stations.cleanName(name)));
         return 1;
     }
 
     private static int delete(CommandContext<CommandSourceStack> context, SpaceService space) {
         Region station = owned(context);
         Stations.delete(context.getSource().getServer(), station);
-        reply(context, "Station " + station.name().fallback() + " deleted");
+        reply(context, Say.of("station.deleted", "Station %1$s deleted", station.name().fallback()));
         return 1;
     }
 
@@ -445,8 +448,7 @@ public final class Commands {
         String backup = context.getNodes().stream().anyMatch(node -> node.getNode().getName().equals("backup"))
                 ? StringArgumentType.getString(context, "backup") : null;
         RestoreReport result = space.regions().restore(station.id(), backup);
-        reply(context, "Restored " + station.name().fallback() + ": " + result.placed() + " block(s) placed, "
-                + result.kept() + " other block(s) left as they are");
+        reply(context, Say.of("station.restored", "Restored %1$s: %2$s block(s) placed, %3$s other block(s) left as they are", station.name().fallback(), result.placed(), result.kept()));
         result.problems().forEach(p -> context.getSource().sendFailure(Component.literal(p)));
         return result.placed();
     }
@@ -458,14 +460,14 @@ public final class Commands {
         Id id = new Id(name.getNamespace(), name.getPath());
         Body body = space.universe().body(id).orElse(null);
         if (body == null) {
-            context.getSource().sendFailure(Component.literal("Unknown body " + id));
+            context.getSource().sendFailure(Say.of("unknown_body", "Unknown body %1$s", id));
             return 0;
         }
         if (!Deck.observe(player, body)) {
-            context.getSource().sendFailure(Component.literal("The space dimension is missing"));
+            context.getSource().sendFailure(Say.of("no_space", "The space dimension is missing"));
             return 0;
         }
-        reply(context, "Orbiting " + body.name().fallback());
+        reply(context, Say.of("orbiting", "Orbiting %1$s", body.name().fallback()));
         return 1;
     }
 }

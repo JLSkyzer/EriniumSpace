@@ -199,6 +199,31 @@ public interface DimensionService {
     CompletableFuture<Optional<ServerLevel>> load(ResourceKey<Level> key);
 
     /**
+     * Change la graine d'un monde chargé. Elle vaut pour sa prochaine construction : au rechargement d'un monde créé
+     * ({@link #unload} puis {@link #load}), au redémarrage pour un monde de data pack.
+     *
+     * @param key             sa clé
+     * @param seed            la graine
+     * @param evenWithTerrain vrai pour la changer même si le monde a déjà du terrain : les chunks à venir ne
+     *                        raccorderont pas avec ceux qui existent, à vous de le vouloir
+     * @throws IllegalArgumentException si le monde n'est pas chargé, ou est l'Overworld, dont la graine est celle de la
+     *                                  partie (Minecraft la fixe à la création du monde)
+     * @throws IllegalStateException    s'il a du terrain et que {@code evenWithTerrain} est faux, ou hors du fil du
+     *                                  serveur
+     */
+    void setSeed(ResourceKey<Level> key, long seed, boolean evenWithTerrain);
+
+    /**
+     * Comme {@link #setSeed(ResourceKey, long, boolean)}, refusé si le monde a déjà du terrain.
+     *
+     * @param key  sa clé
+     * @param seed la graine
+     */
+    default void setSeed(ResourceKey<Level> key, long seed) {
+        setSeed(key, seed, false);
+    }
+
+    /**
      * Décharge un monde créé : le sauvegarde, dit {@code LevelEvent.Unload} (AxionEngine l'écoute), le ferme, et l'écrit
      * déchargé. Ses fichiers restent, {@link #load} le rouvre : blocs, entités et état propre (heure, point
      * d'apparition) sont rendus tels quels. Ses régions et ses véhicules posés restent à leur place, le monde étant

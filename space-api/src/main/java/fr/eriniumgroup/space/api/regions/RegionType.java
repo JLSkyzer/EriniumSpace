@@ -55,7 +55,7 @@ public interface RegionType extends DataType {
      */
     Id ITEMS = new Id("eriniumspace", "item_transfer");
     /**
-     * Action de {@link #mayHarm} : une entité vivante d'une région va être blessée. {@link Access#damage()} dit par quoi.
+     * Action de {@link #mayHarm} : une entité d'une région va être blessée. {@link Access#damage()} dit par quoi.
      */
     Id HARM = new Id("eriniumspace", "harm");
     /**
@@ -139,16 +139,18 @@ public interface RegionType extends DataType {
     }
 
     /**
-     * {@return {@code true} si cette entité vivante d'une région de ce type peut être blessée} Oui par défaut. Demandé
+     * {@return {@code true} si cette entité d'une région de ce type peut être blessée} Oui par défaut. Demandé
      * pour tout dégât que Forge annonce ({@code LivingAttackEvent}) : coups, projectiles, explosions, chutes, feu,
      * monstres. {@link Access#target()} est l'entité, {@link Access#actor()} l'auteur s'il y en a un et
      * {@link Access#damage()} la source. Refuser rend le dégât nul : c'est ainsi qu'une région interdit le combat entre
      * joueurs ou fait une zone sûre.
      *
      * <p>{@code /kill} et le vide passent aussi par là : les laisser passer si
-     * {@code access.damage().get().is(DamageTypeTags.BYPASSES_INVULNERABILITY)}. Les entités non vivantes (cadres,
-     * wagonnets) ne sont pas annoncées par Forge : {@link #protects} les couvre contre les gestes, les projectiles et
-     * les explosions.
+     * {@code access.damage().get().is(DamageTypeTags.BYPASSES_INVULNERABILITY)}.
+     *
+     * <p>Demandé aussi pour les entités non vivantes (cadres, tableaux, bateaux, wagonnets, cristaux, objets à terre)
+     * et les porte-armures, là où Minecraft leur demande s'ils sont insensibles : tout dégât du jeu, et celui d'un mod qui
+     * suit cet usage.
      *
      * @param region la région
      * @param access ce qui est tenté, action {@link #HARM}
@@ -178,9 +180,22 @@ public interface RegionType extends DataType {
      * {@link #mayAffect}, avec l'entité en {@link Access#actor()} ou le bloc en {@link Access#origin()} ; sans rien de
      * tel (paquet réseau mis en file, tâche programmée), sans l'un ni l'autre. Un mod dont le joueur agit hors de ces
      * chemins le dit avec {@code RegionService.actingAs}. Les changements de Minecraft seul (croissance, eau, redstone) ne
-     * sont pas jugés ici. Seul ce qui écrit dans les palettes des sections sans passer par elles échappe.
+     * sont pas jugés ici. Une écriture directe dans la palette d'une section est jugée de la même façon.
      */
     default boolean guardsModChanges() {
+        return false;
+    }
+
+    /**
+     * {@return {@code true} pour juger aussi ce que Minecraft change de lui-même dans ces régions} Non par défaut. Arbre
+     * qui pousse depuis un pousse plantée dehors, colonne de bulles, herbe qui s'étend, redstone : quand un bloc, un
+     * fluide, une entité ou un joueur est en train d'agir, le changement est jugé comme ceux des mods
+     * ({@link #MOD_CHANGE}, {@link Access#mod()} vaut {@code minecraft}). Par défaut {@link #mayAffect} ne laisse entrer
+     * que ce qui part de la région : ses propres cultures poussent, celles du voisin ne débordent pas. La neige et la
+     * glace de la météo sont jugées aussi, avec la place prise pour origine : par défaut elles passent, un type les
+     * refuse en regardant {@link Access#state()}.
+     */
+    default boolean guardsNaturalChanges() {
         return false;
     }
 
@@ -250,12 +265,23 @@ public interface RegionType extends DataType {
 
     /**
      * {@return le plus de cubes de sa miniature} (voir {@link #mirrored}) : plus il y en a, plus la forme est fine et
-     * lourde à envoyer (3 octets par cube). Borné à 60 000 pour tenir dans un paquet.
+     * lourde à envoyer (6 octets par cube). Sans borne : une miniature de toute taille arrive aux clients, coupée en
+     * autant de paquets qu'il en faut. La maille grandit tant que la forme ne tient pas dans ce nombre.
      *
      * @param region la région
      */
     default int miniatureCubes(Region region) {
         return 2000;
+    }
+
+    /**
+     * {@return le côté, en blocs, des cubes les plus fins de sa miniature} : 1 la fait bloc par bloc, si
+     * {@link #miniatureCubes} le permet. Une valeur qui n'est pas une puissance de deux prend celle du dessous.
+     *
+     * @param region la région
+     */
+    default int miniatureCubeSize(Region region) {
+        return 4;
     }
 
     /** {@return {@code true} si les blocs de ces régions sont reproduits en miniature pour qui les voit de l'espace} */

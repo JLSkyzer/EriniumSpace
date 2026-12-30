@@ -528,6 +528,9 @@ final class Flights {
                         new WorldPos(zone.dimension(), to, leader.at.orientation()));
                 for (Craft craft : unit) {
                     craft.at = new WorldPos(zone.dimension(), craft.at.position().plus(by), craft.at.orientation());
+                    if (craft != leader && craft.body != null) {
+                        space.vessels().settle(craft.body, craft.at);
+                    }
                     Seen known = seen.get(craft.id());
                     if (known != null) {
                         // Ce saut n'est pas du chemin.

@@ -190,7 +190,10 @@ final class TestDrone implements PilotableBody {
     @Override
     public fr.eriniumgroup.space.api.vessels.DockResult dock(String socket, VesselBody other, String otherSocket) {
         docked.add("dock " + socket);
-        links.add(BodyLink.builder(socket).otherBody(other.key().orElse(null)).otherSocket(otherSocket).build());
+        links.add(BodyLink.builder(socket).otherBody(other.key().orElse(null))
+                .otherVessel(CRAFTS.entrySet().stream().filter(entry -> entry.getValue() == other).map(Map.Entry::getKey)
+                        .findFirst().orElse(null))
+                .otherSocket(otherSocket).build());
         return fr.eriniumgroup.space.api.vessels.DockResult.DOCKED;
     }
 

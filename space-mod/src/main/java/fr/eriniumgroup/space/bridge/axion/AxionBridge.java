@@ -300,6 +300,11 @@ public final class AxionBridge {
         }
     }
 
+    /** {@return l'engin d'AxionEngine de cette clé, véhicule ou non, s'il est chargé} */
+    public static Optional<PilotableBody> loose(UUID key) {
+        return ready() ? AxionBody.loose(key) : Optional.empty();
+    }
+
     /** Le corps sous les habillages des mods : c'est lui que le moteur reconnaît comme sien. */
     private static PilotableBody bare(PilotableBody body) {
         PilotableBody under = body;

@@ -44,9 +44,6 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
  * sauvegardes.
  */
 final class RegionMirrors {
-    /** Au-delà, la miniature ne tiendrait plus dans un paquet. */
-    private static final int MAX_CUBES = 60_000;
-
     private final SpaceServer space;
     private final BlockMirror mirror;
     private final Executor background;
@@ -139,20 +136,22 @@ final class RegionMirrors {
                         RegionType type = types.regionTypes.get(region.type()).orElse(null);
                         int asked = type == null ? 2000 : ModCalls.ask("miniature of " + region.type(), 2000,
                                 () -> type.miniatureCubes(RegionServiceImpl.view(region)));
-                        int cubes = Math.max(1, Math.min(asked, MAX_CUBES));
-                        background.execute(() -> SpaceServer.guard("miniature of region " + id, () -> shape(id, cubes,
+                        int size = type == null ? 4 : ModCalls.ask("miniature of " + region.type(), 4,
+                                () -> type.miniatureCubeSize(RegionServiceImpl.view(region)));
+                        int cubes = Math.max(1, asked);
+                        background.execute(() -> SpaceServer.guard("miniature of region " + id, () -> shape(id, cubes, size,
                                 (first.minX() + first.maxX()) >> 1, (first.minY() + first.maxY()) >> 1,
                                 (first.minZ() + first.maxZ()) >> 1)));
                     });
         }
     }
 
-    private void shape(UUID id, int limit, int x, int y, int z) {
+    private void shape(UUID id, int limit, int size, int x, int y, int z) {
         List<String> problems = new ArrayList<>();
         Map<BlockMirror.CellPos, MirrorCell> cells = mirror.load(id, problems);
         problems.forEach(problem -> EriniumSpace.LOGGER.warn("{}", problem));
         if (!cells.isEmpty()) {
-            miniatures.put(id, Silhouette.of(cells, x, y, z, limit));
+            miniatures.put(id, Silhouette.of(cells, x, y, z, limit, size));
         }
     }
 

@@ -17,6 +17,7 @@ import fr.eriniumgroup.space.api.event.VesselPlaceEvent;
 import fr.eriniumgroup.space.api.event.VesselRemoveEvent;
 import fr.eriniumgroup.space.api.event.VesselSeatEvent;
 import fr.eriniumgroup.space.api.event.VesselTransferEvent;
+import fr.eriniumgroup.space.api.event.VesselTowEvent;
 import fr.eriniumgroup.space.api.event.VesselUndockEvent;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
@@ -58,6 +59,7 @@ import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.fleet.Embodiment;
 import fr.eriniumgroup.space.core.fleet.Fleet;
+import fr.eriniumgroup.space.core.fleet.Convoy;
 import fr.eriniumgroup.space.core.fleet.FleetVessel;
 import fr.eriniumgroup.space.core.fleet.Flight;
 import fr.eriniumgroup.space.core.internal.Blob;
@@ -619,8 +621,12 @@ final class VesselServiceImpl implements VesselService {
                 .orElseThrow(() -> unreachable("the body of vessel " + id + " is not loaded"));
         WorldPos now = body.location();
         if (now.dimension().equals(zone.dimension())) {
+            Company company = company(id, body);
+            Map<UUID, WorldPos> places = places(company, now, now);
+            untie(id, body, company);
             body.hold(Passages.HELD);
-            return fleet.update(vessel.withState(next));
+            followed(company, next, places, now);
+            return fleet.update(require(id).withState(next));
         }
         passTo(vessel, next, zone.dimension(), freePlace(zone, now.orientation()), null, true, true, () -> {
         });
@@ -684,14 +690,142 @@ final class VesselServiceImpl implements VesselService {
                 .map(at -> space.flights().isZone(at.dimension())).orElse(false);
     }
 
+    /** En blocs : en deçà, un engin emmené est à sa place. */
+    private static final double SETTLED = 0.5;
+
     /**
-     * Refuse de déplacer seul un véhicule amarré : AxionEngine emmène son partenaire d'un bloc avec lui, mais l'état de
-     * celui-ci (en vol autour de tel astre, posé à telle place) ne suivrait pas. Un passage entre deux mondes défait les
-     * amarrages lui-même ; dans la zone de vol, c'est le recentrage qui déplace l'ensemble.
+     * Ceux qu'un véhicule emmène avec lui, avec leur corps, et ceux qui lui sont amarrés mais restent.
+     *
+     * @param followers de proche en proche, sans lui
      */
-    private void alone(UUID id) {
-        if (!linksOf(id).isEmpty()) {
-            throw Convert.refused(Refused.Reason.BUSY, "vessel " + id + " is docked: undock it before moving it");
+    record Company(Map<UUID, PilotableBody> followers, Set<UUID> stays) {
+        static Company none() {
+            return new Company(new LinkedHashMap<>(), new HashSet<>());
+        }
+    }
+
+    /**
+     * {@return ceux qu'il emmène} Chacun est demandé aux mods ({@link VesselTowEvent}).
+     *
+     * @throws SpaceRefusedException un mod refuse le déplacement, ou un amarré n'a pas de corps ici
+     */
+    Company company(UUID leader, PilotableBody body) {
+        Company company = Company.none();
+        List<UUID> reached = new ArrayList<>(List.of(leader));
+        for (int i = 0; i < reached.size(); i++) {
+            UUID from = reached.get(i);
+            PilotableBody holder = i == 0 ? body : company.followers().get(from);
+            for (BodyLink link : linksOf(from, holder)) {
+                UUID other = link.otherVessel().orElse(null);
+                if (other == null || reached.contains(other) || company.stays().contains(other)
+                        || fleet.get(other).isEmpty()) {
+                    continue;
+                }
+                VesselTowEvent event = new VesselTowEvent(view(require(other)), view(require(leader)),
+                        SpaceConfig.DOCKED_MOVE_TOGETHER.get());
+                ModCalls.publish(event);
+                if (!event.follows()) {
+                    company.stays().add(other);
+                    continue;
+                }
+                company.followers().put(other, pilotable(other).orElseThrow(
+                        () -> unreachable("the vessel " + other + " docked to it has no body here")));
+                reached.add(other);
+            }
+        }
+        return company;
+    }
+
+    /** Les amarrés de proche en proche, sans passer par ceux qui restent et sans rien demander à personne. */
+    Set<UUID> docked(UUID leader, PilotableBody body, Set<UUID> stays) {
+        List<UUID> reached = new ArrayList<>(List.of(leader));
+        for (int i = 0; i < reached.size(); i++) {
+            PilotableBody holder = i == 0 ? body : pilotable(reached.get(i)).orElse(null);
+            if (holder == null) {
+                continue;
+            }
+            for (BodyLink link : linksOf(reached.get(i), holder)) {
+                link.otherVessel().filter(other -> !reached.contains(other) && !stays.contains(other)
+                        && fleet.get(other).isPresent()).ifPresent(reached::add);
+            }
+        }
+        return new HashSet<>(reached.subList(1, reached.size()));
+    }
+
+    /**
+     * Défait, avant un déplacement dans le même monde, ce qui retient l'ensemble à ce qui ne suit pas : un bloc, un
+     * amarré qui reste. Tous les accords sont demandés avant de rien défaire.
+     */
+    private void untie(UUID leader, PilotableBody body, Company company) {
+        Map<UUID, PilotableBody> members = new LinkedHashMap<>();
+        members.put(leader, body);
+        members.putAll(company.followers());
+        List<Runnable> gestures = new ArrayList<>();
+        members.forEach((id, holder) -> {
+            for (BodyLink link : linksOf(id, holder)) {
+                if (link.anchor().isEmpty() && link.otherVessel().filter(company.stays()::contains).isEmpty()) {
+                    continue;
+                }
+                if (!ModCalls.accepted(new VesselUndockEvent(view(require(id)), link, null))) {
+                    throw Convert.refused(Refused.Reason.BUSY, "a link of vessel " + id + " may not be undone");
+                }
+                gestures.add(() -> {
+                    ModCalls.tell("undock of vessel " + id, () -> acting(() -> holder.undock(link.socket())));
+                    unlinked(id, link);
+                });
+            }
+        });
+        gestures.forEach(Runnable::run);
+    }
+
+    /** Où chacun de ceux qu'on emmène sera quand le meneur ira de {@code from} à {@code to}. */
+    private Map<UUID, WorldPos> places(Company company, WorldPos from, WorldPos to) {
+        Map<UUID, WorldPos> places = new LinkedHashMap<>();
+        company.followers().forEach((id, body) -> {
+            WorldPos now = ModCalls.ask("body of vessel " + id, null, body::location);
+            if (now != null) {
+                places.put(id, Passages.beside(now, from, to));
+            }
+        });
+        return places;
+    }
+
+    /** Dit aux mods où chacun de ceux qu'on emmène va être, avant que rien ne bouge. */
+    private void announce(VesselState next, Map<UUID, WorldPos> places, WorldPos leader) {
+        places.forEach((id, at) -> ModCalls.publish(new VesselPlaceEvent(view(require(id)),
+                Passages.follow(next, at, at.position().minus(leader.position())))));
+    }
+
+    /** Ceux qu'on emmène rejoignent leur place, et prennent l'état qui va avec celui du meneur. */
+    private void followed(Company company, VesselState next, Map<UUID, WorldPos> places, WorldPos leader) {
+        places.forEach((id, at) -> {
+            FleetVessel record = fleet.get(id).orElse(null);
+            PilotableBody body = company.followers().get(id);
+            if (record == null) {
+                return;
+            }
+            settle(body, at);
+            VesselState state = Passages.follow(next, at, at.position().minus(leader.position()));
+            if (state instanceof VesselState.Flying || state instanceof VesselState.Landed) {
+                body.unhold(Passages.HELD);
+            } else {
+                body.hold(Passages.HELD);
+            }
+            FleetVessel changed = record.withState(state);
+            fleet.update(changed.bodyLink().map(link -> changed.withBody(link.moved(at))).orElse(changed));
+            space.flights().expect(id);
+        });
+    }
+
+    /**
+     * Mène à sa place un engin emmené que le moteur physique n'a pas déjà emmené : AxionEngine emmène ce qui est attaché,
+     * le corps d'un mod n'a pas à le faire.
+     */
+    void settle(PilotableBody body, WorldPos at) {
+        WorldPos now = ModCalls.ask("body of a docked vessel", null, body::location);
+        if (now != null && now.dimension().equals(at.dimension())
+                && now.position().minus(at.position()).length() > SETTLED) {
+            moveInZone(body, at, false);
         }
     }
 
@@ -760,11 +894,15 @@ final class VesselServiceImpl implements VesselService {
         PilotableBody body = pilotable(id)
                 .orElseThrow(() -> unreachable("the body of vessel " + id + " cannot follow it to " + next));
         if (next instanceof VesselState.Landed landed) {
-            boolean sameWorld = body.location().dimension().equals(landed.at().dimension());
-            if (sameWorld) {
-                alone(id);
-            }
+            WorldPos left = body.location();
+            boolean sameWorld = left.dimension().equals(landed.at().dimension());
+            Company company = sameWorld ? company(id, body) : Company.none();
+            Map<UUID, WorldPos> places = places(company, left, landed.at());
             ModCalls.publish(new VesselPlaceEvent(view(vessel), next));
+            if (sameWorld) {
+                announce(next, places, landed.at());
+                untie(id, body, company);
+            }
             if (!sameWorld) {
                 passTo(require(id), next, landed.at().dimension(), landed.at(), unused -> Vec3d.ZERO, false, false, () -> {
                 });
@@ -774,6 +912,7 @@ final class VesselServiceImpl implements VesselService {
             ModCalls.tell("riders of vessel " + id, () -> carriedAway(riders(body)));
             acting(() -> body.moveTo(landed.at(), false));
             body.unhold(Passages.HELD);
+            followed(company, next, places, landed.at());
             FleetVessel current = require(id).withState(next);
             return fleet.update(current.bodyLink().map(link -> current.withBody(link.moved(landed.at())))
                     .orElse(current));
@@ -820,10 +959,17 @@ final class VesselServiceImpl implements VesselService {
             next = new VesselState.Flying(around, offset, orientation, Vec3d.ZERO, at);
         }
         boolean inZone = craft != null && craft.location().dimension().equals(zone.dimension());
-        if (inZone) {
-            alone(id);
-        }
+        // Déjà dans la zone, en vol ou non : ses amarrés y sont avec lui.
+        PilotableBody held = craft != null ? (inZone ? craft : null) : flying ? pilotable(id).orElse(null) : null;
+        Company company = held == null ? Company.none() : company(id, held);
+        WorldPos left = held == null ? next.at() : held.location();
+        WorldPos arrival = held != null && craft == null ? left : next.at();
+        Map<UUID, WorldPos> places = places(company, left, arrival);
         ModCalls.publish(new VesselPlaceEvent(view(vessel), next));
+        if (held != null) {
+            announce(next, places, arrival);
+            untie(id, held, company);
+        }
         if (craft != null && !inZone) {
             space.flights().expect(id);
             passTo(require(id), next, zone.dimension(), next.at(), unused -> Vec3d.ZERO, true, false, () -> {
@@ -836,6 +982,7 @@ final class VesselServiceImpl implements VesselService {
         } else if (!flying) {
             release(id);
         }
+        followed(company, next, places, arrival);
         FleetVessel current = require(id).withState(next);
         fleet.update(current.bodyLink().isPresent() && craft != null
                 ? current.withBody(current.bodyLink().get().moved(next.at())) : current);
@@ -1031,6 +1178,15 @@ final class VesselServiceImpl implements VesselService {
     void notePassage(UUID id, Passage note) {
         fleet.note(id, note);
         space.simulation().store().flush();
+    }
+
+    void noteConvoy(UUID leader, Convoy convoy) {
+        fleet.convoy(leader, convoy);
+        space.simulation().store().flush();
+    }
+
+    Map<UUID, Convoy> convoys() {
+        return fleet.convoys();
     }
 
     void clearPassage(UUID id) {

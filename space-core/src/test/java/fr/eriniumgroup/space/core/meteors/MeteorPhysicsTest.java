@@ -76,6 +76,20 @@ class MeteorPhysicsTest {
         assertTrue(Ablation.massAfter(100, 1e308, 1e308, 1e308, 1e308, 1) >= 0);
     }
 
+    @Test
+    void aFastBodyNeverBurnsMoreThanItsSpeedCanPayFor() {
+        // 40 kg à 540 m/s : même freiné jusqu'à l'arrêt, il lui reste exp(-2e-5 × 540² / 2) de sa masse.
+        double least = 40 * Math.exp(-2e-5 * 540 * 540 / 2);
+        double mass = 40;
+        double speed = 540;
+        for (int tick = 0; tick < 2000; tick++) {
+            double next = speed / (1 + 0.5 * 1.2 * 0.8 / mass * speed * DT);
+            mass = Ablation.massAfter(mass, speed, 1.2, 0.8, 2e-5, DT);
+            speed = next;
+        }
+        assertTrue(mass >= least - 1e-9 && mass < 40, "left " + mass + " kg, at least " + least);
+    }
+
     private static List<String> cells(CraterShape shape) {
         List<String> cells = new ArrayList<>();
         int reach = shape.reach();

@@ -145,6 +145,7 @@ public final class TestDeclarations {
         event.trajectoryPlanner(slow());
         event.trajectoryPlanner(hop());
         event.destinationType(gate());
+        event.destinationType(SyncGameTests.manyType());
         event.vesselType(craft(CRAFT, new Id("axion", "example/buggy")));
         event.vesselType(craft(NO_CRAFT, new Id(EriniumSpace.ID, "nothing")));
         event.vesselType(craft(TWO_SEATS, new Id(EriniumSpace.ID, "two_seats")));

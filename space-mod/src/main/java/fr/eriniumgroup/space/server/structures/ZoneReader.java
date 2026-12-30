@@ -140,15 +140,15 @@ final class ZoneReader {
             return;
         }
         byte[] bytes = Nbts.bytes(data);
-        if (bytes.length <= Blueprint.MAX_NBT) {
+        if (bytes.length <= SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()) {
             builder.data(x, y, z, bytes);
         } else if (strict) {
             throw new IllegalStateException("the data of " + name(block) + " at " + pos.toShortString() + " is "
-                    + bytes.length + " bytes, over the " + Blueprint.MAX_NBT + " of a plan: the move cannot carry it, so "
+                    + bytes.length + " bytes, over the " + SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get() + " of structures.maxDataBytes: the move cannot carry it, so "
                     + "nothing is moved");
         } else {
             notes.accept("the data of " + name(block) + " at " + pos.toShortString() + " is " + bytes.length
-                    + " bytes, over the " + Blueprint.MAX_NBT + " of a plan: the block is kept, not its data");
+                    + " bytes, over the " + SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get() + " of structures.maxDataBytes: the block is kept, not its data");
         }
     }
 
@@ -232,9 +232,9 @@ final class ZoneReader {
                 tag = kept.get();
             }
             byte[] bytes = Nbts.bytes(tag);
-            if (bytes.length > Blueprint.MAX_NBT) {
+            if (bytes.length > SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()) {
                 notes.accept("the entity " + entity.getType().builtInRegistryHolder().key().location() + " is "
-                        + bytes.length + " bytes, over the " + Blueprint.MAX_NBT + " of a plan: left out");
+                        + bytes.length + " bytes, over the " + SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get() + " of structures.maxDataBytes: left out");
                 return;
             }
             double x = clamp(entity.getX() - zone.minX(), sizeX);
