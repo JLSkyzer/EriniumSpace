@@ -187,6 +187,9 @@ public final class FlightReachProbeGameTests {
         plunge(helper, 29, "slanted", true, true);
     }
 
+    /** Blocs de chunks tenus devant un engin avant de le lancer. */
+    private static final int PATH = 160;
+
     /**
      * L'engin est posé à 1400 blocs de l'origine de sa case, dont les chunks ne tournent plus, 30 blocs au-dessus de la
      * limite, puis lancé vers le bas à 650 m/s. En biais, il franchit la limite de distance au même moment.
@@ -246,6 +249,16 @@ public final class FlightReachProbeGameTests {
                 })
                 .thenWaitUntil(() -> helper.assertTrue(!sky.level.isPositionEntityTicking(BlockPos.containing(
                         origin[0].x(), origin[0].y(), origin[0].z())), "the origin of the cell still ticks"))
+                // Le serveur d'essai enchaîne les ticks : les chunks du trajet sont chargés avant le départ. Sans cela
+                // un chunk en retard fait retenir l'engin par AxionEngine (R-649, arrivé en passe complète), à l'arrêt
+                // sous la limite dans un chunk qui ne tourne pas, d'où rien ne le remonte avant qu'il tourne.
+                .thenExecute(() -> {
+                    sky.runway(id, PATH);
+                    if (other != null) {
+                        sky.runway(other, PATH);
+                    }
+                })
+                .thenWaitUntil(() -> sky.ready(id))
                 .thenExecute(() -> {
                     crafts[0] = assembly(sky, id);
                     crafts[1] = other == null ? null : assembly(sky, other);
