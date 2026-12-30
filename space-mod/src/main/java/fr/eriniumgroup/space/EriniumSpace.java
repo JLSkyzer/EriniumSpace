@@ -8,6 +8,7 @@ import fr.eriniumgroup.space.config.SpaceClientConfig;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.server.Definitions;
+import fr.eriniumgroup.space.server.ForgePermissions;
 import fr.eriniumgroup.space.server.Registrations;
 import fr.eriniumgroup.space.server.SpaceCommands;
 import fr.eriniumgroup.space.server.SpaceServer;
@@ -44,6 +45,7 @@ public final class EriniumSpace {
                 SpaceServer::registerChunkValidation));
         SpaceApi.install(SpaceServer::service);
         SpaceNetwork.register();
+        MinecraftForge.EVENT_BUS.addListener(ForgePermissions::gather);
         MinecraftForge.EVENT_BUS.addListener((AddReloadListenerEvent event) -> event.addListener(new Definitions()));
         MinecraftForge.EVENT_BUS.register(new SpaceServer.Events());
         MinecraftForge.EVENT_BUS.register(new SpaceCommands.Events());

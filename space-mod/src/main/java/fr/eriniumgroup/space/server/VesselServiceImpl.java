@@ -37,11 +37,11 @@ import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.PilotableBodyDecorator;
 import fr.eriniumgroup.space.api.event.VesselBodyLostEvent;
+import fr.eriniumgroup.space.api.ownership.OwnerLimit;
 import fr.eriniumgroup.space.api.vessels.DockResult;
 import fr.eriniumgroup.space.api.vessels.VesselRequest;
 import fr.eriniumgroup.space.api.vessels.VesselService;
 import fr.eriniumgroup.space.api.vessels.VesselType;
-import fr.eriniumgroup.space.bridge.rank.RankBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
@@ -83,7 +83,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
-import java.util.OptionalInt;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -424,13 +423,7 @@ final class VesselServiceImpl implements VesselService {
 
     /** Le nombre de véhicules que ce propriétaire peut avoir, négatif pour aucune limite. */
     private int limit(@Nullable Owner owner) {
-        OptionalInt ranked = owner == null ? OptionalInt.empty()
-                : Permissions.playerOf(owner).map(RankBridge::vesselLimit).orElse(OptionalInt.empty());
-        if (ranked.isPresent()) {
-            return ranked.getAsInt();
-        }
-        int set = SpaceConfig.VESSELS_PER_OWNER.get();
-        return set == 0 ? -1 : set;
+        return OwnerLimits.of(space.server(), OwnerLimit.VESSELS, owner, SpaceConfig.VESSELS_PER_OWNER.get());
     }
 
     private void checkRoom(@Nullable Owner owner, int limit) {

@@ -5,8 +5,10 @@ import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.chunks.ChunkHold;
 import fr.eriniumgroup.space.api.chunks.ChunkHoldRequest;
 import fr.eriniumgroup.space.api.chunks.ChunkHoldService;
+import fr.eriniumgroup.space.api.ownership.OwnerLimit;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.holds.HoldLedger;
 import fr.eriniumgroup.space.core.holds.HoldRecord;
@@ -470,8 +472,13 @@ final class ChunkHolds implements ChunkHoldService {
             // Le registre d'abord, les billets au tick, une fois le lot acquis. Il est sur le disque avant eux, sauf pour un
             // travail de constructions (voir TRANSIENT) : cette écriture forcée, mesurée à 8 ms en moyenne sur le fil du
             // serveur, était payée à chaque pose et à chaque cratère.
+            int perOwner = OwnerLimits.of(server, OwnerLimit.CHUNKS, Owner.player(owner),
+                    SpaceConfig.HOLD_MAX_PER_OWNER.get());
+            if (perOwner == 0) {
+                throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED, "this owner may hold no chunk");
+            }
             Convert.refusing(() -> store.batch(!reason.startsWith(TRANSIENT), () -> {
-                ledger.add(hold, SpaceConfig.HOLD_MAX_PER_OWNER.get(), SpaceConfig.HOLD_MAX_TOTAL.get());
+                ledger.add(hold, perOwner, SpaceConfig.HOLD_MAX_TOTAL.get());
                 store.afterCommit(() -> laying.put(hold.id(), new Job(hold)));
                 return hold;
             }));

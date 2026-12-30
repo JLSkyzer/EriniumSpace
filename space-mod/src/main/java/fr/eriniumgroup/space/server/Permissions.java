@@ -15,8 +15,8 @@ final class Permissions {
     }
 
     /**
-     * Le niveau d'opérateur réglé, ou avec Erinium Rank Renewed la permission de la commande ou
-     * {@code eriniumspace.admin}.
+     * Le niveau d'opérateur réglé, ou la permission de la commande ou {@code eriniumspace.admin}, d'Erinium Rank Renewed
+     * ou de Forge.
      *
      * @param level le niveau que la commande demande au moins, zéro pour le niveau d'opérateur seul
      */
@@ -26,7 +26,8 @@ final class Permissions {
             int operator = SpaceConfig.SPEC.isLoaded() ? SpaceConfig.OPERATOR_LEVEL.get() : 2;
             return source.hasPermission(Math.max(level, operator))
                     || source.getEntity() instanceof ServerPlayer player
-                            && (RankBridge.isAdmin(player) || RankBridge.command(player, command));
+                            && (RankBridge.isAdmin(player) || RankBridge.command(player, command)
+                                    || ForgePermissions.admin(player) || ForgePermissions.command(player, command));
         };
     }
 

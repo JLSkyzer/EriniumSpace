@@ -716,13 +716,25 @@ changed with `toBuilder()` leave unsaid what nobody had said there.
 | `environment.volume.blocksPerTick` | `20000` | Blocks of volumes checked in one tick; a volume started is finished, the others wait |
 | `environment.volume.leakPerSecond` | `10.0` | Kilopascals a leaking volume moves towards the pressure around it every second; `0` keeps its pressure |
 
-## Permissions with Erinium Rank Renewed
+## Permissions and limits per owner
 
-Erinium Rank Renewed is optional. When it is there, these keys are declared:
+**Forge permissions**, for any permission manager (LuckPerms…). Without one, none is granted and `permissions.operator_level`
+and the settings decide.
+
+| Node | Type | Effect |
+|---|---|---|
+| `eriniumspace.admin` | boolean | Counts as operator |
+| `eriniumspace.command.<name>` | boolean | Use one administration command: `environment`, `zone`, `event` (and `scenario`), `time`, `dimension`, `surface`, `holds`, `procedural`, `meteor`, `structure`, `stats`, `check`, `backup`, `dock`, `undock`, `links`, `energy` |
+| `eriniumspace.limit.vessels`, `.regions`, `.zones`, `.chunks`, `.structure_jobs` | integer | This player's limit: `-1` none, `0` nothing. Unset: the Rank key or the setting decides |
+
+A limit of an owner is decided, in order, by a mod's rule (`RegisterSpaceEvent.ownerLimit`, any owner, teams included),
+then for a player by the Rank key, then by the Forge node, then by the setting.
+
+**Erinium Rank Renewed** is optional. When it is there, these keys are declared:
 
 | Key | Type | Effect |
 |---|---|---|
 | `eriniumspace.admin` | boolean | Counts as operator |
 | `eriniumspace.vessel.max` | integer | Vehicles this player may own; `-1` (default) keeps `limits.vesselsPerOwner`, `0` forbids |
 | `eriniumspace.region.max` | integer | Regions this player may own; `-1` (default) keeps `limits.regionsPerOwner`, `0` forbids |
-| `eriniumspace.command.<name>` | boolean | Use one administration command: `event`, `time`, `stats`, `check`, `backup`, `dock`, `undock`, `links`, `energy`, `environment` (`/space environment <pos>`), `zone`, `meteor` |
+| `eriniumspace.command.<name>` | boolean | Use one administration command, same names as the Forge nodes above |

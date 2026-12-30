@@ -75,7 +75,8 @@ final class OwnershipImpl implements OwnershipService {
     @Override
     public boolean isOperator(ServerPlayer player) {
         onServerThread();
-        return player.hasPermissions(SpaceConfig.OPERATOR_LEVEL.get()) || RankBridge.isAdmin(player);
+        return player.hasPermissions(SpaceConfig.OPERATOR_LEVEL.get()) || RankBridge.isAdmin(player)
+                || ForgePermissions.admin(player);
     }
 
     /** Vrai si cet opérateur passe outre les droits : réglage {@code permissions.operator_bypass}. */

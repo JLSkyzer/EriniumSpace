@@ -33,7 +33,7 @@ public final class Settings {
             SpaceConfig.UNLOAD_IDLE_SECONDS, SpaceConfig.SURFACE_PREPARE_FACTOR, SpaceConfig.SURFACE_WATCH_TICKS,
             SpaceConfig.SURFACE_RETRY_SECONDS, SpaceConfig.SURFACE_EVICT_WHEN_FULL, SpaceConfig.SURFACE_EVICT_GRACE_SECONDS,
             SpaceConfig.SURFACE_RECLAIM_UNVISITED,
-            SpaceConfig.HOLD_MAX_PER_OWNER, SpaceConfig.HOLD_MAX_TOTAL, SpaceConfig.HOLD_ALLOW_TICKING,
+            SpaceConfig.REGIONS_PER_OWNER, SpaceConfig.HOLD_MAX_PER_OWNER, SpaceConfig.HOLD_MAX_TOTAL, SpaceConfig.HOLD_ALLOW_TICKING,
             SpaceConfig.HOLD_LAID_PER_TICK, SpaceConfig.PROTECTION_PRIORITY, SpaceConfig.GUARD_DIRECT_CHANGES, SpaceConfig.STRUCTURES_MAX_VOLUME,
             SpaceConfig.STRUCTURES_MAX_ENTITIES, SpaceConfig.STRUCTURES_NANOS_PER_TICK,
             SpaceConfig.STRUCTURES_BLOCKS_PER_TICK, SpaceConfig.STRUCTURES_JOBS_PER_OWNER, SpaceConfig.STRUCTURES_MAX_QUEUED,

@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.core.registration;
 
 import fr.eriniumgroup.space.core.Id;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,12 @@ public final class Registry<T> {
         List<T> values = new ArrayList<>();
         entries.values().forEach(entry -> values.add(entry.value()));
         return values;
+    }
+
+    /** {@return les valeurs dans l'ordre des identifiants, quel que soit l'ordre de chargement des mods} */
+    public synchronized List<T> sorted() {
+        return entries.entrySet().stream().sorted(Comparator.comparing(entry -> entry.getKey().toString()))
+                .map(entry -> entry.getValue().value()).toList();
     }
 
     /** Vrai si un autre que {@code engine} a déclaré quelque chose. */

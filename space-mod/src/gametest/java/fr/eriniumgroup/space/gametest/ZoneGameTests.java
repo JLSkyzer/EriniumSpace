@@ -74,7 +74,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class ZoneGameTests {
     private static final Id HOME = new Id(EriniumSpace.ID, "home");
     private static final Id OVERWORLD = new Id("minecraft", "overworld");
-        private static final Id COUNTING = new Id(EriniumSpace.ID, "test_zone_counting");
+        static final Id COUNTING = new Id(EriniumSpace.ID, "test_zone_counting");
     private static final Id BROKEN = new Id(EriniumSpace.ID, "test_zone_broken");
     private static final int FAR_X = 600_000;
 
@@ -440,7 +440,7 @@ public final class ZoneGameTests {
         return new Anchor(Ref.level(OVERWORLD), Motion.fixed(at.getX() + 0.5, at.getY() + 0.5, at.getZ() + 0.5));
     }
 
-    private static Anchor inSpace(double x, double y, double z) {
+    static Anchor inSpace(double x, double y, double z) {
         return new Anchor(Ref.body(HOME), Motion.fixed(x, y, z));
     }
 

@@ -111,6 +111,11 @@ public final class StructureServiceImpl implements StructureService {
     private record Awaiting(UUID job, Path file, List<Id> dimensions, Set<Id> unsaved, Settle how) {
     }
 
+    /** Le serveur, pour les autres classes du paquet. */
+    MinecraftServer minecraft() {
+        return server;
+    }
+
     /**
      * @param server      le serveur
      * @param api         les services du moteur (régions, chunks, propriétés)

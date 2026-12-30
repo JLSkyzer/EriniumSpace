@@ -37,3 +37,4 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 40 | La règle de chevauchement d'un mod tranche avant les deux types ; la première qui répond l'emporte | chaque type garde un veto |
 | 41 | Les `setBlock` directs d'un mod ne sont jugés que dans les régions dont le type le demande, et dans les zones en travaux ; coupable par `protection.guardDirectChanges` | jugés dans toutes les régions d'office |
 | 42 | Un changement dont on ne sait pas qui l'a fait (paquet réseau mis en file, tâche programmée) est jugé comme un mécanisme venu de dehors : refusé par défaut | laissé passer quand on ne sait pas |
+| 43 | Plafonds : la règle d'un mod passe avant le grade Rank, la permission Forge et le réglage ; la première qui répond gagne | la plus basse, ou la plus haute, de toutes |

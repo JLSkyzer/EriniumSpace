@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.server.structures;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.ownership.OwnerLimit;
 import fr.eriniumgroup.space.api.structures.MoveRequest;
 import fr.eriniumgroup.space.api.structures.PlacementRequest;
 import fr.eriniumgroup.space.api.structures.StructureResult;
@@ -11,12 +12,14 @@ import fr.eriniumgroup.space.api.structures.StructureStartEvent;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.blueprint.Blueprint;
 import fr.eriniumgroup.space.core.blueprint.Mirror;
 import fr.eriniumgroup.space.core.blueprint.Transform;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.structures.Placement;
 import fr.eriniumgroup.space.core.structures.UndoJournal;
+import fr.eriniumgroup.space.server.OwnerLimits;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -352,7 +355,6 @@ final class Placements {
     }
 
     private void checkLimits(@Nullable UUID owner) {
-        int perOwner = SpaceConfig.STRUCTURES_JOBS_PER_OWNER.get();
         int queued = SpaceConfig.STRUCTURES_MAX_QUEUED.get();
         int all = 0;
         int mine = 0;
@@ -362,9 +364,11 @@ final class Placements {
                 mine++;
             }
         }
-        if (perOwner > 0 && owner != null && mine >= perOwner) {
+        int perOwner = owner == null ? -1 : OwnerLimits.of(service.minecraft(), OwnerLimit.STRUCTURE_JOBS,
+                Owner.player(owner), SpaceConfig.STRUCTURES_JOBS_PER_OWNER.get());
+        if (perOwner >= 0 && mine >= perOwner) {
             throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED, "you already have " + mine
-                    + " placements or moves going, structures.jobsPerOwner is " + perOwner);
+                    + " placements or moves going, your limit (structures.jobsPerOwner or a rule) is " + perOwner);
         }
         if (queued > 0 && all >= queued) {
             throw new SpaceRefusedException(SpaceRefusedException.LIMIT_REACHED, all

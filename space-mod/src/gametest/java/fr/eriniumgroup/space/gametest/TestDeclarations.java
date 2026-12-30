@@ -205,6 +205,7 @@ public final class TestDeclarations {
         MachineProtectionGameTests.declare(event);
         ProtectionRulesGameTests.declare(event);
         BlockGuardGameTests.declare(event);
+        OwnerLimitGameTests.declare(event);
         CaptureGameTests.declare(event);
         EnvironmentGameTests.declare(event);
         AxionEnvironmentGameTests.declare(event);

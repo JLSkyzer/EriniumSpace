@@ -13,6 +13,7 @@ import fr.eriniumgroup.space.api.layouts.FlightArrangement;
 import fr.eriniumgroup.space.api.meteors.MeteorCraterLaw;
 import fr.eriniumgroup.space.api.meteors.MeteorTrajectory;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
+import fr.eriniumgroup.space.api.ownership.OwnerLimit;
 import fr.eriniumgroup.space.api.ownership.OwnershipProvider;
 import fr.eriniumgroup.space.api.regions.MachineOwners;
 import fr.eriniumgroup.space.api.regions.OverlapRule;
@@ -241,6 +242,15 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param rule la règle
      */
     public abstract void overlapRule(OverlapRule rule);
+
+    /**
+     * Déclare une règle de plafonds par propriétaire (véhicules, régions, zones, chunks tenus, poses en cours) : elle
+     * passe avant les grades, les permissions et les réglages. Facultatif.
+     *
+     * @param id   l'identifiant de la règle
+     * @param rule la règle
+     */
+    public abstract void ownerLimit(Id id, OwnerLimit rule);
 
     /**
      * Déclare un type d'événement spatial.

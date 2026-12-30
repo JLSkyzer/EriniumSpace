@@ -9,10 +9,10 @@ import fr.eriniumgroup.space.api.regions.RegionService;
 import fr.eriniumgroup.space.api.regions.OverlapRule;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.regions.RestoreReport;
-import fr.eriniumgroup.space.bridge.rank.RankBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.api.chunks.ChunkHold;
+import fr.eriniumgroup.space.api.ownership.OwnerLimit;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Box;
@@ -41,7 +41,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
@@ -400,13 +399,7 @@ final class RegionServiceImpl implements RegionService {
 
     /** Le nombre de régions que ce propriétaire peut avoir, négatif pour aucune limite. */
     private int limit(@Nullable Owner owner) {
-        OptionalInt ranked = owner == null ? OptionalInt.empty()
-                : Permissions.playerOf(owner).map(RankBridge::regionLimit).orElse(OptionalInt.empty());
-        if (ranked.isPresent()) {
-            return ranked.getAsInt();
-        }
-        int set = SpaceConfig.REGIONS_PER_OWNER.get();
-        return set == 0 ? -1 : set;
+        return OwnerLimits.of(space.server(), OwnerLimit.REGIONS, owner, SpaceConfig.REGIONS_PER_OWNER.get());
     }
 
     private Anchor checked(Anchor anchor) {

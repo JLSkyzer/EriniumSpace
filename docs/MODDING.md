@@ -1269,6 +1269,20 @@ turns that off for everything with `permissions.operator_bypass = false`; a type
 both types only look at the owner's rights (`OwnershipService.may`): write yours the same way if operators must be held to
 them. A structure job's locked zone stays closed to everyone, operators included.
 
+**Limits per owner.** How many vehicles, regions, zones, held chunks or running structure jobs an owner may have comes
+from the settings (`CONFIGURATION.md`), unless a rule of yours answers, for a team, a player or any owner of a provider:
+
+```java
+event.ownerLimit(new Id("mymod", "guild_slots"), (server, kind, owner) ->
+        kind.equals(OwnerLimit.VESSELS) && owner.provider().equals(Guilds.PROVIDER)
+                ? OptionalInt.of(Guilds.hangar(server, owner.key()))   // -1 no limit, 0 none
+                : OptionalInt.empty());                                 // no opinion
+```
+
+The first rule that answers wins, in id order; then the Rank key and the Forge node of a player; then the setting.
+Permission managers grant the engine's commands and limits through Forge nodes (`eriniumspace.command.zone`,
+`eriniumspace.limit.regions`…).
+
 **Overlapping regions** are refused unless both types say so (`mayOverlap`). A mod that puts several others together decides
 without touching their types, with an `OverlapRule` (`RegisterSpaceEvent.overlapRule`): the first rule that answers wins,
 in the order they were declared.

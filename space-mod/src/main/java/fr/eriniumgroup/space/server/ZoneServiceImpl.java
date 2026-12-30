@@ -4,6 +4,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.Entity;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
+import fr.eriniumgroup.space.api.ownership.OwnerLimit;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.zones.SubjectKind;
 import fr.eriniumgroup.space.api.zones.Zone;
@@ -276,11 +277,11 @@ final class ZoneServiceImpl implements ZoneService {
         onServerThread();
         ZoneType kind = type(type);
         ZoneShape.Factory factory = factory(shape);
-        int perOwner = SpaceConfig.ZONES_PER_OWNER.get();
+        int perOwner = OwnerLimits.of(space.server(), OwnerLimit.ZONES, owner, SpaceConfig.ZONES_PER_OWNER.get());
         int total = SpaceConfig.ZONES_TOTAL.get();
         ZoneRecord record = new ZoneRecord(UUID.randomUUID(), type, checked(at), factory.type(), shape.params(),
                 factory.version(), new Blob(kind.dataVersion(), Convert.bytes(data)), owner);
-        Convert.refusing(() -> registry.add(record, perOwner == 0 ? -1 : perOwner, total == 0 ? -1 : total));
+        Convert.refusing(() -> registry.add(record, perOwner, total == 0 ? -1 : total));
         return snapshot(record);
     }
 
