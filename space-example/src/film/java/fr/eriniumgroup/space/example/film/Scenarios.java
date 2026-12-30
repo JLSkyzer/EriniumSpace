@@ -46,6 +46,9 @@ final class Scenarios {
                 if (name.startsWith("limites")) {
                     yield LimitesLevees.shots(name);
                 }
+                if (name.startsWith("orbite")) {
+                    yield Orbite.shots(name);
+                }
                 throw new IllegalArgumentException("unknown film scenario " + name);
             }
         };

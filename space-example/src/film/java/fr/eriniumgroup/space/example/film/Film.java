@@ -12,6 +12,8 @@ import java.io.UncheckedIOException;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
@@ -19,6 +21,12 @@ import net.minecraft.client.Screenshot;
 /** Enregistre les images du jeu à cadence fixe, avec une légende, sur des fils à part. */
 final class Film {
     static final int RATE = 30;
+
+    /**
+     * Ce qu'un scénario compose sur chaque image avant la légende, ou {@code null} : appelé sur le fil de rendu au moment
+     * de la prise, il rend (ou {@code null}) la composition faite ensuite sur un fil d'écriture.
+     */
+    static volatile Supplier<UnaryOperator<BufferedImage>> overlay;
 
     private final File folder;
     private final ThreadPoolExecutor writers = new ThreadPoolExecutor(6, 6, 0, TimeUnit.SECONDS,
@@ -61,7 +69,8 @@ final class Film {
         // Une image en retard est répétée : la vidéo garde la durée réelle.
         int first = frames;
         frames = due;
-        writers.execute(() -> write(pixels, width, height, caption, readout, first, due));
+        UnaryOperator<BufferedImage> painter = overlay == null ? null : overlay.get();
+        writers.execute(() -> write(pixels, width, height, painter, caption, readout, first, due));
     }
 
     /** Suspend la prise d'images ; la reprise ne comble pas le trou. */
@@ -74,9 +83,11 @@ final class Film {
         last = System.nanoTime();
     }
 
-    private void write(int[] pixels, int width, int height, String caption, String readout, int from, int to) {
-        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
-        image.setRGB(0, 0, width, height, pixels, 0, width);
+    private void write(int[] pixels, int width, int height, UnaryOperator<BufferedImage> painter, String caption,
+            String readout, int from, int to) {
+        BufferedImage taken = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        taken.setRGB(0, 0, width, height, pixels, 0, width);
+        BufferedImage image = painter == null ? taken : painter.apply(taken);
         if (!caption.isEmpty()) {
             Graphics2D g = image.createGraphics();
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);

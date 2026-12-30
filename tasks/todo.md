@@ -630,3 +630,12 @@ Rien n'a été vu sur un vrai client. **Non vu** :
 - [x] Passes complètes (667, 667, 6, 43 ; build et `listTemporary` : 7).
 - [ ] Aucun essai ne provoque un arrêt de chunks à coup sûr : la reprise n'est vue que par la mesure longue
   (`-Pmeasure=0,0.4583333,0.15`).
+
+# Film « Orbite » (30/12, `tools/film-orbite.cmd`)
+
+- [x] Cinq scènes sans poussée : orbite ronde (13 km, plus d'un tour), plus haut (19 km), allongée, trop lent, trop
+  rapide. À gauche, la carte dessinée d'après les places relevées par le serveur ; à droite, la vue du jeu.
+- [x] Défaut signalé « batterie du skiff à zéro, régulateur toujours là » : non reproduit (657 m/s chargé, 675 m/s à
+  plat), essai `aFlatBatteryCutsTheSpeedGovernor` gardé.
+- [ ] Vu au tournage : en monde de vol, l'engin est éclairé depuis le haut du monde et non depuis l'étoile ; vu par
+  dessous il est presque noir (demande D21 à AxionEngine).

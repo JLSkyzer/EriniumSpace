@@ -135,6 +135,12 @@ conditions au centre de la zone, `environment.axion.localGravity` pour la pesant
 | **D19** | Viser juste une force qui dépend de la place (pesanteur d'un astre) | soit le champ radial de D11, intégré à chaque sous-pas ; soit, en attendant, lire `sim.fixed_dt` et `physics.velocity_iterations` par l'API | un mod donne sa force une fois par tick ; la physique avance en 3 sous-pas de 4 itérations. Visée de la place de l'engin, la force retarde : une orbite circulaire à 3 km d'altitude montait de 431 m par tour (pesanteur relue tous les 5 ticks) ; visée `(N − 1) / (2 N)` tick en avant (N = 12), elle tient. Ce N est supposé : rien dans l'API ne le dit |
 | **D20** | Un engin arrêté par un chunk pas prêt, reparti, garde la vitesse qu'il avait | la vitesse de reprise égale à celle lue pendant l'arrêt, et les forces données au tick de reprise appliquées | mesuré sur un engin sans conducteur : reparti, sa vitesse lue vaut celle de l'arrêt **moins la poussée d'un tick** (0,28 m/s pour une poussée de 0,28), qu'une force lui ait été donnée ou non au tick de la reprise ; chaque arrêt change son orbite (+1 700 m sur un tour d'une orbite de 28 à 46 km, serveur d'essais). Provisoire chez nous : la différence est rendue au premier tick reparti (`AxionEnvironments.givenBack`) ; calculée d’après la vitesse lue, elle s’annule d’elle-même si AxionEngine la rend entière. Ce qui, chez AxionEngine, arrête ces engins (R-649 ne les tient pas : aucun conducteur) est supposé |
 
+**Demande née du film des orbites (30/12)**
+
+| n° | Besoin | Forme attendue | État constaté |
+|---|---|---|---|
+| **D21** | Éclairer les engins depuis une autre direction que le soleil du jeu | un réglage ou un point d'entrée côté client qui donne la direction (et la couleur) de la lumière directe, par monde ou par assembly | en monde de vol (heure fixée à midi), un engin vu par dessous est presque noir alors que la planète sous lui est éclairée par l'étoile de l'univers ; la vision nocturne n'y change rien. Lu dans ses sources : `WorldLight.direct(level.getTimeOfDay(…), …)`, la direction vient de l'heure du ciel (lien non vérifié par un essai). Nous ne le contournons pas dans le moteur |
+
 Restent aussi sans effet sur les joueurs les zones de gravité d'AxionEngine : le moteur applique les siennes lui-même,
 rien n'est demandé pour lui.
 
