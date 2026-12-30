@@ -8,10 +8,12 @@ import fr.eriniumgroup.space.api.meteors.ResourceSpec;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.blueprint.BlockData;
 import fr.eriniumgroup.space.core.blueprint.Blueprint;
 import fr.eriniumgroup.space.core.blueprint.EntityData;
 import fr.eriniumgroup.space.core.meteors.CraterShape;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -228,12 +230,16 @@ final class CraterPlan {
                 refused++;
             }
         }
-        return new Filtered(trimmed(crater, kept, entities), refused, false);
+        return new Filtered(trimmed(crater, kept, entities, level.getMinBuildHeight(), level.getMaxBuildHeight()),
+                refused, false);
     }
 
-    /** Le même plan réduit à ces places, avec leurs données de blocs, et à ces entités. */
+    /**
+     * Le même plan réduit à ces places, avec leurs données de blocs, et à ces entités, et coupé aux hauteurs du monde : une
+     * pose dont la boîte dépasse le monde est refusée entière, même si rien de ce qu'elle écrit n'en sort.
+     */
     private static Optional<MeteorCrater> trimmed(MeteorCrater crater, Map<BlockPos, Integer> kept,
-            List<EntityData> entities) {
+            List<EntityData> entities, int floor, int ceiling) {
         Blueprint plan = crater.plan();
         if (kept.isEmpty() && entities.isEmpty()) {
             return Optional.empty();
@@ -244,8 +250,25 @@ final class CraterPlan {
             left[index] = cells[index];
         }
         java.util.Set<Integer> indices = new java.util.HashSet<>(kept.values());
-        return Optional.of(new MeteorCrater(new Blueprint(plan.sizeX(), plan.sizeY(), plan.sizeZ(), plan.palette(), left,
-                plan.blockData().stream().filter(data -> indices.contains(data.index())).toList(), entities,
-                plan.anchors(), plan.dataVersion(), plan.meta()), crater.origin(), crater.ignores()));
+        // Les couches du plan qui sont dans le monde ; une couche se suit d'un seul tenant dans les places.
+        int from = Math.max(0, floor - crater.origin().getY());
+        int to = Math.min(plan.sizeY(), ceiling - crater.origin().getY());
+        if (to <= from) {
+            return Optional.empty();
+        }
+        int layer = plan.sizeX() * plan.sizeZ();
+        Map<String, int[]> anchors = new LinkedHashMap<>();
+        plan.anchors().forEach((name, at) -> {
+            if (at[1] >= from && at[1] < to) {
+                anchors.put(name, new int[] {at[0], at[1] - from, at[2]});
+            }
+        });
+        return Optional.of(new MeteorCrater(new Blueprint(plan.sizeX(), to - from, plan.sizeZ(), plan.palette(),
+                Arrays.copyOfRange(left, from * layer, to * layer),
+                plan.blockData().stream().filter(data -> indices.contains(data.index()))
+                        .map(data -> new BlockData(data.index() - from * layer, data.nbt())).toList(),
+                entities.stream().filter(entity -> entity.y() >= from && entity.y() < to)
+                        .map(entity -> new EntityData(entity.x(), entity.y() - from, entity.z(), entity.nbt())).toList(),
+                anchors, plan.dataVersion(), plan.meta()), crater.origin().above(from), crater.ignores()));
     }
 }

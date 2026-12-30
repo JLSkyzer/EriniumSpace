@@ -96,6 +96,7 @@ public final class MeteorGameTests {
     private static final Id BEACON = new Id(EriniumSpace.ID, "test_beacon");
     /** Un cratère d'un bloc d'air au point touché, qui passe outre toutes les protections. */
     private static final Id RUTHLESS = new Id(EriniumSpace.ID, "test_ruthless");
+    private static final Id DEEP = new Id(EriniumSpace.ID, "test_deep");
     private static final Id STORM = new Id(EriniumSpace.ID, "test_meteor_storm");
     private static final Id STORM_SCENARIO = new Id(EriniumSpace.ID, "test_meteor_scenario");
     private static final Id OVERWORLD = Id.parse("minecraft:overworld");
@@ -144,6 +145,16 @@ public final class MeteorGameTests {
             plan.block(0, 0, 0, "minecraft:air");
             return Optional.of(new MeteorCrater(plan.build(), impact.block(),
                     java.util.EnumSet.allOf(MeteorCrater.Protection.class)));
+        });
+        // Un cratère qui dépasse le fond du monde : de l'or au bloc touché, une place à creuser sous le monde.
+        event.meteorCrater(DEEP, impact -> {
+            int bottom = impact.level().getMinBuildHeight() - 1;
+            int height = impact.block().getY() - bottom + 1;
+            Blueprint.Builder plan = Blueprint.builder(1, height, 1);
+            plan.block(0, 0, 0, "minecraft:air");
+            plan.block(0, height - 1, 0, "minecraft:gold_block");
+            return Optional.of(new MeteorCrater(plan.build(),
+                    new BlockPos(impact.block().getX(), bottom, impact.block().getZ())));
         });
         event.eventType(new SpaceEventType() {
             @Override
@@ -568,6 +579,24 @@ public final class MeteorGameTests {
                 .thenExecute(step(area, () -> {
                     helper.assertTrue(area.level.getBlockState(struck).isAir(), "kept " + area.level.getBlockState(struck));
                     helper.assertTrue(meteor[0].refusedCells() == 0, "refused " + meteor[0].refusedCells());
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    /** Un grand cratère près du fond d'un monde dépasse sous lui : la part qui est dans le monde est posée quand même. */
+    @GameTest(template = "empty", batch = "meteorDeep", timeoutTicks = 900)
+    public static void aCraterReachingBelowTheWorldIsStillDug(GameTestHelper helper) {
+        Area area = new Area(helper, 34);
+        Meteor[] meteor = new Meteor[1];
+        BlockPos struck = new BlockPos(area.x, FLOOR - 1, area.z);
+        ready(helper, area)
+                .thenExecute(step(area, () -> meteor[0] = area.spawn(meteor(area.at(0.5, 30, 0.5),
+                        new Vec3d(0, -60, 0), 2000).trajectory(STRAIGHT).crater(DEEP))))
+                .thenWaitUntil(until(() -> done(helper, meteor[0])))
+                .thenExecute(step(area, () -> {
+                    helper.assertTrue(area.level.getBlockState(struck).is(Blocks.GOLD_BLOCK),
+                            "found " + area.level.getBlockState(struck));
                     area.close();
                 }))
                 .thenSucceed();
