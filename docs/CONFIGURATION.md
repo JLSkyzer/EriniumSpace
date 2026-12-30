@@ -52,6 +52,7 @@ Every other setting is the same for the whole server.
 | `vessels.linkWatchTicks` | `10` | Server ticks between two readings of the docked vessels (the reading runs with the vessel-body tick, every 10 ticks, so a smaller value reads as often as that tick); what appears between two readings without a dock call or a gesture is told to the mods as `VesselLinkEvent.Restored` (a dock found again after a reload or a restart); a body that cannot read its links at a reading is skipped, not taken for undocked |
 | `limits.vesselsPerOwner` | `0` | Vehicles one owner may have, `0` for no limit |
 | `limits.regionsPerOwner` | `0` | Regions one owner may have, `0` for no limit. Prototype stations are regions and count too |
+| `limits.regionCellsPerSide` | `64` | Most parcels one region takes along x, and along z, from 1 to 4096 |
 | `permissions.operator_level` | `2` | Minecraft permission level that counts as operator: acting on what others own, administration commands (backup and station restore need at least 3) |
 | `permissions.operator_bypass` | `true` | Operators pass the rules of regions and vessels without their owner's rights. `false`: they need the rights like anyone (administration commands stay theirs). A type refuses them on its own with `operatorsBypass` |
 | `permissions.default_owner` | `eriniumspace:player` | Ownership provider of what a player creates; a player it gives nothing keeps it |
@@ -324,8 +325,10 @@ fire spread, dispensing nor a falling block landing, so targeted mixins cover th
 that replaces the vanilla code is not covered, nor is lightning; mods that write into the world directly are judged only
 by the types that ask (`guardsModChanges`).
 
-A region made of parcels stays inside them (`setBoxes` cannot take it elsewhere) and keeps all of them until it is
-removed. No box is placed on a parcel that is still waiting to be emptied. Moving a player with the engine (a transit,
+A region made of parcels stays inside them (`setBoxes` cannot take it elsewhere, unless its type says `mayLeaveCells`)
+and keeps all of them until it is removed. What happens then is the type's and the listeners' choice (`MODDING.md`):
+emptied (the default), left as they are, or reserved. No box is placed on a parcel that is waiting to be emptied or
+reserved. Moving a player with the engine (a transit,
 an atmosphere crossing) is never undone by a confining region.
 
 ## Flight zones

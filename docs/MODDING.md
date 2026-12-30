@@ -110,7 +110,20 @@ years), `components`. The system `eriniumspace:default` exists without being dec
 | `cell_size` | yes | Side of the usable part of a cell |
 | `floor_y` | yes | Height of a parcel's floor |
 
-The values are frozen in the world the first time the space is used. A freed parcel is emptied before it serves again.
+The values are frozen in the world the first time the space is used. A freed parcel is emptied before it serves again,
+unless the region type or a listener says otherwise (below).
+
+**What becomes of the parcels** of a removed region:
+
+- `RegionType.releaseCells(region)` answers `ERASE` (default), `KEEP` (free at once, blocks left in place) or `RESERVE`
+  (neither emptied nor given to anyone). A `RegionRemoveEvent` listener may change it with `setCells`.
+- Reserved parcels are listed by `regions.reservedCells()`, taken back with their content by
+  `regions.request(type).inReserved(formerRegionId)`, or freed with `regions.freeReserved(formerRegionId, erase)`.
+- While a parcel is emptied, each block (`CellEraseEvent.Block`, with its block entity) and each entity
+  (`CellEraseEvent.Creature`) can be kept by cancelling the event; a listener may also take a chest's content first.
+  What is kept stays in the parcel for whoever takes it next.
+- A region may be redrawn outside its parcels if its type says `mayLeaveCells`: the parcels stay its own, and only they
+  are emptied when it goes.
 
 ## What the example adds on top
 

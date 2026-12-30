@@ -2,7 +2,9 @@ package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.event.RegionCreateEvent;
+import fr.eriniumgroup.space.api.event.CellEraseEvent;
 import fr.eriniumgroup.space.api.event.RegionRemoveEvent;
+import fr.eriniumgroup.space.api.regions.CellRelease;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RegionRequest;
 import fr.eriniumgroup.space.api.regions.RegionService;
@@ -59,6 +61,7 @@ import net.minecraft.world.level.chunk.ImposterProtoChunk;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -200,6 +203,7 @@ final class RegionServiceImpl implements RegionService {
         private double lifetime = Double.POSITIVE_INFINITY;
         private CompoundTag data = new CompoundTag();
         private boolean used;
+        private UUID former;
 
         Request(Id type) {
             this.type = type;
@@ -207,12 +211,23 @@ final class RegionServiceImpl implements RegionService {
 
         @Override
         public RegionRequest inSpace(Id space, int cellsX, int cellsZ) {
-            if (cellsX < 1 || cellsZ < 1 || cellsX > 64 || cellsZ > 64) {
-                throw new IllegalArgumentException("a region takes 1 to 64 cells each way");
+            int most = SpaceConfig.REGION_CELLS_PER_SIDE.get();
+            if (cellsX < 1 || cellsZ < 1 || cellsX > most || cellsZ > most) {
+                throw new IllegalArgumentException("a region takes 1 to " + most
+                        + " cells each way (limits.regionCellsPerSide)");
             }
             spaceId = Objects.requireNonNull(space, "space");
             width = cellsX;
             depth = cellsZ;
+            boxes = null;
+            former = null;
+            return this;
+        }
+
+        @Override
+        public RegionRequest inReserved(UUID formerRegion) {
+            former = Objects.requireNonNull(formerRegion, "formerRegion");
+            spaceId = null;
             boxes = null;
             return this;
         }
@@ -225,6 +240,7 @@ final class RegionServiceImpl implements RegionService {
                 throw new IllegalArgumentException("a region needs at least one box");
             }
             spaceId = null;
+            former = null;
             return this;
         }
 
@@ -264,8 +280,8 @@ final class RegionServiceImpl implements RegionService {
             if (used) {
                 throw new IllegalStateException("a region request is used once");
             }
-            if (boxes == null && spaceId == null) {
-                throw new IllegalStateException("a region needs a place: inSpace or at");
+            if (boxes == null && spaceId == null && former == null) {
+                throw new IllegalStateException("a region needs a place: inSpace, inReserved or at");
             }
             RegionType kind = types.regionTypes.get(type)
                     .orElseThrow(() -> new IllegalArgumentException("unknown region type " + type));
@@ -281,7 +297,23 @@ final class RegionServiceImpl implements RegionService {
             Cells taken = null;
             Id where = dimension;
             List<Box> shape = boxes;
-            if (spaceId != null) {
+            if (former != null) {
+                taken = cells.reservations().get(former);
+                if (taken == null) {
+                    throw Convert.refused(Refused.Reason.NOT_ALLOWED, "no cells are reserved for region " + former);
+                }
+                spaceId = taken.space();
+                width = taken.width();
+                depth = taken.depth();
+                geometry = geometry(spaceId);
+                ServerLevel level = Convert.level(space.server(), geometry.dimension());
+                if (level == null) {
+                    throw new IllegalArgumentException("space " + spaceId + " is in a missing dimension "
+                            + geometry.dimension());
+                }
+                where = geometry.dimension();
+                shape = List.of(box(geometry, taken, level));
+            } else if (spaceId != null) {
                 geometry = geometry(spaceId);
                 ServerLevel level = Convert.level(space.server(), geometry.dimension());
                 if (level == null) {
@@ -308,7 +340,11 @@ final class RegionServiceImpl implements RegionService {
             if (geometry != null) {
                 cells.freeze(spaceId, geometry);
             }
-            return view(Convert.refusing(() -> registry.add(record, limit)));
+            Region made = view(Convert.refusing(() -> registry.add(record, limit)));
+            if (former != null) {
+                cells.unreserve(former);
+            }
+            return made;
         }
     }
 
@@ -339,6 +375,17 @@ final class RegionServiceImpl implements RegionService {
         if (awaitingErasure(dimension, box)) {
             throw Convert.refused(Refused.Reason.OVERLAP, "it would cover cells that are still to be emptied");
         }
+        if (overCells(cells.reservations().values(), dimension, box)) {
+            throw Convert.refused(Refused.Reason.OVERLAP, "it would cover cells reserved for a removed region");
+        }
+    }
+
+    private boolean overCells(Collection<Cells> parcels, Id dimension, Box box) {
+        return parcels.stream().anyMatch(freed -> {
+            CellSpace geometry = cells.frozen(freed.space()).orElse(null);
+            return geometry != null && geometry.dimension().equals(dimension) && box.intersects(geometry.box(freed.x(),
+                    freed.z(), freed.width(), freed.depth(), box.minY(), box.maxY()));
+        });
     }
 
     /** Une région en parcelles n'en sort pas : ailleurs elles resserviraient, ou seraient vidées sous elle. */
@@ -438,7 +485,9 @@ final class RegionServiceImpl implements RegionService {
         RegionImpl region = require(id);
         RegionImpl changed = region.withBoxes(boxes);
         checkOverlap(changed, changed.boxes());
-        if (region.cells() != null) {
+        RegionType kind = types.regionTypes.get(region.type()).orElse(null);
+        if (region.cells() != null && (kind == null
+                || !ModCalls.ask("cells of " + region.type(), false, () -> kind.mayLeaveCells(view(region))))) {
             checkInCells(region, changed.boxes());
         } else {
             // Ce qu'elle couvrait déjà reste à elle : seul ce qu'elle gagne est refusé.
@@ -499,9 +548,37 @@ final class RegionServiceImpl implements RegionService {
         onServerThread();
         RegionImpl region = registry.get(id).orElse(null);
         if (region != null) {
-            ModCalls.publish(new RegionRemoveEvent(view(region), false));
-            drop(region);
+            RegionRemoveEvent event = removal(view(region), false);
+            ModCalls.publish(event);
+            drop(region, event.cells());
         }
+    }
+
+    /** L'annonce d'un retrait, avec ce que le type veut faire des parcelles. */
+    private RegionRemoveEvent removal(Region region, boolean expired) {
+        RegionRemoveEvent event = new RegionRemoveEvent(region, expired);
+        RegionType type = types.regionTypes.get(region.type()).orElse(null);
+        if (type != null) {
+            event.setCells(ModCalls.ask("cells of " + region.type(), CellRelease.ERASE,
+                    () -> type.releaseCells(region)));
+        }
+        return event;
+    }
+
+    @Override
+    public Map<UUID, Cells> reservedCells() {
+        onServerThread();
+        return cells.reservations();
+    }
+
+    @Override
+    public boolean freeReserved(UUID formerRegion, boolean erase) {
+        onServerThread();
+        Optional<Cells> kept = cells.unreserve(Objects.requireNonNull(formerRegion, "formerRegion"));
+        if (erase) {
+            kept.ifPresent(parcels -> cells.release(formerRegion, parcels));
+        }
+        return kept.isPresent();
     }
 
     @Override
@@ -546,10 +623,16 @@ final class RegionServiceImpl implements RegionService {
                 .map(owner -> space.ownership().may(owner, player.getUUID(), KEEP_LOADED)).orElse(false);
     }
 
-    private void drop(RegionImpl region) {
+    private void drop(RegionImpl region, CellRelease parcels) {
         // Les parcelles d'abord : un arrêt entre les deux les laisse à effacer plutôt que libres avec leurs blocs.
         if (region.cells() != null) {
-            cells.release(region.id(), region.cells());
+            switch (parcels) {
+                case ERASE -> cells.release(region.id(), region.cells());
+                case RESERVE -> cells.reserve(region.id(), region.cells());
+                case KEEP -> {
+                    // Libres telles quelles.
+                }
+            }
         }
         // Les chunks tenus pour elle, avec elle (registre et billets).
         space.holds().releaseAll(region.id());
@@ -632,9 +715,10 @@ final class RegionServiceImpl implements RegionService {
                 continue;
             }
             Region view = view(region);
-            ModCalls.accepted(new RegionRemoveEvent(view, true));
+            RegionRemoveEvent event = removal(view, true);
+            ModCalls.accepted(event);
             ModCalls.tell("expiry of " + region.type(), () -> type.expired(space.server(), view));
-            registry.get(region.id()).ifPresent(this::drop);
+            registry.get(region.id()).ifPresent(gone -> drop(gone, event.cells()));
         }
     }
 
@@ -688,14 +772,7 @@ final class RegionServiceImpl implements RegionService {
 
     /** Vrai si une parcelle rendue et pas encore vidée touche cette boîte : rien de neuf ne doit s'y poser. */
     boolean awaitingErasure(Id dimension, Box box) {
-        return cells.toErase().values().stream().anyMatch(freed -> {
-            CellSpace geometry = cells.frozen(freed.space()).orElse(null);
-            if (geometry == null || !geometry.dimension().equals(dimension)) {
-                return false;
-            }
-            return box.intersects(geometry.box(freed.x(), freed.z(), freed.width(), freed.depth(), box.minY(),
-                    box.maxY()));
-        });
+        return overCells(cells.toErase().values(), dimension, box);
     }
 
     /**
@@ -777,7 +854,7 @@ final class RegionServiceImpl implements RegionService {
             ChunkPos at = erasure.at(awaited.next());
             LevelChunk chunk = level.getChunkSource().getChunkNow(at.x, at.z);
             if (chunk != null && level.areEntitiesLoaded(at.toLong())) {
-                clear(level, chunk, box, pos -> !registry
+                clear(freed, level, chunk, box, pos -> !registry
                         .at(dimension, pos.getX(), pos.getY(), pos.getZ()).isEmpty());
                 level.getChunkSource().removeRegionTicket(ERASING, at, 0, at);
                 awaited.remove();
@@ -824,7 +901,7 @@ final class RegionServiceImpl implements RegionService {
         return chunk instanceof LevelChunk || chunk instanceof ImposterProtoChunk;
     }
 
-    private static void clear(ServerLevel level, LevelChunk chunk, Box box, Predicate<BlockPos> kept) {
+    private static void clear(UUID region, ServerLevel level, LevelChunk chunk, Box box, Predicate<BlockPos> kept) {
         LevelChunkSection[] sections = chunk.getSections();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (int index = 0; index < sections.length; index++) {
@@ -836,7 +913,9 @@ final class RegionServiceImpl implements RegionService {
                 pos.set(chunk.getPos().getMinBlockX() + (i & 15), bottom + (i >> 8),
                         chunk.getPos().getMinBlockZ() + (i >> 4 & 15));
                 if (box.contains(pos.getX(), pos.getY(), pos.getZ()) && !chunk.getBlockState(pos).isAir()
-                        && !kept.test(pos)) {
+                        && !kept.test(pos)
+                        && erases(new CellEraseEvent.Block(region, level, pos.immutable(), chunk.getBlockState(pos),
+                                level.getBlockEntity(pos)))) {
                     // L'inventaire d'abord : rien ne tombe au sol.
                     level.removeBlockEntity(pos);
                     BlockGuard.trusted(() -> level.setBlock(pos, Blocks.AIR.defaultBlockState(),
@@ -848,6 +927,16 @@ final class RegionServiceImpl implements RegionService {
                 chunk.getPos().getMaxBlockX() + 1, box.maxY() + 1, chunk.getPos().getMaxBlockZ() + 1);
         level.getEntities((net.minecraft.world.entity.Entity) null, area,
                 entity -> !(entity instanceof ServerPlayer) && !kept.test(entity.blockPosition()))
-                .forEach(net.minecraft.world.entity.Entity::discard);
+                .forEach(entity -> {
+                    if (erases(new CellEraseEvent.Creature(region, level, entity))) {
+                        entity.discard();
+                    }
+                });
+    }
+
+    /** Vrai si aucun écouteur ne garde cette chose ; un écouteur qui échoue la garde. */
+    private static boolean erases(CellEraseEvent event) {
+        return ModCalls.ask("erasure of cells of region " + event.region(), false,
+                () -> !MinecraftForge.EVENT_BUS.post(event));
     }
 }

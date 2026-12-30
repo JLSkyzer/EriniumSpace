@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import java.util.List;
+import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
 
@@ -22,6 +23,14 @@ public interface RegionRequest {
      * @param cellsZ nombre de parcelles en z
      */
     RegionRequest inSpace(Id space, int cellsX, int cellsZ);
+
+    /**
+     * {@return cette demande} La région reprend les parcelles gardées d'une région disparue
+     * ({@link CellRelease#RESERVE}), avec ce qui y est resté. Elles ne sont plus gardées une fois la région créée.
+     *
+     * @param formerRegion la région disparue
+     */
+    RegionRequest inReserved(UUID formerRegion);
 
     /**
      * {@return cette demande} La région prend ces boîtes d'une dimension quelconque.

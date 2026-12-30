@@ -30,6 +30,10 @@ class BlockMirrorTest {
         assertArrayEquals(new byte[] {4, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0}, Silhouette.of(cells, 0, 96, 0, 100));
         assertArrayEquals(new byte[] {8, 0, 0, 0, 1, 0, 0}, Silhouette.of(cells, 0, 96, 0, 2));
         assertArrayEquals(new byte[] {4, 0, 0, 0, 1, 0, 0, -2, 0, 0, -1, 0, 0}, Silhouette.of(cells, 8, 96, 0, 100));
+        // Trop loin du point pour des cubes de 4 : la maille grandit au lieu de perdre des blocs.
+        byte[] far = Silhouette.of(cells, -1000, 96, 0, 100);
+        assertEquals(8, far[0]);
+        assertEquals(1 + 3 * 2, far.length);
     }
 
     @Test

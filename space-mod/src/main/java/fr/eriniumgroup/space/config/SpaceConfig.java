@@ -47,6 +47,7 @@ public final class SpaceConfig {
     public static final Setting<Integer> LINK_WATCH_TICKS;
     /** 0 : sans limite. */
     public static final Setting<Integer> REGIONS_PER_OWNER;
+    public static final Setting<Integer> REGION_CELLS_PER_SIDE;
 
     public static final Setting<Double> MAX_CLOCK_RATE;
     public static final Setting<String> CLOCK_POLICY;
@@ -276,6 +277,8 @@ public final class SpaceConfig {
                 .defineInRange("vesselsPerOwner", 0, 0, 1_000_000));
         REGIONS_PER_OWNER = global(builder.comment("Regions one owner may have, 0 for no limit.")
                 .defineInRange("regionsPerOwner", 0, 0, 1_000_000));
+        REGION_CELLS_PER_SIDE = global(builder.comment("Most parcels one region may take along x, and along z (inSpace).")
+                .defineInRange("regionCellsPerSide", 64, 1, 4096));
         builder.pop();
 
         builder.push("objects");

@@ -138,6 +138,7 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 36. Limites de véhicules et de régions par réglage ou Rank seulement ; pas de permissions Forge. `S\VesselServiceImpl.java:425`, `S\RegionServiceImpl.java:388`, `S\Permissions.java:23`. P
     - **Levé (30/12).** `RegisterSpaceEvent.ownerLimit` : un mod décide les plafonds (véhicules, régions, zones, chunks tenus, poses en cours) pour n'importe quel propriétaire ; nœuds de permission Forge `eriniumspace.admin`, `.command.*`, `.limit.*` pour un gestionnaire sans Erinium Rank. Essais `OwnerLimitGameTests` (un gestionnaire qui accorde un nœud n'est pas essayé).
 37. Parcelle libérée toujours vidée (inventaires compris) ; région à parcelles non sortable de ses parcelles ; miniature limitée à 2000 cubes. `S\RegionServiceImpl.java:823`, `S\RegionMirrors.java:47`. P
+    - **Levé (30/12).** `releaseCells` (vider, laisser, garder) et `RegionRemoveEvent.setCells` ; `reservedCells`, `inReserved`, `freeReserved` ; `CellEraseEvent` garde un bloc ou une entité ; `mayLeaveCells` ; `miniatureCubes` (jusqu'à 60 000, la maille grandit au lieu de perdre des blocs ; un paquet plus grand attend A39) ; `limits.regionCellsPerSide` (64 était en dur). Essais `CellReleaseGameTests`, `BlockMirrorTest` ; la miniature réglée par un type n'est pas essayée en jeu.
 38. Pose et capture : pas de traitement bloc par bloc, pas de relecture d'un plan, voisins non mis à jour, laisses perdues, chunk non chargé refusé. `S\structures\Cells.java:26`. P à M
 
 **Client, réseau, divers**

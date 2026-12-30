@@ -226,6 +226,38 @@ public interface RegionType extends DataType {
         return new CompoundTag();
     }
 
+    /**
+     * {@return ce que deviennent les parcelles de cette région quand elle disparaît} Par défaut elles sont vidées. Un
+     * écouteur de {@code RegionRemoveEvent} peut en décider autrement, région par région, et ceux de
+     * {@code CellEraseEvent} garder un bloc ou une entité d'un effacement. Sans objet pour une région posée en boîtes.
+     *
+     * @param region la région qui disparaît
+     */
+    default CellRelease releaseCells(Region region) {
+        return CellRelease.ERASE;
+    }
+
+    /**
+     * {@return {@code true} si une région en parcelles peut être redessinée hors des siennes} Par défaut non. Hors des
+     * siennes, ses parcelles restent à elle, et seules elles sont vidées à sa disparition : ce qu'elle a fait ailleurs
+     * reste.
+     *
+     * @param region la région
+     */
+    default boolean mayLeaveCells(Region region) {
+        return false;
+    }
+
+    /**
+     * {@return le plus de cubes de sa miniature} (voir {@link #mirrored}) : plus il y en a, plus la forme est fine et
+     * lourde à envoyer (3 octets par cube). Borné à 60 000 pour tenir dans un paquet.
+     *
+     * @param region la région
+     */
+    default int miniatureCubes(Region region) {
+        return 2000;
+    }
+
     /** {@return {@code true} si les blocs de ces régions sont reproduits en miniature pour qui les voit de l'espace} */
     default boolean mirrored() {
         return false;

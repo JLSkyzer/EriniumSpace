@@ -7,8 +7,10 @@ import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.regions.Cells;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import javax.annotation.Nullable;
@@ -198,6 +200,18 @@ public interface RegionService {
      * @param changes les changements à faire
      */
     void actingAs(Entity actor, Runnable changes);
+
+    /** {@return les parcelles gardées des régions disparues} ({@link CellRelease#RESERVE}), par identifiant de région. */
+    Map<UUID, Cells> reservedCells();
+
+    /**
+     * Libère les parcelles gardées d'une région disparue.
+     *
+     * @param formerRegion la région disparue
+     * @param erase        les vider avant de les redonner, ou les rendre telles quelles
+     * @return {@code false} si rien n'était gardé pour elle
+     */
+    boolean freeReserved(UUID formerRegion, boolean erase);
 
     /**
      * Tient chargés les chunks de cette région sans qu'aucun joueur ne soit près : une prise

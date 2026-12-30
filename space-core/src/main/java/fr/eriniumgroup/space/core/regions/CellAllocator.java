@@ -23,12 +23,14 @@ import java.util.function.Predicate;
 public final class CellAllocator {
     private static final String SPACES = "cell_spaces";
     private static final String FREED = "cell_erasures";
+    private static final String RESERVED = "cell_reservations";
     /** Plus loin du centre, l'espace est tenu pour plein. */
     private static final int MAX_RING = 256;
 
     private final Records store;
     private final Map<Id, CellSpace> frozen = new HashMap<>();
     private final Map<UUID, Cells> freed = new LinkedHashMap<>();
+    private final Map<UUID, Cells> reserved = new LinkedHashMap<>();
     private final List<String> problems = new ArrayList<>();
 
     public CellAllocator(Records store) {
@@ -40,6 +42,16 @@ public final class CellAllocator {
                             in -> new CellSpace(Wire.id(in), in.readInt(), in.readInt(), in.readInt())));
                 } catch (IOException | RuntimeException e) {
                     problems.add("cell space " + id + " is unreadable: " + e.getMessage());
+                }
+            });
+        }
+        for (String shard : store.shards(RESERVED)) {
+            store.readShard(RESERVED, shard).forEach((id, bytes) -> {
+                try {
+                    reserved.put(UUID.fromString(id), Wire.read(bytes, in -> new Cells(Wire.id(in), in.readInt(),
+                            in.readInt(), in.readInt(), in.readInt())));
+                } catch (IOException | RuntimeException e) {
+                    problems.add("reserved cells " + id + " are unreadable: " + e.getMessage());
                 }
             });
         }
@@ -95,7 +107,7 @@ public final class CellAllocator {
                 int step = Math.abs(x) == ring ? 1 : 2 * ring;
                 for (int z = -ring; z <= ring; z += Math.max(1, step)) {
                     Cells cells = new Cells(space, x, z, width, depth);
-                    if (!pending(cells) && !taken.test(cells)) {
+                    if (!pending(cells) && !reserved(cells) && !taken.test(cells)) {
                         return cells;
                     }
                 }
@@ -143,6 +155,50 @@ public final class CellAllocator {
                 freed.remove(region);
             } else {
                 freed.put(region, before);
+            }
+        });
+    }
+
+    /** Vrai si une de ces parcelles est gardée pour une région disparue. */
+    public boolean reserved(Cells cells) {
+        return reserved.values().stream().anyMatch(cells::overlaps);
+    }
+
+    /** Une région a disparu en gardant ses parcelles : elles ne sont ni vidées ni redonnées. */
+    public void reserve(UUID region, Cells cells) {
+        rememberReserved(region);
+        reserved.put(region, cells);
+        store.commit(new Transaction().put(new Key(RESERVED, "all", region.toString()), Wire.bytes(out -> {
+            Wire.id(out, cells.space());
+            out.writeInt(cells.x());
+            out.writeInt(cells.z());
+            out.writeInt(cells.width());
+            out.writeInt(cells.depth());
+        })));
+    }
+
+    /** Les parcelles gardées, les plus anciennes d'abord. */
+    public Map<UUID, Cells> reservations() {
+        return new LinkedHashMap<>(reserved);
+    }
+
+    /** Ne les garde plus ; vide si rien ne l'était pour cette région. */
+    public Optional<Cells> unreserve(UUID region) {
+        rememberReserved(region);
+        Cells cells = reserved.remove(region);
+        if (cells != null) {
+            store.commit(new Transaction().remove(new Key(RESERVED, "all", region.toString())));
+        }
+        return Optional.ofNullable(cells);
+    }
+
+    private void rememberReserved(UUID region) {
+        Cells before = reserved.get(region);
+        store.onRollback(() -> {
+            if (before == null) {
+                reserved.remove(region);
+            } else {
+                reserved.put(region, before);
             }
         });
     }
