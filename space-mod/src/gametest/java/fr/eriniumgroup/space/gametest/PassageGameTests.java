@@ -83,6 +83,9 @@ public final class PassageGameTests {
     private static final Id OVERWORLD = Id.parse("minecraft:overworld");
     private static final Id ZONE = Id.parse("eriniumspace:test_zone");
 
+    /** Le plus de ticks d'une chute gardés pour dire pourquoi un essai tombe. */
+    private static final int HISTORY = 40;
+
     @GameTest(template = "empty", batch = "passageExit", timeoutTicks = 800)
     public static void climbingOutArrivesFlyingWithTheSameCrewAndState(GameTestHelper helper) {
         if (AxionBodyGameTests.skipped(helper)) {
@@ -218,6 +221,7 @@ public final class PassageGameTests {
         Body home = trip.space.universe().body(HOME).orElseThrow();
         double[] proposed = new double[1];
         double[] arrived = new double[1];
+        List<String> history = new ArrayList<>();
         Consumer<Event> decide = event -> {
             if (event instanceof AtmosphereEntryEvent entry && entry.vessel().map(v -> v.id().equals(trip.id))
                     .orElse(false)) {
@@ -241,6 +245,15 @@ public final class PassageGameTests {
                             .factor(3).speed(60).build()).build());
                     listen(AtmosphereEntryEvent.class, decide);
                     trip.vessels.fly(trip.id, Ref.body(HOME), new Vec3d(0, 25_000, 0));
+                    // La chute tick par tick, dite si l'essai tombe : la cause d'un échec rare n'est pas connue.
+                    helper.onEachTick(() -> {
+                        if (history.size() < HISTORY && trip.state() instanceof VesselState.Landed) {
+                            var body = trip.body();
+                            var v = body.velocity();
+                            history.add(String.format(java.util.Locale.ROOT, "%d: y=%.1f v=(%.2f, %.2f, %.2f)",
+                                    helper.getTick(), body.location().position().y(), v.x(), v.y(), v.z()));
+                        }
+                    });
                 })
                 .thenWaitUntil(trip::expectLanded)
                 // La plus vite chute lue dans la demi-seconde : le moteur physique la prend un peu après, puis l'air la freine.
@@ -255,7 +268,8 @@ public final class PassageGameTests {
                     MinecraftForge.EVENT_BUS.unregister(decide);
                     trip.space.bodies().reset(HOME);
                     helper.assertTrue(proposed[0] == -60, "the body writes 60 m/s, the event proposed " + proposed[0]);
-                    helper.assertTrue(arrived[0] <= -25, "the mod asked for 35 m/s down, it falls at " + arrived[0]);
+                    helper.assertTrue(arrived[0] <= -25, "the mod asked for 35 m/s down, it falls at " + arrived[0]
+                            + "; since the arrival, " + history);
                     trip.close();
                 })
                 .thenSucceed();
