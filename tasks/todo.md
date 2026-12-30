@@ -608,6 +608,10 @@ Rien n'a été vu sur un vrai client. **Non vu** :
 - [x] Restes de la levée des limites (30/12) : motif d'un cratère en attente, messages des travaux et des données traduits,
   bateau qui tombe, section de chunk remplacée, `VesselState.Custom`, plafonds fixes (plans, météorites, parcelles,
   régions), attente du disque avant de clore les journaux, `RefillRule`. Choix 60 à 64.
+  Passes finales sur le mini PC (30/12) : moteur 664/664 avec AxionEngine et 664/664 avec `-PaxionOff`, `-Palone` 6/6,
+  mod d'exemple 43/43, `build`, `listTemporary` (6) et `compileFilmJava` verts.
+- [ ] `EnvironmentGameTests.aDisabledProviderIsSkipped` tombé une fois (première passe complète du 30/12, « a disabled
+  layer of the engine spoke »), vert ensuite ; cause non cherchée.
 - [ ] Essai instable `anEntryFollowsWhatTheBodyWritesAndWhatAModDecides` : cause non établie, pas reproduit ; l'essai dit
   maintenant la suite des vitesses quand il tombe.
 - Restes à nous, dits dans l'audit : format d'un plan (un tableau Java : 2^31 places, 65 536 états), lots 5 à 10.
