@@ -552,6 +552,67 @@ public final class DimensionGameTests {
                 .thenSucceed();
     }
 
+    /** Un monde déchargé change de type de dimension et garde ses blocs ; un type plus bas demande un accord. */
+    @GameTest(template = "empty", batch = "dimRetype", timeoutTicks = 1200)
+    public static void anUnloadedWorldTakesAnotherType(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ResourceKey<Level> key = key("retype");
+        Chunks.Await first = new Chunks.Await(helper);
+        Chunks.Await second = new Chunks.Await(helper);
+        CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 8L);
+        CompletableFuture<Boolean>[] unloaded = new CompletableFuture[1];
+        CompletableFuture<Optional<ServerLevel>>[] loaded = new CompletableFuture[1];
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenWaitUntil(guard(() -> held(first, get(created))))
+                .thenExecute(guard(() -> {
+                    putGold(get(created));
+                    boolean refused = false;
+                    try {
+                        service.dimensions().setStem(key, typed(helper, "moon"), false);
+                    } catch (IllegalArgumentException e) {
+                        refused = true;
+                    }
+                    check(helper, refused, "a loaded world changed its type");
+                    unloaded[0] = service.dimensions().unload(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, unloaded[0], "the unload")))
+                .thenExecute(guard(() -> {
+                    check(helper, get(unloaded[0]), "the unload was refused");
+                    boolean lower = false;
+                    try {
+                        service.dimensions().setStem(key, typed(helper, "test_deep"), false);
+                    } catch (IllegalStateException e) {
+                        lower = true;
+                    }
+                    check(helper, lower, "a type that loses blocks was taken without a word");
+                    service.dimensions().setStem(key, typed(helper, "moon"), false);
+                    loaded[0] = service.dimensions().load(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, loaded[0], "the load")))
+                .thenExecute(guard(() -> need(get(loaded[0]), "world after the load").setChunkForced(0, 0, true)))
+                .thenWaitUntil(guard(() -> second.until(server.getLevel(key), CENTRE)))
+                .thenExecute(guard(() -> {
+                    ServerLevel level = server.getLevel(key);
+                    check(helper, level.dimensionTypeId().location().getPath().equals("moon"),
+                            "the type is " + level.dimensionTypeId().location());
+                    check(helper, level.getBlockState(GOLD).is(Blocks.GOLD_BLOCK), "the block was lost: "
+                            + level.getBlockState(GOLD));
+                    level.setChunkForced(0, 0, false);
+                    service.dimensions().remove(key);
+                }))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
+    /** Le stem d'essai avec un autre type de dimension déclaré. */
+    private static LevelStem typed(GameTestHelper helper, String type) {
+        return new LevelStem(server(helper).registryAccess().registryOrThrow(Registries.DIMENSION_TYPE)
+                .getHolderOrThrow(ResourceKey.create(Registries.DIMENSION_TYPE,
+                        new ResourceLocation("eriniumspace", type))), sky(helper).generator());
+    }
+
     /**
      * Les billets de {@code ForgeChunkManager} et les chunks de {@code /forceload} d'un monde créé reviennent à chaque
      * ouverture, sans que personne ne rappelle {@code reinstatePersistentChunks} : Minecraft ne le fait que pour les

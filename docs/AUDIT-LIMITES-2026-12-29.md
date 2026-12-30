@@ -159,6 +159,10 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 ## Restes à nous, non levés au 30/12 (dits tels quels, absents de la section « Limits » de la doc)
 - `VesselState` fermée (voir A9).
 - Un plan de construction tient au plus 2^26 places (un seul tableau en mémoire) ; au-delà, plusieurs travaux. De là aussi le rayon de cratère maximal de 192.
+- Fiabilité, pas une limite de ce qu'un mod peut faire : Minecraft annonce une sauvegarde avant que ses fichiers soient
+  écrits, et les journaux (travaux, passages) sont effacés à cette annonce ; une coupure de courant dans cet instant perd
+  les dernières écritures. Se fermerait en attendant l'écriture disque (`flushWorker`, stockage des entités) avant
+  d'effacer : non fait. Dit dans les sections « journal » et « passage » de `MODDING.md`, retiré de « Limits ».
 - Tout ce que dit la section B ci-dessous : déclaré ou annoncé par l'API et pas encore fourni.
 
 ## B. Prévu dans un lot à venir
@@ -195,6 +199,10 @@ La gravité centrée, le profil d'air et les 64 zones ne sont pas ici : on peut 
 7. Courte fenêtre d'écriture disque ; monde d'un mod retiré qui ne charge plus. (« Pas de météo sans ciel » y figurait à tort : levé le 30/12, un monde sans lumière du ciel ou sous plafond prend la météo d'une loi.)
 
 Les astres ronds sont une décision du propriétaire, pas comptée.
+
+## Ajouté le 30/12 (trouvés en vérifiant la section « Limits »)
+- **Levé** : le type de dimension d'un monde créé ne pouvait changer qu'en perdant ses blocs (`setStem`).
+- **Levé** : la météo refusée aux mondes sans ciel.
 
 ## Phrases de la doc à changer
 **Fait (30/12)** : « Limits » de `MODDING.md` réécrite, elle ne liste que ce que Minecraft, Forge ou AxionEngine empêchent.

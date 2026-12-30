@@ -1004,7 +1004,9 @@ space.dimensions().remove(key);  // the folder is set aside, never deleted; in_u
 
 - **`create`**: `DimensionCreateEvent` (cancelable; a listener that throws refuses too) is published first, then what the
   engine is about to do is written to disk, then the world is built and added, then written as loaded. The same key with
-  the same stem and the same seed gives the world back; another stem or seed is refused (`in_use`). The seed is read by
+  the same stem and the same seed gives the world back; another stem or seed is refused (`in_use`): `setStem(key,
+  stem, evenIfBlocksAreLost)` changes the type or generator of an unloaded world without touching its files (blocks outside
+  a smaller height range are lost), and `setSeed` its seed. The seed is read by
   `ServerLevel.getSeed()`, so terrain, structures and clients use it. The stem is written with Minecraft's own codec: its
   dimension type must be declared (an inline one is refused at the call, `IllegalArgumentException`), its generator may
   be anything the codec writes, including inline noise settings that were never registered. The world gets its own spawn
@@ -1049,7 +1051,7 @@ space.dimensions().remove(key);  // the folder is set aside, never deleted; in_u
   `MinecraftServer.getAllLevels()` does. `DimensionService.all()` lists both and `DimensionService.stem(key)` gives the stem
   of either. The engine does not write into the frozen registry: Minecraft would save it in `level.dat`, which would not
   load again once the world is removed.
-- **The type of a world never changes** (the field is final): remove it and create it again under another key.
+- **The type of a loaded world never changes** (the field is final): `unload`, `setStem`, `load`.
 - Command suggestions (`/execute in …`) of a client already connected do not know a world created after it connected (the
   list comes with the connection); the command itself works.
 - **The border, the game rules and the difficulty are the Overworld's** for every world that is not the Overworld; only
@@ -1639,8 +1641,8 @@ Only what Minecraft or AxionEngine do not allow. Everything else the engine leav
 - A new dimension type, biome or damage type cannot be created during play: those registries are sent to a client when it
   connects. A created world reuses a type and biomes declared in advance; its terrain is free.
 - A created world is not in the `LEVEL_STEM` registry, which is frozen and written into `level.dat`: code that walks that
-  registry does not see it (`DimensionService.all()` and `stem(key)` do). The type of a world never changes: remove it and
-  create it again under another key.
+  registry does not see it (`DimensionService.all()` and `stem(key)` do). The type of a world cannot change while it is
+  loaded (`unload`, `setStem`, `load` does it).
 - A client shows one difficulty, the server's. A client that was already connected does not suggest, in its commands, a
   world created since.
 - Gravity has a strength and a sign, not a direction: players and entities only fall up or down, and nobody walks on the
@@ -1650,9 +1652,6 @@ Only what Minecraft or AxionEngine do not allow. Everything else the engine leav
 - Pipes and conveyors of other mods take from an inventory through capabilities, with no event: no one can tell who is
   taking, so a region cannot hold them back. A mod that moves things asks first (`RegionService.mayChange`).
 - A removed mod or pack takes its dimension types with it: a world made from them no longer loads (see below).
-- Minecraft announces a save before the region files are written: a power cut in that instant can lose the last writes of
-  a finished construction job. Likewise, two worlds are saved one after the other: stopped hard between the two, a craft
-  that was changing world may be on the disk of one only.
 
 **AxionEngine** (each is a request in `BESOINS-AXIONENGINE.md`; the engine will use it when it ships).
 - A craft cannot be captured nor copied (M10): a construction capture, placement or move refuses a zone that holds one.

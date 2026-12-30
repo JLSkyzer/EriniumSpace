@@ -53,3 +53,4 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 56 | Un type de région peut aussi arrêter ce que Minecraft fait tout seul depuis l'extérieur (arbre qui pousse par-dessus la limite, bulles, neige) : `guardsNaturalChanges`, non par défaut | toujours laisser faire |
 | 57 | Les régions gardent aussi cadres, bateaux, wagonnets et objets à terre quand leur type refuse les dégâts (`mayHarm`) | seulement les êtres vivants |
 | 58 | Les données d'un coffre ou d'une machine emportées par un plan vont jusqu'à 16 Mio (`structures.maxDataBytes`, réglable sans plafond) au lieu de 1 Mio fixe | 1 Mio comme avant |
+| 59 | Un monde créé peut changer de type de dimension en gardant ses blocs (`setStem`) ; un type qui couvre moins de hauteur demande un accord explicite | retirer le monde et le refaire |

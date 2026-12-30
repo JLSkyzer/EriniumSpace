@@ -59,6 +59,14 @@ public record DimensionRecord(Id key, Origin origin, Phase phase, long seed, byt
     }
 
     /**
+     * @param value le stem tel que Minecraft l'écrit
+     * @return une copie avec ce stem
+     */
+    public DimensionRecord withStem(byte[] value) {
+        return new DimensionRecord(key, origin, phase, seed, value, clock, weather, levelData, aside, createdAt);
+    }
+
+    /**
      * @param value la nouvelle graine
      * @return une copie avec cette graine
      */

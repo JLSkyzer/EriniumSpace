@@ -42,6 +42,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -103,6 +104,28 @@ final class DimensionServiceImpl implements DimensionService {
     public void setSeed(ResourceKey<Level> key, long seed, boolean evenWithTerrain) {
         onServerThread();
         levels.setSeed(key, seed, evenWithTerrain);
+    }
+
+    @Override
+    public void setStem(ResourceKey<Level> key, LevelStem stem, boolean evenIfBlocksAreLost) {
+        onServerThread();
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(stem, "stem");
+        CompoundTag written = Worlds.encode(server, stem);
+        DimensionRecord record = registry().get(Convert.id(key.location())).orElse(null);
+        if (record == null || record.origin() != Origin.CREATED || record.phase() != Phase.UNLOADED) {
+            throw new IllegalArgumentException("world " + key.location() + " is not a created world that is unloaded");
+        }
+        if (!evenIfBlocksAreLost) {
+            DimensionType before = Worlds.decode(server, Convert.tag(record.stem())).type().value();
+            DimensionType after = stem.type().value();
+            if (after.minY() > before.minY() || after.minY() + after.height() < before.minY() + before.height()) {
+                throw new IllegalStateException("the new type of world " + key.location() + " covers y " + after.minY()
+                        + " to " + (after.minY() + after.height()) + ", less than " + before.minY() + " to "
+                        + (before.minY() + before.height()) + ": blocks outside would be lost");
+            }
+        }
+        durably(() -> registry().put(record.withStem(Convert.bytes(written))));
     }
 
     @Override

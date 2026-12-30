@@ -214,6 +214,22 @@ public interface DimensionService {
     void setSeed(ResourceKey<Level> key, long seed, boolean evenWithTerrain);
 
     /**
+     * Change le stem (type de dimension et générateur) d'un monde créé et déchargé, sans toucher à ses fichiers :
+     * {@link #load} le rouvre avec le nouveau, ses blocs, ses entités, ses régions et ses véhicules à leur place. Un
+     * générateur différent ne raccorde pas avec le terrain déjà fait.
+     *
+     * @param key                sa clé
+     * @param stem               le nouveau stem, aux mêmes conditions qu'à {@link #create}
+     * @param evenIfBlocksAreLost vrai pour accepter un type qui couvre moins de hauteur que l'ancien : ce qui est en
+     *                            dehors est perdu au prochain enregistrement du chunk
+     * @throws IllegalArgumentException si le monde n'est pas un monde créé et déchargé, ou si le stem ne peut pas
+     *                                  s'écrire
+     * @throws IllegalStateException    si le nouveau type couvre moins de hauteur et que {@code evenIfBlocksAreLost} est
+     *                                  faux, ou hors du fil du serveur
+     */
+    void setStem(ResourceKey<Level> key, LevelStem stem, boolean evenIfBlocksAreLost);
+
+    /**
      * Comme {@link #setSeed(ResourceKey, long, boolean)}, refusé si le monde a déjà du terrain.
      *
      * @param key  sa clé
