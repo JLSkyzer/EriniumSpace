@@ -9,6 +9,7 @@ import dev.axion.api.assembly.Assembly;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.client.ClientSpace;
+import fr.eriniumgroup.space.api.client.SpaceClientApi;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.vessels.EnergyReading;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
@@ -352,7 +353,11 @@ final class Orbite {
                 || game.player.getVehicle() == null) {
             return;
         }
-        ClientSpace space = Scenarios.space();
+        // À la fermeture du jeu le joueur est encore là, mais plus le client spatial.
+        ClientSpace space = SpaceClientApi.get().orElse(null);
+        if (space == null) {
+            return;
+        }
         Vec3d observer = space.viewpoint().map(Pose::position)
                 .map(at -> at.relativeTo(space.universe().poseOf(Ref.body(HOME), space.time()).orElseThrow()
                         .position()))
