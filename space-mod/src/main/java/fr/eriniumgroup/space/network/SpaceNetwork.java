@@ -40,7 +40,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
  * serveur. Aucun message n'a de taille maximale de notre fait : ce qui dépasse un paquet part en morceaux.
  */
 public final class SpaceNetwork {
-    private static final String PROTOCOL = "9";
+    private static final String PROTOCOL = "10";
     private static final ResourceLocation NAME = ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "main");
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(NAME, () -> PROTOCOL,
             PROTOCOL::equals, PROTOCOL::equals);

@@ -23,6 +23,9 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.Motion;
+import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.time.UniverseClock;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
@@ -115,6 +118,36 @@ public final class VehicleGameTests {
             helper.assertTrue(stages.equals(List.of(SpaceNetwork.TRANSIT_START, SpaceNetwork.TRANSIT_SWAP,
                     SpaceNetwork.TRANSIT_ARRIVED)), "stages " + stages);
         });
+    }
+
+    /** Un état d'un mod : le véhicule suit son ancrage, le moteur ne l'en sort pas, et il s'en sort comme d'un autre. */
+    @GameTest(template = "empty", batch = "vehicles")
+    public static void aModPutsAVesselInAStateOfItsOwn(GameTestHelper helper) {
+        SpaceService space = space(helper);
+        VesselService vessels = space.vessels();
+        Vessel ship = ship(space, TestDeclarations.SHIP, Owner.player(UUID.randomUUID()));
+        VesselState.Custom wreck = new VesselState.Custom(Id.parse("eriniumspace:test/wreck"),
+                new Anchor(Ref.body(MOON), Motion.fixed(5000, 0, 0)), "{\"by\":\"test\"}", 1);
+        Vessel entered = vessels.enter(ship.id(), wreck);
+        helper.assertTrue(entered.state().equals(wreck), "not in the state: " + entered.state());
+        Pose moon = space.poseOf(Ref.body(MOON)).orElseThrow();
+        double away = distance(space, ship, moon);
+        helper.assertTrue(Math.abs(away - 5000) < 1e-3, "not where its anchor puts it: " + away);
+        UniverseClock clock = SpaceServer.get().simulation().clock();
+        clock.advance(100);
+        SpaceServer.get().finishTrips();
+        helper.assertTrue(vessels.get(ship.id()).orElseThrow().state().equals(wreck), "the engine took it out");
+        Vessel born = vessels.request(TestDeclarations.SHIP).state(wreck).create();
+        helper.assertTrue(born.state().equals(wreck), "not born in the state: " + born.state());
+        vessels.travel(ship.id(), Destination.orbit(HOME));
+        helper.assertTrue(vessels.get(ship.id()).orElseThrow().state() instanceof VesselState.Travelling,
+                "it did not leave");
+        vessels.abort(ship.id());
+        vessels.park(born.id(), Destination.orbit(MOON));
+        helper.assertTrue(vessels.get(born.id()).orElseThrow().state() instanceof VesselState.Parked, "not parked");
+        vessels.remove(ship.id());
+        vessels.remove(born.id());
+        helper.succeed();
     }
 
     @GameTest(template = "empty", batch = "vehicles")

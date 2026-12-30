@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.core.storage;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import fr.eriniumgroup.space.core.Notice;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -20,7 +21,7 @@ final class ShardCodec {
     private static final int VERSION = 1;
 
     /** Ce qui a pu être lu ; {@code damaged} dit, s'il n'est pas nul, ce qui n'a pas pu l'être. */
-    record Decoded(Map<String, byte[]> records, String damaged) {
+    record Decoded(Map<String, byte[]> records, Notice damaged) {
     }
 
     private ShardCodec() {
@@ -47,7 +48,7 @@ final class ShardCodec {
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(file));
         try {
             if (in.readInt() != MAGIC) {
-                return new Decoded(records, "unknown header");
+                return new Decoded(records, Notice.of("data.shard.header", "unknown header"));
             }
             int version = in.readShort();
             if (version > VERSION) {
@@ -55,30 +56,32 @@ final class ShardCodec {
                 throw new IllegalStateException("written by a newer version of the mod (format " + version + ")");
             }
             if (version != VERSION) {
-                return new Decoded(records, "unknown header");
+                return new Decoded(records, Notice.of("data.shard.header", "unknown header"));
             }
             int count = in.readInt();
-            String damaged = null;
+            Notice damaged = null;
             for (int i = 0; i < count; i++) {
                 String id = in.readUTF();
                 int length = in.readInt();
                 int expected = in.readInt();
                 if (length < 0 || length > in.available()) {
-                    return new Decoded(records, "truncated after " + records.size() + " record(s)");
+                    return new Decoded(records,
+                            Notice.of("data.shard.truncated", "truncated after %1$s record(s)", records.size()));
                 }
                 byte[] packed = in.readNBytes(length);
                 if (crc(id, packed) != expected) {
-                    damaged = "damaged record '" + id + "'";
+                    damaged = Notice.of("data.shard.record", "damaged record '%1$s'", id);
                     continue;
                 }
                 records.put(id, inflate(packed));
             }
             if (in.available() > 0) {
-                damaged = "unexpected data after the last record";
+                damaged = Notice.of("data.shard.extra", "unexpected data after the last record");
             }
             return new Decoded(records, damaged);
         } catch (IOException e) {
-            return new Decoded(records, "unreadable after " + records.size() + " record(s): " + e.getMessage());
+            return new Decoded(records, Notice.of("data.shard.unreadable", "unreadable after %1$s record(s): %2$s",
+                    records.size(), e.getMessage()));
         }
     }
 

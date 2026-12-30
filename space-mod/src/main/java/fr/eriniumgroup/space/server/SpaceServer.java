@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.core.Notice;
 import net.minecraftforge.event.level.ChunkEvent;
 import fr.eriniumgroup.space.config.SettingOverrides;
 import java.util.Map;
@@ -124,6 +125,8 @@ public final class SpaceServer {
     private AxionEnvironments axionEnvironments;
     private Passages passages;
     private final GroundWatch ground = new GroundWatch(this);
+    private final DiskSync disk = new DiskSync(this);
+    private static final SectionWatch SECTIONS = new SectionWatch();
     private long flightNanos;
     private double averageFlightMillis;
 
@@ -528,7 +531,7 @@ public final class SpaceServer {
     }
 
     /** Ce qui ne va pas avec les zones sauvegardées, pour les essais et {@code /space check}. */
-    public java.util.List<String> zoneProblems() {
+    public java.util.List<Notice> zoneProblems() {
         return zones.problems();
     }
 
@@ -665,8 +668,8 @@ public final class SpaceServer {
         }
 
         @Override
-        public void problem(String text) {
-            EriniumSpace.LOGGER.error("Space universe: {}", text);
+        public void problem(Notice notice) {
+            EriniumSpace.LOGGER.error("Space universe: {}", notice.text());
         }
 
         @Override
@@ -702,12 +705,39 @@ public final class SpaceServer {
         }, background);
     }
 
+    /** {@return les chunks dont les sections sont surveillées et la durée de la dernière comparaison, en nanosecondes} */
+    public static long[] sectionSweepCost() {
+        return SECTIONS.cost();
+    }
+
+    /** {@return les journaux de constructions finies qui attendent ce monde} */
+    Set<UUID> awaitingJobs(Id dimension) {
+        return structures == null ? Set.of() : structures.awaiting(dimension);
+    }
+
+    /** {@return les notes de passage qui attendent ce monde} */
+    Map<UUID, Set<Id>> awaitingNotes(Id dimension) {
+        return passages.awaiting(dimension);
+    }
+
+    /** Ce monde est sur le disque : ce qui l'attendait à ce moment-là est clos. */
+    void onDisk(Id dimension, Set<UUID> jobs, Map<UUID, Set<Id>> notes) {
+        guard("passage notes", () -> passages.saved(dimension, notes));
+        guard("structure journals", () -> {
+            if (structures != null) {
+                structures.saved(dimension, jobs);
+            }
+        });
+    }
+
     private void tick() {
         long start = System.nanoTime();
         // Les mondes demandés pendant le tick qui finit : la liste des mondes de Minecraft n'est plus parcourue.
         guard("world lifecycle", dimensions::runDeferred);
         guard("chunk holds", holds::tick);
         guard("structure jobs", structures::tick);
+        // Après les travaux : un journal fini à ce tick attend la prochaine sauvegarde.
+        guard("disk writes", disk::tick);
         guard("procedural universe", () -> procedural.tick(ticks));
         guard("surfaces", () -> surfaces.tick(ticks));
         guard("storage", () -> simulation.tick(0.05));
@@ -815,6 +845,8 @@ public final class SpaceServer {
             BlockGuard.arm(EriniumSpace.registrations().regionTypes.all().stream().anyMatch(type ->
                     ModCalls.ask("guard of " + type.id(), false, type::guardsModChanges)
                             || ModCalls.ask("guard of " + type.id(), false, type::guardsNaturalChanges)));
+            SECTIONS.arm(EriniumSpace.registrations().regionTypes.all().stream().anyMatch(type ->
+                    ModCalls.ask("guard of " + type.id(), false, type::guardsModChanges)));
             if (!SpaceConfig.ENABLED.get()) {
                 EriniumSpace.LOGGER.info("Erinium Space is disabled by configuration; saved data is left untouched");
                 return;
@@ -1035,6 +1067,14 @@ public final class SpaceServer {
         public void chunkLoaded(ChunkEvent.Load event) {
             if (event.getLevel() instanceof ServerLevel level && event.getChunk() instanceof LevelChunk chunk) {
                 BlockGuard.follow(level, chunk);
+                SECTIONS.loaded(chunk);
+            }
+        }
+
+        @SubscribeEvent
+        public void chunkUnloaded(ChunkEvent.Unload event) {
+            if (event.getLevel() instanceof ServerLevel && event.getChunk() instanceof LevelChunk chunk) {
+                SECTIONS.unloaded(chunk);
             }
         }
 
@@ -1044,6 +1084,7 @@ public final class SpaceServer {
                 BlockGuard.reset();
             }
             if (event.phase == TickEvent.Phase.END && current != null) {
+                guard("replaced chunk sections", () -> SECTIONS.tick(current));
                 current.tick();
             }
         }
@@ -1067,14 +1108,11 @@ public final class SpaceServer {
             if (level instanceof ServerLevel serverLevel) {
                 guard("world state", () -> current.levels.saved(serverLevel));
             }
-            // Un monde sauvegardé : ce que dit la flotte d'un passage y est enfin écrit aussi.
-            guard("passage notes", () -> current.passages.saved(Convert.dimension(level)));
-            // Et les journaux des constructions finies, qui n'attendaient que cette sauvegarde pour être clos.
-            guard("structure journals", () -> {
-                if (current.structures != null) {
-                    current.structures.saved(Convert.dimension(level));
-                }
-            });
+            // Les notes des passages et les journaux des constructions finies n'attendaient que cette sauvegarde pour être
+            // clos ; ils le sont une fois que le disque a tout reçu.
+            if (level instanceof ServerLevel serverLevel) {
+                current.disk.saved(serverLevel);
+            }
         }
 
         /** Dormir ne fait pas passer la nuit dans un monde dont le moteur règle l'heure : il la reposerait aussitôt. */
@@ -1114,8 +1152,10 @@ public final class SpaceServer {
             ChunkHolds.forget();
             RegionProtection.unsubscribe();
             BlockGuard.arm(false);
+            SECTIONS.arm(false);
             AxionBridge.unfollow();
             if (stopped != null) {
+                guard("journals of the closed worlds", stopped.disk::stopped);
                 stopped.background.shutdown();
                 try {
                     stopped.background.awaitTermination(30, TimeUnit.SECONDS);
@@ -1253,6 +1293,8 @@ public final class SpaceServer {
                 guard("environment effects", () -> current.effects.unloaded(level));
                 guard("AxionEngine environment", () -> current.axionEnvironments.unloaded(level));
                 guard("meteors", () -> current.meteors.unloaded(level));
+                // Les chunks d'un monde fermé ne sont pas tous annoncés un à un : rien ne doit les retenir.
+                SECTIONS.closed(level);
             }
         }
 

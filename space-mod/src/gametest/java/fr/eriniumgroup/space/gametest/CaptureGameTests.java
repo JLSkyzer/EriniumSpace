@@ -406,7 +406,7 @@ public final class CaptureGameTests {
                 .thenExecute(guard(() -> {
                     BlueprintInfo info = get(job[0].result());
                     helper.assertTrue(info.entities() == 2, "the plan has " + info.entities() + " entities");
-                    helper.assertTrue(job[0].notes().stream().anyMatch(note -> note.contains("player")),
+                    helper.assertTrue(job[0].notes().stream().anyMatch(note -> note.text().contains("player")),
                             "the job did not say it left a player out: " + job[0].notes());
                     Blueprint plan = read(helper, id);
                     List<String> types = new ArrayList<>();
@@ -511,8 +511,8 @@ public final class CaptureGameTests {
                     illegal(helper, "a reserved name", () -> structures.capture(new Id("test", "con"), OVERWORLD));
                     illegal(helper, "a path that ends with a dot", () -> structures.capture(new Id("test", "a."), OVERWORLD));
                     illegal(helper, "a very long path", () -> structures.capture(new Id("test", "a".repeat(300)), OVERWORLD));
-                    illegal(helper, "an oversized note", () -> structures.capture(id, OVERWORLD).box(box(at, 1, 1, 1))
-                            .meta("k", "v".repeat(5000)).submit());
+                    illegal(helper, "a note without a key", () -> structures.capture(id, OVERWORLD).box(box(at, 1, 1, 1))
+                            .meta("", "v").submit());
                     helper.assertTrue(left(helper).equals(before), "a refusal left something behind: " + before + " then "
                             + left(helper));
                     // La limite elle-même passe : 4 x 5 x 5 = 100 places, sans les entités qui sont trop nombreuses.
@@ -961,11 +961,11 @@ public final class CaptureGameTests {
                         helper.assertTrue(Files.exists(corruptFile) && Files.exists(strange),
                                 "a file the engine could not read was deleted");
                         helper.assertTrue(!Files.exists(leftover), "the leftover of a write was not cleaned");
-                        helper.assertTrue(second.problems().stream().anyMatch(problem -> problem.contains(corrupt.toString())),
+                        helper.assertTrue(second.problems().stream().anyMatch(problem -> problem.text().contains(corrupt.toString())),
                                 "the corrupt file was not reported: " + second.problems());
-                        helper.assertTrue(second.problems().stream().anyMatch(problem -> problem.contains("not a name")),
+                        helper.assertTrue(second.problems().stream().anyMatch(problem -> problem.text().contains("not a name")),
                                 "the odd file was not reported: " + second.problems());
-                        helper.assertTrue(second.problems().stream().anyMatch(problem -> problem.contains(vanished.toString())),
+                        helper.assertTrue(second.problems().stream().anyMatch(problem -> problem.text().contains(vanished.toString())),
                                 "the lost file was not reported: " + second.problems());
                         Blueprint again = BlueprintCodec.read(Files.readAllBytes(blueprints.resolve(kept.namespace())
                                 .resolve(kept.path() + ".bp")), Blueprint.MAX_VOLUME);
@@ -977,7 +977,7 @@ public final class CaptureGameTests {
                                 new CachedStore(RecordBackend.open(records), Runnable::run), background, folder,
                                 new StructureLocks(), type -> null);
                         helper.assertTrue(third.blueprints().size() == 2, "the third start lists " + third.blueprints());
-                        helper.assertTrue(third.problems().stream().noneMatch(problem -> problem.contains(vanished.toString())),
+                        helper.assertTrue(third.problems().stream().noneMatch(problem -> problem.text().contains(vanished.toString())),
                                 "a lost plan is reported twice: " + third.problems());
                     } catch (IOException e) {
                         throw new UncheckedIOException(e);

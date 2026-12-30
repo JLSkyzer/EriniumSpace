@@ -3,8 +3,11 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.Contribution;
+import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.environment.Environment;
+import fr.eriniumgroup.space.api.meteors.CraterProblem;
 import fr.eriniumgroup.space.api.meteors.Meteor;
+import fr.eriniumgroup.space.api.meteors.MeteorCraterEvent;
 import fr.eriniumgroup.space.api.meteors.MeteorCrater;
 import fr.eriniumgroup.space.api.meteors.MeteorEndEvent;
 import fr.eriniumgroup.space.api.meteors.MeteorEntityHitEvent;
@@ -20,6 +23,7 @@ import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.network.MeteorCodec;
@@ -113,6 +117,9 @@ final class MeteorFlight implements Meteor {
     private StructureJob<StructureResult> job;
     @Nullable
     private String failure;
+    @Nullable
+    private CraterProblem problem;
+    private boolean craterLawFailed;
 
     MeteorFlight(MeteorServiceImpl service, ServerLevel level, Id dimension, MeteorSpec spec, @Nullable BlockState block,
             @Nullable ParticleOptions particle) {
@@ -190,6 +197,11 @@ final class MeteorFlight implements Meteor {
     }
 
     @Override
+    public Optional<CraterProblem> craterProblem() {
+        return Optional.ofNullable(problem);
+    }
+
+    @Override
     public void setPosition(Vec3d value) {
         service.onServerThread();
         if (!value.isFinite()) {
@@ -237,7 +249,7 @@ final class MeteorFlight implements Meteor {
         if (flying()) {
             end(State.CANCELLED);
         } else if (wanted != null && job == null) {
-            failed("cancelled");
+            failed(SpaceRefusedException.CANCELLED, Notice.of("crater.cancelled", "cancelled"));
             service.drop(this);
         }
     }
@@ -257,6 +269,11 @@ final class MeteorFlight implements Meteor {
         return wanted;
     }
 
+    /** La loi de cratère de cette météorite a levé. */
+    void craterLawFailed() {
+        craterLawFailed = true;
+    }
+
     void refused(int cells) {
         refused = cells;
     }
@@ -264,13 +281,28 @@ final class MeteorFlight implements Meteor {
     void placed(@Nullable StructureJob<StructureResult> started) {
         job = started;
         wanted = null;
+        problem = null;
+        failure = null;
         release();
     }
 
-    void failed(String why) {
-        failure = why;
+    /** Le cratère attend : dit une fois par motif. */
+    void delayed(Id reason, Notice message) {
+        CraterProblem before = problem;
+        problem = new CraterProblem(reason, message, false);
+        if (before == null || !before.reason().equals(reason)) {
+            EriniumSpace.LOGGER.info("Space: the crater of meteor {} waits: {}", id(), message.text());
+            MeteorServiceImpl.publish(new MeteorCraterEvent(this, problem));
+        }
+    }
+
+    void failed(Id reason, Notice message) {
+        problem = new CraterProblem(reason, message, true);
+        failure = message.text();
         wanted = null;
         release();
+        EriniumSpace.LOGGER.warn("Space: the crater of meteor {} is abandoned: {}", id(), failure);
+        MeteorServiceImpl.publish(new MeteorCraterEvent(this, problem));
     }
 
     private void release() {
@@ -623,6 +655,10 @@ final class MeteorFlight implements Meteor {
         }
         wanted = event.crater().orElse(null);
         waitingSince = level.getServer().getTickCount();
+        if (wanted == null && craterLawFailed) {
+            failed(CraterProblem.FAILED, Notice.of("crater.law_failed", "the crater law %1$s failed, see the log",
+                    spec().crater()));
+        }
         if (wanted != null) {
             state = State.IMPACTED;
             SpaceServer.guard("meteor crater", () -> service.place(this));

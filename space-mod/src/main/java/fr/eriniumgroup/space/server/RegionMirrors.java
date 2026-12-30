@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import fr.eriniumgroup.space.core.Notice;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -147,7 +148,7 @@ final class RegionMirrors {
     }
 
     private void shape(UUID id, int limit, int size, int x, int y, int z) {
-        List<String> problems = new ArrayList<>();
+        List<Notice> problems = new ArrayList<>();
         Map<BlockMirror.CellPos, MirrorCell> cells = mirror.load(id, problems);
         problems.forEach(problem -> EriniumSpace.LOGGER.warn("{}", problem));
         if (!cells.isEmpty()) {
@@ -157,7 +158,7 @@ final class RegionMirrors {
 
     /** Repose ce qui manque à la région d'après sa copie, courante ou d'une sauvegarde. */
     RestoreReport restore(ServerLevel level, Region region, RegionType type, BlockMirror source) {
-        List<String> problems = new ArrayList<>();
+        List<Notice> problems = new ArrayList<>();
         Map<BlockMirror.CellPos, MirrorCell> cells = source.load(region.id(), problems);
         RestoreReport done = restore(level, cells, region, type);
         problems.addAll(done.problems());
@@ -181,7 +182,7 @@ final class RegionMirrors {
             Region region, RegionType type) {
         int placed = 0;
         int kept = 0;
-        List<String> problems = new ArrayList<>();
+        List<Notice> problems = new ArrayList<>();
         var lookup = level.holderLookup(Registries.BLOCK);
         for (Map.Entry<BlockMirror.CellPos, MirrorCell> entry : cells.entrySet()) {
             BlockMirror.CellPos cell = entry.getKey();
@@ -191,7 +192,7 @@ final class RegionMirrors {
                 try {
                     states[i] = BlockStateParser.parseForBlock(lookup, text, false).blockState();
                 } catch (CommandSyntaxException e) {
-                    problems.add("unknown block " + text);
+                    problems.add(Notice.of("data.mirror_block", "unknown block %1$s", text));
                 }
             }
             for (int at = 0; at < MirrorCell.VOLUME; at++) {

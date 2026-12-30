@@ -6,9 +6,13 @@
   "refmap": "eriniumspace.refmap.json",
   "plugin": "fr.eriniumgroup.space.mixin.SpaceMixinPlugin",
   "mixins": [
+    "BoatFallMixin",
     "ChunkMapAccessor",
+    "ChunkStorageAccessor",
     "DispenserMixin",
     "EntityHarmMixin",
+    "EntitySectionManagerAccessor",
+    "EntityStorageAccessor",
     "FallingBlockMixin",
     "FireBlockMixin",
     "FlowingFluidMixin",
@@ -24,6 +28,7 @@
     "LevelThunderMixin",
     "LevelWeatherAccessor",
     "PalettedContainerMixin",
+    "ServerLevelAccessor",
     "ServerLevelMixin",
     "ServerWeatherMixin"
   ],

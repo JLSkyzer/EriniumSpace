@@ -10,6 +10,8 @@ import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
 import fr.eriniumgroup.space.api.meteors.Meteor;
+import fr.eriniumgroup.space.api.meteors.MeteorCraterEvent;
+import fr.eriniumgroup.space.api.meteors.CraterProblem;
 import fr.eriniumgroup.space.api.meteors.MeteorCrater;
 import fr.eriniumgroup.space.api.meteors.MeteorEndEvent;
 import fr.eriniumgroup.space.api.meteors.MeteorEntityHitEvent;
@@ -117,6 +119,8 @@ public final class MeteorGameTests {
     /** Parmi ces dernières, celles que l'écouteur laisse ensuite continuer leur vol. */
     private static final Set<UUID> NOT_CONSUMED = new HashSet<>();
     private static final Map<UUID, Integer> ENDS = new HashMap<>();
+    /** Ce que {@link MeteorCraterEvent} a dit du cratère de chaque météorite. */
+    private static final Map<UUID, List<CraterProblem>> CRATER_PROBLEMS = new HashMap<>();
     /** Les entités que chaque météorite a rencontrées, et celles qu'un écouteur dévie à la première. */
     private static final Map<UUID, List<UUID>> MET = new HashMap<>();
     private static final Set<UUID> DEFLECTED = new HashSet<>();
@@ -217,6 +221,9 @@ public final class MeteorGameTests {
         });
         MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, MeteorEndEvent.class,
                 event -> ENDS.merge(event.meteor().id(), 1, Integer::sum));
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, MeteorCraterEvent.class,
+                event -> CRATER_PROBLEMS.computeIfAbsent(event.meteor().id(), ignored -> new ArrayList<>())
+                        .add(event.problem()));
     }
 
     /** Une place à soi : ses chunks, sa dalle, et de quoi tout défaire. */
@@ -414,7 +421,7 @@ public final class MeteorGameTests {
         StructureJob<StructureResult> job = meteor.craterJob().orElse(null);
         helper.assertTrue(job != null, "no crater job yet (state " + meteor.state() + ")");
         helper.assertTrue(job.state() == StructureJob.State.DONE, "the crater is " + job.state() + ", "
-                + job.failure().orElse(""));
+                + job.failure().map(Object::toString).orElse(""));
     }
 
     private static List<FallingBlockEntity> shown(Area area) {
@@ -829,6 +836,76 @@ public final class MeteorGameTests {
                     helper.assertTrue(meteor[0].refusedCells() > 0, "no refused cell counted");
                     helper.assertTrue(IMPACTS.get(meteor[0].id()).refusedCells() == meteor[0].refusedCells(),
                             "the event says " + IMPACTS.get(meteor[0].id()).refusedCells());
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    /** Un cratère qui attend le dit, une fois par motif ; son abandon aussi ; posé, il n'a plus rien à dire. */
+    // Seul dans son lot : l'autre essai des cratères en attente retire toutes les météorites du serveur.
+    @GameTest(template = "empty", batch = "meteorSaid", timeoutTicks = 900)
+    public static void aCraterThatWaitsOrIsGivenUpSaysWhy(GameTestHelper helper) {
+        Area area = new Area(helper, 35);
+        Meteor[] meteor = new Meteor[2];
+        List<StructureJob<StructureResult>> holding = new ArrayList<>();
+        Id slab = new Id(EriniumSpace.ID, "test/crater_holder");
+        Runnable hold = () -> holding.add(area.space.structures().place(slab).at(OVERWORLD,
+                new BlockPos(area.x - 4, FLOOR - 4, area.z - 4)).replaceNonAir(true).pace(1).submit());
+        ready(helper, area)
+                .thenExecute(step(area, () -> {
+                    Blueprint.Builder plan = Blueprint.builder(9, 9, 9);
+                    for (int x = 0; x < 9; x++) {
+                        for (int z = 0; z < 9; z++) {
+                            for (int y = 0; y < 9; y++) {
+                                plan.block(x, y, z, "minecraft:dirt");
+                            }
+                        }
+                    }
+                    area.space.structures().register(slab, plan.build());
+                    hold.run();
+                    meteor[0] = area.spawn(meteor(area.at(0, 30, 0), new Vec3d(0, -60, 0), 2000));
+                }))
+                .thenWaitUntil(until(() -> helper.assertTrue(meteor[0].craterProblem().isPresent(), "nothing said yet")))
+                .thenIdle(60)
+                .thenExecute(step(area, () -> {
+                    CraterProblem waits = meteor[0].craterProblem().orElseThrow();
+                    helper.assertTrue(waits.reason().equals(SpaceRefusedException.BUSY) && !waits.abandoned(),
+                            "it says " + waits);
+                    helper.assertTrue(meteor[0].craterFailure().isEmpty(), "failed already: " + meteor[0].craterFailure());
+                    helper.assertTrue(area.meteors.awaitingCrater().contains(meteor[0]), "not listed as waiting");
+                    helper.assertTrue(List.of(waits).equals(CRATER_PROBLEMS.get(meteor[0].id())),
+                            "said " + CRATER_PROBLEMS.get(meteor[0].id()));
+                    holding.get(0).cancel();
+                }))
+                .thenWaitUntil(until(() -> helper.assertTrue(meteor[0].craterJob().isPresent(),
+                        "no crater job: " + meteor[0].craterProblem())))
+                .thenExecute(step(area, () -> {
+                    helper.assertTrue(meteor[0].craterProblem().isEmpty(), "still said: " + meteor[0].craterProblem());
+                    helper.assertTrue(!area.meteors.awaitingCrater().contains(meteor[0]), "still listed as waiting");
+                }))
+                .thenWaitUntil(until(() -> done(helper, meteor[0])))
+                .thenExecute(step(area, () -> {
+                    Settings.hold(SpaceConfig.METEOR_CRATER_RETRY_SECONDS, 2);
+                    area.build();
+                    hold.run();
+                    meteor[1] = area.spawn(meteor(area.at(0, 30, 0), new Vec3d(0, -60, 0), 2000));
+                }))
+                .thenWaitUntil(until(() -> helper.assertTrue(
+                        meteor[1].craterProblem().map(CraterProblem::abandoned).orElse(false),
+                        "not given up: " + meteor[1].craterProblem())))
+                .thenExecute(step(area, () -> {
+                    CraterProblem gone = meteor[1].craterProblem().orElseThrow();
+                    helper.assertTrue(gone.reason().equals(SpaceRefusedException.BUSY), "it says " + gone);
+                    helper.assertTrue(meteor[1].craterFailure().equals(Optional.of(gone.message().text())),
+                            "failure: " + meteor[1].craterFailure());
+                    helper.assertTrue(CRATER_PROBLEMS.get(meteor[1].id()).stream().map(CraterProblem::abandoned).toList()
+                            .equals(List.of(false, true)), "said " + CRATER_PROBLEMS.get(meteor[1].id()));
+                    holding.get(1).cancel();
+                }))
+                .thenWaitUntil(until(() -> helper.assertTrue(holding.get(1).state() == StructureJob.State.CANCELLED,
+                        "the holder is " + holding.get(1).state())))
+                .thenExecute(step(area, () -> {
+                    area.space.structures().delete(slab);
                     area.close();
                 }))
                 .thenSucceed();

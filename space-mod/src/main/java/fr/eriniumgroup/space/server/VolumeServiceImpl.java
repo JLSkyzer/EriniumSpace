@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.environment.AirtightRule;
 import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.environment.EnvironmentOverride;
+import fr.eriniumgroup.space.api.environment.RefillRule;
 import fr.eriniumgroup.space.api.environment.Volume;
 import fr.eriniumgroup.space.api.environment.VolumeEvent;
 import fr.eriniumgroup.space.api.environment.VolumeService;
@@ -20,6 +21,7 @@ import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.zones.ZoneRecord;
+import fr.eriniumgroup.space.server.environment.ZoneLayer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -47,6 +49,8 @@ import net.minecraftforge.common.MinecraftForge;
  */
 final class VolumeServiceImpl implements VolumeService {
     static final String STATE = "volume";
+    /** Le pas des volumes qui se remplissent. */
+    private static final int REFILL_TICKS = 20;
 
     /** Un volume suivi, relu quand son enregistrement change. */
     private static final class Tracked {
@@ -58,6 +62,8 @@ final class VolumeServiceImpl implements VolumeService {
         /** Les chunks de ses blocs et de leurs voisins. */
         private long[] chunks;
         private boolean leaking;
+        /** Rebouché, son air revient par la règle d'un mod. */
+        private boolean refilling;
         private boolean dirty;
         /** Aucun contrôle avant ce tick : un piston n'a pas fini de bouger, une explosion de détruire. */
         private long notBefore;
@@ -272,6 +278,7 @@ final class VolumeServiceImpl implements VolumeService {
         volume.max = origin.offset(maxX, maxY, maxZ);
         volume.chunks = chunks.stream().mapToLong(Long::longValue).toArray();
         volume.leaking = state.getBoolean("leaking");
+        volume.refilling = state.contains("refill", Tag.TAG_ANY_NUMERIC);
         return true;
     }
 
@@ -343,6 +350,9 @@ final class VolumeServiceImpl implements VolumeService {
             return;
         }
         long now = space.server().getTickCount();
+        if (now % REFILL_TICKS == 0) {
+            refills();
+        }
         long period = SpaceConfig.VOLUME_RECHECK_SECONDS.get() * 20L;
         long soonest = SpaceConfig.VOLUME_MIN_RECHECK_TICKS.get();
         List<Map.Entry<UUID, Tracked>> due = new ArrayList<>();
@@ -374,6 +384,58 @@ final class VolumeServiceImpl implements VolumeService {
             });
             budget -= visited[0];
         }
+    }
+
+    /** Un pas de remplissage de chaque volume qui se remplit. */
+    private void refills() {
+        for (Map.Entry<UUID, Tracked> entry : tracked.entrySet().stream().filter(each -> each.getValue().refilling)
+                .sorted(Map.Entry.comparingByKey()).toList()) {
+            SpaceServer.guard("refill of volume " + entry.getKey(), () -> {
+                // Une règle a pu retirer ou changer des volumes depuis le début de ce tick.
+                refresh();
+                Tracked volume = tracked.get(entry.getKey());
+                if (volume != null && volume.refilling) {
+                    refill(entry.getKey(), volume);
+                }
+            });
+        }
+    }
+
+    private void refill(UUID id, Tracked volume) {
+        ServerLevel level = space.server().getLevel(Convert.levelKey(volume.dimension));
+        if (level == null || !loaded(level, volume)) {
+            return;
+        }
+        CompoundTag data = Convert.tag(volume.record.data().bytes());
+        double current = data.getCompound(STATE).getDouble("refill");
+        double target = ZoneLayer.said(data).pressure();
+        RefillRule rule = space.environment().refillRule(level, volume.origin);
+        double next = target;
+        if (rule != null) {
+            Zone zone = space.zones().get(id).orElseThrow();
+            next = ModCalls.ask("refill rule", current, () -> rule
+                    .refill(new RefillRule.Refill(level, zone, current, target, REFILL_TICKS / 20.0)));
+        }
+        // La règle a pu changer les données du volume (sa réserve), ou le retirer : elles sont relues.
+        Zone after = space.zones().get(id).orElse(null);
+        if (after == null) {
+            return;
+        }
+        data = after.data();
+        CompoundTag state = data.getCompound(STATE);
+        if (!state.contains("refill", Tag.TAG_ANY_NUMERIC) || Double.isNaN(next)) {
+            return;
+        }
+        // Atteint ou dépassé, d'un côté comme de l'autre : le volume est plein.
+        if (Double.isNaN(target) || (next - target) * (current - target) <= 0) {
+            state.remove("refill");
+        } else if (next != current) {
+            state.putDouble("refill", next);
+        } else {
+            return;
+        }
+        data.put(STATE, state);
+        space.zones().replace(id, data);
     }
 
     /** Balaie ce volume et enregistre ce qui a changé ; {@code null} si ses chunks ne sont pas là. */
@@ -431,13 +493,29 @@ final class VolumeServiceImpl implements VolumeService {
             if (!restored && shape.params().equals(record.shapeParams())) {
                 return;
             }
-            state.remove("leaking");
-            state.remove("since");
+            if (restored) {
+                // Sans règle d'un mod, l'air revient aussitôt.
+                if (space.environment().refillRule(level, volume.origin) != null) {
+                    double current = space.environment().at(level, volume.origin).pressure();
+                    double target = ZoneLayer.said(data).pressure();
+                    if (!Double.isNaN(current) && !Double.isNaN(target) && current != target) {
+                        state.putDouble("refill", current);
+                    }
+                }
+                state.remove("leaking");
+                state.remove("since");
+                state.remove("from");
+                data.put(STATE, state);
+            }
             Zone zone = space.zones().replace(record.id(), shape, data);
             if (restored) {
                 post(level, zone, VolumeEvent.Kind.RESTORED);
             }
         } else if (!volume.leaking) {
+            if (state.contains("refill", Tag.TAG_ANY_NUMERIC)) {
+                state.putDouble("from", state.getDouble("refill"));
+                state.remove("refill");
+            }
             state.putBoolean("leaking", true);
             state.putLong("since", space.server().overworld().getGameTime());
             post(level, space.zones().replace(record.id(), data), VolumeEvent.Kind.LEAKING);

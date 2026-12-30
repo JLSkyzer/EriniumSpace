@@ -386,6 +386,12 @@ final class VesselServiceImpl implements VesselService {
         }
 
         @Override
+        public VesselRequest state(VesselState.Custom state) {
+            place = Objects.requireNonNull(state, "state");
+            return this;
+        }
+
+        @Override
         public VesselRequest landed(Id body, Id surface, WorldPos at) {
             place = new VesselState.Landed(body, surface, at);
             return this;
@@ -404,7 +410,7 @@ final class VesselServiceImpl implements VesselService {
                 throw new IllegalStateException("a vessel request is used once");
             }
             if (place == null) {
-                throw new IllegalStateException("a vessel needs a place: at, free or landed");
+                throw new IllegalStateException("a vessel needs a place: at, free, state or landed");
             }
             VesselType vesselType = types.vesselTypes.get(type)
                     .orElseThrow(() -> new IllegalArgumentException("unknown vessel type " + type));
@@ -863,6 +869,11 @@ final class VesselServiceImpl implements VesselService {
     @Override
     public Vessel release(UUID id, Anchor anchor) {
         return place(require(id), new VesselState.Free(Objects.requireNonNull(anchor, "anchor")));
+    }
+
+    @Override
+    public Vessel enter(UUID id, VesselState.Custom state) {
+        return place(require(id), Objects.requireNonNull(state, "state"));
     }
 
     @Override

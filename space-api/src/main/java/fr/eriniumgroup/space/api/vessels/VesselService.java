@@ -10,6 +10,7 @@ import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -138,6 +139,15 @@ public interface VesselService {
      * @param anchor la place qu'il suit
      */
     Vessel release(UUID id, Anchor anchor);
+
+    /**
+     * {@return le véhicule, mis dans un état du mod} Il suit l'ancrage de cet état, et y reste tant qu'on ne l'en sort pas
+     * ({@link #park}, {@link #release}, {@link #travel}…). Ce qui lui est amarré l'accompagne.
+     *
+     * @param id    le véhicule
+     * @param state son état
+     */
+    Vessel enter(UUID id, VesselState.Custom state);
 
     /**
      * {@return le véhicule, placé dans le monde d'une surface sans trajet} La surface n'ajuste rien : la place est prise

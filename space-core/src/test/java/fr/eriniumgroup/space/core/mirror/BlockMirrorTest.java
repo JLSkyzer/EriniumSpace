@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.storage.RecordStore;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -80,7 +81,7 @@ class BlockMirrorTest {
         BlockMirror mirror = new BlockMirror(RecordStore.open(dir));
         BlockMirror.CellPos pos = new BlockMirror.CellPos(-5, 6, 7);
         UUID region = UUID.randomUUID();
-        List<String> problems = new ArrayList<>();
+        List<Notice> problems = new ArrayList<>();
         mirror.save(region, Map.of(pos, cell, new BlockMirror.CellPos(9, 0, 9), cell));
         assertEquals(2, mirror.load(region, problems).size());
         mirror.save(region, Map.of(pos, new MirrorCell(palette, new short[MirrorCell.VOLUME], Map.of())));

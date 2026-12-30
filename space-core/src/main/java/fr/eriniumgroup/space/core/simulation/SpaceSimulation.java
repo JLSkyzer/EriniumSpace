@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.core.simulation;
 
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.internal.Throttle;
 import fr.eriniumgroup.space.core.persistence.UniverseState;
 import fr.eriniumgroup.space.core.mirror.BlockMirror;
@@ -56,7 +57,7 @@ public final class SpaceSimulation {
     private final CachedStore store;
     private final BlockMirror mirror;
     private final UniverseClock clock;
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
     /** Un support en panne échoue à chaque vidage : seuls le compte et le dernier échec sont gardés. */
     private final Object failures = new Object();
     private long failed;
@@ -188,7 +189,8 @@ public final class SpaceSimulation {
             } catch (IllegalArgumentException e) {
                 // Gardé sous un autre nom avant que la prochaine sauvegarde ne l'écrase.
                 store.commit(new Transaction().put(UNREADABLE_CLOCK, saved.get()));
-                problems.add("the saved universe clock is unreadable, restarting at zero: " + e.getMessage());
+                problems.add(Notice.of("data.clock", "the saved universe clock is unreadable, restarting at zero: %1$s",
+                        e.getMessage()));
             }
         }
         return new UniverseClock(0, Math.min(1, settings.maxRate()), settings.maxRate());
@@ -199,7 +201,8 @@ public final class SpaceSimulation {
         try {
             return settings.catchUp().seconds(realSeconds, rate);
         } catch (RuntimeException e) {
-            problems.add("the clock policy failed, time resumes where it stopped: " + e);
+            problems.add(Notice.of("data.clock_policy", "the clock policy failed, time resumes where it stopped: %1$s",
+                    e));
             return 0;
         }
     }
@@ -268,13 +271,14 @@ public final class SpaceSimulation {
     }
 
     /** Écrit ce qui attend puis relit tous les fichiers ; un support qui refuse est rendu comme un problème. */
-    public List<String> verify() {
-        List<String> found = new ArrayList<>();
+    public List<Notice> verify() {
+        List<Notice> found = new ArrayList<>();
         try {
             store.flush();
         } catch (RuntimeException e) {
             writeFailed(e);
-            found.add("the pending writes cannot reach the disk: " + e.getMessage());
+            found.add(Notice.of("data.pending_writes", "the pending writes cannot reach the disk: %1$s",
+                    e.getMessage()));
         }
         if (backend instanceof RecordBackend files) {
             found.addAll(files.verify());
@@ -282,8 +286,8 @@ public final class SpaceSimulation {
         return found;
     }
 
-    public List<String> problems() {
-        List<String> all = new ArrayList<>(problems);
+    public List<Notice> problems() {
+        List<Notice> all = new ArrayList<>(problems);
         if (backend instanceof RecordBackend files) {
             all.addAll(files.problems());
         }
@@ -292,11 +296,12 @@ public final class SpaceSimulation {
     }
 
     /** Ce que les écritures ratées depuis l'ouverture ont à dire, s'il y en a eu. */
-    public Optional<String> writeFailures() {
+    public Optional<Notice> writeFailures() {
         synchronized (failures) {
             return failed == 0 ? Optional.empty()
-                    : Optional.of(failed + " write(s) failed since the start, the data is retried; the last: "
-                            + lastFailure);
+                    : Optional.of(Notice.of("data.write_failures",
+                            "%1$s write(s) failed since the start, the data is retried; the last: %2$s", failed,
+                            lastFailure));
         }
     }
 }

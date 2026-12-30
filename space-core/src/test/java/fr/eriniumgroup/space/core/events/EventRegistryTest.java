@@ -300,7 +300,7 @@ class EventRegistryTest {
                 new EventOverride(Id.parse("a:c"), true, OptionalDouble.of(60), OptionalDouble.of(5))),
                 loaded.items());
         assertEquals(4, loaded.problems().size(), loaded.problems().toString());
-        assertTrue(loaded.problems().stream().anyMatch(p -> p.contains("intervall")));
+        assertTrue(loaded.problems().stream().anyMatch(p -> p.text().contains("intervall")));
     }
 
     @Test
@@ -310,7 +310,7 @@ class EventRegistryTest {
                 Id.parse("test:over"), "{\"format\":1,\"type\":\"a:c\",\"catch_up\":2000000000}"));
         assertEquals(1, loaded.items().size(), loaded.items().toString());
         assertEquals(Id.parse("a:b"), loaded.items().get(0).type());
-        assertTrue(loaded.problems().size() == 1 && loaded.problems().get(0).contains("catch_up"),
+        assertTrue(loaded.problems().size() == 1 && loaded.problems().get(0).text().contains("catch_up"),
                 loaded.problems().toString());
     }
 

@@ -455,6 +455,14 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
     public abstract void leakLaw(Id id, fr.eriniumgroup.space.api.environment.LeakLaw law);
 
     /**
+     * Déclare une règle de remplissage des volumes rebouchés, choisie par {@code environment.laws.refill}.
+     *
+     * @param id   son identifiant
+     * @param rule la règle
+     */
+    public abstract void refillRule(Id id, fr.eriniumgroup.space.api.environment.RefillRule rule);
+
+    /**
      * Déclare un danger d'un mod, relevé comme ceux du moteur.
      *
      * @param hazard le danger

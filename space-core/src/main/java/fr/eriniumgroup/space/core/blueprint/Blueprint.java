@@ -35,22 +35,13 @@ public record Blueprint(int sizeX, int sizeY, int sizeZ, List<String> palette, s
         List<EntityData> entities, Map<String, int[]> anchors, int dataVersion, Map<String, String> meta) {
     /** L'état d'une place que le plan laisse telle qu'elle est dans le monde. */
     public static final String VOID = "eriniumspace:void";
-    /** Le plus de places qu'un plan contient, quoi qu'un réglage permette : un tableau de {@code short} en tient deux octets chacune. */
-    public static final long MAX_VOLUME = 1L << 26;
+    /**
+     * Le plus de places qu'un plan contient, quoi qu'un réglage permette : un plan est un tableau de {@code short}, et un
+     * tableau de Java n'en tient pas plus (deux octets chacune, donc environ 4 Gio pour le plus grand).
+     */
+    public static final long MAX_VOLUME = Integer.MAX_VALUE - 8L;
     /** Le plus d'états différents dans une palette. */
     public static final int MAX_PALETTE = 65_536;
-    /** La plus longue écriture d'un état, en caractères. */
-    public static final int MAX_STATE = 1024;
-    /** Le plus d'entités d'un plan. */
-    public static final int MAX_ENTITIES = 100_000;
-    /** Le plus d'ancres d'un plan. */
-    public static final int MAX_ANCHORS = 1024;
-    /** La plus longue ancre ou clé de {@code meta}, en caractères. */
-    public static final int MAX_KEY = 128;
-    /** Le plus d'entrées de {@code meta}. */
-    public static final int MAX_META = 256;
-    /** La plus longue valeur de {@code meta}, en caractères. */
-    public static final int MAX_VALUE = 4096;
 
     /**
      * Vérifie le plan et en garde une copie.
@@ -91,7 +82,7 @@ public record Blueprint(int sizeX, int sizeY, int sizeZ, List<String> palette, s
         Map<String, Integer> seen = new HashMap<>();
         for (int i = 0; i < palette.size(); i++) {
             String state = Objects.requireNonNull(palette.get(i), "a palette state");
-            checkText(state, MAX_STATE, "a state");
+            checkText(state, "a state");
             if (seen.put(state, i) != null) {
                 throw new IllegalArgumentException("the state " + state + " is in the palette twice");
             }
@@ -121,9 +112,6 @@ public record Blueprint(int sizeX, int sizeY, int sizeZ, List<String> palette, s
             }
             last = data.index();
         }
-        if (entities.size() > MAX_ENTITIES) {
-            throw new IllegalArgumentException(entities.size() + " entities, at most " + MAX_ENTITIES);
-        }
         for (EntityData entity : entities) {
             Objects.requireNonNull(entity, "an entity");
             if (!within(entity.x(), sizeX) || !within(entity.y(), sizeY) || !within(entity.z(), sizeZ)) {
@@ -131,13 +119,10 @@ public record Blueprint(int sizeX, int sizeY, int sizeZ, List<String> palette, s
                         + " is out of a plan of " + sizeX + " x " + sizeY + " x " + sizeZ);
             }
         }
-        if (anchors.size() > MAX_ANCHORS) {
-            throw new IllegalArgumentException(anchors.size() + " anchors, at most " + MAX_ANCHORS);
-        }
         Map<String, int[]> keptAnchors = new TreeMap<>();
         for (Map.Entry<String, int[]> anchor : anchors.entrySet()) {
             String name = Objects.requireNonNull(anchor.getKey(), "an anchor name");
-            checkText(name, MAX_KEY, "an anchor name");
+            checkText(name, "an anchor name");
             int[] at = Objects.requireNonNull(anchor.getValue(), "an anchor");
             if (at.length != 3 || at[0] < 0 || at[0] >= sizeX || at[1] < 0 || at[1] >= sizeY || at[2] < 0
                     || at[2] >= sizeZ) {
@@ -146,17 +131,11 @@ public record Blueprint(int sizeX, int sizeY, int sizeZ, List<String> palette, s
             }
             keptAnchors.put(name, at.clone());
         }
-        if (meta.size() > MAX_META) {
-            throw new IllegalArgumentException(meta.size() + " meta entries, at most " + MAX_META);
-        }
         Map<String, String> keptMeta = new TreeMap<>();
         for (Map.Entry<String, String> entry : meta.entrySet()) {
             String key = Objects.requireNonNull(entry.getKey(), "a meta key");
             String value = Objects.requireNonNull(entry.getValue(), "a meta value");
-            checkText(key, MAX_KEY, "a meta key");
-            if (value.length() > MAX_VALUE) {
-                throw new IllegalArgumentException("a meta value of " + value.length() + " characters, at most " + MAX_VALUE);
-            }
+            checkText(key, "a meta key");
             keptMeta.put(key, value);
         }
         palette = List.copyOf(palette);
@@ -172,9 +151,9 @@ public record Blueprint(int sizeX, int sizeY, int sizeZ, List<String> palette, s
         return at >= 0 && at <= size;
     }
 
-    private static void checkText(String text, int max, String what) {
-        if (text.isEmpty() || text.length() > max) {
-            throw new IllegalArgumentException(what + " is 1 to " + max + " characters, got " + text.length());
+    private static void checkText(String text, String what) {
+        if (text.isEmpty()) {
+            throw new IllegalArgumentException(what + " is empty");
         }
         for (int i = 0; i < text.length(); i++) {
             if (Character.isISOControl(text.charAt(i))) {
@@ -419,7 +398,7 @@ public record Blueprint(int sizeX, int sizeY, int sizeZ, List<String> palette, s
             Objects.requireNonNull(state, "state");
             Integer known = palette.get(state);
             if (known == null) {
-                checkText(state, MAX_STATE, "a state");
+                checkText(state, "a state");
                 if (palette.size() >= MAX_PALETTE) {
                     throw new IllegalArgumentException("a palette of at most " + MAX_PALETTE + " states");
                 }
@@ -460,9 +439,6 @@ public record Blueprint(int sizeX, int sizeY, int sizeZ, List<String> palette, s
          * @throws IllegalArgumentException si l'entité est hors du plan, ou s'il y en a déjà trop
          */
         public Builder entity(double x, double y, double z, byte[] nbt) {
-            if (entities.size() >= MAX_ENTITIES) {
-                throw new IllegalArgumentException("at most " + MAX_ENTITIES + " entities");
-            }
             EntityData entity = new EntityData(x, y, z, nbt);
             if (!within(x, sizeX) || !within(y, sizeY) || !within(z, sizeZ)) {
                 throw new IllegalArgumentException("an entity at " + x + ", " + y + ", " + z + " is out of a plan of "
@@ -483,7 +459,7 @@ public record Blueprint(int sizeX, int sizeY, int sizeZ, List<String> palette, s
          */
         public Builder anchor(String name, int x, int y, int z) {
             index(x, y, z);
-            checkText(Objects.requireNonNull(name, "name"), MAX_KEY, "an anchor name");
+            checkText(Objects.requireNonNull(name, "name"), "an anchor name");
             anchors.put(name, new int[] {x, y, z});
             return this;
         }

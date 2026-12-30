@@ -80,7 +80,7 @@ class BlueprintIndexTest {
         RecordStore again = RecordStore.open(dir);
         BlueprintIndex reopened = new BlueprintIndex(again);
         assertEquals(1, reopened.problems().size(), reopened.problems().toString());
-        assertTrue(reopened.problems().get(0).contains("t:future"), reopened.problems().toString());
+        assertTrue(reopened.problems().get(0).text().contains("t:future"), reopened.problems().toString());
         assertTrue(reopened.get(Id.parse("t:future")).isEmpty());
         assertEquals(List.of(HOUSE), reopened.all().stream().map(BlueprintEntry::id).toList());
         assertArrayEquals(future, again.get(futureKey).orElseThrow(), "the record was touched");

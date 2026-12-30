@@ -210,7 +210,7 @@ class HoldLedgerTest {
         RecordStore again = RecordStore.open(dir);
         HoldLedger reopened = new HoldLedger(again);
         assertEquals(1, reopened.problems().size(), reopened.problems().toString());
-        assertTrue(reopened.problems().get(0).contains(id(7).toString()), reopened.problems().toString());
+        assertTrue(reopened.problems().get(0).text().contains(id(7).toString()), reopened.problems().toString());
         assertTrue(reopened.get(id(7)).isEmpty());
         assertEquals(List.of(A), reopened.all().stream().map(HoldRecord::id).toList());
         assertArrayEquals(future, again.get(futureKey).orElseThrow(), "the record was touched");

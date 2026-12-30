@@ -150,7 +150,7 @@ class UniverseTest {
                 body(Id.parse("t:b")).parent(Id.parse("t:a")).build());
         assertEquals(1, built.universe().bodies().size());
         assertEquals(2, built.problems().size(), built.problems()::toString);
-        assertTrue(built.problems().get(0).message().contains("loop"), built.problems()::toString);
+        assertTrue(built.problems().get(0).message().text().contains("loop"), built.problems()::toString);
     }
 
     /** Une loi qui suit un autre astre, nommé dans ses paramètres : la boucle ne passe pas par les parents. */
@@ -175,7 +175,7 @@ class UniverseTest {
                 body(Id.parse("t:a")).motion(new Motion(Id.parse("t:follow"), "{\"target\":\"t:b\"}")).build(),
                 body(Id.parse("t:b")).motion(new Motion(Id.parse("t:follow"), "{\"target\":\"t:a\"}")).build());
         assertEquals(1, built.universe().bodies().size(), built.problems()::toString);
-        assertTrue(built.problems().stream().allMatch(p -> p.message().contains("loop")), built.problems()::toString);
+        assertTrue(built.problems().stream().allMatch(p -> p.message().text().contains("loop")), built.problems()::toString);
     }
 
     @Test

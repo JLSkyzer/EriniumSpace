@@ -79,7 +79,7 @@ class ZoneRegistryTest {
         ZoneRegistry back = open(RecordStore.open(dir));
         assertEquals(Optional.of(gone), back.get(gone.id()));
         assertEquals(1, back.problems().size(), back.problems().toString());
-        assertTrue(back.problems().get(0).contains("gone:type"), back.problems().get(0));
+        assertTrue(back.problems().get(0).text().contains("gone:type"), back.problems().get(0).text());
     }
 
     @Test

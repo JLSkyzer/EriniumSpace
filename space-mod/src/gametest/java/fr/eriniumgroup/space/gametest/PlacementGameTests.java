@@ -466,11 +466,11 @@ public final class PlacementGameTests {
     }
 
     /**
-     * Le monde est sauvegardé : l'événement que Minecraft poste à chaque sauvegarde (automatique, {@code /save-all}, arrêt).
-     * Le journal d'un travail fini attend cet événement pour chacun de ses mondes avant de disparaître.
+     * Le monde est sur le disque : ce que le moteur dit après une sauvegarde de Minecraft, une fois les fils d'écriture
+     * vidés. Le journal d'un travail fini attend cela pour chacun de ses mondes avant de disparaître.
      */
     private static void saved(GameTestHelper helper) {
-        MinecraftForge.EVENT_BUS.post(new LevelEvent.Save(helper.getLevel()));
+        impl(helper).saved(OVERWORLD);
     }
 
     private static StructureServiceImpl impl(GameTestHelper helper) {
@@ -497,6 +497,38 @@ public final class PlacementGameTests {
     }
 
     // La pose reproduit la capture
+
+    /**
+     * La sauvegarde de Minecraft clôt le journal d'un travail fini, mais seulement une fois que le disque a reçu les chunks :
+     * pas au tick de l'événement, qui est posté avant que rien ne soit écrit.
+     */
+    @GameTest(template = "empty", batch = "placement_disk", timeoutTicks = 400)
+    public static void aSaveClosesTheJournalOnceTheDiskHasIt(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos at = corner(helper, 40);
+        Id id = plan("on_disk");
+        level.setBlockAndUpdate(at, Blocks.STONE.defaultBlockState());
+        StructureJob<BlueprintInfo>[] captured = new StructureJob[1];
+        StructureJob<StructureResult>[] job = new StructureJob[1];
+        helper.startSequence()
+                .thenExecute(guard(() -> captured[0] = capture(helper, id, box(at, 1, 1, 1))))
+                .thenWaitUntil(guard(() -> succeeded(helper, captured[0])))
+                .thenExecute(guard(() -> job[0] = structures(helper).place(id).at(OVERWORLD, at.offset(3, 0, 0)).submit()))
+                .thenWaitUntil(guard(() -> succeeded(helper, job[0])))
+                .thenExecute(guard(() -> {
+                    Path file = placement(job[0]).journal();
+                    MinecraftForge.EVENT_BUS.post(new LevelEvent.Save(level));
+                    helper.assertTrue(Files.exists(file), "the journal is gone before anything is written");
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(!Files.exists(placement(job[0]).journal())
+                        && !impl(helper).awaitsSave(job[0].id()), "the journal stays after the save")))
+                .thenExecute(guard(() -> {
+                    structures(helper).delete(id);
+                    level.setBlockAndUpdate(at, Blocks.AIR.defaultBlockState());
+                    level.setBlockAndUpdate(at.offset(3, 0, 0), Blocks.AIR.defaultBlockState());
+                }))
+                .thenSucceed();
+    }
 
     @GameTest(template = "empty", batch = "placement", timeoutTicks = 400)
     public static void placeReproducesTheCapture(GameTestHelper helper) {
@@ -1244,7 +1276,7 @@ public final class PlacementGameTests {
                     MinecraftForge.EVENT_BUS.unregister(cancel);
                     MinecraftForge.EVENT_BUS.unregister(ended);
                     helper.assertTrue(seen[0], "the placement never changed the target before it was undone");
-                    helper.assertTrue(job[0].failure().orElse("").contains("listener"), "the failure is " + job[0].failure());
+                    helper.assertTrue(job[0].failure().map(Object::toString).orElse("").contains("listener"), "the failure is " + job[0].failure());
                     helper.assertTrue(job[0].result().isCompletedExceptionally(), "the result is not failed");
                     helper.assertTrue(print(level, target).equals(before[0]), "the target is not what it was:\n" + before[0]
                             + "\n--\n" + print(level, target));
@@ -1484,7 +1516,7 @@ public final class PlacementGameTests {
                 }))
                 .thenExecute(guard(() -> {
                     StructureJob<?> recovery = second[0].jobs().get(0);
-                    helper.assertTrue(recovery.state() == StructureJob.State.FAILED && recovery.failure().orElse("")
+                    helper.assertTrue(recovery.state() == StructureJob.State.FAILED && recovery.failure().map(Object::toString).orElse("")
                             .contains("interrupted"), "the recovery is " + recovery.state() + ": " + recovery.failure());
                     helper.assertTrue(print(level, target).equals(before[0]), "the target is not what it was:\n" + before[0]
                             + "\n--\n" + print(level, target));
@@ -2108,7 +2140,7 @@ public final class PlacementGameTests {
                 .thenExecute(guard(() -> {
                     StructureResult soft = get(gentle[0].result());
                     helper.assertTrue(soft.placed() == 1, "placed " + soft.placed());
-                    helper.assertTrue(soft.skipped().stream().anyMatch(note -> note.contains("nomod:ghost")),
+                    helper.assertTrue(soft.skipped().stream().anyMatch(note -> note.text().contains("nomod:ghost")),
                             "the unknown block is not named: " + soft.skipped());
                     helper.assertTrue(level.getBlockState(keep).is(Blocks.STONE), "the stone is not there");
                     helper.assertTrue(level.getBlockState(keep.offset(1, 0, 0)).isAir(), "an unknown block was placed");
@@ -2171,7 +2203,7 @@ public final class PlacementGameTests {
                 .thenExecute(guard(() -> job[0] = structures(helper).place(id).at(OVERWORLD, to).submit()))
                 .thenWaitUntil(guard(() -> succeeded(helper, job[0])))
                 .thenExecute(guard(() -> {
-                    helper.assertTrue(captured[0].notes().stream().anyMatch(note -> note.contains("leash")),
+                    helper.assertTrue(captured[0].notes().stream().anyMatch(note -> note.text().contains("leash")),
                             "the leash is not reported: " + captured[0].notes());
                     AABB area = new AABB(target.minX(), target.minY(), target.minZ(), target.maxX() + 1.0, target.maxY() + 1.0,
                             target.maxZ() + 1.0);
@@ -2469,7 +2501,7 @@ public final class PlacementGameTests {
                     armed[0] = false;
                     MinecraftForge.EVENT_BUS.unregister(bomb);
                     helper.assertTrue(joined[0] >= 2, "the listener never refused an entity (" + joined[0] + " joined)");
-                    helper.assertTrue(job[0].failure().orElse("").contains("second entity"), "the failure is "
+                    helper.assertTrue(job[0].failure().map(Object::toString).orElse("").contains("second entity"), "the failure is "
                             + job[0].failure());
                     helper.assertTrue(entitiesIn(level, target) == 0, "the rollback left " + entitiesIn(level, target)
                             + " entities of the plan in the target");
@@ -2551,7 +2583,7 @@ public final class PlacementGameTests {
                     helper.assertTrue(!pig.isAlive() && entitiesIn(level, zone) == 0, "the pig is still in the source");
                     helper.assertTrue(entitiesIn(level, target) == 1, "the target has " + entitiesIn(level, target) + " entities");
                     helper.assertTrue(player.getVehicle() == null, "the player still rides the old pig");
-                    helper.assertTrue(job[0].notes().stream().anyMatch(note -> note.contains("player") && note.contains("riding")),
+                    helper.assertTrue(job[0].notes().stream().anyMatch(note -> note.text().contains("player") && note.text().contains("riding")),
                             "the move does not say what it did to the player: " + job[0].notes());
                     leave(helper, player);
                     discard(zone, level);
@@ -2591,7 +2623,7 @@ public final class PlacementGameTests {
                             && kept.getItem(0).getTag() != null && kept.getItem(0).getTag().getByteArray("noise").length == 1_200_000,
                             "the source chest lost its content");
                     helper.assertTrue(level.getBlockState(to).isAir(), "the target was written");
-                    helper.assertTrue(job[0].failure().orElse("").contains("bytes"), "the failure does not say why: "
+                    helper.assertTrue(job[0].failure().map(Object::toString).orElse("").contains("bytes"), "the failure does not say why: "
                             + job[0].failure());
                     level.removeBlockEntity(at);
                     level.setBlock(at, Blocks.AIR.defaultBlockState(), 2 | 16);
@@ -2708,7 +2740,7 @@ public final class PlacementGameTests {
                     helper.assertTrue(rig.locks.locked(gone, 0, 70, 0), "the zone in the missing world is not locked");
                     helper.assertTrue(!rig.locks.locked(OVERWORLD, at.getX(), at.getY(), at.getZ()),
                             "the zone that was undone is still locked");
-                    String said = recovery.failure().orElse("") + recovery.notes();
+                    String said = recovery.failure().map(Object::toString).orElse("") + recovery.notes();
                     helper.assertTrue(said.contains(gone.toString()), "the recovery does not say which world it waits for: " + said);
                     rig.close();
                     discard(target, level);
@@ -2755,7 +2787,7 @@ public final class PlacementGameTests {
                     Path kept = journalFile.resolveSibling(journalFile.getFileName() + ".incomplete");
                     helper.assertTrue(!Files.exists(journalFile) && Files.exists(kept), "the damaged journal was "
                             + (Files.exists(journalFile) ? "left in place" : "deleted"));
-                    helper.assertTrue(opened.problems().stream().anyMatch(problem -> problem.contains("damaged header")),
+                    helper.assertTrue(opened.problems().stream().anyMatch(problem -> problem.text().contains("damaged header")),
                             "the problems do not mention it: " + opened.problems());
                     helper.assertTrue(opened.jobs().isEmpty() && rig.locks.isEmpty(), "a job or a lock came from a journal that "
                             + "says nothing of its zone");
@@ -2827,7 +2859,7 @@ public final class PlacementGameTests {
                     helper.assertTrue(Files.exists(placement(job[0]).journal()), "the journal of the failed undo is gone");
                     helper.assertTrue(!RegionProtection.mayModify(player, level, to),
                             "the zone was handed back although it was not undone");
-                    helper.assertTrue(job[0].failure().orElse("").contains("undo"), "the failure is " + job[0].failure());
+                    helper.assertTrue(job[0].failure().map(Object::toString).orElse("").contains("undo"), "the failure is " + job[0].failure());
                 }))
                 .thenWaitUntil(guard(() -> {
                     // L'écouteur ne lève plus : la reprise retente et rend la zone.

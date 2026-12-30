@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Universe;
@@ -49,10 +50,10 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     /** Les espaces à parcelles et les zones de vol : code, data packs et changements en jeu. */
     static final Layered<CellSpace> spaces = new Layered<>();
     static final Layered<FlightZone> flightZones = new Layered<>();
-    private static volatile List<String> flightProblems = List.of();
+    private static volatile List<Notice> flightProblems = List.of();
     private static volatile Map<Id, EventOverride> eventOverrides = Map.of();
-    private static volatile List<String> problems = List.of();
-    private static volatile List<String> fileProblems = List.of();
+    private static volatile List<Notice> problems = List.of();
+    private static volatile List<Notice> fileProblems = List.of();
     private static volatile Data data = new Data(List.of(), List.of(), Map.of());
     private static volatile Map<Id, String> zones = Map.of();
     private static volatile Map<Id, Scenario> scenarios = Map.of();
@@ -90,13 +91,13 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
         DefinitionLoader loader = registrations.loader();
         DefinitionLoader.Loaded<StarSystem> loadedSystems = loader.loadSystems(found.systems());
         DefinitionLoader.Loaded<Body> loadedBodies = loader.loadBodies(found.bodies());
-        List<String> spaceProblems = new ArrayList<>();
+        List<Notice> spaceProblems = new ArrayList<>();
         Map<Id, CellSpace> loadedSpaces = new TreeMap<>();
         found.spaces().forEach((id, json) -> {
             try {
                 loadedSpaces.put(id, CellSpace.parse(json));
             } catch (IllegalArgumentException e) {
-                spaceProblems.add("space " + id + ": " + e.getMessage());
+                spaceProblems.add(Notice.of("data.space_file", "space %1$s: %2$s", id, e.getMessage()));
             }
         });
         spaces.data(loadedSpaces);
@@ -105,7 +106,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
             try {
                 loadedFlights.put(id, FlightZone.parse(json));
             } catch (IllegalArgumentException e) {
-                spaceProblems.add("flight zone " + id + ": " + e.getMessage());
+                spaceProblems.add(Notice.of("data.flight_zone_file", "flight zone %1$s: %2$s", id, e.getMessage()));
             }
         });
         flightZones.data(loadedFlights);
@@ -128,7 +129,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
             layers.data(data.systems(), data.bodies());
             Universes.Built built = layers.build(registrations.motions());
             built.problems().forEach(problem -> EriniumSpace.LOGGER.error("Invalid space definition: {}", problem));
-            publish(built.universe(), built.problems().stream().map(Universes.Problem::toString).toList());
+            publish(built.universe(), built.problems().stream().map(Universes.Problem::notice).toList());
         }
     }
 
@@ -137,8 +138,8 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
      *
      * @param refused ce que cet univers écarte
      */
-    static void publish(Universe current, Collection<String> refused) {
-        problems = Stream.of(fileProblems, refused).<String>flatMap(Collection::stream).toList();
+    static void publish(Universe current, Collection<Notice> refused) {
+        problems = Stream.of(fileProblems, refused).<Notice>flatMap(Collection::stream).toList();
         EriniumSpace.LOGGER.info("Erinium Space: {} bodies loaded", current.bodies().size());
     }
 
@@ -167,7 +168,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     }
 
     /** Les zones que les réglages ou le serveur refusent en ce moment. */
-    static void flightProblems(List<String> refused) {
+    static void flightProblems(List<Notice> refused) {
         flightProblems = List.copyOf(refused);
     }
 
@@ -182,7 +183,7 @@ public final class Definitions extends SimplePreparableReloadListener<Definition
     }
 
     /** Les fichiers écartés au dernier chargement, et pourquoi. */
-    public static List<String> problems() {
+    public static List<Notice> problems() {
         return Stream.of(problems, flightProblems).flatMap(List::stream).toList();
     }
 }

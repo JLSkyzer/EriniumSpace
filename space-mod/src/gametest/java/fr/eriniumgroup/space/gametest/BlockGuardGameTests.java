@@ -14,6 +14,7 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Box;
+import fr.eriniumgroup.space.server.SpaceServer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -29,6 +30,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ButtonBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.event.level.BlockEvent;
@@ -158,6 +160,55 @@ public final class BlockGuardGameTests {
                     String expected = "gametest " + Blocks.AIR + " " + Blocks.STONE + " false";
                     helper.assertTrue(seen.size() == 6 && seen.stream().allMatch(expected::equals),
                             "the events said " + seen);
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Une section remplacée ne passe par aucune méthode : à la fin du tick, ce qu'elle change dans la région qui surveille
+     * est remis, ce qu'elle change dehors reste, et la section nouvelle est suivie.
+     */
+    @GameTest(template = "empty", batch = "guardSections", timeoutTicks = 100)
+    public static void aReplacedSectionIsPutBack(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos inside = helper.absolutePos(new BlockPos(1, 2, 1));
+        BlockPos outside = helper.absolutePos(new BlockPos(1, 4, 1));
+        List<String> seen = new ArrayList<>();
+        Consumer<RegionProtectionEvent> listener = event -> {
+            if (event.access().pos().equals(inside) && event.access().action().equals(RegionType.MOD_CHANGE)) {
+                seen.add(event.access().mod().orElse("?") + " " + event.allowed());
+            }
+        };
+        MinecraftForge.EVENT_BUS.addListener(listener);
+        Region guarded = region(helper, GUARDED, new BlockPos(0, 1, 0), new BlockPos(2, 2, 2), UUID.randomUUID(), "gt");
+        LevelChunk chunk = level.getChunkAt(inside);
+        int index = chunk.getSectionIndex(inside.getY());
+        LevelChunkSection before = chunk.getSections()[index];
+        // La copie d'un mod : la même section, ces deux blocs posés, mise à sa place.
+        LevelChunkSection copy = new LevelChunkSection(before.getStates().copy(), before.getBiomes());
+        copy.setBlockState(inside.getX() & 15, inside.getY() & 15, inside.getZ() & 15, Blocks.STONE.defaultBlockState());
+        boolean same = chunk.getSectionIndex(outside.getY()) == index;
+        if (same) {
+            copy.setBlockState(outside.getX() & 15, outside.getY() & 15, outside.getZ() & 15,
+                    Blocks.STONE.defaultBlockState());
+        }
+        chunk.getSections()[index] = copy;
+        helper.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    long[] cost = SpaceServer.sectionSweepCost();
+                    EriniumSpace.LOGGER.info("Section sweep: {} chunks in {} ns", cost[0], cost[1]);
+                    helper.assertTrue(cost[0] > 0, "no chunk is watched");
+                    boolean putBack = level.getBlockState(inside).isAir();
+                    boolean kept = !same || level.getBlockState(outside).is(Blocks.STONE);
+                    boolean followed = !put(level, inside, Blocks.STONE);
+                    space(helper).regions().remove(guarded.id());
+                    put(level, inside, Blocks.AIR);
+                    put(level, outside, Blocks.AIR);
+                    MinecraftForge.EVENT_BUS.unregister(listener);
+                    helper.assertTrue(putBack && kept && followed, "put back " + putBack + ", outside kept " + kept
+                            + ", the new section followed " + followed);
+                    helper.assertTrue(!seen.isEmpty() && seen.get(0).equals("unknown false"), "the events said " + seen);
                 })
                 .thenSucceed();
     }

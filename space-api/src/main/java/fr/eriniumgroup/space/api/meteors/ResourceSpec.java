@@ -13,20 +13,18 @@ import java.util.Objects;
 public record ResourceSpec(List<ResourceSpec.Entry> blocks) {
     /** Rien. */
     public static final ResourceSpec NONE = new ResourceSpec(List.of());
-    /** Le plus de blocs qu'une météorite puisse porter. */
-    public static final int MAX_BLOCKS = 65_536;
 
     /**
      * Vérifie et copie.
      *
      * @param blocks les blocs
-     * @throws IllegalArgumentException s'il y en a plus de {@link #MAX_BLOCKS}
+     * @throws IllegalArgumentException s'il y en a plus qu'un nombre entier n'en compte
      */
     public ResourceSpec {
         blocks = List.copyOf(blocks);
         long total = blocks.stream().mapToLong(Entry::count).sum();
-        if (total > MAX_BLOCKS) {
-            throw new IllegalArgumentException("a meteor carries at most " + MAX_BLOCKS + " blocks, got " + total);
+        if (total > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("more blocks than a number counts: " + total);
         }
     }
 

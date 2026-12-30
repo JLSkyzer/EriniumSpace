@@ -388,7 +388,8 @@ class BlueprintCodecTest {
         refused(file, 999, "at most 999");
         refused(file, 0, "at most");
         assertEquals(plan, BlueprintCodec.read(file, Long.MAX_VALUE), "a caller cannot raise the limit above the format's");
-        byte[] huge = file(1 << 13, 1 << 13, 2, new Payload().done());
+        // Plus de places qu'un tableau n'en tient : la seule limite du format.
+        byte[] huge = file(1 << 16, 1 << 15, 1, new Payload().done());
         refused(huge, Long.MAX_VALUE, "at most");
     }
 
@@ -410,20 +411,19 @@ class BlueprintCodecTest {
         refused(file(2, 1, 1, new Payload().varint(2).text(Blueprint.VOID).text(STONE).varint(3).done()), "runs");
         refused(file(2, 1, 1, new Payload().paletteAndRun(TWO, 2, 1).varint(Integer.MAX_VALUE).done()), "block data");
         refused(file(2, 1, 1, new Payload().paletteAndRun(TWO, 2, 1).varint(3).done()), "block data");
-        refused(file(2, 1, 1, new Payload().paletteAndRun(TWO, 2, 1).varint(0).varint(Integer.MAX_VALUE).done()), "entities");
-        refused(file(2, 1, 1, new Payload().paletteAndRun(TWO, 2, 1).varint(0).varint(Blueprint.MAX_ENTITIES + 1).done()),
-                "entities");
+        refused(file(2, 1, 1, new Payload().paletteAndRun(TWO, 2, 1).varint(0).varint(Integer.MAX_VALUE).done()), "cut short");
+        refused(file(2, 1, 1, new Payload().paletteAndRun(TWO, 2, 1).varint(0).varint(1_000_000).done()),
+                "cut short");
         refused(file(2, 1, 1, new Payload().paletteAndRun(TWO, 2, 1).varint(0).varint(0).varint(Integer.MAX_VALUE).done()),
-                "anchors");
+                "cut short");
         refused(file(2, 1, 1, new Payload().paletteAndRun(TWO, 2, 1).varint(0).varint(0).varint(0).varint(Integer.MAX_VALUE)
-                .done()), "meta");
+                .done()), "cut short");
     }
 
     @Test
     void hostileLengthsAreRefusedWithoutAllocating() {
         refused(file(2, 1, 1, new Payload().varint(2).varint(Integer.MAX_VALUE).done()), "at most");
         refused(file(2, 1, 1, new Payload().varint(2).varint(1 << 30).done()), "at most");
-        refused(file(2, 1, 1, new Payload().varint(2).varint(Blueprint.MAX_STATE * 3 + 1).done()), "at most");
         // Un bloc dont les données annoncent un gigaoctet, plus que le fichier ne porte.
         Payload prefix = new Payload().paletteAndRun(TWO, 2, 1).varint(1).varint(0);
         refused(file(2, 1, 1, prefix.varint(1 << 30).done()), "data of");
@@ -449,7 +449,7 @@ class BlueprintCodecTest {
         refused(file(2, 1, 1, new Payload().paletteAndRun(new String[] {Blueprint.VOID, STONE, STONE}, 2, 1).nothingElse()
                 .done()), "twice");
         refused(file(2, 1, 1, new Payload().paletteAndRun(new String[] {Blueprint.VOID, ""}, 2, 1).nothingElse().done()),
-                "1 to");
+                "empty");
         refused(file(2, 1, 1, new Payload().paletteAndRun(new String[] {Blueprint.VOID, "a\u0000b"}, 2, 1).nothingElse().done()),
                 "control");
         // Des données sur une place vide, ou hors du plan, ou qui ne croissent pas.

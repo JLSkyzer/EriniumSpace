@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.structures;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.internal.Wire;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.Records;
@@ -26,11 +27,10 @@ import java.util.TreeMap;
 public final class BlueprintIndex {
     private static final String TABLE = "blueprints";
     private static final int FORMAT = 1;
-    private static final int MAX_META = 256;
 
     private final Records store;
     private final Map<Id, BlueprintEntry> entries = new TreeMap<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
     private long revision;
 
     /**
@@ -46,14 +46,15 @@ public final class BlueprintIndex {
                     Id id = Id.parse(name);
                     entries.put(id, Wire.read(bytes, in -> decode(id, in)));
                 } catch (IOException | RuntimeException e) {
-                    problems.add("blueprint " + name + " is unreadable in the index and ignored: " + e.getMessage());
+                    problems.add(Notice.of("data.blueprint", "blueprint %1$s is unreadable in the index and ignored: %2$s",
+                            name, e.getMessage()));
                 }
             });
         }
     }
 
     /** {@return ce qui n'a pas pu être relu, une ligne par enregistrement} */
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 
@@ -153,7 +154,7 @@ public final class BlueprintIndex {
         long bytes = in.readLong();
         double createdAt = in.readDouble();
         int count = in.readInt();
-        if (count < 0 || count > MAX_META) {
+        if (count < 0 || count > in.available()) {
             throw new IOException("invalid number of meta entries " + count);
         }
         Map<String, String> meta = new LinkedHashMap<>();

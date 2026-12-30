@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.core.internal;
 
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
@@ -40,7 +41,7 @@ public final class Rows<V> {
     private final Codec<V> codec;
     private final Map<String, V> rows = new LinkedHashMap<>();
     private final Set<String> unreadable = new HashSet<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
 
     public Rows(Records store, String table, int format, Codec<V> codec) {
         this(store, table, format, format, codec);
@@ -63,12 +64,13 @@ public final class Rows<V> {
                 }));
             } catch (IOException | RuntimeException e) {
                 unreadable.add(key);
-                problems.add(table + " " + key + " is unreadable and left as it is: " + e.getMessage());
+                problems.add(Notice.of("data.row", "%1$s %2$s is unreadable and left as it is: %3$s", table, key,
+                        e.getMessage()));
             }
         });
     }
 
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 

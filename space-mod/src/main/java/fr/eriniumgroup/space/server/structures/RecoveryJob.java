@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.api.chunks.ChunkHold;
 import fr.eriniumgroup.space.api.structures.StructureJob;
 import fr.eriniumgroup.space.api.structures.StructureResult;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.structures.UndoJournal;
 import java.nio.file.Path;
@@ -44,10 +45,10 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
     /** La prise de chaque zone, ou {@code null} tant qu'elle n'est pas tenue (ou une fois rendue). */
     private final List<UUID> zoneHolds = new ArrayList<>();
     private final List<RecoveryJob> earlier = new ArrayList<>();
-    private final List<String> notes = new ArrayList<>();
+    private final List<Notice> notes = new ArrayList<>();
     private final CompletableFuture<StructureResult> result = new CompletableFuture<>();
     private final boolean damaged;
-    private final String base;
+    private final Notice base;
     private final Set<Id> handedBack = new LinkedHashSet<>();
     private State state = State.ROLLING_BACK;
     private boolean ended;
@@ -56,7 +57,7 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
     private int refusals;
     private int failures;
     private Undo undo;
-    private String failure;
+    private Notice failure;
 
     RecoveryJob(StructureServiceImpl service, Path file, UndoJournal.Contents contents) {
         this.service = service;
@@ -70,9 +71,10 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
         this.batches = contents.undoOrder();
         this.damaged = contents.damaged();
         if (contents.damaged()) {
-            notes.add("the journal is damaged in the middle: what could be read is undone");
+            notes.add(Notice.of("job.journal_damaged", "the journal is damaged in the middle: what could be read is undone"));
         }
-        this.base = "interrupted by a stop of the server: " + contents.header().kind() + " undone from its journal";
+        this.base = Notice.of("job.interrupted", "interrupted by a stop of the server: %1$s undone from its journal",
+                contents.header().kind());
         this.failure = base;
     }
 
@@ -118,12 +120,12 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
     }
 
     @Override
-    public Optional<String> failure() {
+    public Optional<Notice> failure() {
         return Optional.ofNullable(failure);
     }
 
     @Override
-    public List<String> notes() {
+    public List<Notice> notes() {
         return List.copyOf(notes);
     }
 
@@ -153,7 +155,8 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
             return;
         }
         if (earlier.stream().anyMatch(job -> !job.ended)) {
-            failure = base + "; waiting for a more recent job on the same zone to be undone first";
+            failure = Notice.all(List.of(base, Notice.of("job.waits_job",
+                    "waiting for a more recent job on the same zone to be undone first")));
             return;
         }
         try {
@@ -175,8 +178,9 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
             }
             Set<Id> missing = undo.missingDimensions();
             if (!missing.isEmpty()) {
-                failure = base + "; waiting for the world " + String.join(", ", missing.stream().map(Id::toString).toList())
-                        + ": the rest is undone, its zone stays locked and the journal is kept";
+                failure = Notice.all(List.of(base, Notice.of("job.waits_world",
+                        "waiting for the world %1$s: the rest is undone, its zone stays locked and the journal is kept",
+                        String.join(", ", missing.stream().map(Id::toString).toList()))));
                 if (++waited % REPORT_TICKS == 1) {
                     EriniumSpace.LOGGER.warn("Space plans: the undo of the job {} waits for the world {}", id, missing);
                 }
@@ -193,7 +197,8 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
                 EriniumSpace.LOGGER.error("Space plans: the undo of the job {} failed, it is retried: the zone stays locked and "
                         + "the journal is kept", id, e);
             }
-            failure = base + "; the undo failed (" + e + "): retried, the zone stays locked and the journal is kept";
+            failure = Notice.all(List.of(base, Notice.of("job.undo_retried",
+                    "the undo failed (%1$s): retried, the zone stays locked and the journal is kept", e)));
             undo = null;
             retryIn = RETRY_TICKS;
         }
@@ -239,7 +244,7 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
     }
 
     private void finish() {
-        List<String> problems = undo.problems();
+        List<Notice> problems = undo.problems();
         notes.addAll(problems);
         boolean clean = problems.isEmpty() && !damaged;
         if (!clean) {
@@ -254,7 +259,7 @@ final class RecoveryJob implements StructureJob<StructureResult>, Work {
         failure = base;
         state = State.FAILED;
         end();
-        result.completeExceptionally(new IllegalStateException(failure));
+        result.completeExceptionally(new IllegalStateException(failure.text()));
     }
 
     private void end() {

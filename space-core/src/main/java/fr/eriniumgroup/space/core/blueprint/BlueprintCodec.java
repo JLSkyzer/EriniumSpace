@@ -100,18 +100,21 @@ public final class BlueprintCodec {
                 text(out, state);
             }
             short[] blocks = blueprint.blocks();
-            List<int[]> runs = new ArrayList<>();
+            // En deux passages, sans liste des suites : un grand plan très mélangé n'en tiendrait pas une.
+            int runs = 0;
+            for (int i = 1; i <= blocks.length; i++) {
+                if (i == blocks.length || blocks[i] != blocks[i - 1]) {
+                    runs++;
+                }
+            }
+            varint(out, runs);
             int start = 0;
             for (int i = 1; i <= blocks.length; i++) {
                 if (i == blocks.length || blocks[i] != blocks[start]) {
-                    runs.add(new int[] {i - start, blocks[start] & 0xFFFF});
+                    varint(out, i - start);
+                    varint(out, blocks[start] & 0xFFFF);
                     start = i;
                 }
-            }
-            varint(out, runs.size());
-            for (int[] run : runs) {
-                varint(out, run[0]);
-                varint(out, run[1]);
             }
             varint(out, blueprint.blockData().size());
             int last = 0;
@@ -254,7 +257,7 @@ public final class BlueprintCodec {
         int paletteSize = count(data, Blueprint.MAX_PALETTE, "palette");
         List<String> palette = new ArrayList<>(Math.min(paletteSize, 1024));
         for (int i = 0; i < paletteSize; i++) {
-            palette.add(text(data, Blueprint.MAX_STATE, "a state"));
+            palette.add(text(data, body, "a state"));
         }
         int runCount = count(data, (int) volume, "runs");
         short[] blocks = new short[(int) volume];
@@ -285,7 +288,7 @@ public final class BlueprintCodec {
             }
             blockData.add(new BlockData((int) index, nbt(data, body)));
         }
-        int entityCount = count(data, Blueprint.MAX_ENTITIES, "entities");
+        int entityCount = count(data, Integer.MAX_VALUE, "entities");
         List<EntityData> entities = new ArrayList<>(Math.min(entityCount, 1024));
         for (int i = 0; i < entityCount; i++) {
             double x = data.readDouble();
@@ -293,19 +296,19 @@ public final class BlueprintCodec {
             double z = data.readDouble();
             entities.add(new EntityData(x, y, z, nbt(data, body)));
         }
-        int anchorCount = count(data, Blueprint.MAX_ANCHORS, "anchors");
+        int anchorCount = count(data, Integer.MAX_VALUE, "anchors");
         Map<String, int[]> anchors = new LinkedHashMap<>();
         for (int i = 0; i < anchorCount; i++) {
-            String name = text(data, Blueprint.MAX_KEY, "an anchor name");
+            String name = text(data, body, "an anchor name");
             if (anchors.put(name, new int[] {varint(data), varint(data), varint(data)}) != null) {
                 throw new IllegalArgumentException("the anchor " + name + " is twice in the plan");
             }
         }
-        int metaCount = count(data, Blueprint.MAX_META, "meta entries");
+        int metaCount = count(data, Integer.MAX_VALUE, "meta entries");
         Map<String, String> meta = new LinkedHashMap<>();
         for (int i = 0; i < metaCount; i++) {
-            String key = text(data, Blueprint.MAX_KEY, "a meta key");
-            if (meta.put(key, text(data, Blueprint.MAX_VALUE, "a meta value")) != null) {
+            String key = text(data, body, "a meta key");
+            if (meta.put(key, text(data, body, "a meta value")) != null) {
                 throw new IllegalArgumentException("the meta key " + key + " is twice in the plan");
             }
         }
@@ -353,19 +356,18 @@ public final class BlueprintCodec {
         return count;
     }
 
-    private static String text(DataInputStream in, int maxChars, String what) throws IOException {
+    private static String text(DataInputStream in, Bounded body, String what) throws IOException {
         int length = varint(in);
-        // Trois octets par caractère au plus dans l'UTF-8 d'un caractère du plan multilingue ; six pour une paire de substituts.
-        if (length > maxChars * 3) {
-            throw new IllegalArgumentException(what + " of " + length + " bytes, at most " + maxChars + " characters");
+        if (length > body.remaining()) {
+            throw new IllegalArgumentException(what + " of " + length + " bytes, at most " + body.remaining()
+                    + " are left in the plan");
         }
-        byte[] raw = new byte[length];
-        in.readFully(raw);
-        String text = new String(raw, StandardCharsets.UTF_8);
-        if (text.length() > maxChars) {
-            throw new IllegalArgumentException(what + " of " + text.length() + " characters, at most " + maxChars);
+        // Lu par morceaux, comme les données : la longueur annoncée ne réserve rien.
+        byte[] raw = in.readNBytes(length);
+        if (raw.length != length) {
+            throw new EOFException(what + " of " + length + " bytes, " + raw.length + " found");
         }
-        return text;
+        return new String(raw, StandardCharsets.UTF_8);
     }
 
     private static byte[] nbt(DataInputStream in, Bounded body) throws IOException {

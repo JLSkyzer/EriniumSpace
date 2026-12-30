@@ -201,6 +201,7 @@ public final class SpaceConfig {
     public static final Setting<String> SUNLIGHT_LAW;
     public static final Setting<String> STARLIGHT_LAW;
     public static final Setting<String> LEAK_LAW;
+    public static final Setting<String> REFILL_RULE;
     public static final Setting<Double> LUMINOSITY_SCALE;
     public static final Setting<Double> STAR_DOSE;
     public static final Setting<Integer> ZONES_PER_OWNER;
@@ -479,10 +480,11 @@ public final class SpaceConfig {
 
         builder.push("structures");
         STRUCTURES_MAX_VOLUME = global(builder.comment("Most places (blocks of the box, air and empty ones included) a capture or an import",
-                "may cover. Refused beyond: too_large. The format itself holds 67 108 864. Not measured: a starting value.")
-                .defineInRange("maxVolume", 1_000_000, 1, 1 << 26));
+                "may cover. Refused beyond: too_large. The format itself holds 2 147 483 639 (one Java array, two bytes",
+                "a place). Not measured: a starting value.")
+                .defineInRange("maxVolume", 1_000_000, 1, Integer.MAX_VALUE - 8));
         STRUCTURES_MAX_ENTITIES = global(builder.comment("Most entities a plan may hold, captured or imported. Refused beyond:",
-                "too_large. Not measured: a starting value.").defineInRange("maxEntities", 1000, 0, 100_000));
+                "too_large. Not measured: a starting value.").defineInRange("maxEntities", 1000, 0, Integer.MAX_VALUE));
         STRUCTURES_MAX_FILE_BYTES = global(builder.comment("Biggest plan file, or structure file to import, in bytes (a structure",
                 "file is also read no further than this many bytes once unpacked). Refused beyond: too_large.",
                 "Not measured: a starting value (64 MiB).").defineInRange("maxFileBytes", 64 << 20, 1024, Integer.MAX_VALUE));
@@ -624,6 +626,9 @@ public final class SpaceConfig {
                 "Which stars light a place: eriniumspace:nearest (the closest one) or one a mod registers.");
         LEAK_LAW = law(builder, "leak", "eriniumspace:linear",
                 "How a pierced volume loses its air: eriniumspace:linear or one a mod registers.");
+        REFILL_RULE = law(builder, "refill", "eriniumspace:instant",
+                "How a sealed again volume gets its air back: eriniumspace:instant (at once, free) or one a mod",
+                "registers, called once a second (rate, cost, refusal).");
         builder.pop();
         builder.push("thermal");
         LUMINOSITY_SCALE = placed(builder.comment("Power of a body of luminosity 1, as a share of that of the Sun (3.828e26 W). It drives the",
@@ -719,8 +724,9 @@ public final class SpaceConfig {
         METEOR_CRATER_SCALE = placed(builder.comment("Blocks of crater radius per cube root of joule, divided by the cube root",
                 "of the hardness of the ground hit.").defineInRange("craterScale", 0.04, 0.0, 100.0));
         METEOR_CRATER_MAX_RADIUS = placed(builder.comment("The widest crater, in blocks of radius. 0: no crater is dug.",
-                "Past 192 a crater no longer fits in a construction plan. A wide one costs memory and time.")
-                .defineInRange("maxCraterRadius", 16, 0, 192));
+                "Past 700 a crater no longer fits in a construction plan (one Java array). A wide one costs memory and",
+                "time, and must also fit structures.maxVolume.")
+                .defineInRange("maxCraterRadius", 16, 0, 700));
         METEOR_CRATER_BLOCKS_PER_TICK = placed(builder.comment("Blocks of a crater written per tick at most.",
                 "0: only the budget of constructions (structures.blocksPerTick).")
                 .defineInRange("craterBlocksPerTick", 0, 0, 1_000_000));
@@ -770,7 +776,7 @@ public final class SpaceConfig {
 
     /** Un réglage qui vaut pour tout le serveur. */
     /** Le choix d'une loi par son identifiant, par monde ou par astre. */
-    private static Setting<String> law(ForgeConfigSpec.Builder builder, String key, String fallback, String comment) {
+    private static Setting<String> law(ForgeConfigSpec.Builder builder, String key, String fallback, String... comment) {
         return placed(builder.comment(comment).define(key, fallback,
                 value -> value instanceof String text && ResourceLocation.tryParse(text) != null));
     }

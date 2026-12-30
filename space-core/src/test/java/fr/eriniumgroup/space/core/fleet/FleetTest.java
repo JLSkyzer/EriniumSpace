@@ -111,7 +111,8 @@ class FleetTest {
                 new VesselState.Travelling(Optional.of(Destination.orbit(HOME)),
                         Destination.surface(HOME, SURFACE, 4, -5), 10, 70, pose, Id.parse("t:hop"), "{\"a\":1}", 3),
                 new VesselState.Free(new Anchor(Ref.body(HOME), Motion.fixed(1, 2, 3))),
-                new VesselState.Driven(pose));
+                new VesselState.Driven(pose),
+                new VesselState.Custom(Id.parse("t:wrecked"), new Anchor(Ref.body(HOME), Motion.fixed(4, 5, 6)), "{\"by\":1}", 2));
         CachedStore store = store();
         Fleet fleet = new Fleet(store, rules(0));
         UUID pilot = new UUID(2, 2);
@@ -133,6 +134,10 @@ class FleetTest {
                     ? new VesselState.Free(new Anchor(Ref.body(HOME),
                             new Motion(Motion.FIXED, Motion.fixed(1, 2, 3).params(), 0)))
                     : states.get(i);
+            if (states.get(i) instanceof VesselState.Custom custom) {
+                expected = new VesselState.Custom(custom.type(), new Anchor(Ref.body(HOME),
+                        new Motion(Motion.FIXED, Motion.fixed(4, 5, 6).params(), 0)), custom.params(), custom.version());
+            }
             assertEquals(expected, back.state());
             assertEquals(SHIP, back.type());
             assertEquals(Optional.of(ALICE), back.ownerIfAny());

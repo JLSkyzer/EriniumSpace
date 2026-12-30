@@ -115,7 +115,7 @@ final class VanillaStructures {
             }
         }
         ListTag entities = tag.getList("entities", Tag.TAG_COMPOUND);
-        if (entities.size() > Math.min(maxEntities, Blueprint.MAX_ENTITIES)) {
+        if (entities.size() > maxEntities) {
             throw new TooLarge(entities.size() + " entities, structures.maxEntities is " + maxEntities);
         }
         for (int i = 0; i < entities.size(); i++) {

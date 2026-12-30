@@ -817,7 +817,7 @@ public final class ZoneGameTests {
                     helper.assertTrue(!HEARD.stream().anyMatch(line -> line.contains(gone.id().toString())),
                             "events: " + HEARD);
                     helper.assertTrue(SpaceServer.get().zoneProblems().stream()
-                            .anyMatch(line -> line.contains("gone:zone")), "not reported");
+                            .anyMatch(line -> line.text().contains("gone:zone")), "not reported");
                     try {
                         zones(helper).setData(gone.id(), new CompoundTag());
                         helper.fail("data of an absent type replaced");

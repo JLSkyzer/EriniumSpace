@@ -142,6 +142,15 @@ public final class BlockGuard {
         }
     }
 
+    /** Faux pour refuser ce qu'une section remplacée change en ce bloc ({@link SectionWatch}). */
+    static boolean allowsReplaced(SpaceServer space, ServerLevel level, BlockPos pos, BlockState before, BlockState after) {
+        if (!SpaceConfig.GUARD_DIRECT_CHANGES.get()) {
+            return true;
+        }
+        return !space.structureLocks().locked(Convert.dimension(level), pos.getX(), pos.getY(), pos.getZ())
+                && RegionProtection.replacedSection(space, level, pos, before, after);
+    }
+
     /**
      * {@return le mod dont vient le changement en cours, vide quand seul Minecraft, Forge ou ce moteur est en cause} Le
      * premier appelant qui n'est ni Minecraft ni Forge ni une bibliothèque, au-delà de la section de chunk ou de sa

@@ -371,8 +371,6 @@ public final class ChunkHoldGameTests {
                     thrown(helper, IllegalArgumentException.class, () -> holds.request(OVERWORLD).lifetime(-1), "a negative lifetime");
                     thrown(helper, IllegalArgumentException.class,
                             () -> holds.request(OVERWORLD).lifetime(Double.NaN), "a lifetime that is not a number");
-                    thrown(helper, IllegalArgumentException.class,
-                            () -> holds.request(OVERWORLD).reason("x".repeat(ChunkHold.MAX_REASON + 1)), "a reason too long");
                     thrown(helper, NullPointerException.class, () -> holds.request(null), "no dimension");
                     thrown(helper, NullPointerException.class, () -> holds.request(OVERWORLD).owner(null), "no owner");
                     thrown(helper, NullPointerException.class, () -> holds.request(OVERWORLD).reason(null), "no reason");

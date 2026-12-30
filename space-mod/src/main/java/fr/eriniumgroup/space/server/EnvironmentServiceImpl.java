@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.api.environment.RefillRule;
 import java.util.function.Predicate;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.config.SettingPlace;
@@ -74,15 +75,16 @@ final class EnvironmentServiceImpl implements EnvironmentService {
     private final EnvironmentCache<Answer> cache = new EnvironmentCache<>();
     private final Map<Id, Integer> reports = new HashMap<>();
     private final Altitudes altitudes;
+    private final Laws laws;
 
     EnvironmentServiceImpl(SpaceServer space) {
         this.space = space;
         Registrations declared = EriniumSpace.registrations();
         List<EnvironmentLayer> layers = new ArrayList<>();
         this.altitudes = new Altitudes(declared.altitudeLaws::get, this::report);
-        Laws laws = new Laws(id -> declared.temperatureLaws.get(id).orElse(null),
+        this.laws = new Laws(id -> declared.temperatureLaws.get(id).orElse(null),
                 id -> declared.sunlightLaws.get(id).orElse(null), id -> declared.starlightLaws.get(id).orElse(null),
-                id -> declared.leakLaws.get(id).orElse(null), this::report);
+                id -> declared.leakLaws.get(id).orElse(null), id -> declared.refillRules.get(id).orElse(null), this::report);
         BodyLayer bodies = new BodyLayer(() -> space.universe().universe(), () -> space.simulation().clock().time(),
                 this::level, altitudes, laws);
         layers.add(bodies);
@@ -271,6 +273,11 @@ final class EnvironmentServiceImpl implements EnvironmentService {
                     .collect(Collectors.toUnmodifiableSet());
         }
         return declaringSystems;
+    }
+
+    /** {@return la règle de remplissage d'un mod en ce bloc, ou {@code null} : l'air revient aussitôt} */
+    RefillRule refillRule(ServerLevel level, BlockPos pos) {
+        return laws.refill(place(level, pos));
     }
 
     /** {@return le lieu de ce bloc, pour les réglages : son monde, et son astre de surface ou celui qui y domine} */

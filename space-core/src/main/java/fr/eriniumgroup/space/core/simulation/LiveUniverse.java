@@ -5,6 +5,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Universe;
@@ -63,7 +64,7 @@ public final class LiveUniverse {
             return 0;
         }
 
-        default void problem(String text) {
+        default void problem(Notice notice) {
         }
     }
 
@@ -87,7 +88,7 @@ public final class LiveUniverse {
     }
 
     /** Ce qui change d'un bloc, pour revenir en arrière avec un lot abandonné. */
-    private record State(BodyLayers layers, Universe universe, Set<String> problems, Map<Id, Map<Id, Integer>> data,
+    private record State(BodyLayers layers, Universe universe, Set<Notice> problems, Map<Id, Map<Id, Integer>> data,
             Map<Id, Map<Id, Integer>> live) {
     }
 
@@ -131,7 +132,7 @@ public final class LiveUniverse {
                 }
                 DefinitionLoader.Loaded<T> loaded = parse.apply(Map.of(id, record.toString()));
                 if (loaded.items().isEmpty()) {
-                    throw new IllegalArgumentException(String.join(", ", loaded.problems()));
+                    throw new IllegalArgumentException(Notice.all(loaded.problems()).text());
                 }
                 layer.put(id, loaded.items().get(0));
                 Map<Id, Integer> kept = loaded.componentVersions().get(id);
@@ -140,8 +141,9 @@ public final class LiveUniverse {
                 }
             } catch (RuntimeException e) {
                 locked.add(kind + " " + key);
-                hooks.problem("the saved change of " + kind + " " + key + " cannot be read, it is left as it is: "
-                        + e.getMessage());
+                hooks.problem(Notice.of("data.universe_change",
+                        "the saved change of %1$s %2$s cannot be read, it is left as it is: %3$s", kind, key,
+                        e.getMessage()));
             }
         }
     }
@@ -151,7 +153,7 @@ public final class LiveUniverse {
     }
 
     /** Ce que l'instantané actuel écarte, et pourquoi. */
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(state.problems);
     }
 
@@ -408,18 +410,18 @@ public final class LiveUniverse {
     /** Refuse un changement qui écarterait quelque chose : une pose ne doit jamais échouer sans le dire. */
     private Universes.Built accepted(BodyLayers layers, State now) {
         Universes.Built built = layers.build(motions);
-        Set<String> fresh = new LinkedHashSet<>();
-        built.problems().forEach(problem -> fresh.add(problem.toString()));
+        Set<Notice> fresh = new LinkedHashSet<>();
+        built.problems().forEach(problem -> fresh.add(problem.notice()));
         fresh.removeAll(now.problems);
         if (!fresh.isEmpty()) {
-            throw new IllegalArgumentException(String.join(", ", fresh));
+            throw new IllegalArgumentException(Notice.all(fresh).text());
         }
         return built;
     }
 
-    private Set<String> report(Universes.Built built, Set<String> known) {
-        Set<String> all = new LinkedHashSet<>();
-        built.problems().forEach(problem -> all.add(problem.toString()));
+    private Set<Notice> report(Universes.Built built, Set<Notice> known) {
+        Set<Notice> all = new LinkedHashSet<>();
+        built.problems().forEach(problem -> all.add(problem.notice()));
         all.stream().filter(problem -> !known.contains(problem)).forEach(hooks::problem);
         return all;
     }

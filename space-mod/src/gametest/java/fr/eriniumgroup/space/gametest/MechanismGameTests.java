@@ -1,5 +1,8 @@
 package fr.eriniumgroup.space.gametest;
 
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.vehicle.Boat;
 import net.minecraft.world.level.block.entity.DispenserBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.DispenserBlock;
@@ -24,6 +27,7 @@ import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -254,6 +258,56 @@ public final class MechanismGameTests {
         regions(helper).remove(home.id());
         helper.assertTrue(survived, "an armor stand of the region was broken from outside");
         helper.succeed();
+    }
+
+    /**
+     * Un bateau posé avec la chute d'un bateau qui atterrit se brise dehors, pas dans une région : la chute le brise sans
+     * passer par les dégâts.
+     */
+    @GameTest(template = "empty", batch = "mechanisms_boat", timeoutTicks = 100)
+    public static void aFallDoesNotBreakABoatOfARegion(GameTestHelper helper) {
+        ServerLevel world = helper.getLevel();
+        BlockPos outside = helper.absolutePos(new BlockPos(1, 80, 2));
+        BlockPos inside = outside.offset(8, 0, 0);
+        for (BlockPos at : List.of(outside, inside)) {
+            clear(world, at.offset(-2, -1, -2), at.offset(2, 2, 2));
+            for (BlockPos floor : BlockPos.betweenClosed(at.offset(-2, -1, -2), at.offset(2, -1, 2))) {
+                world.setBlock(floor, Blocks.STONE.defaultBlockState(), 2);
+            }
+        }
+        Region home = regions(helper).request(ProtectionRulesGameTests.PEACE).at(new Id("minecraft", "overworld"),
+                List.of(new Box(inside.getX() - 2, inside.getY() - 1, inside.getZ() - 2, inside.getX() + 2,
+                        inside.getY() + 2, inside.getZ() + 2))).create();
+        Boat broken = boat(world, outside);
+        Boat spared = boat(world, inside);
+        helper.startSequence()
+                // Le temps que les bateaux sachent qu'ils sont posés à terre.
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    broken.fallDistance = 10;
+                    spared.fallDistance = 10;
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    boolean wrecked = broken.isRemoved();
+                    boolean survived = !spared.isRemoved();
+                    broken.discard();
+                    spared.discard();
+                    regions(helper).remove(home.id());
+                    for (BlockPos at : List.of(outside, inside)) {
+                        world.getEntitiesOfClass(ItemEntity.class, new AABB(at).inflate(4)).forEach(Entity::discard);
+                        clear(world, at.offset(-2, -1, -2), at.offset(2, 2, 2));
+                    }
+                    helper.assertTrue(wrecked, "the fall broke nothing outside");
+                    helper.assertTrue(survived, "a boat of the region was broken by its fall");
+                })
+                .thenSucceed();
+    }
+
+    private static Boat boat(ServerLevel world, BlockPos at) {
+        Boat boat = new Boat(world, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+        world.addFreshEntity(boat);
+        return boat;
     }
 
     private static ArmorStand stand(ServerLevel world, BlockPos at) {

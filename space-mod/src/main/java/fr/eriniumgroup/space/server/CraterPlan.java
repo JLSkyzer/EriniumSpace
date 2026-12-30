@@ -15,7 +15,6 @@ import fr.eriniumgroup.space.core.meteors.CraterShape;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,39 +37,34 @@ final class CraterPlan {
     private CraterPlan() {
     }
 
-    /** Le cratère du moteur ({@code eriniumspace:crater}) : le bol, ses éjectas, les ressources au fond. */
+    /**
+     * Le cratère du moteur ({@code eriniumspace:crater}) : le bol, ses éjectas, les ressources au fond. Le bol est écrit
+     * droit dans le plan, à partir de la profondeur de chaque colonne : un grand cratère ne tient que les deux octets par
+     * place du plan.
+     */
     static Optional<MeteorCrater> bowl(MeteorImpact impact) {
         ServerLevel level = impact.level();
         BlockPos struck = impact.block();
         SettingPlace here = SpaceServer.get().environment().place(level, struck);
         CraterShape shape = CraterShape.of(impact.energy(), impact.hardness(), SpaceConfig.METEOR_CRATER_SCALE.at(here),
                 SpaceConfig.METEOR_CRATER_MAX_RADIUS.at(here), impact.meteor().spec().seed());
-        Map<BlockPos, String> writes = new LinkedHashMap<>();
-        // Le plus bas creusé de chaque colonne : le fond où vont les ressources.
-        Map<Long, Integer> floor = new HashMap<>();
         int reach = shape.reach();
-        // Le bol ne descend ni ne monte plus que sa profondeur : un grand cratère ne parcourt pas un cube.
-        int deep = (int) Math.ceil(shape.depth());
+        int side = 2 * reach + 1;
+        // La profondeur creusée de chaque colonne, -1 hors du bol.
+        int[] dug = new int[side * side];
         for (int dx = -reach; dx <= reach; dx++) {
             for (int dz = -reach; dz <= reach; dz++) {
-                for (int dy = -deep; dy <= deep; dy++) {
-                    if (shape.digs(dx, dy, dz)) {
-                        writes.put(struck.offset(dx, dy, dz), AIR);
-                        floor.merge(column(dx, dz), dy, Math::min);
-                    }
-                }
+                dug[(dx + reach) * side + dz + reach] = shape.depthAt(dx, dz);
             }
         }
-        ejecta(level, struck, shape, writes);
-        resources(struck, impact.meteor().spec().resources(), floor, reach, writes);
-        return plan(writes);
+        // Les éjectas et les ressources, peu nombreux, chacun à son écart du bloc touché.
+        Map<BlockPos, String> thrown = new LinkedHashMap<>();
+        ejecta(level, struck, shape, thrown);
+        resources(impact.meteor().spec().resources(), dug, reach, thrown);
+        return plan(struck, dug, reach, thrown);
     }
 
-    private static long column(int dx, int dz) {
-        return ((long) dx << 32) | (dz & 0xFFFFFFFFL);
-    }
-
-    /** Les blocs jetés : ceux du sol touché, posés à l'air au-dessus du terrain autour. */
+    /** Les blocs jetés : ceux du sol touché, posés à l'air au-dessus du terrain autour, au-delà du bol. */
     private static void ejecta(ServerLevel level, BlockPos struck, CraterShape shape, Map<BlockPos, String> writes) {
         BlockState ground = level.getBlockState(struck);
         if (ground.isAir() || ground.hasBlockEntity() || !ground.getFluidState().isEmpty()
@@ -89,11 +83,11 @@ final class CraterPlan {
                 BlockPos support = new BlockPos(x, y, z);
                 if (!level.getBlockState(support).canBeReplaced()) {
                     BlockPos free = support.above();
-                    while (writes.containsKey(free)) {
+                    while (writes.containsKey(free.subtract(struck))) {
                         free = free.above();
                     }
                     if (level.getBlockState(free).canBeReplaced()) {
-                        writes.put(free, thrown);
+                        writes.put(free.subtract(struck), thrown);
                     }
                     break;
                 }
@@ -102,8 +96,7 @@ final class CraterPlan {
     }
 
     /** Les ressources au fond du bol, du centre vers le bord, puis par-dessus. */
-    private static void resources(BlockPos struck, ResourceSpec resources, Map<Long, Integer> floor, int reach,
-            Map<BlockPos, String> writes) {
+    private static void resources(ResourceSpec resources, int[] dug, int reach, Map<BlockPos, String> writes) {
         List<String> blocks = new ArrayList<>();
         resources.blocks().forEach(entry -> {
             for (int i = 0; i < entry.count(); i++) {
@@ -113,8 +106,13 @@ final class CraterPlan {
         if (blocks.isEmpty()) {
             return;
         }
+        int side = 2 * reach + 1;
         List<int[]> columns = new ArrayList<>();
-        floor.forEach((key, lowest) -> columns.add(new int[] {(int) (key >> 32), (int) (long) key, lowest}));
+        for (int i = 0; i < dug.length; i++) {
+            if (dug[i] >= 0) {
+                columns.add(new int[] {i / side - reach, i % side - reach, -dug[i]});
+            }
+        }
         if (columns.isEmpty()) {
             columns.add(new int[] {0, 0, 0});
         }
@@ -124,29 +122,43 @@ final class CraterPlan {
         for (int layer = 0; layer <= reach && placed < blocks.size(); layer++) {
             for (int i = 0; i < columns.size() && placed < blocks.size(); i++) {
                 int[] at = columns.get(i);
-                writes.put(struck.offset(at[0], at[2] + layer, at[1]), blocks.get(placed++));
+                writes.put(new BlockPos(at[0], at[2] + layer, at[1]), blocks.get(placed++));
             }
         }
     }
 
-    /** Le plan de ces écritures, à la taille de leur enveloppe ; vide pour aucune. */
-    private static Optional<MeteorCrater> plan(Map<BlockPos, String> writes) {
-        if (writes.isEmpty()) {
-            return Optional.empty();
-        }
+    /** Le plan du bol et de ce qui est posé autour, à la taille de leur enveloppe ; vide s'il n'y a rien à écrire. */
+    private static Optional<MeteorCrater> plan(BlockPos struck, int[] dug, int reach, Map<BlockPos, String> thrown) {
+        int side = 2 * reach + 1;
         int[] low = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE};
         int[] high = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
-        for (BlockPos at : writes.keySet()) {
-            int[] place = {at.getX(), at.getY(), at.getZ()};
-            for (int axis = 0; axis < 3; axis++) {
-                low[axis] = Math.min(low[axis], place[axis]);
-                high[axis] = Math.max(high[axis], place[axis]);
+        for (int i = 0; i < dug.length; i++) {
+            if (dug[i] >= 0) {
+                cover(low, high, i / side - reach, -dug[i], i % side - reach);
+                cover(low, high, i / side - reach, dug[i], i % side - reach);
             }
+        }
+        thrown.keySet().forEach(at -> cover(low, high, at.getX(), at.getY(), at.getZ()));
+        if (low[0] > high[0]) {
+            return Optional.empty();
         }
         Blueprint.Builder builder = Blueprint.builder(high[0] - low[0] + 1, high[1] - low[1] + 1, high[2] - low[2] + 1);
         builder.dataVersion(SharedConstants.getCurrentVersion().getDataVersion().getVersion());
-        writes.forEach((at, state) -> builder.block(at.getX() - low[0], at.getY() - low[1], at.getZ() - low[2], state));
-        return Optional.of(new MeteorCrater(builder.build(), new BlockPos(low[0], low[1], low[2])));
+        for (int i = 0; i < dug.length; i++) {
+            for (int dy = -dug[i]; dy <= dug[i]; dy++) {
+                builder.block(i / side - reach - low[0], dy - low[1], i % side - reach - low[2], AIR);
+            }
+        }
+        thrown.forEach((at, state) -> builder.block(at.getX() - low[0], at.getY() - low[1], at.getZ() - low[2], state));
+        return Optional.of(new MeteorCrater(builder.build(), struck.offset(low[0], low[1], low[2])));
+    }
+
+    private static void cover(int[] low, int[] high, int x, int y, int z) {
+        int[] place = {x, y, z};
+        for (int axis = 0; axis < 3; axis++) {
+            low[axis] = Math.min(low[axis], place[axis]);
+            high[axis] = Math.max(high[axis], place[axis]);
+        }
     }
 
     /**
@@ -186,7 +198,9 @@ final class CraterPlan {
             }
         }
         short[] cells = plan.blocks();
-        Map<BlockPos, Integer> kept = new LinkedHashMap<>();
+        // Ce qui reste du plan, et le nombre de places qu'il écrit.
+        short[] left = new short[cells.length];
+        int kept = 0;
         int refused = 0;
         BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
         for (int y = 0; y < plan.sizeY(); y++) {
@@ -215,7 +229,8 @@ final class CraterPlan {
                             continue;
                         }
                     }
-                    kept.put(at.immutable(), index);
+                    left[index] = cells[index];
+                    kept++;
                 }
             }
         }
@@ -230,7 +245,7 @@ final class CraterPlan {
                 refused++;
             }
         }
-        return new Filtered(trimmed(crater, kept, entities, level.getMinBuildHeight(), level.getMaxBuildHeight()),
+        return new Filtered(trimmed(crater, left, kept > 0, entities, level.getMinBuildHeight(), level.getMaxBuildHeight()),
                 refused, false);
     }
 
@@ -238,18 +253,12 @@ final class CraterPlan {
      * Le même plan réduit à ces places, avec leurs données de blocs, et à ces entités, et coupé aux hauteurs du monde : une
      * pose dont la boîte dépasse le monde est refusée entière, même si rien de ce qu'elle écrit n'en sort.
      */
-    private static Optional<MeteorCrater> trimmed(MeteorCrater crater, Map<BlockPos, Integer> kept,
+    private static Optional<MeteorCrater> trimmed(MeteorCrater crater, short[] left, boolean writes,
             List<EntityData> entities, int floor, int ceiling) {
         Blueprint plan = crater.plan();
-        if (kept.isEmpty() && entities.isEmpty()) {
+        if (!writes && entities.isEmpty()) {
             return Optional.empty();
         }
-        short[] cells = plan.blocks();
-        short[] left = new short[cells.length];
-        for (int index : kept.values()) {
-            left[index] = cells[index];
-        }
-        java.util.Set<Integer> indices = new java.util.HashSet<>(kept.values());
         // Les couches du plan qui sont dans le monde ; une couche se suit d'un seul tenant dans les places.
         int from = Math.max(0, floor - crater.origin().getY());
         int to = Math.min(plan.sizeY(), ceiling - crater.origin().getY());
@@ -265,7 +274,7 @@ final class CraterPlan {
         });
         return Optional.of(new MeteorCrater(new Blueprint(plan.sizeX(), to - from, plan.sizeZ(), plan.palette(),
                 Arrays.copyOfRange(left, from * layer, to * layer),
-                plan.blockData().stream().filter(data -> indices.contains(data.index()))
+                plan.blockData().stream().filter(data -> left[data.index()] != 0)
                         .map(data -> new BlockData(data.index() - from * layer, data.nbt())).toList(),
                 entities.stream().filter(entity -> entity.y() >= from && entity.y() < to)
                         .map(entity -> new EntityData(entity.x(), entity.y() - from, entity.z(), entity.nbt())).toList(),

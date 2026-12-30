@@ -50,16 +50,23 @@ public record CraterShape(double radius, double depth, int ejecta, long seed) {
      * @param dz l'écart en z
      */
     public boolean digs(int dx, int dy, int dz) {
+        int reached = depthAt(dx, dz);
+        return reached >= 0 && dy >= -reached && dy <= reached;
+    }
+
+    /**
+     * {@return jusqu'où la colonne est creusée au-dessus et au-dessous du bloc touché, -1 si le cratère ne la touche pas}
+     *
+     * @param dx l'écart en x au bloc touché
+     * @param dz l'écart en z
+     */
+    public int depthAt(int dx, int dz) {
         if (radius < 1) {
-            return false;
+            return -1;
         }
         double edge = radius * (1 + ROUGHNESS * (2 * random(dx, dz) - 1));
         double out = Math.hypot(dx, dz) / edge;
-        if (out > 1) {
-            return false;
-        }
-        long reached = Math.round(depth * (1 - out * out));
-        return dy >= -reached && dy <= reached;
+        return out > 1 ? -1 : (int) Math.round(depth * (1 - out * out));
     }
 
     /**

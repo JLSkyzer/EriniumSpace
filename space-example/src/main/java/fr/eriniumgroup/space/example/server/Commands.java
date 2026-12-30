@@ -7,6 +7,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import fr.eriniumgroup.space.api.Notices;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
@@ -449,7 +450,7 @@ public final class Commands {
                 ? StringArgumentType.getString(context, "backup") : null;
         RestoreReport result = space.regions().restore(station.id(), backup);
         reply(context, Say.of("station.restored", "Restored %1$s: %2$s block(s) placed, %3$s other block(s) left as they are", station.name().fallback(), result.placed(), result.kept()));
-        result.problems().forEach(p -> context.getSource().sendFailure(Component.literal(p)));
+        result.problems().forEach(p -> context.getSource().sendFailure(Notices.component(p)));
         return result.placed();
     }
 

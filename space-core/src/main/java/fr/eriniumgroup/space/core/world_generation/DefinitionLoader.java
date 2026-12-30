@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.LawRef;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
@@ -137,8 +138,8 @@ public final class DefinitionLoader {
      *
      * @param componentVersions par identifiant d'astre ou de système, la version des composants gardés tels quels
      */
-    public record Loaded<T>(List<T> items, List<String> problems, Map<Id, Map<Id, Integer>> componentVersions) {
-        public Loaded(List<T> items, List<String> problems) {
+    public record Loaded<T>(List<T> items, List<Notice> problems, Map<Id, Map<Id, Integer>> componentVersions) {
+        public Loaded(List<T> items, List<Notice> problems) {
             this(items, problems, Map.of());
         }
     }
@@ -176,7 +177,7 @@ public final class DefinitionLoader {
 
     private static <T> Loaded<T> load(Map<Id, String> jsonById, BiFunction<Id, Fields, T> reader) {
         List<T> items = new ArrayList<>();
-        List<String> problems = new ArrayList<>();
+        List<Notice> problems = new ArrayList<>();
         new TreeMap<>(jsonById).forEach((id, json) -> {
             try {
                 Fields fields = new Fields(parse(json), "");
@@ -185,7 +186,7 @@ public final class DefinitionLoader {
                 }
                 items.add(reader.apply(id, fields));
             } catch (IllegalArgumentException e) {
-                problems.add(id + ": " + e.getMessage());
+                problems.add(Notice.of("data.definition", "%1$s: %2$s", id, e.getMessage()));
             }
         });
         return new Loaded<>(List.copyOf(items), List.copyOf(problems));

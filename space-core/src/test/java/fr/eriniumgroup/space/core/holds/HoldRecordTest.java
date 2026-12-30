@@ -62,8 +62,6 @@ class HoldRecordTest {
         assertThrows(IllegalArgumentException.class, () -> hold(0, 0, 0, HoldRecord.MAX_COORD + 1));
         assertThrows(IllegalArgumentException.class, () -> new HoldRecord(ID, OWNER, WORLD, 0, 0, 0, 0, false,
                 Double.NaN, ""));
-        assertThrows(IllegalArgumentException.class, () -> new HoldRecord(ID, OWNER, WORLD, 0, 0, 0, 0, false, 1,
-                "x".repeat(HoldRecord.MAX_REASON + 1)));
         assertThrows(NullPointerException.class, () -> new HoldRecord(null, OWNER, WORLD, 0, 0, 0, 0, false, 1, ""));
         assertThrows(NullPointerException.class, () -> new HoldRecord(ID, null, WORLD, 0, 0, 0, 0, false, 1, ""));
         assertThrows(NullPointerException.class, () -> new HoldRecord(ID, OWNER, null, 0, 0, 0, 0, false, 1, ""));
@@ -71,9 +69,9 @@ class HoldRecordTest {
     }
 
     @Test
-    void theLongestReasonAndTheEdgesOfTheWorldAreAccepted() {
+    void aLongReasonAndTheEdgesOfTheWorldAreAccepted() {
         new HoldRecord(ID, OWNER, WORLD, -HoldRecord.MAX_COORD, -HoldRecord.MAX_COORD, HoldRecord.MAX_COORD,
-                HoldRecord.MAX_COORD, true, 0, "x".repeat(HoldRecord.MAX_REASON));
+                HoldRecord.MAX_COORD, true, 0, "x".repeat(10_000));
     }
 
     @Test

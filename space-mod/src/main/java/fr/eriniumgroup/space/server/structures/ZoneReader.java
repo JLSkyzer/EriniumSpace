@@ -4,8 +4,10 @@ import fr.eriniumgroup.space.api.structures.StructureBlock;
 import fr.eriniumgroup.space.api.structures.StructureProcessor;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.blueprint.Blueprint;
 import fr.eriniumgroup.space.core.coordinates.Box;
+import fr.eriniumgroup.space.server.Failures;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -35,7 +37,7 @@ final class ZoneReader {
     private final boolean withEntities;
     private final boolean strict;
     private final Blueprint.Builder builder;
-    private final Consumer<String> notes;
+    private final Consumer<Notice> notes;
     private final Map<BlockState, String> names = new IdentityHashMap<>();
     private final List<UUID> taken = new ArrayList<>();
     private final long volume;
@@ -51,7 +53,7 @@ final class ZoneReader {
      *               grosses pour un plan, ou qui ne se sauvent pas) font échouer la lecture au lieu d'être laissées de côté
      */
     ZoneReader(Box zone, @Nullable List<Box> mask, boolean withEntities, boolean strict, Blueprint.Builder builder,
-            Consumer<String> notes) {
+            Consumer<Notice> notes) {
         this.zone = zone;
         this.mask = mask;
         this.withEntities = withEntities;
@@ -143,12 +145,15 @@ final class ZoneReader {
         if (bytes.length <= SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()) {
             builder.data(x, y, z, bytes);
         } else if (strict) {
-            throw new IllegalStateException("the data of " + name(block) + " at " + pos.toShortString() + " is "
-                    + bytes.length + " bytes, over the " + SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get() + " of structures.maxDataBytes: the move cannot carry it, so "
-                    + "nothing is moved");
+            throw new Failures.Known(Notice.of("job.data_too_big_move",
+                    "the data of %1$s at %2$s is %3$s bytes, over the %4$s of structures.maxDataBytes: the move cannot "
+                            + "carry it, so nothing is moved", name(block), pos.toShortString(), bytes.length,
+                    SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()));
         } else {
-            notes.accept("the data of " + name(block) + " at " + pos.toShortString() + " is " + bytes.length
-                    + " bytes, over the " + SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get() + " of structures.maxDataBytes: the block is kept, not its data");
+            notes.accept(Notice.of("job.data_too_big",
+                    "the data of %1$s at %2$s is %3$s bytes, over the %4$s of structures.maxDataBytes: the block is kept, "
+                            + "not its data", name(block), pos.toShortString(), bytes.length,
+                    SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()));
         }
     }
 
@@ -167,11 +172,13 @@ final class ZoneReader {
             return tag;
         } catch (RuntimeException e) {
             if (strict) {
-                throw new IllegalStateException("the data of " + name(block) + " at " + pos.toShortString()
-                        + " could not be saved (" + e + "): the move cannot carry it, so nothing is moved", e);
+                throw new Failures.Known(Notice.of("job.data_unsaved_move",
+                        "the data of %1$s at %2$s could not be saved (%3$s): the move cannot carry it, so nothing is moved",
+                        name(block), pos.toShortString(), e), e);
             }
-            notes.accept("the data of " + name(block) + " at " + pos.toShortString() + " could not be saved (" + e
-                    + "): the block is kept, not its data");
+            notes.accept(Notice.of("job.data_unsaved",
+                    "the data of %1$s at %2$s could not be saved (%3$s): the block is kept, not its data", name(block),
+                    pos.toShortString(), e));
             return null;
         }
     }
@@ -186,8 +193,8 @@ final class ZoneReader {
         // Un engin entré dans la zone depuis la demande : le travail a été promis sans lui, il échoue plutôt que d'en laisser
         // une moitié.
         if (AxionBridge.assembliesIn(level, area) != 0) {
-            throw new IllegalStateException("an AxionEngine craft is in the zone now: it cannot be copied, so the job "
-                    + "stops");
+            throw new Failures.Known(Notice.of("job.craft_in_zone",
+                    "an AxionEngine craft is in the zone now: it cannot be copied, so the job stops"));
         }
         if (!withEntities) {
             return;
@@ -203,14 +210,15 @@ final class ZoneReader {
                 continue;
             }
             if (found.size() >= max) {
-                throw new IllegalStateException("more than " + max + " entities in the zone (structures.maxEntities)");
+                throw new Failures.Known(Notice.of("job.too_many_entities",
+                        "more than %1$s entities in the zone (structures.maxEntities)", max));
             }
             found.add(entity);
         }
         Map<UUID, Integer> holders = Leashes.holders(found);
         found.forEach(entity -> take(entity, holders));
         if (players > 0) {
-            notes.accept(players + " player(s) in the zone are never captured");
+            notes.accept(Notice.of("job.players_not_captured", "%1$s player(s) in the zone are never captured", players));
         }
     }
 
@@ -218,8 +226,8 @@ final class ZoneReader {
         try {
             CompoundTag tag = new CompoundTag();
             if (!entity.save(tag)) {
-                notes.accept("the entity " + entity.getType().builtInRegistryHolder().key().location()
-                        + " does not save: left out");
+                notes.accept(Notice.of("job.entity_unsaved_out", "the entity %1$s does not save: left out",
+                        entity.getType().builtInRegistryHolder().key().location()));
                 return;
             }
             Leashes.encode(tag, zone, holders, false, false, notes);
@@ -233,8 +241,10 @@ final class ZoneReader {
             }
             byte[] bytes = Nbts.bytes(tag);
             if (bytes.length > SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()) {
-                notes.accept("the entity " + entity.getType().builtInRegistryHolder().key().location() + " is "
-                        + bytes.length + " bytes, over the " + SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get() + " of structures.maxDataBytes: left out");
+                notes.accept(Notice.of("job.entity_too_big_out",
+                        "the entity %1$s is %2$s bytes, over the %3$s of structures.maxDataBytes: left out",
+                        entity.getType().builtInRegistryHolder().key().location(), bytes.length,
+                        SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()));
                 return;
             }
             double x = clamp(entity.getX() - zone.minX(), sizeX);
@@ -245,7 +255,7 @@ final class ZoneReader {
         } catch (ProcessorFailure e) {
             throw e;
         } catch (RuntimeException e) {
-            notes.accept("an entity could not be saved (" + e + "): left out");
+            notes.accept(Notice.of("job.entity_failed_out", "an entity could not be saved (%1$s): left out", e));
         }
     }
 

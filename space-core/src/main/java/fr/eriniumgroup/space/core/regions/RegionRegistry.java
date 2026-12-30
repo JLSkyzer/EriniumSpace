@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.regions;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.internal.Refused;
@@ -49,7 +50,7 @@ public final class RegionRegistry {
     private final ToIntFunction<Id> lawVersion;
     private final Map<UUID, RegionImpl> regions = new LinkedHashMap<>();
     private final Map<Id, Dimension> dimensions = new HashMap<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
     private long revision;
 
     /** @param lawVersion la version actuelle d'une loi de mouvement, pour les ancrages écrits */
@@ -61,13 +62,14 @@ public final class RegionRegistry {
                 try {
                     index(Wire.read(bytes, in -> decode(UUID.fromString(id), in)));
                 } catch (IOException | RuntimeException e) {
-                    problems.add("region " + id + " is unreadable and ignored: " + e.getMessage());
+                    problems.add(Notice.of("data.region", "region %1$s is unreadable and ignored: %2$s", id,
+                            e.getMessage()));
                 }
             });
         }
     }
 
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 
@@ -269,7 +271,7 @@ public final class RegionRegistry {
         Id type = Wire.id(in);
         Id dimension = Wire.id(in);
         int count = in.readInt();
-        if (count < 1 || count > 100_000) {
+        if (count < 1 || count > in.available()) {
             throw new IOException("invalid box count " + count);
         }
         List<Box> boxes = new ArrayList<>();

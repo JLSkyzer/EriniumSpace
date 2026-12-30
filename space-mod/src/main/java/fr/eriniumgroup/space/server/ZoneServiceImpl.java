@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.core.Notice;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.Entity;
 import fr.eriniumgroup.space.EriniumSpace;
@@ -89,7 +90,7 @@ final class ZoneServiceImpl implements ZoneService {
      * {@code anchor} est la forme courante de sa place : la même avant et après un redémarrage.
      */
     private record Entry(ZoneRecord record, Anchor anchor, ZoneShape shape,
-            @Nullable Function<MotionContext, Pose> law, @Nullable String problem) {
+            @Nullable Function<MotionContext, Pose> law, @Nullable Notice problem) {
     }
 
     /** Une zone placée à un instant ; {@code world} : la dimension dont sa place est en blocs, sinon l'espace. */
@@ -154,18 +155,19 @@ final class ZoneServiceImpl implements ZoneService {
         reloads++;
     }
 
-    List<String> problems() {
-        List<String> problems = new ArrayList<>(registry.problems());
+    List<Notice> problems() {
+        List<Notice> problems = new ArrayList<>(registry.problems());
         problems.addAll(packs.problems());
         for (ZoneRecord zone : packs.zones().values()) {
             if (types.zoneTypes.get(zone.type()).isEmpty()) {
-                problems.add("zone " + zone.id() + " of a data pack has the unknown type " + zone.type());
+                problems.add(Notice.of("data.pack_zone_type", "zone %1$s of a data pack has the unknown type %2$s",
+                        zone.id(), zone.type()));
             }
         }
         for (ZoneRecord zone : records()) {
-            String problem = entry(zone).problem();
+            Notice problem = entry(zone).problem();
             if (problem != null) {
-                problems.add("zone " + zone.id() + ": " + problem);
+                problems.add(Notice.of("data.zone_file", "zone %1$s: %2$s", zone.id(), problem));
             }
         }
         return problems;
@@ -490,17 +492,20 @@ final class ZoneServiceImpl implements ZoneService {
         ZoneShape unread = new Unread(record.shape(), record.shapeParams());
         ZoneShape.Factory factory = types.zoneShapes.get(record.shape()).orElse(null);
         if (factory == null) {
-            return new Entry(record, anchor, unread, law, "unknown shape " + record.shape() + ": kept, contains nothing");
+            return new Entry(record, anchor, unread, law,
+                    Notice.of("data.shape_unknown", "unknown shape %1$s: kept, contains nothing", record.shape()));
         }
         try {
             if (record.shapeVersion() > factory.version()) {
-                return new Entry(record, anchor, unread, law, "shape written by a newer version: kept, contains nothing");
+                return new Entry(record, anchor, unread, law,
+                        Notice.of("data.shape_newer", "shape written by a newer version: kept, contains nothing"));
             }
             String params = record.shapeVersion() < factory.version()
                     ? factory.upgrade(record.shapeParams(), record.shapeVersion()) : record.shapeParams();
             return new Entry(record, anchor, java.util.Objects.requireNonNull(factory.read(params), "shape"), law, null);
         } catch (RuntimeException e) {
-            return new Entry(record, anchor, unread, law, "unreadable shape, contains nothing: " + e.getMessage());
+            return new Entry(record, anchor, unread, law,
+                    Notice.of("data.shape_unreadable", "unreadable shape, contains nothing: %1$s", e.getMessage()));
         }
     }
 

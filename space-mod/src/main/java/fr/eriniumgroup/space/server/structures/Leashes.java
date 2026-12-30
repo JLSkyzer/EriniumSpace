@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server.structures;
 
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import java.util.HashMap;
 import java.util.List;
@@ -65,7 +66,7 @@ final class Leashes {
      * @param sameWorld un déplacement qui reste dans son monde : un nœud laissé dehors y est encore
      */
     static void encode(CompoundTag entity, Box zone, Map<UUID, Integer> holders, boolean move, boolean sameWorld,
-            Consumer<String> notes) {
+            Consumer<Notice> notes) {
         if (entity.hasUUID("UUID")) {
             Integer number = holders.get(entity.getUUID("UUID"));
             if (number != null) {
@@ -92,8 +93,8 @@ final class Leashes {
                 }
                 written.putBoolean(KEEP, true);
             } else {
-                notes.accept("the leash of a " + entity.getString("id")
-                        + " is held outside the zone: it is not carried");
+                notes.accept(Notice.of("job.leash_outside",
+                        "the leash of a %1$s is held outside the zone: it is not carried", entity.getString("id")));
             }
             if (written == null) {
                 entity.remove(LEASH);
@@ -111,7 +112,7 @@ final class Leashes {
      * @param numbers l'identité de l'entité de ce numéro, la même à chaque appel d'un travail
      */
     static void decode(CompoundTag entity, java.util.function.Function<int[], BlockPos> knot, IntFunction<UUID> numbers,
-            Consumer<String> notes) {
+            Consumer<Notice> notes) {
         if (entity.contains(HOLDER_ID, Tag.TAG_INT)) {
             entity.putUUID("UUID", numbers.apply(entity.getInt(HOLDER_ID)));
             entity.remove(HOLDER_ID);
@@ -134,8 +135,8 @@ final class Leashes {
             } else {
                 // Une place absolue d'un autre monde (une structure importée) : rien ne la porte.
                 entity.remove(LEASH);
-                notes.accept("the leash of a " + entity.getString("id")
-                        + " is not carried: the creature is placed free");
+                notes.accept(Notice.of("job.leash_lost",
+                        "the leash of a %1$s is not carried: the creature is placed free", entity.getString("id")));
             }
         }
         forPassengers(entity, each -> decode(each, knot, numbers, notes));

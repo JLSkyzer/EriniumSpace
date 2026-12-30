@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.universe;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.internal.Wire;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.Records;
@@ -66,7 +67,7 @@ public final class SurfaceStates {
     private final Records store;
     private final Map<String, Entry> entries = new TreeMap<>();
     private final Map<String, String> laws = new TreeMap<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
     /** Les noms dont le support garde un enregistrement qu'on ne sait pas lire : jamais récrits ni effacés. */
     private final Set<String> untouchable = new HashSet<>();
 
@@ -89,7 +90,8 @@ public final class SurfaceStates {
                         default -> throw new IOException("unknown shard " + shard);
                     }
                 } catch (IOException | RuntimeException e) {
-                    problems.add("surface state " + name + " is unreadable and ignored: " + e.getMessage());
+                    problems.add(Notice.of("data.surface", "surface state %1$s is unreadable and ignored: %2$s", name,
+                            e.getMessage()));
                     untouchable.add(shard + "/" + name);
                 }
             });
@@ -97,7 +99,7 @@ public final class SurfaceStates {
     }
 
     /** {@return ce qui n'a pas pu être relu, une ligne par enregistrement} */
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 

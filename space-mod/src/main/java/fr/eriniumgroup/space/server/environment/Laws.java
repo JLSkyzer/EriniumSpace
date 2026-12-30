@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.server.environment;
 
 import fr.eriniumgroup.space.api.environment.LeakLaw;
+import fr.eriniumgroup.space.api.environment.RefillRule;
 import fr.eriniumgroup.space.api.environment.StarlightLaw;
 import fr.eriniumgroup.space.api.environment.SunlightLaw;
 import fr.eriniumgroup.space.api.environment.TemperatureLaw;
@@ -27,6 +28,7 @@ public final class Laws {
     private final Function<Id, SunlightLaw> sunlights;
     private final Function<Id, StarlightLaw> starlights;
     private final Function<Id, LeakLaw> leaks;
+    private final Function<Id, RefillRule> refills;
     private final BiConsumer<Id, Throwable> onError;
 
     /**
@@ -34,14 +36,17 @@ public final class Laws {
      * @param sunlights    de même
      * @param starlights   de même
      * @param leaks        de même
+     * @param refills      de même
      * @param onError      reçoit ce qui manque ou échoue
      */
     public Laws(Function<Id, TemperatureLaw> temperatures, Function<Id, SunlightLaw> sunlights,
-            Function<Id, StarlightLaw> starlights, Function<Id, LeakLaw> leaks, BiConsumer<Id, Throwable> onError) {
+            Function<Id, StarlightLaw> starlights, Function<Id, LeakLaw> leaks, Function<Id, RefillRule> refills,
+            BiConsumer<Id, Throwable> onError) {
         this.temperatures = temperatures;
         this.sunlights = sunlights;
         this.starlights = starlights;
         this.leaks = leaks;
+        this.refills = refills;
         this.onError = onError;
     }
 
@@ -115,6 +120,11 @@ public final class Laws {
         double moved = leak.perSecond() * leak.seconds();
         return leak.inside() > leak.outside() ? Math.max(leak.outside(), leak.inside() - moved)
                 : Math.min(leak.outside(), leak.inside() + moved);
+    }
+
+    /** {@return la règle de remplissage d'un mod choisie ici, ou {@code null} : l'air revient aussitôt} */
+    public RefillRule refill(SettingPlace here) {
+        return chosen(SpaceConfig.REFILL_RULE, here, "eriniumspace:instant", refills);
     }
 
     private static Id id(Setting<String> setting, SettingPlace here) {

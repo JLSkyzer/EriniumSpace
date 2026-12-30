@@ -605,7 +605,12 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   plus que l'énergie de la traînée).
 - [x] Reste de A9 (ensembles amarrés d'un bloc, reprise après arrêt), compléments A34 (entités non vivantes), A35
   (palette, changements naturels, neige), A38 (données de plus de 1 Mio), section « Limits » de `MODDING.md` réécrite.
-- Restes à nous, dits dans l'audit : `VesselState` fermée, 2^26 places par plan, lots 5 à 10 (section B).
+- [x] Restes de la levée des limites (30/12) : motif d'un cratère en attente, messages des travaux et des données traduits,
+  bateau qui tombe, section de chunk remplacée, `VesselState.Custom`, plafonds fixes (plans, météorites, parcelles,
+  régions), attente du disque avant de clore les journaux, `RefillRule`. Choix 60 à 64.
+- [ ] Essai instable `anEntryFollowsWhatTheBodyWritesAndWhatAModDecides` : cause non établie, pas reproduit ; l'essai dit
+  maintenant la suite des vitesses quand il tombe.
+- Restes à nous, dits dans l'audit : format d'un plan (un tableau Java : 2^31 places, 65 536 états), lots 5 à 10.
 - [x] Ajouts trouvés en vérifiant : météo d'un monde sans ciel, changement de type d'un monde (`setStem`).
 - [x] Film « Limites levées » (30/12, `tools/film-limites.cmd`). Trouvé en tournant et corrigé : un cratère dépassant
   le fond du monde n'était jamais posé (`CraterPlan`, essai `aCraterReachingBelowTheWorldIsStillDug`).

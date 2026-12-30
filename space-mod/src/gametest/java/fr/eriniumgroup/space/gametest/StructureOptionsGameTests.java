@@ -99,7 +99,7 @@ public final class StructureOptionsGameTests {
     private static void done(GameTestHelper helper, StructureJob<?> job) {
         helper.assertTrue(job != null, "the step before did not submit the job");
         helper.assertTrue(job.state() == StructureJob.State.DONE, "the job is " + job.state() + ": "
-                + job.failure().orElse("running"));
+                + job.failure().map(Object::toString).orElse("running"));
     }
 
     /** Un traitement change ou retire blocs et entités, en capture puis en pose ; le plan se relit. */
@@ -178,7 +178,7 @@ public final class StructureOptionsGameTests {
                 .thenWaitUntil(() -> helper.assertTrue(placed[1] != null && placed[1].state() == StructureJob.State.FAILED,
                         "the broken processor left the job " + placed[1].state()))
                 .thenExecute(() -> {
-                    helper.assertTrue(placed[1].failure().orElse("").contains("processor")
+                    helper.assertTrue(placed[1].failure().map(Object::toString).orElse("").contains("processor")
                             && level.getBlockState(to.offset(0, 3, 0)).isAir(), "failure: " + placed[1].failure());
                     wipe(level, box(from, 4, 4, 8));
                     structures.delete(id);

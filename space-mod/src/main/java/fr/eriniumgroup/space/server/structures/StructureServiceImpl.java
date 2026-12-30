@@ -18,6 +18,7 @@ import fr.eriniumgroup.space.api.structures.StructureService;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.blueprint.Blueprint;
 import fr.eriniumgroup.space.core.blueprint.BlueprintCodec;
 import fr.eriniumgroup.space.core.coordinates.Box;
@@ -50,6 +51,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -96,7 +98,7 @@ public final class StructureServiceImpl implements StructureService {
     private final Placements placements = new Placements(this);
     private final List<Work> active = new ArrayList<>();
     private final Deque<Work> finished = new ArrayDeque<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
     private final List<Awaiting> awaiting = new ArrayList<>();
 
     /** Ce que devient le journal d'un travail fini quand tous ses mondes sont sauvegardés. */
@@ -146,7 +148,7 @@ public final class StructureServiceImpl implements StructureService {
     }
 
     /** Ce que le registre et les fichiers ne savent pas dire d'un plan, relevé au démarrage. */
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 
@@ -215,15 +217,33 @@ public final class StructureServiceImpl implements StructureService {
         settle();
     }
 
+    /** {@return les travaux dont le journal attend ce monde} */
+    public Set<UUID> awaiting(Id dimension) {
+        return awaiting.stream().filter(each -> each.unsaved().contains(dimension)).map(Awaiting::job)
+                .collect(Collectors.toSet());
+    }
+
     /**
-     * Un monde vient d'être sauvegardé (l'événement de sauvegarde de Minecraft : automatique, {@code /save-all}, arrêt). Les
-     * journaux qui n'attendaient plus que lui sont clos.
+     * Ce monde est sur le disque : les journaux qui n'attendaient plus que lui sont clos.
      *
      * @param dimension le monde
      */
     public void saved(Id dimension) {
+        saved(dimension, awaiting(dimension));
+    }
+
+    /**
+     * Ce monde est sur le disque tel qu'il était quand ces travaux l'attendaient : un travail fini depuis attend la
+     * sauvegarde suivante.
+     *
+     * @param dimension le monde
+     * @param jobs      les travaux qui attendaient à ce moment
+     */
+    public void saved(Id dimension, Set<UUID> jobs) {
         for (Awaiting each : awaiting) {
-            each.unsaved().remove(dimension);
+            if (jobs.contains(each.job())) {
+                each.unsaved().remove(dimension);
+            }
         }
         settle();
     }
@@ -303,7 +323,8 @@ public final class StructureServiceImpl implements StructureService {
         } catch (IOException | IllegalArgumentException e) {
             EriniumSpace.LOGGER.error("Space plans: the journal {} of the job {} cannot be read: it is kept, the zone is "
                     + "handed back", file, job, e);
-            problems.add("the undo journal " + file.getFileName() + " cannot be read (" + e.getMessage() + "): kept");
+            problems.add(Notice.of("data.undo_journal", "the undo journal %1$s cannot be read (%2$s): kept",
+                        file.getFileName(), e.getMessage()));
         }
         locks.unlock(job);
         return null;
@@ -414,7 +435,7 @@ public final class StructureServiceImpl implements StructureService {
         try (Stream<Path> list = Files.list(jobs)) {
             journals = list.filter(file -> file.getFileName().toString().endsWith(".undo")).sorted().toList();
         } catch (IOException e) {
-            problems.add("the folder " + jobs + " cannot be read: " + e.getMessage());
+            problems.add(Notice.of("data.folder", "the folder %1$s cannot be read: %2$s", jobs, e.getMessage()));
             EriniumSpace.LOGGER.error("Space plans: {}", problems.get(problems.size() - 1));
             return;
         }
@@ -431,8 +452,9 @@ public final class StructureServiceImpl implements StructureService {
                             // disait, il est gardé.
                             Files.move(file, file.resolveSibling(file.getFileName() + ".incomplete"),
                                     StandardCopyOption.REPLACE_EXISTING);
-                            String problem = "the undo journal " + file.getFileName() + " has a damaged header: kept as "
-                                    + file.getFileName() + ".incomplete";
+                            Notice problem = Notice.of("data.undo_header",
+                                    "the undo journal %1$s has a damaged header: kept as %1$s.incomplete",
+                                    file.getFileName());
                             problems.add(problem);
                             EriniumSpace.LOGGER.error("Space plans: {}", problem);
                         } else {
@@ -443,8 +465,9 @@ public final class StructureServiceImpl implements StructureService {
                     case UNDO -> found.add(new Found(file, contents));
                 }
             } catch (IOException | IllegalArgumentException e) {
-                String problem = "the undo journal " + file.getFileName() + " cannot be used (" + e.getMessage()
-                        + "): left as it is, its zone is NOT locked";
+                Notice problem = Notice.of("data.undo_unused",
+                        "the undo journal %1$s cannot be used (%2$s): left as it is, its zone is NOT locked",
+                        file.getFileName(), e.getMessage());
                 problems.add(problem);
                 EriniumSpace.LOGGER.error("Space plans: {}", problem);
             }
@@ -615,7 +638,7 @@ public final class StructureServiceImpl implements StructureService {
         }
         long volume = plan.volume();
         if (volume > Math.min(Blueprint.MAX_VOLUME, SpaceConfig.STRUCTURES_MAX_VOLUME.get())
-                || plan.entities().size() > Math.min(Blueprint.MAX_ENTITIES, SpaceConfig.STRUCTURES_MAX_ENTITIES.get())) {
+                || plan.entities().size() > SpaceConfig.STRUCTURES_MAX_ENTITIES.get()) {
             throw new SpaceRefusedException(SpaceRefusedException.TOO_LARGE, "the plan holds " + volume + " places and "
                     + plan.entities().size() + " entities, over structures.maxVolume or structures.maxEntities");
         }
@@ -780,12 +803,8 @@ public final class StructureServiceImpl implements StructureService {
         @Override
         public CaptureRequest anchor(String name, BlockPos at) {
             Objects.requireNonNull(name, "name");
-            if (name.isEmpty() || name.length() > Blueprint.MAX_KEY || name.chars().anyMatch(Character::isISOControl)) {
-                throw new IllegalArgumentException("an anchor name is 1 to " + Blueprint.MAX_KEY
-                        + " characters without control characters, got " + name.length());
-            }
-            if (!anchors.containsKey(name) && anchors.size() >= Blueprint.MAX_ANCHORS) {
-                throw new IllegalArgumentException("more than " + Blueprint.MAX_ANCHORS + " anchors");
+            if (name.isEmpty() || name.chars().anyMatch(Character::isISOControl)) {
+                throw new IllegalArgumentException("an anchor name is not empty and holds no control character");
             }
             anchors.put(name, Objects.requireNonNull(at, "at").immutable());
             return this;
@@ -796,16 +815,8 @@ public final class StructureServiceImpl implements StructureService {
             Objects.requireNonNull(key, "key");
             Objects.requireNonNull(value, "value");
             // Refusé ici, à l'appel, et non au bout du travail : le plan n'accepterait pas cette note.
-            if (key.isEmpty() || key.length() > Blueprint.MAX_KEY || key.chars().anyMatch(Character::isISOControl)) {
-                throw new IllegalArgumentException("a meta key is 1 to " + Blueprint.MAX_KEY
-                        + " characters without control characters, got " + key.length());
-            }
-            if (value.length() > Blueprint.MAX_VALUE) {
-                throw new IllegalArgumentException("a meta value of " + value.length() + " characters, at most "
-                        + Blueprint.MAX_VALUE);
-            }
-            if (!meta.containsKey(key) && meta.size() >= Blueprint.MAX_META) {
-                throw new IllegalArgumentException("more than " + Blueprint.MAX_META + " meta entries");
+            if (key.isEmpty() || key.chars().anyMatch(Character::isISOControl)) {
+                throw new IllegalArgumentException("a meta key is not empty and holds no control character");
             }
             meta.put(key, value);
             return this;

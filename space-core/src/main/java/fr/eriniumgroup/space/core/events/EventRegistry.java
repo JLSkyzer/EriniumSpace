@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.events;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.internal.Rows;
 import fr.eriniumgroup.space.core.internal.Wire;
@@ -93,7 +94,7 @@ public final class EventRegistry {
     /** Par type, l'heure d'univers de la dernière fin : l'historique, borné, l'oublie. */
     private final Rows<Double> lastEnds;
     private final Map<UUID, SpaceEventImpl> events = new LinkedHashMap<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
 
     /**
      * @param historyKept combien d'événements terminés on garde
@@ -132,13 +133,14 @@ public final class EventRegistry {
                     SpaceEventImpl event = Wire.read(bytes, in -> decode(UUID.fromString(id), in));
                     events.put(event.id(), event);
                 } catch (IOException | RuntimeException e) {
-                    problems.add("event " + id + " is unreadable and ignored: " + e.getMessage());
+                    problems.add(Notice.of("data.event", "event %1$s is unreadable and ignored: %2$s", id,
+                            e.getMessage()));
                 }
             });
         }
     }
 
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 

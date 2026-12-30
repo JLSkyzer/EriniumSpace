@@ -112,7 +112,7 @@ class DimensionRegistryTest {
         RecordStore again = RecordStore.open(dir);
         DimensionRegistry reopened = new DimensionRegistry(again);
         assertEquals(1, reopened.problems().size());
-        assertTrue(reopened.problems().get(0).contains("t:future"), reopened.problems().toString());
+        assertTrue(reopened.problems().get(0).text().contains("t:future"), reopened.problems().toString());
         assertTrue(reopened.get(Id.parse("t:future")).isEmpty());
         assertEquals(Set.of(MADE), keys(reopened));
         assertArrayEquals(future, again.get(future_key).orElseThrow(), "the record was touched");

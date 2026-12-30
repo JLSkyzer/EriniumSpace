@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server.environment;
 
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.doses.DoseLedger;
 import fr.eriniumgroup.space.core.storage.Records;
 import java.util.List;
@@ -40,7 +41,7 @@ public final class RadiationApplier {
         ledger.decay(perHour, seconds);
     }
 
-    public List<String> problems() {
+    public List<Notice> problems() {
         return ledger.problems();
     }
 }

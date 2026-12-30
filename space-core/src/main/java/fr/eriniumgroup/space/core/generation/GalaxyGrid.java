@@ -11,8 +11,8 @@ import java.util.List;
  * cellule qui commence là).
  */
 public final class GalaxyGrid {
-    /** Le plus grand rayon que {@link #around} accepte : 50 cellules, soit 1 030 301 cellules au plus. */
-    public static final int MAX_RADIUS = 50;
+    /** Le plus grand rayon que {@link #around} accepte : au-delà, ses cellules ne tiennent plus dans une liste. */
+    public static final int MAX_RADIUS = 644;
     /** Au-delà, un indice ne se représente plus exactement dans un réel. */
     private static final double LIMIT = 9.0e15;
 

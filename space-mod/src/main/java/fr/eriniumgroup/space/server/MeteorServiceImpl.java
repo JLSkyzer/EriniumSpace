@@ -5,6 +5,7 @@ import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.meteors.CraterProblem;
 import fr.eriniumgroup.space.api.meteors.Meteor;
 import fr.eriniumgroup.space.api.meteors.MeteorCrater;
 import fr.eriniumgroup.space.api.meteors.MeteorCraterLaw;
@@ -19,6 +20,7 @@ import fr.eriniumgroup.space.api.structures.StructureJob;
 import fr.eriniumgroup.space.api.structures.StructureResult;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.meteors.Ablation;
 import fr.eriniumgroup.space.core.meteors.Trajectory;
@@ -239,6 +241,7 @@ final class MeteorServiceImpl implements MeteorService {
                     : Objects.requireNonNull(Objects.requireNonNull(crater(id), "no such law").crater(impact), "no answer");
         } catch (RuntimeException e) {
             report(id, e);
+            ((MeteorFlight) impact.meteor()).craterLawFailed();
             return Optional.empty();
         }
     }
@@ -247,6 +250,21 @@ final class MeteorServiceImpl implements MeteorService {
         if (broken.add(law)) {
             EriniumSpace.LOGGER.error("The meteor law {} failed; said once", law, error);
         }
+    }
+
+    /** Annonce ce qui ne s'annule pas ; un écouteur qui lève est journalisé. */
+    static void publish(Event event) {
+        try {
+            MinecraftForge.EVENT_BUS.post(event);
+        } catch (RuntimeException e) {
+            EriniumSpace.LOGGER.error("A listener of {} failed", event.getClass().getSimpleName(), e);
+        }
+    }
+
+    @Override
+    public Collection<Meteor> awaitingCrater() {
+        onServerThread();
+        return List.copyOf(waiting);
     }
 
     /** Vrai si aucun écouteur n'a annulé l'événement ; un écouteur qui lève refuse. */
@@ -304,7 +322,9 @@ final class MeteorServiceImpl implements MeteorService {
         flight.loadFor(crater);
         CraterPlan.Filtered filtered = CraterPlan.filter(space, level, crater);
         flight.refused(filtered.refused());
-        String later = filtered.busy() ? "another construction holds the place" : null;
+        // Pourquoi il faut retenter, le cas échéant.
+        CraterProblem later = filtered.busy() ? new CraterProblem(SpaceRefusedException.BUSY,
+                Notice.of("crater.busy", "another construction holds the place"), false) : null;
         if (later == null && filtered.crater().isPresent()) {
             MeteorCrater sorted = filtered.crater().get();
             int perTick = SpaceConfig.METEOR_CRATER_BLOCKS_PER_TICK.at(space.environment().place(level,
@@ -320,16 +340,16 @@ final class MeteorServiceImpl implements MeteorService {
                 if (reason.equals(SpaceRefusedException.UNREACHABLE) || reason.equals(SpaceRefusedException.IN_USE)
                         || reason.equals(SpaceRefusedException.OVERLAP)
                         || reason.equals(SpaceRefusedException.LIMIT_REACHED)) {
-                    later = e.getMessage();
+                    later = new CraterProblem(reason, Failures.notice(e), false);
                 } else {
-                    flight.failed(e.getMessage());
                     waiting.remove(flight);
+                    flight.failed(reason, Failures.notice(e));
                     return;
                 }
             } catch (RuntimeException e) {
                 EriniumSpace.LOGGER.error("Space: the crater of meteor {} cannot be placed", flight.id(), e);
-                flight.failed(String.valueOf(e.getMessage()));
                 waiting.remove(flight);
+                flight.failed(CraterProblem.FAILED, Failures.notice(e));
                 return;
             }
         }
@@ -343,12 +363,14 @@ final class MeteorServiceImpl implements MeteorService {
             flight.placed(null);
             waiting.remove(flight);
         } else if (flight.expired(SpaceConfig.METEOR_CRATER_RETRY_SECONDS.at(flight.place()) * 20L)) {
-            flight.failed(later);
             waiting.remove(flight);
+            flight.failed(later.reason(), later.message());
         } else {
             flight.retryIn(RETRY_TICKS);
             waiting.remove(flight);
             waiting.add(flight);
+            // En dernier : un écouteur peut annuler la météorite.
+            flight.delayed(later.reason(), later.message());
         }
     }
 
@@ -368,8 +390,9 @@ final class MeteorServiceImpl implements MeteorService {
         List.copyOf(flights.values()).stream().filter(flight -> flight.level() == level)
                 .forEach(flight -> flight.end(Meteor.State.CANCELLED));
         List.copyOf(waiting).stream().filter(flight -> flight.level() == level).forEach(flight -> {
-            flight.failed("its world was closed");
             waiting.remove(flight);
+            flight.failed(SpaceRefusedException.UNREACHABLE,
+                    Notice.of("crater.world_closed", "its world was closed"));
         });
     }
 

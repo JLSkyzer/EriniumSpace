@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.universe;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.Dominance;
 import fr.eriniumgroup.space.core.bodies.DominanceRule;
@@ -44,10 +45,15 @@ public final class Universes {
     }
 
     /** Ce qui a été écarté, et pourquoi. */
-    public record Problem(Id id, String message) {
+    public record Problem(Id id, Notice message) {
+        /** {@return ce qui se dit : l'astre et pourquoi il est écarté} */
+        public Notice notice() {
+            return Notice.of("universe.problem", "%1$s: %2$s", id, message);
+        }
+
         @Override
         public String toString() {
-            return id + ": " + message;
+            return notice().text();
         }
     }
 
@@ -78,7 +84,7 @@ public final class Universes {
 
         for (Body body : List.copyOf(known.values())) {
             if (!knownSystems.containsKey(body.system())) {
-                problems.add(new Problem(body.id(), "unknown system " + body.system()));
+                problems.add(new Problem(body.id(), Notice.of("universe.unknown_system", "unknown system %1$s", body.system())));
                 known.remove(body.id());
             }
         }
@@ -94,7 +100,8 @@ public final class Universes {
                     laws.put(body.id(), law);
                 }
             } catch (IllegalArgumentException e) {
-                problems.add(new Problem(body.id(), "invalid motion: " + e.getMessage()));
+                problems.add(new Problem(body.id(),
+                        Notice.of("universe.invalid_motion", "invalid motion: %1$s", e.getMessage())));
                 known.remove(body.id());
             } catch (RuntimeException e) {
                 motions.report(body.motion().type(), e);
@@ -110,7 +117,8 @@ public final class Universes {
             context.poseOf(Ref.body(id));
         }
         for (Id id : looping) {
-            problems.add(new Problem(id, "its motion is part of a loop of references"));
+            problems.add(new Problem(id,
+                    Notice.of("universe.motion_loop", "its motion is part of a loop of references")));
             known.remove(id);
         }
         dropOrphans(known, problems);
@@ -193,7 +201,7 @@ public final class Universes {
             }
         }
         for (Id id : looping) {
-            problems.add(new Problem(id, "its parents form a loop"));
+            problems.add(new Problem(id, Notice.of("universe.parent_loop", "its parents form a loop")));
             bodies.remove(id);
         }
     }
@@ -209,9 +217,11 @@ public final class Universes {
                 }
                 Body parent = bodies.get(body.parent().get());
                 if (parent == null) {
-                    problems.add(new Problem(body.id(), "unknown or refused parent " + body.parent().get()));
+                    problems.add(new Problem(body.id(), Notice.of("universe.unknown_parent",
+                            "unknown or refused parent %1$s", body.parent().get())));
                 } else if (!parent.system().equals(body.system())) {
-                    problems.add(new Problem(body.id(), "parent " + parent.id() + " is in system " + parent.system()));
+                    problems.add(new Problem(body.id(), Notice.of("universe.parent_system", "parent %1$s is in system %2$s",
+                            parent.id(), parent.system())));
                 } else {
                     continue;
                 }
@@ -231,8 +241,9 @@ public final class Universes {
                         .filter(e -> !e.getKey().equals(body.id()) && e.getValue().box().intersects(surface.box()))
                         .map(Map.Entry::getKey).findFirst();
                 if (other.isPresent()) {
-                    problems.add(new Problem(body.id(), "surface " + surface.id() + " overlaps a surface of "
-                            + other.get() + " in " + surface.dimension()));
+                    problems.add(new Problem(body.id(), Notice.of("universe.overlap",
+                            "surface %1$s overlaps a surface of %2$s in %3$s", surface.id(), other.get(),
+                            surface.dimension())));
                     trimmed = (trimmed == null ? body.toBuilder() : trimmed).withoutSurface(surface.id());
                 } else {
                     there.add(Map.entry(body.id(), surface));

@@ -16,6 +16,7 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.api.chunks.ChunkHold;
 import fr.eriniumgroup.space.api.ownership.OwnerLimit;
 import fr.eriniumgroup.space.core.Label;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.coordinates.Pose;
@@ -666,8 +667,8 @@ final class RegionServiceImpl implements RegionService {
     }
 
     /** Les fichiers écartés au chargement. */
-    List<String> problems() {
-        List<String> all = new ArrayList<>(registry.problems());
+    List<Notice> problems() {
+        List<Notice> all = new ArrayList<>(registry.problems());
         all.addAll(cells.problems());
         return all;
     }

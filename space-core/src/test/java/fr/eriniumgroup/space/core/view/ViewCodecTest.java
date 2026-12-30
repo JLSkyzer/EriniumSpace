@@ -50,6 +50,7 @@ class ViewCodecTest {
                         new Id("test", "planner"), "{\"a\":1}", 3),
                 new VesselState.Travelling(Optional.empty(), orbit, 10, 20, POSE, new Id("test", "planner"), "{}", 0),
                 new VesselState.Free(ANCHOR), new VesselState.Driven(POSE),
+                new VesselState.Custom(new Id("test", "captured"), ANCHOR, "{}", 4),
                 new VesselState.Flying(Ref.body(HOME), new Vec3d(1, 2, 3), new Quat(0, 1, 0, 0), new Vec3d(4, 5, 6),
                         new WorldPos(new Id("test", "flight"), new Vec3d(7, 8, 9), Quat.IDENTITY)));
         for (VesselState state : states) {

@@ -70,6 +70,12 @@ public interface Meteor {
     Optional<String> craterFailure();
 
     /**
+     * {@return ce qui empêche son cratère : présent tant qu'il attend (retenté par le moteur) et après son abandon,
+     * vide dès qu'il est posé} Annoncé par {@link MeteorCraterEvent}.
+     */
+    Optional<CraterProblem> craterProblem();
+
+    /**
      * La déplace. Sans effet sur une météorite qui ne vole plus.
      *
      * @param position en blocs

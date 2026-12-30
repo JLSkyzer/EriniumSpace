@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.fleet;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
@@ -62,7 +63,7 @@ public final class Fleet {
     private final Set<UUID> replaced = new HashSet<>();
     private final Map<UUID, Passage> passages = new HashMap<>();
     private final Map<UUID, Convoy> convoys = new HashMap<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
 
     public Fleet(Records store, SaveRules rules) {
         this.store = store;
@@ -72,7 +73,8 @@ public final class Fleet {
                 try {
                     index(Wire.read(bytes, in -> decode(UUID.fromString(id), in)));
                 } catch (IOException | RuntimeException e) {
-                    problems.add("vessel " + id + " is unreadable and ignored: " + e.getMessage());
+                    problems.add(Notice.of("data.vessel", "vessel %1$s is unreadable and ignored: %2$s", id,
+                            e.getMessage()));
                 }
             });
         }
@@ -83,7 +85,8 @@ public final class Fleet {
                 try {
                     passages.put(UUID.fromString(id), Wire.read(bytes, in -> passage(UUID.fromString(id), in)));
                 } catch (IOException | RuntimeException e) {
-                    problems.add("passage of vessel " + id + " is unreadable and ignored: " + e.getMessage());
+                    problems.add(Notice.of("data.passage", "passage of vessel %1$s is unreadable and ignored: %2$s", id,
+                            e.getMessage()));
                 }
             });
         }
@@ -92,7 +95,8 @@ public final class Fleet {
                 try {
                     convoys.put(UUID.fromString(id), Wire.read(bytes, Fleet::convoy));
                 } catch (IOException | RuntimeException e) {
-                    problems.add("convoy of vessel " + id + " is unreadable and ignored: " + e.getMessage());
+                    problems.add(Notice.of("data.convoy", "convoy of vessel %1$s is unreadable and ignored: %2$s", id,
+                            e.getMessage()));
                 }
             });
         }
@@ -213,7 +217,7 @@ public final class Fleet {
                 try {
                     keys.add(UUID.fromString(id));
                 } catch (IllegalArgumentException e) {
-                    problems.add("body " + id + " of " + table + " is unreadable and ignored");
+                    problems.add(Notice.of("data.body", "body %1$s of %2$s is unreadable and ignored", id, table));
                 }
             });
         }
@@ -247,7 +251,7 @@ public final class Fleet {
         return abandoned.contains(body);
     }
 
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 
@@ -424,6 +428,12 @@ public final class Fleet {
         } else if (state instanceof VesselState.Free free) {
             out.writeByte(3);
             Wire.anchor(out, free.anchor(), law -> Math.max(rules.motionVersion(law), -1));
+        } else if (state instanceof VesselState.Custom custom) {
+            out.writeByte(6);
+            Wire.id(out, custom.type());
+            Wire.anchor(out, custom.anchor(), law -> Math.max(rules.motionVersion(law), -1));
+            Wire.text(out, custom.params());
+            out.writeInt(custom.version());
         } else if (state instanceof VesselState.Flying flying) {
             out.writeByte(5);
             Wire.id(out, flying.around().kind());
@@ -480,7 +490,8 @@ public final class Fleet {
             try {
                 return new Destination(type, rules.upgradeKey(type, key, written));
             } catch (RuntimeException e) {
-                problems.add("destination " + type + " " + key + " could not be converted: " + e);
+                problems.add(Notice.of("data.destination", "destination %1$s %2$s could not be converted: %3$s",
+                        type, key, e));
             }
         }
         kept.put(saved, written);
@@ -510,6 +521,7 @@ public final class Fleet {
             case 4 -> new VesselState.Driven(Wire.pose(in));
             case 5 -> new VesselState.Flying(new Ref(Wire.id(in), Wire.text(in)), Wire.vec(in), Wire.quat(in),
                     Wire.vec(in), Wire.worldPos(in));
+            case 6 -> new VesselState.Custom(Wire.id(in), Wire.anchor(in), Wire.text(in), in.readInt());
             default -> throw new IOException("unknown vessel state " + tag);
         };
         List<CrewMember> crew = new ArrayList<>();

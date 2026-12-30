@@ -9,6 +9,7 @@ import fr.eriniumgroup.space.api.vessels.VesselType;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
@@ -180,19 +181,19 @@ final class Flights {
         readWith = limits;
         Map<Id, FlightZone> usable = new LinkedHashMap<>();
         Set<Id> systems = new HashSet<>();
-        List<String> problems = new ArrayList<>();
+        List<Notice> problems = new ArrayList<>();
         Definitions.flightZones().forEach((file, zone) -> {
-            Optional<String> problem = problem(zone, universe, usable.keySet(), systems);
+            Optional<Notice> problem = problem(zone, universe, usable.keySet(), systems);
             if (problem.isPresent()) {
-                problems.add("flight zone " + file + ": " + problem.get());
+                problems.add(Notice.of("data.flight_zone_file", "flight zone %1$s: %2$s", file, problem.get()));
             } else {
                 usable.put(zone.dimension(), zone);
                 systems.add(zone.system());
             }
         });
-        for (String problem : problems) {
-            if (told.add(problem)) {
-                EriniumSpace.LOGGER.error("Refused {}", problem);
+        for (Notice problem : problems) {
+            if (told.add(problem.text())) {
+                EriniumSpace.LOGGER.error("Refused {}", problem.text());
             }
         }
         Definitions.flightProblems(problems);
@@ -217,35 +218,37 @@ final class Flights {
         return zone.grouping().recenterHeight().orElseGet(SpaceConfig.RECENTER_HEIGHT::get);
     }
 
-    private Optional<String> problem(FlightZone zone, Universe universe, Set<Id> dimensions, Set<Id> systems) {
+    private Optional<Notice> problem(FlightZone zone, Universe universe, Set<Id> dimensions, Set<Id> systems) {
         double join = join(zone);
         double split = split(zone);
         double radius = radius(zone);
         // Les distances ne contraignent que le rangement du moteur : celui d'un mod répond de ses cases.
         boolean ours = zone.grouping().arrangement().isEmpty();
         ServerLevel level = Convert.level(space.server(), zone.dimension());
-        String said = null;
+        Notice said = null;
         if (level == null) {
-            said = "this server has no dimension " + zone.dimension();
+            said = Notice.of("flight.no_dimension", "this server has no dimension %1$s", zone.dimension());
         } else if (dimensions.contains(zone.dimension()) || systems.contains(zone.system())) {
-            said = "another zone already takes its dimension or its system";
+            said = Notice.of("flight.taken", "another zone already takes its dimension or its system");
         } else if (universe.bodies().stream().anyMatch(body -> body.surfaces().stream()
                 .anyMatch(surface -> surface.dimension().equals(zone.dimension())))) {
-            said = zone.dimension() + " is the world of a surface";
+            said = Notice.of("flight.surface_world", "%1$s is the world of a surface", zone.dimension());
         } else if (!ours && EriniumSpace.registrations().flightArrangements
                 .get(zone.grouping().arrangement().get()).isEmpty()) {
-            said = "no flight arrangement " + zone.grouping().arrangement().get() + " is declared";
+            said = Notice.of("flight.no_arrangement", "no flight arrangement %1$s is declared",
+                    zone.grouping().arrangement().get());
         } else if (ours && !(join < split && split < zone.near())) {
-            said = "flight.joinDistance < flight.splitDistance < near is required: " + join + ", " + split + ", "
-                    + zone.near();
+            said = Notice.of("flight.distances", "flight.joinDistance < flight.splitDistance < near is required: "
+                    + "%1$s, %2$s, %3$s", join, split, zone.near());
         } else if (ours && !(zone.cellSpacing() - 2 * radius - 2 * split > zone.far())) {
-            said = "cell_spacing - 2 * flight.recenterRadius - 2 * flight.splitDistance must be over 'far': "
-                    + zone.cellSpacing() + " - " + 2 * radius + " - " + 2 * split + " is not over " + zone.far();
+            said = Notice.of("flight.spacing", "cell_spacing - 2 * flight.recenterRadius - 2 * flight.splitDistance "
+                    + "must be over 'far': %1$s - %2$s - %3$s is not over %4$s", zone.cellSpacing(), 2 * radius, 2 * split,
+                    zone.far());
         } else if (zone.height() - LEAST_MARGIN < level.getMinBuildHeight()
                 || zone.height() >= level.getMaxBuildHeight()) {
-            said = "height " + zone.height() + " must stay " + LEAST_MARGIN + " blocks over the floor "
-                    + level.getMinBuildHeight() + " and under the roof " + level.getMaxBuildHeight()
-                    + " of the dimension";
+            said = Notice.of("flight.height", "height %1$s must stay %2$s blocks over the floor %3$s and under the "
+                    + "roof %4$s of the dimension", zone.height(), LEAST_MARGIN, level.getMinBuildHeight(),
+                    level.getMaxBuildHeight());
         }
         return Optional.ofNullable(said);
     }

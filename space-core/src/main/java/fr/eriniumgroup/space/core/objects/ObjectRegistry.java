@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.core.objects;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
@@ -87,7 +88,7 @@ public final class ObjectRegistry {
     private final Map<Id, Grid> grids = new HashMap<>();
     private final Map<Ref, Group> groups = new HashMap<>();
     private final NavigableMap<Double, Set<UUID>> expiries = new TreeMap<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
 
     public ObjectRegistry(Records store, double cellSize, Rules rules) {
         if (!(cellSize > 0)) {
@@ -101,13 +102,14 @@ public final class ObjectRegistry {
                 try {
                     index(Wire.read(bytes, in -> decode(UUID.fromString(id), in)));
                 } catch (IOException | RuntimeException e) {
-                    problems.add("object " + id + " is unreadable and ignored: " + e.getMessage());
+                    problems.add(Notice.of("data.object", "object %1$s is unreadable and ignored: %2$s", id,
+                            e.getMessage()));
                 }
             });
         }
     }
 
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 

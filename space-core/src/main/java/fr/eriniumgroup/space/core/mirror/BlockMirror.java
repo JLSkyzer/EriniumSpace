@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.core.mirror;
 
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
@@ -51,7 +52,7 @@ public final class BlockMirror {
         store.commit(transaction);
     }
 
-    public Map<CellPos, MirrorCell> load(UUID region, List<String> problems) {
+    public Map<CellPos, MirrorCell> load(UUID region, List<Notice> problems) {
         Map<CellPos, MirrorCell> cells = new LinkedHashMap<>();
         for (String shard : shards(region)) {
             store.readShard(TABLE, shard).forEach((id, bytes) -> {
@@ -60,7 +61,8 @@ public final class BlockMirror {
                     cells.put(new CellPos(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
                             Integer.parseInt(parts[2])), MirrorCell.decode(bytes));
                 } catch (IllegalArgumentException | ArrayIndexOutOfBoundsException e) {
-                    problems.add("mirror cell " + id + " of region " + region + ": " + e.getMessage());
+                    problems.add(Notice.of("data.mirror_cell", "mirror cell %1$s of region %2$s: %3$s", id, region,
+                            e.getMessage()));
                 }
             });
         }

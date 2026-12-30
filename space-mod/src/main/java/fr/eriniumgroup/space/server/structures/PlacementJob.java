@@ -11,6 +11,7 @@ import fr.eriniumgroup.space.api.structures.StructureProgressEvent;
 import fr.eriniumgroup.space.api.structures.StructureResult;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.blueprint.Blueprint;
 import fr.eriniumgroup.space.core.blueprint.Mirror;
 import fr.eriniumgroup.space.core.blueprint.Transform;
@@ -19,6 +20,7 @@ import fr.eriniumgroup.space.core.structures.BatchSizer;
 import fr.eriniumgroup.space.core.structures.Pacing;
 import fr.eriniumgroup.space.core.structures.UndoJournal;
 import fr.eriniumgroup.space.server.BlockGuard;
+import fr.eriniumgroup.space.server.Failures;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
@@ -106,7 +108,7 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     private Spec spec;
     private final Path file;
     private final List<UUID> holds = new ArrayList<>();
-    private final List<String> skipped = new ArrayList<>();
+    private final List<Notice> skipped = new ArrayList<>();
     private final Map<String, Integer> unknownBlocks = new TreeMap<>();
     private final List<UndoJournal.Batch> done = new ArrayList<>();
     private final CompletableFuture<StructureResult> result = new CompletableFuture<>();
@@ -143,7 +145,7 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     private Phase phase;
     private State finalState = State.FAILED;
     @Nullable
-    private String failure;
+    private Notice failure;
     @Nullable
     private Item pending;
     @Nullable
@@ -226,12 +228,12 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     }
 
     @Override
-    public Optional<String> failure() {
+    public Optional<Notice> failure() {
         return Optional.ofNullable(failure);
     }
 
     @Override
-    public List<String> notes() {
+    public List<Notice> notes() {
         service.onServerThread();
         return List.copyOf(skipped);
     }
@@ -359,7 +361,7 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     private ServerLevel require(Id dimension) {
         ServerLevel level = level(dimension);
         if (level == null) {
-            throw new IllegalStateException("the world " + dimension + " is gone");
+            throw new Failures.Known(Notice.of("job.world_gone", "the world %1$s is gone", dimension));
         }
         return level;
     }
@@ -372,7 +374,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         }
         int most = SpaceConfig.STRUCTURES_CHUNK_WAIT_TICKS.get();
         if (++waiting > most) {
-            throw new IllegalStateException("the chunks of the zone were not loaded for " + most + " ticks");
+            throw new Failures.Known(Notice.of("job.chunks_not_loaded", "the chunks of the zone were not loaded for %1$s ticks",
+                    most));
         }
         return false;
     }
@@ -484,8 +487,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             try {
                 pending.written().join();
             } catch (CompletionException e) {
-                throw new IllegalStateException("the undo journal cannot be written: "
-                        + (e.getCause() != null ? e.getCause().getMessage() : e.getMessage()), e);
+                throw new Failures.Known(Notice.of("job.journal_unwritable", "the undo journal cannot be written: %1$s",
+                        e.getCause() != null ? e.getCause().getMessage() : e.getMessage()), e);
             }
             Item item = pending;
             pending = null;
@@ -542,13 +545,15 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
                 Math.min(progress(), 0.999));
         try {
             if (MinecraftForge.EVENT_BUS.post(event)) {
-                failure = "a listener cancelled the job at " + (int) (progress() * 100) + "%";
+                failure = Notice.of("job.cancelled_at", "a listener cancelled the job at %1$s%%",
+                        (int) (progress() * 100));
                 beginRollback(State.FAILED, failure);
                 return true;
             }
         } catch (RuntimeException e) {
             EriniumSpace.LOGGER.error("A listener of StructureProgressEvent failed: the job is undone", e);
-            failure = "a listener of StructureProgressEvent failed (" + e + "): the job is undone";
+            failure = Notice.of("job.listener_failed",
+                    "a listener of StructureProgressEvent failed (%1$s): the job is undone", e);
             beginRollback(State.FAILED, failure);
             return true;
         }
@@ -597,8 +602,9 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
                     phase = Phase.ERASING;
                     cursor = 0;
                     if (riders > 0) {
-                        skipped.add(riders + " player(s) riding an entity of the zone were set down where they stood: a "
-                                + "player is never moved");
+                        skipped.add(Notice.of("job.riders_set_down",
+                                "%1$s player(s) riding an entity of the zone were set down where they stood: a player is "
+                                        + "never moved", riders));
                     }
                     return journalOnly(new UndoJournal.PhaseDone(0));
                 }
@@ -795,7 +801,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             try {
                 tag = Nbts.tag(data.nbt());
             } catch (IllegalArgumentException e) {
-                skipped.add("an entity of the plan cannot be read (" + e.getMessage() + "): not placed");
+                skipped.add(Notice.of("job.plan_entity_unreadable", "an entity of the plan cannot be read (%1$s): not placed",
+                        e.getMessage()));
                 continue;
             }
             if (spec.options().processor() != null) {
@@ -807,8 +814,9 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             }
             Entity entity = make(level, tag, data.x(), data.y(), data.z());
             if (entity == null) {
-                skipped.add("an entity of type " + tag.getString("id")
-                        + " is unknown to this server or cannot be created: not placed");
+                skipped.add(Notice.of("job.entity_unknown",
+                        "an entity of type %1$s is unknown to this server or cannot be created: not placed",
+                        tag.getString("id")));
                 continue;
             }
             entity.getSelfAndPassengers().forEach(each -> created.add(each.getUUID()));
@@ -823,7 +831,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
                 if (target.tryAddFreshEntityWithPassengers(entity)) {
                     entities++;
                 } else {
-                    skipped.add("an entity of type " + EntityType.getKey(entity.getType()) + " could not be added: not placed");
+                    skipped.add(Notice.of("job.entity_not_added", "an entity of type %1$s could not be added: not placed",
+                            EntityType.getKey(entity.getType())));
                 }
             }
         });
@@ -843,13 +852,14 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
                 players++;
             } else if (!entity.isRemoved() && !entity.isPassenger() && StructureServiceImpl.inside(zone, null, entity)) {
                 if (found.size() >= max) {
-                    throw new IllegalStateException("more than " + max + " entities in the zone (structures.maxEntities)");
+                    throw new Failures.Known(Notice.of("job.too_many_entities",
+                            "more than %1$s entities in the zone (structures.maxEntities)", max));
                 }
                 found.add(entity.getUUID());
             }
         }
         if (players > 0) {
-            skipped.add(players + " player(s) in the zone are never moved");
+            skipped.add(Notice.of("job.players_not_moved", "%1$s player(s) in the zone are never moved", players));
         }
         Map<UUID, Entity> all = new LinkedHashMap<>();
         found.forEach(uuid -> all.put(uuid, source.getEntity(uuid)));
@@ -882,13 +892,14 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             String type = String.valueOf(EntityType.getKey(entity.getType()));
             CompoundTag tag = new CompoundTag();
             if (!entity.save(tag)) {
-                skipped.add("the entity " + type + " does not save: left where it is");
+                skipped.add(Notice.of("job.entity_unsaved_left", "the entity %1$s does not save: left where it is", type));
                 continue;
             }
             byte[] original = Nbts.bytes(tag);
             if (original.length > SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()) {
-                skipped.add("the entity " + type + " is " + original.length + " bytes, over the " + SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()
-                        + " a journal can keep: left where it is");
+                skipped.add(Notice.of("job.entity_too_big_left",
+                        "the entity %1$s is %2$s bytes, over the %3$s a journal can keep: left where it is", type,
+                        original.length, SpaceConfig.STRUCTURES_MAX_DATA_BYTES.get()));
                 continue;
             }
             CompoundTag fresh = tag.copy();
@@ -904,7 +915,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             Entity copy = make(target, fresh, clamp(entity.getX() - zone.minX(), plan.sizeX()),
                     clamp(entity.getY() - zone.minY(), plan.sizeY()), clamp(entity.getZ() - zone.minZ(), plan.sizeZ()));
             if (copy == null) {
-                skipped.add("an entity of type " + type + " is unknown to this server or cannot be created: left where it is");
+                skipped.add(Notice.of("job.entity_unknown_left",
+                        "an entity of type %1$s is unknown to this server or cannot be created: left where it is", type));
                 continue;
             }
             removed.add(original);
@@ -928,7 +940,9 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
                     continue;
                 }
                 if (!to.tryAddFreshEntityWithPassengers(copies.get(i))) {
-                    skipped.add("an entity of type " + EntityType.getKey(live.getType()) + " could not be added: left where it is");
+                    skipped.add(Notice.of("job.entity_not_added_left",
+                            "an entity of type %1$s could not be added: left where it is",
+                            EntityType.getKey(live.getType())));
                     continue;
                 }
                 entities++;
@@ -1060,8 +1074,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     }
 
     private void finish() {
-        unknownBlocks.forEach((text, count) -> skipped.add("the block " + text + " is unknown to this server: " + count
-                + " place(s) left as they were"));
+        unknownBlocks.forEach((text, count) -> skipped.add(Notice.of("job.block_unknown",
+                "the block %1$s is unknown to this server: %2$s place(s) left as they were", text, count)));
         state = State.DONE;
         phase = Phase.ENDED;
         service.ended(id, holds);
@@ -1077,13 +1091,14 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         if (phase == Phase.ENDED || phase == Phase.ROLLING_BACK) {
             if (phase == Phase.ROLLING_BACK) {
                 EriniumSpace.LOGGER.error("The undo of the job {} failed: {}", id, cause.toString(), cause);
-                abandon("the undo failed (" + cause + "): the journal is kept, the zone stays locked, it is undone again");
+                abandon(Notice.of("job.undo_failed",
+                        "the undo failed (%1$s): the journal is kept, the zone stays locked, it is undone again", cause));
             }
             return;
         }
-        String message = cause.getMessage() != null ? cause.getMessage() : cause.toString();
+        Notice message = Failures.notice(cause);
         if (!(cause instanceof SpaceRefusedException)) {
-            EriniumSpace.LOGGER.warn("The job {} ({}) failed: {}", id, spec.kind(), message);
+            EriniumSpace.LOGGER.warn("The job {} ({}) failed: {}", id, spec.kind(), message.text());
         }
         beginRollback(State.FAILED, message);
         rollbackNow();
@@ -1098,11 +1113,12 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             rollback();
         } catch (RuntimeException again) {
             EriniumSpace.LOGGER.error("The undo of the job {} failed: {}", id, again.toString(), again);
-            abandon("the undo failed (" + again + "): the journal is kept, the zone stays locked, it is undone again");
+            abandon(Notice.of("job.undo_failed",
+                    "the undo failed (%1$s): the journal is kept, the zone stays locked, it is undone again", again));
         }
     }
 
-    private void beginRollback(State outcome, @Nullable String why) {
+    private void beginRollback(State outcome, @Nullable Notice why) {
         if (phase == Phase.ENDED || phase == Phase.ROLLING_BACK) {
             return;
         }
@@ -1141,8 +1157,9 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         if (!finished) {
             int most = SpaceConfig.STRUCTURES_CHUNK_WAIT_TICKS.get();
             if (undo.blockedTicks() > most) {
-                abandon("the world could not be reached for " + most + " ticks: the journal is kept, the zone stays "
-                        + "locked, the job is undone as soon as it can be");
+                abandon(Notice.of("job.world_unreachable",
+                        "the world could not be reached for %1$s ticks: the journal is kept, the zone stays locked, the job "
+                                + "is undone as soon as it can be", most));
             }
             return;
         }
@@ -1164,7 +1181,7 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             state = State.CANCELLED;
             result.cancel(false);
         } else {
-            result.completeExceptionally(new IllegalStateException(failure, null));
+            result.completeExceptionally(new IllegalStateException(failure == null ? null : failure.text()));
         }
         release();
         post(state);
@@ -1175,8 +1192,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
      * remise comme elle était), et une reprise, avec la même identité, le défait dès que c'est possible. Si le travail n'a rien
      * écrit, il n'y a rien à reprendre et la zone est rendue.
      */
-    private void abandon(String why) {
-        failure = (failure == null ? "" : failure + "; ") + why;
+    private void abandon(Notice why) {
+        failure = failure == null ? why : Notice.all(List.of(failure, why));
         state = State.FAILED;
         phase = Phase.ENDED;
         if (journaled) {
@@ -1184,7 +1201,7 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         } else {
             service.ended(id, holds);
         }
-        result.completeExceptionally(new IllegalStateException(failure));
+        result.completeExceptionally(new IllegalStateException(failure.text()));
         release();
         post(State.FAILED);
     }
@@ -1212,7 +1229,7 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         }
     }
 
-    private void note(String text) {
+    private void note(Notice text) {
         skipped.add(text);
     }
 

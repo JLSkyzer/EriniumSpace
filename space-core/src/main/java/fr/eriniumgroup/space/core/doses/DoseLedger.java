@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.core.doses;
 
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.internal.Wire;
 import fr.eriniumgroup.space.core.storage.Key;
@@ -32,7 +33,7 @@ public final class DoseLedger {
     private final Map<UUID, Double> doses = new TreeMap<>();
     /** The subjects whose record cannot be read: they are left alone. */
     private final Set<UUID> kept = new TreeSet<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
 
     /**
      * Reads the written doses back.
@@ -52,33 +53,33 @@ public final class DoseLedger {
             subject = UUID.fromString(name);
             Blob record = Wire.read(bytes, Wire::data);
             if (record.version() > VERSION) {
-                keep(subject, name, "was written by a newer version (" + record.version() + ")");
+                keep(subject, name, Notice.of("data.dose.newer", "was written by a newer version (%1$s)", record.version()));
                 return;
             }
             if (record.version() != VERSION) {
-                keep(subject, name, "has an unknown format " + record.version());
+                keep(subject, name, Notice.of("data.dose.format", "has an unknown format %1$s", record.version()));
                 return;
             }
             double dose = Wire.read(record.bytes(), in -> in.readDouble());
             if (!(dose >= 0) || !Double.isFinite(dose)) {
-                keep(subject, name, "is not a dose: " + dose);
+                keep(subject, name, Notice.of("data.dose.value", "is not a dose: %1$s", dose));
                 return;
             }
             doses.put(subject, dose);
         } catch (IOException | RuntimeException e) {
-            keep(subject, name, "is unreadable: " + e.getMessage());
+            keep(subject, name, Notice.of("data.dose.unreadable", "is unreadable: %1$s", e.getMessage()));
         }
     }
 
-    private void keep(UUID subject, String name, String why) {
+    private void keep(UUID subject, String name, Notice why) {
         if (subject != null) {
             kept.add(subject);
         }
-        problems.add("radiation dose " + name + " " + why + ", it is kept as it is");
+        problems.add(Notice.of("data.dose", "radiation dose %1$s %2$s, it is kept as it is", name, why));
     }
 
     /** {@return what could not be read, one line per record} */
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 

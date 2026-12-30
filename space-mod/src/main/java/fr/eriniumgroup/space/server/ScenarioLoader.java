@@ -8,6 +8,7 @@ import fr.eriniumgroup.space.api.spaceevents.EventCondition;
 import fr.eriniumgroup.space.api.spaceevents.EventConditions;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,17 +40,17 @@ public final class ScenarioLoader {
     }
 
     /** Ce qu'on a lu et pourquoi le reste a été écarté. */
-    public record Read(Map<Id, Scenario> scenarios, List<String> problems) {
+    public record Read(Map<Id, Scenario> scenarios, List<Notice> problems) {
     }
 
     public static Read read(Map<Id, String> files) {
         Map<Id, Scenario> scenarios = new LinkedHashMap<>();
-        List<String> problems = new ArrayList<>();
+        List<Notice> problems = new ArrayList<>();
         files.forEach((file, json) -> {
             try {
                 scenarios.put(file, scenario(file, json));
             } catch (RuntimeException e) {
-                String problem = "scenario " + file + ": " + e.getMessage();
+                Notice problem = Notice.of("data.scenario_file", "scenario %1$s: %2$s", file, e.getMessage());
                 EriniumSpace.LOGGER.error("Invalid space definition: {}", problem);
                 problems.add(problem);
             }

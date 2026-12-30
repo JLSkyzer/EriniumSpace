@@ -27,8 +27,6 @@ import java.util.UUID;
 public record ChunkHold(UUID id, UUID owner, Id dimension, int minX, int minZ, int maxX, int maxZ, boolean ticking,
         double expiresAt, String reason) {
 
-    /** Plus longue raison acceptée, en caractères. */
-    public static final int MAX_REASON = 256;
 
     /**
      * Vérifie les valeurs.
@@ -43,8 +41,7 @@ public record ChunkHold(UUID id, UUID owner, Id dimension, int minX, int minZ, i
      * @param ticking   vrai si les chunks reçoivent leurs ticks complets sans joueur près
      * @param expiresAt l'heure du monde réel (secondes depuis 1970) où elle se relâche
      * @param reason    ce que le demandeur en dit
-     * @throws IllegalArgumentException si une borne basse dépasse la borne haute, si l'échéance n'est pas un nombre ou si
-     *                                  la raison dépasse {@link #MAX_REASON} caractères
+     * @throws IllegalArgumentException si une borne basse dépasse la borne haute ou si l'échéance n'est pas un nombre
      */
     public ChunkHold {
         Objects.requireNonNull(id, "id");
@@ -56,9 +53,6 @@ public record ChunkHold(UUID id, UUID owner, Id dimension, int minX, int minZ, i
         }
         if (Double.isNaN(expiresAt)) {
             throw new IllegalArgumentException("an expiry cannot be NaN");
-        }
-        if (reason.length() > MAX_REASON) {
-            throw new IllegalArgumentException("a reason is " + MAX_REASON + " characters at most, got " + reason.length());
         }
     }
 

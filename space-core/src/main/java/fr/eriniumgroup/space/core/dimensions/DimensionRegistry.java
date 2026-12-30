@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.dimensions;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.internal.Wire;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.Records;
@@ -30,7 +31,7 @@ public final class DimensionRegistry {
 
     private final Records store;
     private final Map<Id, DimensionRecord> records = new TreeMap<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
 
     /**
      * Relit les mondes écrits.
@@ -45,14 +46,15 @@ public final class DimensionRegistry {
                     Id key = Id.parse(name);
                     records.put(key, Wire.read(bytes, in -> decode(key, in)));
                 } catch (IOException | RuntimeException e) {
-                    problems.add("dimension " + name + " is unreadable and ignored: " + e.getMessage());
+                    problems.add(Notice.of("data.dimension", "dimension %1$s is unreadable and ignored: %2$s", name,
+                            e.getMessage()));
                 }
             });
         }
     }
 
     /** {@return ce qui n'a pas pu être relu, une ligne par enregistrement} */
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 

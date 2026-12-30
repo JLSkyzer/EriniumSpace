@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.api.regions;
 
+import fr.eriniumgroup.space.core.Notice;
 import java.util.List;
 
 /**
@@ -9,7 +10,7 @@ import java.util.List;
  * @param kept     les places où un autre bloc a été laissé
  * @param problems ce qui n'a pas pu être relu
  */
-public record RestoreReport(int placed, int kept, List<String> problems) {
+public record RestoreReport(int placed, int kept, List<Notice> problems) {
 
     /**
      * Copie la liste.

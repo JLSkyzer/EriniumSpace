@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.server.structures;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.blueprint.Blueprint;
 import fr.eriniumgroup.space.core.blueprint.BlueprintCodec;
 import fr.eriniumgroup.space.core.storage.CachedStore;
@@ -108,8 +109,8 @@ final class BlueprintStore {
      *
      * @return ce qui n'a pas pu être mis d'accord, pour le journal
      */
-    List<String> reconcile() {
-        List<String> problems = new ArrayList<>();
+    List<Notice> reconcile() {
+        List<Notice> problems = new ArrayList<>();
         Set<Id> seen = new HashSet<>();
         List<BlueprintEntry> found = new ArrayList<>();
         if (Files.isDirectory(root)) {
@@ -120,14 +121,14 @@ final class BlueprintStore {
                         try {
                             Files.deleteIfExists(path);
                         } catch (IOException e) {
-                            problems.add("cannot remove the leftover " + path + ": " + e.getMessage());
+                            problems.add(Notice.of("data.leftover", "cannot remove the leftover %1$s: %2$s", path, e.getMessage()));
                         }
                     } else if (name.endsWith(EXTENSION)) {
                         examine(path, seen, found, problems);
                     }
                 }
             } catch (IOException | RuntimeException e) {
-                problems.add("cannot list the plans in " + root + ": " + e);
+                problems.add(Notice.of("data.plan_list", "cannot list the plans in %1$s: %2$s", root, e));
             }
         }
         List<Id> orphans = index.all().stream().map(BlueprintEntry::id).filter(id -> !seen.contains(id)).toList();
@@ -137,16 +138,18 @@ final class BlueprintStore {
                 orphans.forEach(index::remove);
             });
         }
-        orphans.forEach(id -> problems.add("the plan " + id + " had no file: it is dropped from the list"));
+        orphans.forEach(id -> problems.add(Notice.of("data.plan_orphan",
+                "the plan %1$s had no file: it is dropped from the list", id)));
         return problems;
     }
 
-    private void examine(Path path, Set<Id> seen, List<BlueprintEntry> found, List<String> problems) {
+    private void examine(Path path, Set<Id> seen, List<BlueprintEntry> found, List<Notice> problems) {
         Id id;
         try {
             Path relative = root.relativize(path.toAbsolutePath().normalize());
             if (relative.getNameCount() < 2) {
-                problems.add("the file " + path + " is not under a namespace folder: left alone");
+                problems.add(Notice.of("data.plan_folder", "the file %1$s is not under a namespace folder: left alone",
+                    path));
                 return;
             }
             StringBuilder text = new StringBuilder();
@@ -157,7 +160,8 @@ final class BlueprintStore {
             id = new Id(relative.getName(0).toString(), joined);
             checkId(id);
         } catch (IllegalArgumentException e) {
-            problems.add("the file " + path + " does not have the name of a plan: left alone (" + e.getMessage() + ")");
+            problems.add(Notice.of("data.plan_name", "the file %1$s does not have the name of a plan: left alone (%2$s)",
+                    path, e.getMessage()));
             return;
         }
         seen.add(id);
@@ -171,7 +175,7 @@ final class BlueprintStore {
             found.add(BlueprintEntry.of(id, plan, size, Files.getLastModifiedTime(path).toMillis() / 1000.0));
         } catch (IOException | RuntimeException e) {
             // Un fichier abîmé ou d'un format plus récent reste en place, et sa notice aussi : rien n'est effacé.
-            problems.add("the plan " + id + " cannot be read: " + e.getMessage());
+            problems.add(Notice.of("data.plan", "the plan %1$s cannot be read: %2$s", id, e.getMessage()));
         }
     }
 }

@@ -63,6 +63,9 @@ public final class VolumeGameTests {
     /** Les règles d'essai ne jugent rien tant qu'un essai ne les arme pas : elles ne touchent aucun autre. */
     private static boolean barsAirtight;
     private static boolean ruleThrows;
+    private static final Id SLOW_REFILL = new Id(EriniumSpace.ID, "test_slow_refill");
+    /** La règle de remplissage d'essai refuse l'air. */
+    private static boolean refillRefused;
 
     /** Les événements publiés : « SORTE:zone ». */
     private static final List<String> HEARD = new ArrayList<>();
@@ -71,6 +74,8 @@ public final class VolumeGameTests {
     private static int rooms;
 
     static void declare(RegisterSpaceEvent event) {
+        event.refillRule(SLOW_REFILL,
+                refill -> refillRefused ? refill.current() : refill.current() + 10 * refill.seconds());
         event.airtightRule(new AirtightRule() {
             @Override
             public Id id() {
@@ -557,6 +562,68 @@ public final class VolumeGameTests {
                     volumes(helper).release(zone[0]);
                     left(player);
                     room.unload();
+                    Settings.reset();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Rebouché, un volume retrouve son air comme la règle d'un mod le décide : refusé, puis au débit voulu ; percé de
+     * nouveau en chemin, il fuit depuis ce qu'il avait.
+     */
+    @GameTest(template = "empty", batch = "volumeRefill", timeoutTicks = 500)
+    public static void aModDecidesHowARepairedVolumeRefills(GameTestHelper helper) {
+        listen();
+        Room room = new Room(helper, 40, 3, Blocks.STONE);
+        ServerPlayer player = builder(helper);
+        hold(3600, 2);
+        Settings.hold(SpaceConfig.REFILL_RULE, SLOW_REFILL.toString());
+        Zone[] zone = new Zone[1];
+        double[] seen = new double[2];
+        Zone outside = emptiness(helper, room);
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    zone[0] = volumes(helper).pressurize(room.level, room.middle(), air(9.81));
+                    room.broken(player, room.wall());
+                })
+                .thenIdle(16)
+                .thenExecute(() -> {
+                    refillRefused = true;
+                    room.placed(player, room.wall(), Blocks.STONE);
+                })
+                .thenIdle(6)
+                .thenExecute(() -> {
+                    seen[0] = room.pressure();
+                    helper.assertTrue(!volumes(helper).leaking(zone[0]) && seen[0] < 90 && seen[0] > 0,
+                            "the air came back at once: " + seen[0]);
+                })
+                .thenIdle(45)
+                .thenExecute(() -> {
+                    helper.assertTrue(room.pressure() == seen[0], "refused air arrived: " + room.pressure());
+                    refillRefused = false;
+                })
+                .thenIdle(21)
+                .thenExecute(() -> {
+                    seen[1] = room.pressure();
+                    helper.assertTrue(seen[1] > seen[0] && seen[1] <= seen[0] + 20.001 && seen[1] < 101.3,
+                            "one or two steps of 10 kPa from " + seen[0] + ": " + seen[1]);
+                    room.broken(player, room.wall());
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    helper.assertTrue(volumes(helper).leaking(zone[0]) && room.pressure() < seen[1],
+                            "the new leak starts from the full pressure: " + room.pressure() + " after " + seen[1]);
+                    room.placed(player, room.wall(), Blocks.STONE);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(room.pressure() == 101.3, "never full: " + room.pressure()))
+                .thenExecute(() -> {
+                    space(helper).zones().remove(outside.id());
+                    volumes(helper).release(zone[0]);
+                    left(player);
+                    room.unload();
+                    refillRefused = false;
                     Settings.reset();
                 })
                 .thenSucceed();

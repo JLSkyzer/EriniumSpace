@@ -111,7 +111,7 @@ class SurfaceStatesTest {
         RecordStore again = RecordStore.open(dir);
         SurfaceStates reopened = new SurfaceStates(again);
         assertEquals(2, reopened.problems().size(), reopened.problems().toString());
-        assertTrue(reopened.problems().stream().anyMatch(text -> text.contains("t:far")), reopened.problems().toString());
+        assertTrue(reopened.problems().stream().anyMatch(text -> text.text().contains("t:far")), reopened.problems().toString());
         assertEquals(1, reopened.size());
         assertEquals(Stage.GENERATED, reopened.get(BODY, MAIN).orElseThrow());
         assertArrayEquals(future, again.get(futureKey).orElseThrow(), "the record was touched");

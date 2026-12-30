@@ -41,7 +41,7 @@ final class SpaceWeatherServiceImpl implements SpaceWeatherService {
     SpaceWeatherServiceImpl(SpaceServer space) {
         this.space = space;
         this.boosts = new BoostLedger(space.simulation().store());
-        boosts.problems().forEach(EriniumSpace.LOGGER::warn);
+        boosts.problems().forEach(problem -> EriniumSpace.LOGGER.warn("{}", problem));
     }
 
     @Override

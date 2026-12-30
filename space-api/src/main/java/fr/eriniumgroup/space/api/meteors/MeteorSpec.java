@@ -65,7 +65,7 @@ public record MeteorSpec(Id kind, Vec3d entry, Vec3d velocity, double mass, doub
      * @param resources  les ressources
      * @param block      le bloc affiché
      * @param particle   la particule
-     * @param particles  leur nombre par tick, de 0 à 1000
+     * @param particles  leur nombre par tick, 0 ou plus ; chaque client proche les dessine
      * @param trajectory la loi de vol
      * @param crater     la loi de cratère
      * @param seed       la graine
@@ -88,12 +88,12 @@ public record MeteorSpec(Id kind, Vec3d entry, Vec3d velocity, double mass, doub
         if (!entry.isFinite() || !velocity.isFinite()) {
             throw new IllegalArgumentException("a meteor needs a finite entry and velocity: " + entry + ", " + velocity);
         }
-        if (!(mass > 0) || mass > Double.MAX_VALUE || !(radius > 0) || radius > 1000) {
-            throw new IllegalArgumentException("a meteor needs a positive mass and a radius of at most 1000: mass "
-                    + mass + ", radius " + radius);
+        if (!(mass > 0) || mass > Double.MAX_VALUE || !(radius > 0) || radius > Double.MAX_VALUE) {
+            throw new IllegalArgumentException("a meteor needs a positive, finite mass and radius: mass " + mass
+                    + ", radius " + radius);
         }
-        if (particles < 0 || particles > 1000) {
-            throw new IllegalArgumentException("from 0 to 1000 particles per tick, got " + particles);
+        if (particles < 0) {
+            throw new IllegalArgumentException("a negative number of particles per tick: " + particles);
         }
     }
 

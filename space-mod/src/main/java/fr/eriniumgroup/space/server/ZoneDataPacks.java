@@ -7,6 +7,7 @@ import com.mojang.serialization.JsonOps;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.zones.ZoneType;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
@@ -39,18 +40,18 @@ final class ZoneDataPacks {
     private ZoneDataPacks() {
     }
 
-    record Read(Map<UUID, ZoneRecord> zones, List<String> problems) {
+    record Read(Map<UUID, ZoneRecord> zones, List<Notice> problems) {
     }
 
     static Read read(Map<Id, String> files) {
         Map<UUID, ZoneRecord> zones = new LinkedHashMap<>();
-        List<String> problems = new ArrayList<>();
+        List<Notice> problems = new ArrayList<>();
         files.forEach((file, json) -> {
             try {
                 ZoneRecord zone = zone(file, json);
                 zones.put(zone.id(), zone);
             } catch (RuntimeException e) {
-                String problem = "zone " + file + ": " + e.getMessage();
+                Notice problem = Notice.of("data.zone_file", "zone %1$s: %2$s", file, e.getMessage());
                 EriniumSpace.LOGGER.error("Invalid space definition: {}", problem);
                 problems.add(problem);
             }

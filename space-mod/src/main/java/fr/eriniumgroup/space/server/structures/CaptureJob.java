@@ -7,10 +7,12 @@ import fr.eriniumgroup.space.api.structures.StructureJob;
 import fr.eriniumgroup.space.api.structures.StructureProcessor;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.blueprint.Blueprint;
 import fr.eriniumgroup.space.core.blueprint.BlueprintCodec;
 import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.structures.BlueprintEntry;
+import fr.eriniumgroup.space.server.Failures;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -45,14 +47,14 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
     private final Blueprint.Builder builder;
     private final ZoneReader reader;
     private final UUID hold;
-    private final List<String> notes = new ArrayList<>();
+    private final List<Notice> notes = new ArrayList<>();
     private final CompletableFuture<BlueprintInfo> result = new CompletableFuture<>();
     private State state = State.QUEUED;
     private Phase phase = Phase.READING;
     private int unloadedTicks;
     private int moreNotes;
     @Nullable
-    private String failure;
+    private Notice failure;
     @Nullable
     private CompletableFuture<Written> written;
 
@@ -92,18 +94,18 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
     }
 
     @Override
-    public Optional<String> failure() {
+    public Optional<Notice> failure() {
         return Optional.ofNullable(failure);
     }
 
     @Override
-    public List<String> notes() {
+    public List<Notice> notes() {
         service.onServerThread();
         if (moreNotes == 0) {
             return List.copyOf(notes);
         }
-        List<String> all = new ArrayList<>(notes);
-        all.add("… and " + moreNotes + " more");
+        List<Notice> all = new ArrayList<>(notes);
+        all.add(Notice.of("job.more_notes", "… and %1$s more", moreNotes));
         return List.copyOf(all);
     }
 
@@ -169,7 +171,7 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
     private ServerLevel level() {
         ServerLevel level = service.level(dimension);
         if (level == null) {
-            throw new IllegalStateException("the world " + dimension + " is gone");
+            throw new Failures.Known(Notice.of("job.world_gone", "the world %1$s is gone", dimension));
         }
         return level;
     }
@@ -182,7 +184,8 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
         }
         int most = SpaceConfig.STRUCTURES_CHUNK_WAIT_TICKS.get();
         if (++unloadedTicks > most) {
-            throw new IllegalStateException("the chunks of the zone were not loaded for " + most + " ticks");
+            throw new Failures.Known(Notice.of("job.chunks_not_loaded", "the chunks of the zone were not loaded for %1$s ticks",
+                    most));
         }
         return false;
     }
@@ -211,7 +214,7 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
         startWriting();
     }
 
-    private void note(String text) {
+    private void note(Notice text) {
         if (notes.size() < MAX_NOTES) {
             notes.add(text);
         } else {
@@ -229,8 +232,8 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
         written = service.async(() -> {
             byte[] file = BlueprintCodec.write(plan);
             if (file.length > limit) {
-                throw new IllegalStateException("the plan would be " + file.length + " bytes, structures.maxFileBytes is "
-                        + limit);
+                throw new Failures.Known(Notice.of("job.plan_too_big",
+                        "the plan would be %1$s bytes, structures.maxFileBytes is %2$s", file.length, limit));
             }
             service.write(name, file);
             return new Written(plan, file.length);
@@ -257,13 +260,13 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
     // La fin
 
     private void fail(RuntimeException cause) {
-        failure = cause.getMessage() != null ? cause.getMessage() : cause.toString();
+        failure = Failures.notice(cause);
         state = State.FAILED;
         if (!(cause instanceof SpaceRefusedException)) {
             EriniumSpace.LOGGER.warn("The capture {} of {} failed: {}", id, blueprint, failure);
         }
         end();
-        result.completeExceptionally(new IllegalStateException(failure, cause));
+        result.completeExceptionally(new IllegalStateException(failure.text(), cause));
     }
 
     private void end() {

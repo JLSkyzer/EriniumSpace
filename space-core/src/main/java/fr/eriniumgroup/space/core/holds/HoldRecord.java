@@ -18,14 +18,12 @@ import java.util.UUID;
  * @param expiresAt  l'heure de la fin, en secondes du monde réel depuis 1970 (le registre ne compare qu'à l'heure qu'on lui
  *                   donne), {@link Double#POSITIVE_INFINITY} si elle dure ; un enregistrement écrit avant le 27/12/2026
  *                   portait une heure d'univers, qui n'a plus de sens ici (le plus souvent échue à la première vérification)
- * @param reason     pourquoi, pour ceux qui lisent la liste ({@value #MAX_REASON} caractères au plus)
+ * @param reason     pourquoi, pour ceux qui lisent la liste
  */
 public record HoldRecord(UUID id, UUID owner, Id dimension, int minX, int minZ, int maxX, int maxZ, boolean ticking,
         double expiresAt, String reason) {
     /** La plus grande coordonnée de chunk acceptée : Minecraft borne le monde à 30 000 000 blocs. */
     public static final int MAX_COORD = 1_875_000;
-    /** La plus longue raison, en caractères. */
-    public static final int MAX_REASON = 256;
 
     /** Refuse ce qui ne peut pas être une prise. */
     public HoldRecord {
@@ -43,9 +41,6 @@ public record HoldRecord(UUID id, UUID owner, Id dimension, int minX, int minZ, 
         }
         if (Double.isNaN(expiresAt)) {
             throw new IllegalArgumentException("the expiry is not a number");
-        }
-        if (reason.length() > MAX_REASON) {
-            throw new IllegalArgumentException("the reason is " + reason.length() + " characters, at most " + MAX_REASON);
         }
     }
 

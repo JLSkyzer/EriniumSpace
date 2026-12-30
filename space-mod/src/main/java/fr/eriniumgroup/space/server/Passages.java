@@ -171,9 +171,28 @@ final class Passages {
         return awaiting.containsKey(vessel);
     }
 
-    /** Un monde vient d'être sauvegardé : les notes qui n'attendaient plus que lui sont effacées. */
-    void saved(Id dimension) {
+    /** {@return les notes qui attendent ce monde, chacune avec ses dimensions encore attendues} */
+    Map<UUID, Set<Id>> awaiting(Id dimension) {
+        Map<UUID, Set<Id>> found = new HashMap<>();
+        awaiting.forEach((vessel, unsaved) -> {
+            if (unsaved.contains(dimension)) {
+                found.put(vessel, unsaved);
+            }
+        });
+        return found;
+    }
+
+    /**
+     * Ce monde est sur le disque : les notes qui n'attendaient plus que lui sont effacées.
+     *
+     * @param dimension le monde
+     * @param then      les notes qui attendaient quand il a été écrit : une note refaite depuis attend la suivante
+     */
+    void saved(Id dimension, Map<UUID, Set<Id>> then) {
         for (Map.Entry<UUID, Set<Id>> entry : List.copyOf(awaiting.entrySet())) {
+            if (then.get(entry.getKey()) != entry.getValue()) {
+                continue;
+            }
             entry.getValue().remove(dimension);
             if (entry.getValue().isEmpty()) {
                 awaiting.remove(entry.getKey());

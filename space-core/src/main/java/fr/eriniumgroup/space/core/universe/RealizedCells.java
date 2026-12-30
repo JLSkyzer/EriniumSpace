@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.universe;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.generation.GalaxyCell;
 import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.internal.Wire;
@@ -64,7 +65,7 @@ public final class RealizedCells {
     private final Map<GalaxyCell, TreeMap<Id, String>> names = new TreeMap<>();
     /** Tous les noms pris, ceux des enregistrements illisibles compris : on n'écrit pas dessus. */
     private final Set<String> taken = new HashSet<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
 
     /**
      * Relit les cellules écrites.
@@ -81,20 +82,22 @@ public final class RealizedCells {
                     GalaxyCell cell = GalaxyCell.parse(at < 0 ? name : name.substring(0, at));
                     Entry entry = Wire.read(bytes, in -> decode(cell, in));
                     if (entries.computeIfAbsent(cell, key -> new TreeMap<>()).putIfAbsent(entry.generator(), entry) != null) {
-                        problems.add("procedural cell " + name + " repeats the generator " + entry.generator()
-                                + " and is ignored");
+                        problems.add(Notice.of("data.cell_repeat",
+                                "procedural cell %1$s repeats the generator %2$s and is ignored", name,
+                                entry.generator()));
                     } else {
                         names.computeIfAbsent(cell, key -> new TreeMap<>()).put(entry.generator(), name);
                     }
                 } catch (IOException | RuntimeException e) {
-                    problems.add("procedural cell " + name + " is unreadable and ignored: " + e.getMessage());
+                    problems.add(Notice.of("data.cell", "procedural cell %1$s is unreadable and ignored: %2$s", name,
+                            e.getMessage()));
                 }
             });
         }
     }
 
     /** {@return ce qui n'a pas pu être relu, une ligne par enregistrement} */
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 

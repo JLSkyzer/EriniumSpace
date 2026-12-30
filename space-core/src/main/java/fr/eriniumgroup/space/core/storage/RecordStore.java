@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.core.storage;
 
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.persistence.Backups;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -32,7 +33,7 @@ public final class RecordStore implements Records {
 
     private final Path root;
     private final CommitHook hook;
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
 
     private record ShardName(String table, String shard) {
     }
@@ -102,12 +103,12 @@ public final class RecordStore implements Records {
     }
 
     /** Les fichiers trouvés abîmés depuis l'ouverture, et ce qui en a été fait. */
-    public synchronized List<String> problems() {
+    public synchronized List<Notice> problems() {
         return List.copyOf(problems);
     }
 
     /** Relit tous les fichiers et rend les problèmes découverts par cette passe. */
-    public synchronized List<String> verify() {
+    public synchronized List<Notice> verify() {
         int before = problems.size();
         for (String table : tables()) {
             for (String shard : shards(table)) {
@@ -207,8 +208,8 @@ public final class RecordStore implements Records {
             DurableFiles.replace(aside, content);
             hook.at("salvage");
             write(file, decoded.records());
-            problems.add(root.relativize(file) + ": " + decoded.damaged() + "; original kept as "
-                    + aside.getFileName() + ", " + decoded.records().size() + " record(s) recovered");
+            problems.add(Notice.of("data.file", "%1$s: %2$s; original kept as %3$s, %4$s record(s) recovered",
+                    root.relativize(file), decoded.damaged(), aside.getFileName(), decoded.records().size()));
         }
         return decoded.records();
     }
@@ -246,7 +247,8 @@ public final class RecordStore implements Records {
         if (ops == null) {
             Path aside = asideName(journal);
             DurableFiles.rename(journal, aside);
-            problems.add(JOURNAL + " is unreadable; kept as " + aside.getFileName() + " and not applied");
+            problems.add(Notice.of("data.journal", "%1$s is unreadable; kept as %2$s and not applied", JOURNAL,
+                    aside.getFileName()));
             return;
         }
         for (Map.Entry<ShardName, List<Transaction.Op>> entry : group(ops).entrySet()) {

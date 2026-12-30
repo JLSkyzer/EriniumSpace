@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.regions;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.internal.Wire;
 import fr.eriniumgroup.space.core.storage.Key;
@@ -31,7 +32,7 @@ public final class CellAllocator {
     private final Map<Id, CellSpace> frozen = new HashMap<>();
     private final Map<UUID, Cells> freed = new LinkedHashMap<>();
     private final Map<UUID, Cells> reserved = new LinkedHashMap<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
 
     public CellAllocator(Records store) {
         this.store = store;
@@ -41,7 +42,7 @@ public final class CellAllocator {
                     frozen.put(Id.parse(id), Wire.read(bytes,
                             in -> new CellSpace(Wire.id(in), in.readInt(), in.readInt(), in.readInt())));
                 } catch (IOException | RuntimeException e) {
-                    problems.add("cell space " + id + " is unreadable: " + e.getMessage());
+                    problems.add(Notice.of("data.cell_space", "cell space %1$s is unreadable: %2$s", id, e.getMessage()));
                 }
             });
         }
@@ -51,7 +52,8 @@ public final class CellAllocator {
                     reserved.put(UUID.fromString(id), Wire.read(bytes, in -> new Cells(Wire.id(in), in.readInt(),
                             in.readInt(), in.readInt(), in.readInt())));
                 } catch (IOException | RuntimeException e) {
-                    problems.add("reserved cells " + id + " are unreadable: " + e.getMessage());
+                    problems.add(Notice.of("data.reserved_cells", "reserved cells %1$s are unreadable: %2$s", id,
+                            e.getMessage()));
                 }
             });
         }
@@ -61,13 +63,14 @@ public final class CellAllocator {
                     freed.put(UUID.fromString(id), Wire.read(bytes, in -> new Cells(Wire.id(in), in.readInt(),
                             in.readInt(), in.readInt(), in.readInt())));
                 } catch (IOException | RuntimeException e) {
-                    problems.add("freed cells " + id + " are unreadable and stay unused: " + e.getMessage());
+                    problems.add(Notice.of("data.freed_cells", "freed cells %1$s are unreadable and stay unused: %2$s", id,
+                            e.getMessage()));
                 }
             });
         }
     }
 
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 

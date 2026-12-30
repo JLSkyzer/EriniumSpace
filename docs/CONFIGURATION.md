@@ -110,8 +110,8 @@ Every other setting is the same for the whole server.
 | `protection.enabled` | `true` | Keep closed parcel spaces to operators outside regions |
 | `protection.guardDirectChanges` | `true` | In region types that ask (`guardsModChanges`), also judge blocks a mod changes directly, without a Forge event; refuse them in a zone a construction job holds. With no type asking and no job running, nothing is watched |
 | `protection.priority` | `NORMAL` | Priority (`HIGHEST`, `HIGH`, `NORMAL`, `LOW`, `LOWEST`) of the engine's listeners on Forge's events (breaking, placing, using, pistons, explosions, projectiles, mob griefing...), read when the server starts. The engine registers them when the server starts, so at the same priority it runs after the mods that registered at load. A listener never receives an event another mod has cancelled: that refusal or claim stands. A mod that allows by force (`Event.Result.ALLOW`) **before** the engine does not lift a region's refusal, the engine sets `DENY` after it; one that runs **after** the engine does lift it. `LOWEST` makes the engine the last word on these results (but it then sees the events of mods at every other priority, and a mod also at `LOWEST` and registered later still wins); `HIGHEST` the first. Not measured with a real claim mod |
-| `structures.maxVolume` | `1000000` | Most places (blocks of the box, air and empty ones included) a capture or an import may cover, from 1 to 67108864. Beyond it: `too_large`. A starting value, not measured |
-| `structures.maxEntities` | `1000` | Most entities a plan may hold, captured or imported, from 0 to 100000. Beyond it: `too_large`. A starting value, not measured |
+| `structures.maxVolume` | `1000000` | Most places (blocks of the box, air and empty ones included) a capture or an import may cover, from 1 to 2147483639 (a plan is one Java array, two bytes a place). Beyond it: `too_large`. A starting value, not measured |
+| `structures.maxEntities` | `1000` | Most entities a plan may hold, captured or imported, from 0 to 2147483647. Beyond it: `too_large`. A starting value, not measured |
 | `structures.maxDataBytes` | `16777216` | Most bytes of data one block or one entity may carry into a plan (16 MiB). Over it, a capture keeps the block without its data and a move refuses. A starting value, not measured |
 | `structures.maxFileBytes` | `67108864` | Biggest plan file written or structure file imported, in bytes (64 MiB), from 1024. A structure file is read no further than this once unpacked. Beyond it: `too_large`. A starting value, not measured |
 | `structures.nanosPerTick` | `2000000` | Nanoseconds of each server tick that the running construction jobs (captures, placements, moves, undoing) spend together, from 100000 to 50000000: each job gets its share, never less than 50 microseconds. A bigger zone just takes more ticks. A starting value: no cost per block has been measured |
@@ -307,11 +307,9 @@ it is over.
   `*.undo.incomplete` if something could not be undone). A crash in that window undoes the whole job at the next start (all
   or nothing). Journals close in order of age when their worlds overlap, so that a restart never replays an older undo over a
   newer job. `/space structure jobs` says how many finished jobs still keep their journal.
-  **Residual window, not removed**: the save event (Forge `LevelEvent.Save`) is posted at the end of `ServerLevel.save`, after
-  the chunks were serialized and queued, **not** after the region files were written (Minecraft's I/O worker writes them
-  asynchronously; only a stop and `/save-all flush` wait for the disk). A power cut or a kill in the milliseconds to seconds
-  between the save event and the real write can still leave chunks older than the journal's deletion. The window is the I/O
-  worker's latency, **not measured**.
+  **The disk is waited for.** The save event is posted before the chunks are written, so the engine writes the changed
+  chunks at the end of the tick, then waits for the I/O workers of chunks and entities to force them to disk, and only
+  then closes the journal. Nothing more is done when no journal waits. Not measured: how long the disk takes.
 - A job that cannot finish undoing (a world missing for `structures.chunkWaitTicks` ticks, an error) **keeps its zone locked and its journal**: a
   recovery job with the same identity takes over, undoes what it can (the worlds that are there, each one's zone is handed back
   as soon as it is undone), says in `/space structure jobs` and in the server log what it waits for ("waiting for the world
@@ -403,6 +401,7 @@ component `eriniumspace:environment`, written by a data pack or a mod.
 | `environment.laws.sunlight` | `eriniumspace:day` | The sun a place of a surface gets (the hour of the world; a mod's `SunlightLaw` may add latitude) |
 | `environment.laws.starlight` | `eriniumspace:nearest` | Which stars light a place (`StarlightLaw`): only the closest one by default |
 | `environment.laws.leak` | `eriniumspace:linear` | How a pierced volume loses its air (`LeakLaw`). Like the others, per world or body (see above); a law that does not exist: the engine's, the setting is kept |
+| `environment.laws.refill` | `eriniumspace:instant` | How a sealed again volume gets its pressure back (`RefillRule`): at once and free, or a mod's rule, asked once per second (rate, cost, refusal) |
 | `environment.thermal.luminosityScale` | `1.0` | Power of a body of luminosity 1, as a share of that of the Sun (3.828e26 W). Only for bodies that declare no `surface_temperature`. A universe with compressed distances lowers it, or declares temperatures: at real power and a few thousand kilometres from a star, derived temperatures are tens of thousands of kelvins |
 | `environment.radiation.starDoseAtOneMetre` | `0.0` | Dose rate a star of luminosity 1 gives at one metre, in Sv/h; it falls with the square of the distance. `0`: stars send nothing, only declared `background_radiation` counts |
 
@@ -631,7 +630,7 @@ given up. A vessel it hits receives an impulse and an event, never damage.
 | `meteors.ablationKgPerJoule` | `2.0E-5` | Kilograms burnt off per joule of drag work, counted on the work the drag really does during the tick (a meteor braked in one tick never burns more than its speed could pay for); `0`: no ablation |
 | `meteors.burnedBelowKg` | `1.0` | A meteor lighter than this is burnt up |
 | `meteors.craterScale` | `0.04` | Blocks of crater radius per cube root of joule, divided by the cube root of the hardness of the block hit |
-| `meteors.maxCraterRadius` | `16` | Widest crater of the built-in law, in blocks of radius, up to 192 (past it a crater no longer fits in a construction plan); `0`: no crater. A wide one costs memory and time |
+| `meteors.maxCraterRadius` | `16` | Widest crater of the built-in law, in blocks of radius, up to 700 (past it a crater no longer fits in a construction plan, one Java array); `0`: no crater. A wide one costs memory and time, and must also fit `structures.maxVolume` |
 | `meteors.craterBlocksPerTick` | `0` | Blocks of a crater written per tick at most; `0`: only `structures.blocksPerTick` and the time budget of constructions |
 | `meteors.craterRetrySeconds` | `30` | A crater that cannot be placed yet (chunk not loaded, a vessel or another construction there) is retried this long |
 | `meteors.destroyBlockEntities` | `false` | Whether a crater may remove blocks that hold data (chests, machines); their content is then lost |
@@ -717,8 +716,8 @@ fire or a block a mod writes is only seen at the next check, or at once when a m
 (`VolumeService.recheck`). Holed or too big, it keeps its
 blocks and its gravity, but its pressure moves towards the pressure around it, `environment.volume.leakPerSecond` kPa a
 second; once there, its composition and temperature are gone too. Where nothing says a pressure around it (an ordinary
-Minecraft world), there is nothing to move towards: the volume stops saying its air at once. Repaired, it has its values back at once; a mod that
-wants the air to be paid for releases the volume on `VolumeEvent` `LEAKING` and pressurizes again. A room that grows or
+Minecraft world), there is nothing to move towards: the volume stops saying its air at once. Repaired, it has its values back at once, unless a mod's
+`RefillRule` is chosen (`environment.laws.refill`), which decides the rate, the cost and may refuse. A room that grows or
 shrinks while staying sealed changes shape; a part cut off from the block the volume was pressurized from is left out.
 A volume whose chunks are not loaded keeps its state: nothing is ever loaded for it. A volume follows its blocks: it
 cannot be moved or reshaped as a plain zone (`/space zone move` refuses it), only released. A world where a zone made

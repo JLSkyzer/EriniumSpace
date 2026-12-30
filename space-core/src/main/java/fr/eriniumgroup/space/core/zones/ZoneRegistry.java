@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.zones;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.internal.Wire;
@@ -47,7 +48,7 @@ public final class ZoneRegistry {
     private final Map<UUID, Change> changes = new LinkedHashMap<>();
     /** Les changements illisibles : jamais écrasés. */
     private final Set<UUID> locked = new HashSet<>();
-    private final List<String> unreadable = new ArrayList<>();
+    private final List<Notice> unreadable = new ArrayList<>();
     private long revision;
 
     /**
@@ -64,7 +65,8 @@ public final class ZoneRegistry {
                     ZoneRecord zone = Wire.read(bytes, in -> decode(UUID.fromString(id), in));
                     zones.put(zone.id(), zone);
                 } catch (IOException | RuntimeException e) {
-                    unreadable.add("zone " + id + " is unreadable and ignored: " + e.getMessage());
+                    unreadable.add(Notice.of("data.zone", "zone %1$s is unreadable and ignored: %2$s", id,
+                            e.getMessage()));
                 }
             });
         }
@@ -80,8 +82,9 @@ public final class ZoneRegistry {
                         return new Change(in.readBoolean() ? null : decode(zone, in));
                     }));
                 } catch (IOException | RuntimeException e) {
-                    unreadable.add("change of the data pack zone " + id + " is unreadable and left as it is: "
-                            + e.getMessage());
+                    unreadable.add(Notice.of("data.zone_change",
+                            "change of the data pack zone %1$s is unreadable and left as it is: %2$s", id,
+                            e.getMessage()));
                     try {
                         locked.add(UUID.fromString(id));
                     } catch (IllegalArgumentException ignored) {
@@ -92,11 +95,12 @@ public final class ZoneRegistry {
         }
     }
 
-    public List<String> problems() {
-        List<String> problems = new ArrayList<>(unreadable);
+    public List<Notice> problems() {
+        List<Notice> problems = new ArrayList<>(unreadable);
         for (ZoneRecord zone : zones.values()) {
             if (!known.test(zone.type())) {
-                problems.add("zone " + zone.id() + " has the unknown type " + zone.type() + ": kept without effect");
+                problems.add(Notice.of("data.zone_type", "zone %1$s has the unknown type %2$s: kept without effect",
+                        zone.id(), zone.type()));
             }
         }
         return problems;

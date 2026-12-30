@@ -59,9 +59,7 @@ public interface ChunkHoldRequest {
     /**
      * {@return cette demande}
      *
-     * @param reason ce que le demandeur en dit, montré par {@code /space holds} ({@link ChunkHold#MAX_REASON} caractères
-     *               au plus)
-     * @throws IllegalArgumentException si le texte est plus long
+     * @param reason ce que le demandeur en dit, montré par {@code /space holds}
      */
     ChunkHoldRequest reason(String reason);
 

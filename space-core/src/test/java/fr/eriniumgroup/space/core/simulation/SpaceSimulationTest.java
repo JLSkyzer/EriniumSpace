@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.RecordStore;
 import fr.eriniumgroup.space.core.storage.Transaction;
@@ -138,7 +139,7 @@ class SpaceSimulationTest {
         simulation.mirror().save(station, java.util.Map.of(pos, cell));
         simulation.backup(5_000);
         simulation.mirror().delete(station);
-        var problems = new java.util.ArrayList<String>();
+        var problems = new java.util.ArrayList<Notice>();
         String backup = simulation.backups().get(0);
         assertTrue(simulation.mirrorOf(backup).load(station, problems).containsKey(pos));
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,

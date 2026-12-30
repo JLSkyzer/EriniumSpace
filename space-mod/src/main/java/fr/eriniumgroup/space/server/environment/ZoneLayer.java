@@ -86,7 +86,13 @@ public final class ZoneLayer implements EnvironmentLayer {
             EnvironmentField said = said(data).finite();
             CompoundTag volume = data.getCompound("volume");
             if (volume.getBoolean("leaking")) {
+                // Percé pendant qu'il se remplissait : la fuite part de ce qu'il avait.
+                if (volume.contains("from", Tag.TAG_ANY_NUMERIC)) {
+                    said.pressure(volume.getDouble("from"));
+                }
                 said = leaked(query, said, running, volume.getLong("since"));
+            } else if (volume.contains("refill", Tag.TAG_ANY_NUMERIC)) {
+                said.pressure(volume.getDouble("refill"));
             }
             running = running.merge(said);
         }

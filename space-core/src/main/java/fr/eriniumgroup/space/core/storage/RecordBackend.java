@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.core.storage;
 
+import fr.eriniumgroup.space.core.Notice;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -42,11 +43,11 @@ public final class RecordBackend implements StorageBackend {
     }
 
     /** Les fichiers trouvés abîmés depuis l'ouverture. */
-    public List<String> problems() {
+    public List<Notice> problems() {
         return store.problems();
     }
 
-    public List<String> verify() {
+    public List<Notice> verify() {
         return store.verify();
     }
 

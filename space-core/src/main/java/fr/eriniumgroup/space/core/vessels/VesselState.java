@@ -159,6 +159,36 @@ public sealed interface VesselState {
     }
 
     /**
+     * Un état propre à un mod : « en réparation », « à la dérive après un combat », « capturé ». Le véhicule suit
+     * {@code anchor} comme un véhicule {@link Free}, et le moteur ne l'en sort jamais de lui-même ; le mod qui l'a mis
+     * dans cet état l'en sort ({@code park}, {@code release}, {@code travel}…), et peut refuser que d'autres le fassent
+     * (événements de véhicule).
+     *
+     * @param type    l'état du mod
+     * @param anchor  sa place calculée ; une loi de mouvement du mod y fait ce qu'elle veut
+     * @param params  ce que le mod y note, en JSON ou autre ; visible de tout client qui voit cet état
+     * @param version la version de la forme de {@code params}, que le mod gère
+     */
+    record Custom(Id type, Anchor anchor, String params, int version) implements VesselState {
+        /**
+         * Refuse les valeurs nulles et une version négative.
+         *
+         * @param type    l'état du mod
+         * @param anchor  sa place calculée
+         * @param params  ce que le mod y note
+         * @param version la version de la forme de {@code params}
+         */
+        public Custom {
+            Objects.requireNonNull(type, "type");
+            Objects.requireNonNull(anchor, "anchor");
+            Objects.requireNonNull(params, "params");
+            if (version < 0) {
+                throw new IllegalArgumentException("invalid state version " + version);
+            }
+        }
+    }
+
+    /**
      * Mené par un mod ou un moteur physique dans l'espace : la pose est celle qu'on lui donne, tenue en mémoire et
      * sauvegardée de loin en loin.
      *

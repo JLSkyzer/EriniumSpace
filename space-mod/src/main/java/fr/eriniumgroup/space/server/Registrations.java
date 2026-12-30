@@ -135,6 +135,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<fr.eriniumgroup.space.api.environment.SunlightLaw> sunlightLaws = new Registry<>("sunlight law");
     final Registry<fr.eriniumgroup.space.api.environment.StarlightLaw> starlightLaws = new Registry<>("starlight law");
     final Registry<fr.eriniumgroup.space.api.environment.LeakLaw> leakLaws = new Registry<>("leak law");
+    final Registry<fr.eriniumgroup.space.api.environment.RefillRule> refillRules = new Registry<>("refill rule");
     final Registry<DeclaredHazard> hazards = new Registry<>("hazard");
     final Registry<java.util.function.ToDoubleFunction<net.minecraft.world.entity.Entity>> fallingEntities =
             new Registry<>("falling entities");
@@ -368,6 +369,11 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void leakLaw(Id id, fr.eriniumgroup.space.api.environment.LeakLaw law) {
         add(leakLaws, id, law);
+    }
+
+    @Override
+    public void refillRule(Id id, fr.eriniumgroup.space.api.environment.RefillRule rule) {
+        add(refillRules, id, rule);
     }
 
     @Override

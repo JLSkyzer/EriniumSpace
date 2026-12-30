@@ -267,6 +267,24 @@ public final class RegionProtection {
                 before, mod));
     }
 
+    /**
+     * Un changement qu'apporte une section de chunk remplacée par un mod, vu après coup : sans acteur ni mod connus, jugé
+     * si le type surveille les changements des mods.
+     */
+    static boolean replacedSection(SpaceServer space, ServerLevel level, BlockPos pos, BlockState before,
+            BlockState after) {
+        List<RegionImpl> here = space.regions().recordsAt(Convert.dimension(level), pos);
+        if (here.isEmpty()) {
+            return true;
+        }
+        RegionType type = EriniumSpace.registrations().regionTypes.get(here.get(0).type()).orElse(null);
+        if (type == null || !ModCalls.ask("guard of a region type", false, type::guardsModChanges)) {
+            return true;
+        }
+        return decide(new Attempt(RegionType.MOD_CHANGE, Actions.BUILD, level, pos, null, after, null, null, null, before,
+                SectionWatch.AUTHOR));
+    }
+
     /** La décision passe par les mods qui écoutent ; un écouteur qui lève vaut un refus. */
     private static boolean judged(Region region, Attempt attempt, boolean allowed) {
         RegionProtectionEvent event = new RegionProtectionEvent(region, attempt, allowed);

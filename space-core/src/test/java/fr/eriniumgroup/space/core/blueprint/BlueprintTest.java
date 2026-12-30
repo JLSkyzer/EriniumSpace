@@ -96,8 +96,8 @@ class BlueprintTest {
         refused(() -> Blueprint.builder(1, -1, 1), "at least 1");
         refused(() -> Blueprint.builder(100_000, 100_000, 100_000), "at most");
         refused(() -> Blueprint.builder(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE), "at most");
-        refused(() -> Blueprint.volumeOf(1 << 14, 1 << 14, 1), "at most");
-        assertEquals(Blueprint.MAX_VOLUME, Blueprint.volumeOf(1 << 13, 1 << 13, 1));
+        refused(() -> Blueprint.volumeOf(1 << 16, 1 << 15, 1), "at most");
+        assertEquals(1L << 28, Blueprint.volumeOf(1 << 14, 1 << 14, 1));
     }
 
     @Test
@@ -126,8 +126,8 @@ class BlueprintTest {
     @Test
     void badStatesAreRefused() {
         Blueprint.Builder builder = Blueprint.builder(1, 1, 1);
-        refused(() -> builder.block(0, 0, 0, ""), "1 to");
-        refused(() -> builder.block(0, 0, 0, "a".repeat(Blueprint.MAX_STATE + 1)), "1 to");
+        refused(() -> builder.block(0, 0, 0, ""), "empty");
+        builder.block(0, 0, 0, "a".repeat(5000));
         refused(() -> builder.block(0, 0, 0, "minecraft:stone\n"), "control");
         assertThrows(NullPointerException.class, () -> builder.block(0, 0, 0, null));
     }
@@ -166,26 +166,22 @@ class BlueprintTest {
     }
 
     @Test
-    void limitsOnEntitiesAnchorsMetaAndDataAreEnforced() {
+    void onlyWhatMakesNoSenseIsRefused() {
+        // Aucun nombre ni aucune longueur n'est plafonné : entités, ancrages, notes.
         List<EntityData> entities = new ArrayList<>();
-        for (int i = 0; i <= Blueprint.MAX_ENTITIES; i++) {
+        for (int i = 0; i < 100_001; i++) {
             entities.add(new EntityData(0, 0, 0, new byte[0]));
         }
-        refused(() -> new Blueprint(1, 1, 1, List.of(Blueprint.VOID), new short[1], List.of(), entities, Map.of(), 0,
-                Map.of()), "entities");
         Map<String, int[]> anchors = new LinkedHashMap<>();
-        for (int i = 0; i <= Blueprint.MAX_ANCHORS; i++) {
-            anchors.put("a" + i, new int[] {0, 0, 0});
+        for (int i = 0; i < 1025; i++) {
+            anchors.put("a" + i + "x".repeat(200), new int[] {0, 0, 0});
         }
-        refused(() -> new Blueprint(1, 1, 1, List.of(Blueprint.VOID), new short[1], List.of(), List.of(), anchors, 0,
-                Map.of()), "anchors");
         Map<String, String> meta = new LinkedHashMap<>();
-        for (int i = 0; i <= Blueprint.MAX_META; i++) {
-            meta.put("k" + i, "v");
+        for (int i = 0; i < 257; i++) {
+            meta.put("k" + i, "v".repeat(5000));
         }
-        refused(() -> new Blueprint(1, 1, 1, List.of(Blueprint.VOID), new short[1], List.of(), List.of(), Map.of(), 0,
-                meta), "meta");
-        refused(() -> Blueprint.builder(1, 1, 1).meta("k", "v".repeat(Blueprint.MAX_VALUE + 1)).build(), "meta value");
+        Blueprint big = new Blueprint(1, 1, 1, List.of(Blueprint.VOID), new short[1], List.of(), entities, anchors, 0, meta);
+        assertEquals(big, BlueprintCodec.read(BlueprintCodec.write(big), 10));
         refused(() -> Blueprint.builder(1, 1, 1).meta("", "v").build(), "meta key");
         refused(() -> new BlockData(-1, new byte[0]), "negative");
     }

@@ -438,10 +438,6 @@ final class ChunkHolds implements ChunkHoldService {
         @Override
         public ChunkHoldRequest reason(String reason) {
             Objects.requireNonNull(reason, "reason");
-            if (reason.length() > ChunkHold.MAX_REASON) {
-                throw new IllegalArgumentException("a reason is " + ChunkHold.MAX_REASON + " characters at most, got "
-                        + reason.length());
-            }
             this.reason = reason;
             return this;
         }

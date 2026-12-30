@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.events;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.internal.Rows;
 import fr.eriniumgroup.space.core.internal.Wire;
 import fr.eriniumgroup.space.core.storage.Records;
@@ -58,7 +59,7 @@ public final class ChainQueue {
         });
     }
 
-    public List<String> problems() {
+    public List<Notice> problems() {
         return rows.problems();
     }
 

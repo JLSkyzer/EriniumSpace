@@ -99,8 +99,8 @@ class DoseLedgerTest {
 
         DoseLedger ledger = open();
         assertEquals(1, ledger.problems().size(), ledger.problems().toString());
-        assertTrue(ledger.problems().get(0).contains(A.toString()), ledger.problems().get(0));
-        assertTrue(ledger.problems().get(0).contains("newer"), ledger.problems().get(0));
+        assertTrue(ledger.problems().get(0).text().contains(A.toString()), ledger.problems().get(0).text());
+        assertTrue(ledger.problems().get(0).text().contains("newer"), ledger.problems().get(0).text());
         assertFalse(ledger.add(A, 5), "what a newer engine wrote is never replaced");
         ledger.decay(1000, 3600);
         assertEquals(0, ledger.dose(A), 0);

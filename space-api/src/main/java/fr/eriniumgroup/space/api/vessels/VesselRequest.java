@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.core.vessels.VesselState;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
 
@@ -42,6 +43,13 @@ public interface VesselRequest {
      * @param anchor la place qu'il suit
      */
     VesselRequest free(Anchor anchor);
+
+    /**
+     * {@return cette demande} Le véhicule apparaît dans un état du mod.
+     *
+     * @param state son état
+     */
+    VesselRequest state(VesselState.Custom state);
 
     /**
      * {@return cette demande} Le véhicule apparaît dans le monde d'une surface.

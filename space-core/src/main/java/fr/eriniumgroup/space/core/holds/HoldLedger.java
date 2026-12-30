@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.holds;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.internal.Wire;
 import fr.eriniumgroup.space.core.storage.Key;
@@ -32,7 +33,7 @@ public final class HoldLedger {
 
     private final Records store;
     private final Map<UUID, HoldRecord> records = new TreeMap<>();
-    private final List<String> problems = new ArrayList<>();
+    private final List<Notice> problems = new ArrayList<>();
     private long revision;
 
     /**
@@ -48,14 +49,15 @@ public final class HoldLedger {
                     UUID id = UUID.fromString(name);
                     records.put(id, Wire.read(bytes, in -> decode(id, in)));
                 } catch (IOException | RuntimeException e) {
-                    problems.add("chunk hold " + name + " is unreadable and ignored: " + e.getMessage());
+                    problems.add(Notice.of("data.hold", "chunk hold %1$s is unreadable and ignored: %2$s", name,
+                            e.getMessage()));
                 }
             });
         }
     }
 
     /** {@return ce qui n'a pas pu être relu, une ligne par enregistrement} */
-    public List<String> problems() {
+    public List<Notice> problems() {
         return List.copyOf(problems);
     }
 

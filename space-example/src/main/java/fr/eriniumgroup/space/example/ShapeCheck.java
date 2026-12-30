@@ -174,8 +174,8 @@ final class ShapeCheck {
         space.structures().capture(id("hall"), id("rock")).region(UUID.randomUUID()).actor(null).submit();
         capture.state().name();
         capture.progress();
-        capture.failure().ifPresent(String::length);
-        capture.notes().forEach(String::length);
+        capture.failure().ifPresent(failure -> failure.text().length());
+        capture.notes().forEach(note -> note.text().length());
         capture.result().thenApply(info -> info.volume() + info.blocks() + info.bytes() + info.meta().size());
         capture.cancel();
         space.structures().blueprint(id("house")).map(info -> info.sizeX() + info.sizeY() + info.sizeZ());

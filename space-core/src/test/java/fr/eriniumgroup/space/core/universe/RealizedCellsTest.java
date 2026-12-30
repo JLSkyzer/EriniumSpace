@@ -161,7 +161,7 @@ class RealizedCellsTest {
         RecordStore again = RecordStore.open(dir);
         RealizedCells reopened = new RealizedCells(again);
         assertEquals(3, reopened.problems().size(), reopened.problems().toString());
-        assertTrue(reopened.problems().stream().anyMatch(text -> text.contains("5_5_5")), reopened.problems().toString());
+        assertTrue(reopened.problems().stream().anyMatch(text -> text.text().contains("5_5_5")), reopened.problems().toString());
         assertEquals(List.of(A), reopened.all().stream().map(RealizedCells.Entry::cell).toList());
         assertArrayEquals(future, again.get(futureKey).orElseThrow(), "the record was touched");
     }

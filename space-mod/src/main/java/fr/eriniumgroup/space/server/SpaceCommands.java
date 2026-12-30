@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.core.Notice;
 import java.util.function.Predicate;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
@@ -28,6 +29,7 @@ import fr.eriniumgroup.space.api.spaceevents.ScenarioProgress;
 import fr.eriniumgroup.space.api.spaceevents.ScenarioStart;
 import fr.eriniumgroup.space.core.events.SpaceEventImpl;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.Notices;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
 import fr.eriniumgroup.space.api.vessels.DockResult;
 import fr.eriniumgroup.space.api.vessels.EnergyReading;
@@ -471,6 +473,9 @@ public final class SpaceCommands {
                         meteor.position().z()),
                 String.format(Locale.ROOT, "%.0f", meteor.velocity().length()),
                 String.format(Locale.ROOT, "%.1f", meteor.mass()), Say.word(meteor.state()))));
+        space.meteors().awaitingCrater().forEach(meteor -> meteor.craterProblem().ifPresent(problem -> reply(context,
+                Say.of("meteor.crater_waiting", "%1$s %2$s in %3$s: its crater waits: %4$s", meteor.id(),
+                        meteor.spec().kind(), meteor.dimension(), Notices.component(problem.message())))));
         reply(context, Say.of("meteor.count", "%1$s meteor(s) in flight; since start: %2$s", flying.size(),
                 Say.join(Stream.of(Meteor.State.IMPACTED, Meteor.State.BURNED, Meteor.State.ABANDONED,
                         Meteor.State.CANCELLED).map(state -> Say.of("meteor.since", "%1$s %2$s",
@@ -1017,7 +1022,8 @@ public final class SpaceCommands {
         var all = space.structures().jobs();
         all.forEach(job -> reply(context, Say.of("job.line", "%1$s: %2$s %3$s%%", job.id(), Say.word(job.state()),
                 String.format(Locale.ROOT, "%.0f", 100 * job.progress()))
-                .append(job.failure().map(failure -> ", " + failure).orElse(""))));
+                .append(job.failure().map(failure -> Component.literal(", ").append(Notices.component(failure)))
+                        .orElseGet(Component::empty))));
         space.structures().problems().forEach(problem -> reply(context, problem(problem)));
         int waiting = space.structures().pendingJournals();
         if (waiting > 0) {
@@ -1047,14 +1053,15 @@ public final class SpaceCommands {
                     .overwrite(overwrite).actor(source.getEntity() instanceof ServerPlayer player ? player : null).submit();
             reply(context, Say.of("capture.started", "Capturing %1$s: job %2$s (see /space structure jobs)", id, job.id()));
             job.result().whenComplete((info, error) -> {
-                job.notes().forEach(note -> source.sendSuccess(() -> Component.literal("  " + note), false));
+                job.notes().forEach(note -> source.sendSuccess(() -> Component.literal("  ")
+                        .append(Notices.component(note)), false));
                 if (error == null) {
                     source.sendSuccess(() -> Say.of("capture.done",
                             "Captured %1$s: %2$s block(s), %3$s entit(ies), %4$s bytes", info.id(), info.blocks(),
                             info.entities(), info.bytes()), true);
                 } else if (!(error instanceof java.util.concurrent.CancellationException)) {
                     source.sendFailure(Say.of("capture.failed", "The capture of %1$s failed: %2$s", id,
-                            job.failure().orElse(String.valueOf(error))));
+                            job.failure().map(Notices::component).orElseGet(() -> Component.literal(String.valueOf(error)))));
                 }
             });
             return 1;
@@ -1116,7 +1123,7 @@ public final class SpaceCommands {
     }
 
     private static int check(CommandContext<CommandSourceStack> context, SpaceServer space) {
-        List<String> problems = new ArrayList<>(space.simulation().verify());
+        List<Notice> problems = new ArrayList<>(space.simulation().verify());
         space.simulation().writeFailures().ifPresent(problems::add);
         problems.addAll(space.regions().problems());
         problems.addAll(space.structures().problems());
@@ -1231,9 +1238,9 @@ public final class SpaceCommands {
         return Component.translatableWithFallback(body.name().key(), body.name().fallback());
     }
 
-    /** Un défaut de données, dit par le cœur en anglais. */
-    private static Component problem(String problem) {
-        return Say.of("problem", "Problem: %1$s", problem);
+    /** Un défaut de données. */
+    private static Component problem(Notice problem) {
+        return Say.of("problem", "Problem: %1$s", Notices.component(problem));
     }
 
     private static String trimmed(double value) {

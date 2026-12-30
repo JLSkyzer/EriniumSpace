@@ -93,7 +93,7 @@ class DefinitionLoaderTest {
         DefinitionLoader.Loaded<Body> loaded = loader.loadBodies(Map.of(ID, surface(320, 320)));
         assertEquals(List.of(), loaded.items());
         assertEquals(1, loaded.problems().size());
-        assertTrue(loaded.problems().get(0).contains("must be below"), loaded.problems()::toString);
+        assertTrue(loaded.problems().get(0).text().contains("must be below"), loaded.problems()::toString);
     }
 
     private void assertRejected(String badJson, String expectedWord) {
@@ -101,7 +101,7 @@ class DefinitionLoaderTest {
                 loader.loadBodies(Map.of(Id.parse("t:bad"), badJson, ID, PLANET));
         assertEquals(List.of(expected()), loaded.items(), "the healthy body must still load");
         assertEquals(1, loaded.problems().size(), loaded.problems()::toString);
-        String problem = loaded.problems().get(0);
+        String problem = loaded.problems().get(0).text();
         assertTrue(problem.contains("t:bad") && problem.contains(expectedWord), problem);
     }
 
@@ -142,7 +142,7 @@ class DefinitionLoaderTest {
         DefinitionLoader.Loaded<Body> loaded = loader.loadBodies(Map.of(ID, withSurface(fields)));
         assertEquals(List.of(), loaded.items(), "the file should have been refused");
         assertEquals(1, loaded.problems().size(), loaded.problems()::toString);
-        return loaded.problems().get(0);
+        return loaded.problems().get(0).text();
     }
 
     @Test
@@ -176,7 +176,7 @@ class DefinitionLoaderTest {
         String noWorld = "{\"format\":1,\"radius\":1,\"surfaces\":[{\"template\":\"t:flat\",\"entry_y\":100,\"exit_y\":200}]}";
         DefinitionLoader.Loaded<Body> loaded = loader.loadBodies(Map.of(ID, noWorld));
         assertEquals(List.of(), loaded.items());
-        assertTrue(loaded.problems().get(0).contains("dimension"), loaded.problems()::toString);
+        assertTrue(loaded.problems().get(0).text().contains("dimension"), loaded.problems()::toString);
         assertTrue(problemOf("\"clock\":{\"params\":{}}").contains("clock.law"));
         assertTrue(problemOf("\"weather\":{\"law\":3}").contains("weather.law"));
         assertTrue(problemOf("\"clock\":\"t:day\"").contains("clock"));
@@ -231,7 +231,7 @@ class DefinitionLoaderTest {
         assertTrue(checked.write(read, Map.of()).contains("\"component_versions\":{\"t:air\":2}"));
 
         String bad = "{\"format\":1,\"radius\":1,\"components\":{\"t:air\":{}},\"component_versions\":{\"t:air\":2}}";
-        assertTrue(checked.loadBodies(Map.of(ID, bad)).problems().get(0).contains("t:air"));
+        assertTrue(checked.loadBodies(Map.of(ID, bad)).problems().get(0).text().contains("t:air"));
 
         String newer = "{\"format\":1,\"radius\":1,\"components\":{\"t:air\":{\"z\":1}},"
                 + "\"component_versions\":{\"t:air\":5}}";

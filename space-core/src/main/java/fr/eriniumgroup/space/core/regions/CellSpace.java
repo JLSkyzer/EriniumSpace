@@ -18,6 +18,9 @@ import java.util.Objects;
  * @param closed    si la dimension est fermée hors de toute région
  */
 public record CellSpace(Id dimension, int spacing, int size, int floorY, boolean closed) {
+    /** La largeur d'un monde de Minecraft, en blocs : ni une parcelle ni un pas ne vont au-delà. */
+    private static final int WORLD = 60_000_000;
+
     /**
      * Un espace fermé hors de ses régions.
      *
@@ -47,11 +50,11 @@ public record CellSpace(Id dimension, int spacing, int size, int floorY, boolean
             throw new IllegalArgumentException("a parcel space cannot be in " + dimension
                     + ": freed cells are emptied, use a dimension made for it");
         }
-        if (size < 16 || size > 1 << 16) {
-            throw new IllegalArgumentException("cell_size must be between 16 and 65536: " + size);
+        if (size < 1 || size > WORLD) {
+            throw new IllegalArgumentException("cell_size must be between 1 and " + WORLD + ", the width of a world: " + size);
         }
-        if (spacing < size || spacing > 1 << 20) {
-            throw new IllegalArgumentException("cell_spacing must be between cell_size and 1048576: " + spacing);
+        if (spacing < size || spacing > WORLD) {
+            throw new IllegalArgumentException("cell_spacing must be between cell_size and " + WORLD + ": " + spacing);
         }
     }
 

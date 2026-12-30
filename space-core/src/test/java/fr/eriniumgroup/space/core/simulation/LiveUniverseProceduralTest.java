@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.bodies.Universe;
@@ -49,8 +50,8 @@ class LiveUniverseProceduralTest {
                     }
 
                     @Override
-                    public void problem(String text) {
-                        problems.add(text);
+                    public void problem(Notice notice) {
+                        problems.add(notice.text());
                     }
                 });
     }

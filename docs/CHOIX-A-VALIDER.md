@@ -54,3 +54,8 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 57 | Les régions gardent aussi cadres, bateaux, wagonnets et objets à terre quand leur type refuse les dégâts (`mayHarm`) | seulement les êtres vivants |
 | 58 | Les données d'un coffre ou d'une machine emportées par un plan vont jusqu'à 16 Mio (`structures.maxDataBytes`, réglable sans plafond) au lieu de 1 Mio fixe | 1 Mio comme avant |
 | 59 | Un monde créé peut changer de type de dimension en gardant ses blocs (`setStem`) ; un type qui couvre moins de hauteur demande un accord explicite | retirer le monde et le refaire |
+| 60 | Une pièce rebouchée retrouve son air aussitôt et sans rien coûter par défaut ; un mod fixe débit, coût ou refus (`environment.laws.refill`) | un débit lent d'office |
+| 61 | Un véhicule dans un état d'un mod est traité comme abandonné à un ancrage : le moteur ne l'en sort jamais seul, mais `park`, `release` et les trajets restent permis | tout refuser tant que le mod ne l'a pas libéré |
+| 62 | Une section de chunk remplacée par un mod est vue à la fin du tick, auteur « unknown », et les blocs refusés sont remis ; seulement si un type de région surveille les changements des mods | la laisser passer |
+| 63 | Avant d'effacer un journal, les chunks changés du monde sont écrits à la fin du tick de la sauvegarde et le disque est attendu | effacer à l'annonce de la sauvegarde, comme avant |
+| 64 | Plans de construction et cratères limités par ce qu'un tableau Java contient (environ 2 milliards de places) ; les réglages `structures.maxVolume` et `meteors.maxCraterRadius` (défauts inchangés) restent la vraie borne | un plafond fixe de 2^26 comme avant |

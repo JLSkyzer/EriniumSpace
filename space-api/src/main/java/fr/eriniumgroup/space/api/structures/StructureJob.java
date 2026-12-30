@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.api.structures;
 
+import fr.eriniumgroup.space.core.Notice;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,13 +39,13 @@ public interface StructureJob<T> {
     double progress();
 
     /** {@return pourquoi il a échoué ; vide tant qu'il n'a pas échoué} */
-    Optional<String> failure();
+    Optional<Notice> failure();
 
     /**
      * {@return ce que le travail a noté en route : ce qu'il a laissé de côté (joueurs, entités qui ne s'écrivent pas…),
      * dans l'ordre} La liste ne se vide jamais ; elle est complète quand le travail est fini.
      */
-    List<String> notes();
+    List<Notice> notes();
 
     /**
      * {@return le résultat} Il se complète sur le fil du serveur, à la fin du tick où le travail finit ; en cas d'échec

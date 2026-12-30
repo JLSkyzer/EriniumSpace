@@ -31,6 +31,9 @@ public interface MeteorService {
     /** {@return les météorites en vol, de la plus ancienne à la plus récente} */
     Collection<Meteor> active();
 
+    /** {@return les météorites arrivées dont le cratère attend encore ({@link Meteor#craterProblem})} */
+    Collection<Meteor> awaitingCrater();
+
     /**
      * {@return la météorite de cet identifiant, en vol ou finie depuis peu} Les 64 dernières finies sont gardées, avec le
      * travail de leur cratère.

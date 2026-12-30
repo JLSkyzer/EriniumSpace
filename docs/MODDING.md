@@ -370,6 +370,13 @@ server, world or body by a setting (`environment.laws.*`, *Settings*):
 | `sunlightLaw(id, (level, query, body) -> 0..1)` | `environment.laws.sunlight` | the hour of the world, no latitude |
 | `starlightLaw(id, (query, stars) -> stars)` | `environment.laws.starlight` | the closest star alone |
 | `leakLaw(id, leak -> kPa)` | `environment.laws.leak` | linear, `environment.volume.leakPerSecond` |
+| `refillRule(id, refill -> kPa)` | `environment.laws.refill` | at once, free |
+
+**Paying for the air.** A repaired sealed volume gets its pressure back at once unless a `RefillRule` is chosen: it is
+then asked once per second of game for each volume that is filling (`refill.current()`, `refill.target()`,
+`refill.seconds()`, the zone and its world) and answers the new pressure. Return `current` to refuse (no air in the tank,
+no money), less than the target to fill slowly; it may take the air from a reserve of yours and change the data of the
+zone. Pierced while filling, the volume leaks from what it had. A rule that throws fills nothing that time.
 
 ```java
 event.sunlightLaw(new Id("mymod", "latitude"), (level, query, body) ->
@@ -703,9 +710,14 @@ it needs it, and lets it start anywhere. `meteors.unloadedChunks` is the server'
 | `MeteorVehicleHitEvent` | it passes within `meteors.craftHitRadius` of a vessel | cancel (it flies on), `setImpulse`, `setConsumed(false)`, do your own damage |
 | `MeteorEntityHitEvent` | it meets a player, a creature or another entity (spectators aside), once each | `setConsumed(true)` to stop it there (the default is `meteors.stopAtEntities`), do your own damage, turn it |
 | `MeteorEndEvent` | its flight is over (`IMPACTED`, `BURNED`, `ABANDONED`, `CANCELLED`) | read `craterJob()` |
+| `MeteorCraterEvent` | its crater starts waiting, waits for another reason, or is given up | read `problem()`, call `meteor.cancel()` to give it up |
 
 The crater is a construction job: `meteor.craterJob()` gives its progress, and `cancel()` puts back what it had written.
-If it could not be placed, `meteor.craterFailure()` says why.
+While the engine cannot place it (another construction holds the place, the world is not there, a limit is reached…)
+it retries for `meteors.craterRetrySeconds`, and `meteor.craterProblem()` says why: `reason()` is one of the
+`SpaceRefusedException` reasons (`BUSY`, `UNREACHABLE`, `CANCELLED`…) or `CraterProblem.FAILED`, `message()` is
+translatable (`Notices.component`), `abandoned()` is true once given up (`meteor.craterFailure()` then holds the English
+text). `MeteorService.awaitingCrater()` lists the meteors still waiting; `/space meteor list` shows them.
 
 **Vessels.** A hit vessel gets `PilotableBody.applyImpulse(impulse, at)` (N·s, at a place of the world). The default does
 nothing: implement it for your own bodies. AxionEngine craft get it when the loaded AxionEngine can; AxionEngine
@@ -771,6 +783,12 @@ What the example does with it (`client/SurfaceSky`), and what a mod replacing th
 A `VesselType` names the AxionEngine definition of its body (`definition`), or a mod gives the body itself with a
 `VesselBodyProvider`. `PilotableBody` may be implemented by mods: methods added to it later come with defaults.
 `VesselService.retype` changes the type of a living vehicle and keeps the rest.
+
+- **A state of your own** (under repair, captured, in a hangar the engine knows nothing of):
+  `vessels().enter(id, new VesselState.Custom(Id.parse("mymod:captured"), anchor, params, version))`, or
+  `VesselRequest.state(...)` to create a vehicle in it. The engine saves it, sends it to clients (`params` are visible to
+  them) and treats the vehicle as one that is `Free`: it follows `anchor`, and the engine never takes it out by itself.
+  `park`, `release`, `travel` or a surface do; veto the vehicle events to keep others from doing so.
 
 - **Which provider is asked first** is `VesselBodyProvider.priority()`: the highest first; the engine's (AxionEngine) is
   0 and comes after the mods of the same priority, so a negative one only serves where the engine does nothing.
@@ -908,7 +926,8 @@ A pilotable craft goes from a surface to the flight zone and back with its crew,
   under its footprint, until AxionEngine says it, see `BESOINS-AXIONENGINE.md` D5); **a body of your own that does not
   override `grounded` never takes off nor lands**.
 - **The note of a passage stays until both worlds are saved.** The fleet is written at once, the chunks and players
-  only at the next save: after a hard stop in between, the craft may be in only one of the two worlds. The note keeps the
+  only at the next save: after a hard stop in between, the craft may be in only one of the two worlds (the note is erased
+  only once both are on disk). The note keeps the
   state of the vessel before the passage, and the world it left. A craft found where it arrived takes the arrival state;
   a craft found where it left takes the former state back; two craft carrying one vessel, one in each world, are not
   deleted: the one that is where the vessel says it is stays its body, the other is held (`eriniumspace:duplicate`) for
@@ -1080,7 +1099,7 @@ space.regions().keepLoaded(player, region.id(), true);       // for a player: NO
 
 - **`.box(Box)`** takes the chunks a block box touches (height ignored). A zone can span at most 1 875 000 chunks from the
   centre of the world in each direction, and `.owner(...)` and a zone are mandatory (`IllegalStateException`); a lifetime
-  that is not positive, a minimum above a maximum or a reason over 256 characters is an `IllegalArgumentException` at
+  that is not positive or a minimum above a maximum is an `IllegalArgumentException` at
   the call. A request serves once.
 - **Refusals** (`SpaceRefusedException`, at the call, nothing changes): `LIMIT_REACHED` when `chunks.maxPerOwner` or
   `chunks.maxTotal` would be passed (counted in chunks, not holds; `0` means no limit), `NOT_ALLOWED` when the hold must tick and
@@ -1154,6 +1173,9 @@ space.structures().exportVanilla(id, path);        // a structure block can load
   in alphabetical order), the data of block entities (chests with their items, signs, beds…) without their position, and the
   entities of the zone without identity (`UUID`, `Pos`). A place a region mask leaves out is **empty** (`eriniumspace:void`),
   which is not air: a placement lays air on air and leaves an empty place alone.
+- **How big a plan may be**: the settings decide (`structures.maxVolume`, `maxEntities`, `maxFileBytes`). The format itself
+  holds one Java array, two bytes a place: at most 2 147 483 639 places and 65 536 different block states, and the memory to
+  match (several copies of the array while a job runs).
 - **What a plan leaves out, and says so in `job.notes()`**: players, always; entities that do not save; the data of a block
   over `structures.maxDataBytes` (its state is kept). Entities that are passengers are saved with their vehicle. A leash held by a fence knot
   or by an entity **of the zone** is kept; one held outside is not (named in `job.notes()`). Other references to a place in
@@ -1245,11 +1267,10 @@ job.cancel();                                      // ROLLING_BACK, then CANCELL
   blocks and entities back, its target is cleared as before. Details and the settings are in `docs/CONFIGURATION.md`.
 - **The journal outlives the job until every world of its zones is saved.** When a job ends in memory its zone is handed back
   and its chunks are released, but its undo journal stays on disk, still undoable, until each world it touched has received a
-  Minecraft save event **after** the end (`StructureServiceImpl.saved`, called by the engine's `LevelEvent.Save` handler); a crash
-  before that undoes the whole job at the next start. **Residual window**: the save event is posted once the chunks are
-  serialized and queued, not once the region files are written (Minecraft's I/O worker is asynchronous; only a stop and
-  `/save-all flush` wait for the disk), so a power cut in the instant between the event and the real write can still lose the
-  job's last writes with the journal already gone. Its length is the I/O worker's latency, not measured.
+  Minecraft save event **after** the end **and the disk has what it saved**; a crash before that undoes the whole job at the
+  next start. The save event is posted before anything is written, so the engine then writes the changed chunks at the end of
+  the tick and waits for the I/O workers of chunks and entities to force them to disk before it closes the journal. Nothing
+  more is done when no journal waits.
 - **A rollback that cannot finish is never abandoned**: the zone stays locked, the journal kept, and a recovery job with the
   same identifier undoes what the present worlds allow (a world that is missing is waited for; its part is undone when it
   comes back), then retries. `/space structure jobs` shows it and says which world it waits for.
@@ -1381,6 +1402,11 @@ player included. A type may also trust some mods: `access.mod().filter("mymod"::
 **Cost.** When no registered type asks, a block change costs one field read more. Where a type watches, a change by a mod
 walks the call stack: measured on the mini PC by `BlockGuardGameTests.theGuardCostIsSaid` over two runs, 21 to 35 µs per
 judged `setBlock` (18 µs per judged palette write) against 0.5 to 1.5 µs outside any region (not a benchmark).
+
+**A replaced section.** A mod may put another `LevelChunkSection` object into a chunk (`chunk.getSections()[i] = …`):
+writing into a Java array calls nothing. Where a type watches, the engine compares the sections of the loaded chunks at
+the end of each tick (about 0.5 ms for 2000 loaded chunks, two single measures on the mini PC), judges what a new one changes inside such a region (`access.mod()` is then `unknown`, neither actor
+nor origin) and puts the refused blocks back. Until the end of the tick the mod's section is the world's.
 
 ### Machines are fake players
 
@@ -1651,6 +1677,8 @@ Only what Minecraft or AxionEngine do not allow. Everything else the engine leav
 - Nothing runs while the server is stopped.
 - Pipes and conveyors of other mods take from an inventory through capabilities, with no event: no one can tell who is
   taking, so a region cannot hold them back. A mod that moves things asks first (`RegionService.mayChange`).
+- Forge announces the damage of living entities only. A region also protects the non-living ones that ask Minecraft
+  whether they are invulnerable; an entity of a mod that never asks is destroyed by its own code, which nothing sees.
 - A removed mod or pack takes its dimension types with it: a world made from them no longer loads (see below).
 
 **AxionEngine** (each is a request in `BESOINS-AXIONENGINE.md`; the engine will use it when it ships).

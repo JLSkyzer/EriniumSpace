@@ -373,7 +373,7 @@ public final class Sites {
                 case DONE -> close(server, building, true);
                 case FAILED, CANCELLED -> {
                     EriniumSpaceExample.LOGGER.warn("the site {} was not built: {}", building.region,
-                            building.job.failure().orElse(building.job.state().toString()));
+                            building.job.failure().map(Object::toString).orElse(building.job.state().toString()));
                     close(server, building, false);
                 }
                 default -> {

@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.server;
 
+import fr.eriniumgroup.space.core.Notice;
 import java.util.LinkedHashMap;
 import java.util.function.Predicate;
 import fr.eriniumgroup.space.api.client.LocalEnvironment;
@@ -605,7 +606,7 @@ final class EnvironmentEffects {
         return radiation.set(subject, sieverts, SpaceConfig.MAX_DOSE.get());
     }
 
-    List<String> problems() {
+    List<Notice> problems() {
         return radiation.problems();
     }
 

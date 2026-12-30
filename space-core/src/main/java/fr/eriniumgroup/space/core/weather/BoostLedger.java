@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.weather;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.internal.Rows;
 import fr.eriniumgroup.space.core.internal.Wire;
 import fr.eriniumgroup.space.core.storage.Records;
@@ -86,7 +87,7 @@ public final class BoostLedger {
     }
 
     /** {@return what could not be read, one line per record} */
-    public List<String> problems() {
+    public List<Notice> problems() {
         return rows.problems();
     }
 
