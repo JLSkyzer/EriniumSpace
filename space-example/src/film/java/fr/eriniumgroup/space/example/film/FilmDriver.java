@@ -134,7 +134,7 @@ public final class FilmDriver {
             return;
         }
         Shot shot = shots.get(current);
-        EriniumSpaceExample.LOGGER.info("[film] shot {}: {}", current, shot.caption());
+        EriniumSpaceExample.LOGGER.info("[film] shot {} at frame {}: {}", current, film.frames(), shot.caption());
         film.pause();
         recording = false;
         mc.options.keyJump.setDown(false);

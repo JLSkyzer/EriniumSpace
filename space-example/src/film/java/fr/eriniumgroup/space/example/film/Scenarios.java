@@ -41,7 +41,12 @@ final class Scenarios {
             case "skiff" -> skiff();
             case "mondes", "mondes-mesure" -> mondes();
             case "environnement" -> Environnement.shots();
-            default -> throw new IllegalArgumentException("unknown film scenario " + name);
+            default -> {
+                if (name.startsWith("limites")) {
+                    yield LimitesLevees.shots(name);
+                }
+                throw new IllegalArgumentException("unknown film scenario " + name);
+            }
         };
     }
 

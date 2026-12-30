@@ -607,5 +607,7 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   (palette, changements naturels, neige), A38 (données de plus de 1 Mio), section « Limits » de `MODDING.md` réécrite.
 - Restes à nous, dits dans l'audit : `VesselState` fermée, 2^26 places par plan, lots 5 à 10 (section B).
 - [x] Ajouts trouvés en vérifiant : météo d'un monde sans ciel, changement de type d'un monde (`setStem`).
-- À voir sur un vrai client (rien n'a été regardé) : ensemble amarré qui se pose et change de monde, messages en
-  français, éclair d'une météorite brûlée, grande miniature, bateau ou cadre protégé, pluie dans le Nether.
+- [x] Film « Limites levées » (30/12, `tools/film-limites.cmd`). Trouvé en tournant et corrigé : un cratère dépassant
+  le fond du monde n'était jamais posé (`CraterPlan`, essai `aCraterReachingBelowTheWorldIsStillDug`).
+- Vus au tournage : ensemble amarré qui se pose et change de monde, messages en français, bateau et cadre protégés,
+  pluie au-dessus du Nether. Toujours pas vus sur un client : éclair d'une météorite brûlée, grande miniature.

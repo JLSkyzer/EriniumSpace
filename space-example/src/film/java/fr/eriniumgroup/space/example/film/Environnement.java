@@ -101,7 +101,7 @@ final class Environnement {
         return Minecraft.getInstance();
     }
 
-    private static void server(BiConsumer<MinecraftServer, ServerPlayer> work) {
+    static void server(BiConsumer<MinecraftServer, ServerPlayer> work) {
         MinecraftServer server = mc().getSingleplayerServer();
         UUID me = mc().player.getUUID();
         server.execute(() -> {
@@ -114,7 +114,7 @@ final class Environnement {
     }
 
     /** Un relevé lu sur le fil du serveur, affiché avec une image de retard. */
-    private static Supplier<String> live(BiFunction<MinecraftServer, ServerPlayer, String> read) {
+    static Supplier<String> live(BiFunction<MinecraftServer, ServerPlayer, String> read) {
         AtomicReference<String> last = new AtomicReference<>("");
         AtomicBoolean pending = new AtomicBoolean();
         return () -> {
@@ -131,7 +131,7 @@ final class Environnement {
         };
     }
 
-    private static String text(String format, Object... values) {
+    static String text(String format, Object... values) {
         return String.format(Locale.FRANCE, format, values);
     }
 
@@ -141,34 +141,34 @@ final class Environnement {
     }
 
     /** Une commande, sans rien filmer. */
-    private static Shot hidden(String command, double settle) {
+    static Shot hidden(String command, double settle) {
         return new Shot(command, settle, 0, null, "").speed(0);
     }
 
-    private static Shot hidden(Runnable action, double settle) {
+    static Shot hidden(Runnable action, double settle) {
         return new Shot(null, action, settle, 0, null, "").speed(0);
     }
 
-    private static Shot onServer(BiConsumer<MinecraftServer, ServerPlayer> work, double settle) {
+    static Shot onServer(BiConsumer<MinecraftServer, ServerPlayer> work, double settle) {
         return hidden(() -> server(work), settle);
     }
 
     /** Attend, sans filmer, que la condition soit vraie. */
-    private static Shot await(BooleanSupplier condition, double atMost) {
+    static Shot await(BooleanSupplier condition, double atMost) {
         return new Shot(null, null, 0, atMost, null, "").until(condition).speed(0);
     }
 
-    private static Shot film(double settle, double seconds, Supplier<Vec3> look, String caption) {
+    static Shot film(double settle, double seconds, Supplier<Vec3> look, String caption) {
         return new Shot(null, null, settle, seconds, look, caption);
     }
 
     /** Prend cette vue avant de filmer : F5, autant de fois qu'il faut. */
-    private static Shot view(CameraType camera) {
+    static Shot view(CameraType camera) {
         return new Shot(null, null, 2.2, 0, null, "").camera(camera).speed(0);
     }
 
     /** Termine les événements en cours et vide la discussion : chaque scène part d'un écran propre. */
-    private static Shot tidy() {
+    static Shot tidy() {
         return hidden(() -> {
             mc().gui.getChat().clearMessages(false);
             server(Environnement::endEvents);
@@ -215,7 +215,7 @@ final class Environnement {
     }
 
     /** Laisse filer le temps jusqu'au matin du monde courant, sans filmer. */
-    private static List<Shot> untilMorning() {
+    static List<Shot> untilMorning() {
         return List.of(hidden("space time rate 300", 0.3), await(Environnement::morning, 40),
                 hidden("space time rate 1", 0.5), tidy());
     }

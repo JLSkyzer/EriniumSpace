@@ -29,8 +29,12 @@ public final class FilmRules {
 
     @SubscribeEvent
     public static void register(RegisterSpaceEvent event) {
-        if (System.getProperty("eriniumspace.film") == null) {
+        String film = System.getProperty("eriniumspace.film");
+        if (film == null) {
             return;
+        }
+        if (film.startsWith("limites")) {
+            LimitesRules.register(event);
         }
         event.vesselType(sled());
         event.radialGravityRule(new RadialGravityRule() {
