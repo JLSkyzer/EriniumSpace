@@ -73,6 +73,32 @@ public interface MoveRequest {
     MoveRequest actor(@Nullable ServerPlayer player);
 
     /**
+     * {@return cette demande} Une fois tout écrit, met à jour les blocs écrits et leurs voisins, comme Minecraft après une
+     * structure : formes raccordées (clôtures, escaliers), redstone, fluides qui coulent, torches sans support qui
+     * disparaissent. Étalé sur plusieurs ticks. Non par défaut : ce qui est posé reste tel quel jusqu'à ce qu'un joueur y
+     * touche.
+     *
+     * @param update vrai pour mettre à jour
+     */
+    MoveRequest updateNeighbors(boolean update);
+
+    /**
+     * {@return cette demande} Fait passer chaque bloc et chaque entité par ce traitement ; voir {@link StructureProcessor}.
+     *
+     * @param processor le traitement
+     */
+    MoveRequest processor(StructureProcessor processor);
+
+    /**
+     * {@return cette demande} N'exige pas que les chunks soient chargés à la demande : le moteur les tient et le travail les
+     * attend ({@code structures.chunkWaitTicks}). Ce qui ne peut se vérifier que sur des chunks chargés (engins d'AxionEngine,
+     * nombre d'entités, places libres) l'est alors par le travail, qui échoue au lieu d'être refusé. Non par défaut.
+     *
+     * @param load vrai pour les charger
+     */
+    MoveRequest loadChunks(boolean load);
+
+    /**
      * {@return le travail} Tout ce qui peut être refusé l'est <em>ici</em>, avant que rien ne soit écrit ni verrouillé. Les
      * raisons sont celles de {@link PlacementRequest#submit}, plus {@code OVERLAP} si la source et la cible se recouvrent
      * dans le même monde (un déplacement ne se fait pas sur lui-même), et {@code IN_USE} si un engin d'AxionEngine est dans la

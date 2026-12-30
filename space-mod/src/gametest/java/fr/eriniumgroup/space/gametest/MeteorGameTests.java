@@ -964,7 +964,8 @@ public final class MeteorGameTests {
                 .thenIdle(2)
                 .thenExecute(step(area, () -> {
                     before[0] = area.meteors.count(Meteor.State.ABANDONED);
-                    meteor[0] = area.spawn(meteor(area.at(0, 10, 0), new Vec3d(80, 0, 0), 100)
+                    // Haut et droit : le monde d'essai a sa graine du jour, un relief ne doit pas l'arrêter avant.
+                    meteor[0] = area.spawn(meteor(area.at(0, HIGH, 0), new Vec3d(80, 0, 0), 100).trajectory(STRAIGHT)
                             .block("minecraft:stone"));
                 }))
                 .thenWaitUntil(until(() -> landed(helper, meteor[0])))

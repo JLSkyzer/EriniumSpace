@@ -13,6 +13,7 @@ import fr.eriniumgroup.space.api.structures.CaptureRequest;
 import fr.eriniumgroup.space.api.structures.MoveRequest;
 import fr.eriniumgroup.space.api.structures.PlacementRequest;
 import fr.eriniumgroup.space.api.structures.StructureJob;
+import fr.eriniumgroup.space.api.structures.StructureProcessor;
 import fr.eriniumgroup.space.api.structures.StructureService;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
@@ -518,6 +519,13 @@ public final class StructureServiceImpl implements StructureService {
     }
 
     @Override
+    public Optional<Blueprint> read(Id id) {
+        onServerThread();
+        BlueprintStore.checkId(Objects.requireNonNull(id, "id"));
+        return index.get(id).isEmpty() ? Optional.empty() : Optional.of(readPlan(id));
+    }
+
+    @Override
     public List<BlueprintInfo> blueprints() {
         onServerThread();
         return index.all().stream().map(StructureServiceImpl::info).toList();
@@ -739,6 +747,8 @@ public final class StructureServiceImpl implements StructureService {
         private boolean entities = true;
         private boolean overwrite;
         private ServerPlayer actor;
+        private StructureProcessor processor;
+        private boolean load;
         private final Map<String, BlockPos> anchors = new TreeMap<>();
         private final Map<String, String> meta = new TreeMap<>();
         private boolean used;
@@ -803,6 +813,18 @@ public final class StructureServiceImpl implements StructureService {
         @Override
         public CaptureRequest overwrite(boolean value) {
             this.overwrite = value;
+            return this;
+        }
+
+        @Override
+        public CaptureRequest processor(StructureProcessor value) {
+            this.processor = Objects.requireNonNull(value, "processor");
+            return this;
+        }
+
+        @Override
+        public CaptureRequest loadChunks(boolean value) {
+            this.load = value;
             return this;
         }
 
@@ -895,9 +917,12 @@ public final class StructureServiceImpl implements StructureService {
         if (request.actor != null) {
             checkRights(request.actor, level, request.dimension, zone);
         }
-        checkLoaded(level, zone, request.entities);
+        // Avec loadChunks, la capture les attend : engins et entités sont alors jugés par le travail.
+        if (!request.load) {
+            checkLoaded(level, zone, request.entities);
+        }
         AABB area = aabb(zone);
-        int crafts = AxionBridge.assembliesIn(level, area);
+        int crafts = request.load ? 0 : AxionBridge.assembliesIn(level, area);
         if (crafts > 0) {
             throw new SpaceRefusedException(SpaceRefusedException.IN_USE, crafts + " AxionEngine craft(s) are in the zone: "
                     + "AxionEngine cannot copy them yet, so the zone is not captured");
@@ -906,7 +931,7 @@ public final class StructureServiceImpl implements StructureService {
             throw new SpaceRefusedException(SpaceRefusedException.IN_USE, "AxionEngine does not say which craft are in the "
                     + "world: the zone is not captured, as a craft in it could not be copied");
         }
-        if (request.entities) {
+        if (request.entities && !request.load) {
             int count = 0;
             int max = SpaceConfig.STRUCTURES_MAX_ENTITIES.get();
             for (Entity entity : level.getEntities((Entity) null, area, candidate -> true)) {
@@ -923,8 +948,8 @@ public final class StructureServiceImpl implements StructureService {
                 .reason(HOLD_REASON + request.blueprint).hold();
         CaptureJob job;
         try {
-            job = new CaptureJob(this, request.blueprint, request.dimension, zone, mask, request.entities, builder,
-                    hold.id());
+            job = new CaptureJob(this, request.blueprint, request.dimension, zone, mask, request.entities,
+                    request.processor, builder, hold.id());
         } catch (RuntimeException e) {
             api.chunks().release(hold.id());
             throw e;

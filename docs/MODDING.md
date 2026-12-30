@@ -1100,7 +1100,7 @@ space.structures().exportVanilla(id, path);        // a structure block can load
   is not stopped: a direct `setBlock` of another mod, a pipe, a conveyor change a block under the capture's eyes.
 - **Refusals** (`SpaceRefusedException`, thrown by `submit()`, nothing changed): `TOO_LARGE` (over `structures.maxVolume`, or
   more than `structures.maxEntities` entities), `UNREACHABLE` (world not loaded, zone outside the world, a chunk of the zone
-  or its entities not loaded), `NOT_ALLOWED` (a region of the zone refuses `RegionType.mayCapture`), `IN_USE` (the plan exists
+  or its entities not loaded, unless the request says `loadChunks(true)`), `NOT_ALLOWED` (a region of the zone refuses `RegionType.mayCapture`), `IN_USE` (the plan exists
   and you did not ask to overwrite it, **or an AxionEngine craft is in the zone**), `BUSY` (another capture is writing that
   name), `LIMIT_REACHED` (the chunk holds do not fit `chunks.maxPerOwner` / `chunks.maxTotal`). Bad requests are
   `IllegalArgumentException` (an anchor outside the zone, a name that cannot be a file on every system: empty or `.`/`..`
@@ -1115,9 +1115,16 @@ space.structures().exportVanilla(id, path);        // a structure block can load
   entities of the zone without identity (`UUID`, `Pos`). A place a region mask leaves out is **empty** (`eriniumspace:void`),
   which is not air: a placement lays air on air and leaves an empty place alone.
 - **What a plan leaves out, and says so in `job.notes()`**: players, always; entities that do not save; the data of a block
-  over 1 MiB (its state is kept). Entities that are passengers are saved with their vehicle. A leash, an item frame's own
-  block position, or any other reference to a place in the world is **kept as it was written** and not rewritten: placement
-  drops a leash (named in `skipped`) and leaves the other positions as they are (see the next section).
+  over 1 MiB (its state is kept). Entities that are passengers are saved with their vehicle. A leash held by a fence knot
+  or by an entity **of the zone** is kept; one held outside is not (named in `job.notes()`). Other references to a place in
+  the world, written inside block or entity data, are **kept as written** and not rewritten.
+- **Block by block.** `processor(StructureProcessor)` on a capture, a placement or a move sees every block (state and
+  block data) and every entity, and returns what to keep, changed or not. Empty means: left out of the plan (capture),
+  place left as it is (placement), **left at the source** (move). A processor that throws fails the job, which is undone.
+  `space.structures().read(id)` gives back the content of a plan (`Blueprint`), to inspect it or to register a changed one.
+- **Chunks that are not loaded.** `loadChunks(true)` holds them and waits (`structures.chunkWaitTicks`, 1200) instead of
+  refusing. What only loaded chunks can tell (AxionEngine craft, number of entities, free places) is then checked by the job,
+  which fails with the same message instead of `submit()` refusing.
 - **AxionEngine crafts are refused, not copied.** AxionEngine cannot copy a craft yet (its M10); a plan holding half of one
   would be worse than none, so a capture with a craft in the zone is `IN_USE`, and one where a craft enters during the job
   fails. **Limit**: AxionEngine does not say how big a craft is, so only a craft whose entity touches the zone is seen; a hull
@@ -1177,6 +1184,9 @@ StructureJob<StructureResult> job = space.structures().place(new Id("mymod", "st
         .mirror(Mirror.NONE)
         .pace(200)                                 // optional: at most 200 places a second; 0 = the settings only
         .replaceNonAir(false)                      // the default: a place that is not free is OVERLAP, before anything
+        .updateNeighbors(true)                     // optional: connect fences, let fluids flow… once all is written
+        .loadChunks(true)                          // optional: wait for unloaded chunks instead of refusing
+        .processor(myProcessor)                    // optional: change or leave out blocks and entities
         .actor(player)                             // null (the default) is trusted code
         .submit();                                 // every refusal is thrown HERE, before anything is written
 
@@ -1226,8 +1236,11 @@ job.cancel();                                      // ROLLING_BACK, then CANCELL
   kept in the journal, not dropped on the ground. `eriniumspace:void` is never written. A block id of a mod that is not
   installed is not placed and is named in `StructureResult.skipped()`. Entities get new identifiers; rotation and mirror turn
   blocks (like Minecraft's structure blocks) and entities (position, facing, hanging blocks).
-- **What it does not do** (limits, not bugs): neighbours are not updated (blocks are written like `/place`); a leash is dropped
-  and named in `skipped`; positions written inside block or entity data (command blocks, lodestones, spawner targets) are not
+- **Neighbours** are not told unless `updateNeighbors(true)`: then, once everything is written, each written block takes the
+  shape its neighbours give it and they are notified, over several ticks, like after a Minecraft structure.
+- **Leashes** follow when their holder (fence knot or entity) is in the zone. A move leaves any other leash to Minecraft (it
+  holds if the holder is near enough, else the lead drops); a plan does not carry it.
+- **What it does not do** (limits, not bugs): positions written inside block or entity data (command blocks, lodestones, spawner targets) are not
   rewritten; an entity that enters a move's source after its transfer started stays (the entities are taken at their turn, not
   all at the start); one tick separates the journal's record of a batch from its write; a hanging entity whose support is replaced
   may pop off. An AxionEngine craft in a zone is refused until AxionEngine's M10.
@@ -1632,7 +1645,7 @@ What the engine cannot do, as opposed to what it has not been asked to do yet. E
 **Constructions.**
 - A craft of AxionEngine cannot be captured yet (the engine has no `capture()` / `restore()`); a placement or a move refuses a zone
   that holds one (`IN_USE`).
-- A plan is placed like `/place`: neighbours are not updated. Only a craft whose entity touches a zone is seen, because
+- A plan is placed like `/place` unless the request asks `updateNeighbors(true)`. Only a craft whose entity touches a zone is seen, because
   AxionEngine does not give the extent of a craft.
 - Residual durability window: the journal of a finished job is dropped once every world it touched has received a Minecraft save
   event, which is posted before the region files are really written; a power cut in that instant can lose the job's last

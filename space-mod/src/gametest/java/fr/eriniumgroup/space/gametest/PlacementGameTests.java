@@ -2145,10 +2145,11 @@ public final class PlacementGameTests {
     }
 
     @GameTest(template = "empty", batch = "placement", timeoutTicks = 400)
-    public static void leashesAreNotCarried(GameTestHelper helper) {
+    public static void aLeashHeldOutsideTheZoneIsNotCarried(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         BlockPos at = corner(helper, 27);
-        Box zone = box(at, 3, 1, 3);
+        // La clôture et son nœud restent hors de la zone capturée.
+        Box zone = box(at.offset(1, 0, 0), 2, 1, 3);
         BlockPos to = at.offset(6, 0, 0);
         Box target = box(to, 3, 1, 3);
         Id id = plan("leash");
@@ -2170,9 +2171,8 @@ public final class PlacementGameTests {
                 .thenExecute(guard(() -> job[0] = structures(helper).place(id).at(OVERWORLD, to).submit()))
                 .thenWaitUntil(guard(() -> succeeded(helper, job[0])))
                 .thenExecute(guard(() -> {
-                    StructureResult result = get(job[0].result());
-                    helper.assertTrue(result.skipped().stream().anyMatch(note -> note.contains("leash")), "the leash is not "
-                            + "reported: " + result.skipped());
+                    helper.assertTrue(captured[0].notes().stream().anyMatch(note -> note.contains("leash")),
+                            "the leash is not reported: " + captured[0].notes());
                     AABB area = new AABB(target.minX(), target.minY(), target.minZ(), target.maxX() + 1.0, target.maxY() + 1.0,
                             target.maxZ() + 1.0);
                     List<Pig> pigs = level.getEntitiesOfClass(Pig.class, area);

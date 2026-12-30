@@ -8,6 +8,7 @@ import fr.eriniumgroup.space.api.structures.PlacementRequest;
 import fr.eriniumgroup.space.api.structures.StructureResult;
 import fr.eriniumgroup.space.api.structures.StructureEvent;
 import fr.eriniumgroup.space.api.structures.StructureJob;
+import fr.eriniumgroup.space.api.structures.StructureProcessor;
 import fr.eriniumgroup.space.api.structures.StructureStartEvent;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
@@ -86,6 +87,10 @@ final class Placements {
         private boolean replace;
         private ServerPlayer actor;
         private boolean used;
+        @Nullable
+        private StructureProcessor processor;
+        private boolean update;
+        private boolean load;
 
         PlaceRequest(@Nullable Id blueprint, @Nullable Blueprint direct) {
             this.blueprint = blueprint;
@@ -130,6 +135,24 @@ final class Placements {
         }
 
         @Override
+        public PlacementRequest updateNeighbors(boolean update) {
+            this.update = update;
+            return this;
+        }
+
+        @Override
+        public PlacementRequest processor(StructureProcessor processor) {
+            this.processor = Objects.requireNonNull(processor, "processor");
+            return this;
+        }
+
+        @Override
+        public PlacementRequest loadChunks(boolean load) {
+            this.load = load;
+            return this;
+        }
+
+        @Override
         public PlacementRequest actor(@Nullable ServerPlayer player) {
             this.actor = player;
             return this;
@@ -157,6 +180,10 @@ final class Placements {
         private boolean replace;
         private ServerPlayer actor;
         private boolean used;
+        @Nullable
+        private StructureProcessor processor;
+        private boolean update;
+        private boolean load;
 
         @Override
         public MoveRequest from(Id dimension, Box source) {
@@ -193,6 +220,24 @@ final class Placements {
         @Override
         public MoveRequest replaceNonAir(boolean replace) {
             this.replace = replace;
+            return this;
+        }
+
+        @Override
+        public MoveRequest updateNeighbors(boolean update) {
+            this.update = update;
+            return this;
+        }
+
+        @Override
+        public MoveRequest processor(StructureProcessor processor) {
+            this.processor = Objects.requireNonNull(processor, "processor");
+            return this;
+        }
+
+        @Override
+        public MoveRequest loadChunks(boolean load) {
+            this.load = load;
             return this;
         }
 
@@ -241,25 +286,35 @@ final class Placements {
         if (request.actor != null) {
             service.checkBuild(request.actor, level, request.dimension, target);
         }
-        service.checkLoaded(level, target, true);
-        checkCrafts(level, target);
-        if (!request.replace) {
-            Cells.Parser parser = new Cells.Parser(level);
-            List<String> texts = plan.palette();
-            BlockState[] palette = new BlockState[texts.size()];
-            for (int i = 1; i < palette.length; i++) {
-                palette[i] = parser.parse(texts.get(i));
+        // Ce qui ne se voit que dans des chunks chargés : maintenant, ou par le travail quand il les a attendus.
+        boolean replace = request.replace;
+        Id dimension = request.dimension;
+        Runnable inChunks = () -> {
+            ServerLevel here = service.level(dimension);
+            checkCrafts(here, target);
+            if (!replace) {
+                Cells.Parser parser = new Cells.Parser(here);
+                List<String> texts = plan.palette();
+                BlockState[] palette = new BlockState[texts.size()];
+                for (int i = 1; i < palette.length; i++) {
+                    palette[i] = parser.parse(texts.get(i));
+                }
+                short[] cells = plan.blocks();
+                checkFree(here, plan.sizeX(), plan.sizeY(), plan.sizeZ(), transform, origin,
+                        (x, y, z, index) -> {
+                            int entry = cells[index] & 0xFFFF;
+                            return entry != 0 && palette[entry] != null && !palette[entry].isAir();
+                        });
             }
-            short[] cells = plan.blocks();
-            checkFree(level, plan.sizeX(), plan.sizeY(), plan.sizeZ(), transform, origin,
-                    (x, y, z, index) -> {
-                        int entry = cells[index] & 0xFFFF;
-                        return entry != 0 && palette[entry] != null && !palette[entry].isAir();
-                    });
+        };
+        if (!request.load) {
+            service.checkLoaded(level, target, true);
+            inChunks.run();
         }
         service.checkDisk(plan.volume());
         PlacementJob.Spec spec = new PlacementJob.Spec(UndoJournal.Kind.PLACE, request.dimension, target, null, null, plan,
-                transform, origin, request.replace, request.pace, owner);
+                transform, origin, request.replace, request.pace, owner,
+                new PlacementJob.Options(request.processor, request.update, request.load ? inChunks : null));
         return start(spec, plan.volume());
     }
 
@@ -305,29 +360,41 @@ final class Placements {
             service.checkBuild(request.actor, from, request.sourceDimension, source);
             service.checkBuild(request.actor, to, request.dimension, target);
         }
-        service.checkLoaded(from, source, true);
-        service.checkLoaded(to, target, true);
-        checkCrafts(from, source);
-        checkCrafts(to, target);
-        int max = SpaceConfig.STRUCTURES_MAX_ENTITIES.get();
-        int count = 0;
-        for (Entity entity : from.getEntities((Entity) null, StructureServiceImpl.aabb(source), candidate -> true)) {
-            if (!(entity instanceof Player) && !entity.isPassenger() && StructureServiceImpl.inside(source, null, entity)
-                    && ++count > max) {
-                throw new SpaceRefusedException(SpaceRefusedException.TOO_LARGE,
-                        "more than " + max + " entities in the zone, structures.maxEntities is " + max);
+        boolean replace = request.replace;
+        Id fromDimension = request.sourceDimension;
+        Id toDimension = request.dimension;
+        Runnable inChunks = () -> {
+            ServerLevel here = service.level(fromDimension);
+            ServerLevel there = service.level(toDimension);
+            checkCrafts(here, source);
+            checkCrafts(there, target);
+            int max = SpaceConfig.STRUCTURES_MAX_ENTITIES.get();
+            int count = 0;
+            for (Entity entity : here.getEntities((Entity) null, StructureServiceImpl.aabb(source),
+                    candidate -> true)) {
+                if (!(entity instanceof Player) && !entity.isPassenger()
+                        && StructureServiceImpl.inside(source, null, entity) && ++count > max) {
+                    throw new SpaceRefusedException(SpaceRefusedException.TOO_LARGE,
+                            "more than " + max + " entities in the zone, structures.maxEntities is " + max);
+                }
             }
-        }
-        if (!request.replace) {
-            BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
-            checkFree(to, sx, sy, sz, transform, origin, (x, y, z, index) -> {
-                at.set(source.minX() + x, source.minY() + y, source.minZ() + z);
-                return !from.getBlockState(at).isAir();
-            });
+            if (!replace) {
+                BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+                checkFree(there, sx, sy, sz, transform, origin, (x, y, z, index) -> {
+                    at.set(source.minX() + x, source.minY() + y, source.minZ() + z);
+                    return !here.getBlockState(at).isAir();
+                });
+            }
+        };
+        if (!request.load) {
+            service.checkLoaded(from, source, true);
+            service.checkLoaded(to, target, true);
+            inChunks.run();
         }
         service.checkDisk(Math.max(1, (long) sx * sy * sz) * 2);
         PlacementJob.Spec spec = new PlacementJob.Spec(UndoJournal.Kind.MOVE, request.dimension, target,
-                request.sourceDimension, source, null, transform, origin, request.replace, request.pace, owner);
+                request.sourceDimension, source, null, transform, origin, request.replace, request.pace, owner,
+                new PlacementJob.Options(request.processor, request.update, request.load ? inChunks : null));
         return start(spec, (long) sx * sy * sz * 2);
     }
 

@@ -2,9 +2,11 @@ package fr.eriniumgroup.space.server.structures;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.structures.StructureBlock;
 import fr.eriniumgroup.space.api.structures.StructureEndEvent;
 import fr.eriniumgroup.space.api.structures.StructureEvent;
 import fr.eriniumgroup.space.api.structures.StructureJob;
+import fr.eriniumgroup.space.api.structures.StructureProcessor;
 import fr.eriniumgroup.space.api.structures.StructureProgressEvent;
 import fr.eriniumgroup.space.api.structures.StructureResult;
 import fr.eriniumgroup.space.config.SpaceConfig;
@@ -16,12 +18,17 @@ import fr.eriniumgroup.space.core.coordinates.Box;
 import fr.eriniumgroup.space.core.structures.BatchSizer;
 import fr.eriniumgroup.space.core.structures.Pacing;
 import fr.eriniumgroup.space.core.structures.UndoJournal;
+import fr.eriniumgroup.space.server.BlockGuard;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -40,6 +47,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.common.MinecraftForge;
@@ -57,8 +65,6 @@ import net.minecraftforge.common.MinecraftForge;
  * sauvegardé ({@code StructureServiceImpl#awaitSave}).
  */
 public final class PlacementJob implements StructureJob<StructureResult>, Work {
-    /** Au bout de ce nombre de ticks sans tous les chunks, le travail échoue : le serveur ne tient plus ce qu'il devait. */
-    private static final int UNLOADED_TICKS = 1200;
     private static final int ENTITIES_PER_BATCH = 16;
     private static final int MIN_BATCH = 8;
     private static final int FIRST_BATCH = 64;
@@ -66,7 +72,7 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     private static final long MAX_BATCH_DATA = 4L << 20;
 
     private enum Phase {
-        READING, BLOCKS, ENTITIES, TRANSFER, ERASING, COMMITTING, ROLLING_BACK, ENDED
+        CHECKING, READING, BLOCKS, ENTITIES, TRANSFER, ERASING, UPDATING, COMMITTING, ROLLING_BACK, ENDED
     }
 
     /** Un lot : ce qu'il va écraser est au journal (en route vers le disque), de quoi l'écrire dans le monde. */
@@ -76,11 +82,23 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
 
     /** Ce que le service donne à un travail. */
     record Spec(UndoJournal.Kind kind, Id dimension, Box target, @Nullable Id sourceDimension, @Nullable Box source,
-            @Nullable Blueprint plan, Transform transform, int[] origin, boolean replace, int pace, @Nullable UUID owner) {
-        /** Le même sans le plan : un travail fini n'a plus à le tenir. */
+            @Nullable Blueprint plan, Transform transform, int[] origin, boolean replace, int pace, @Nullable UUID owner,
+            Options options) {
+        /** Le même sans le plan ni ce qui vient du mod : un travail fini n'a plus à les tenir. */
         Spec withoutPlan() {
-            return new Spec(kind, dimension, target, sourceDimension, source, null, transform, origin, replace, pace, owner);
+            return new Spec(kind, dimension, target, sourceDimension, source, null, transform, origin, replace, pace, owner,
+                    new Options(null, false, null));
         }
+    }
+
+    /**
+     * Ce que la demande ajoute.
+     *
+     * @param processor le traitement d'un mod, ou {@code null}
+     * @param update    mettre à jour les voisins une fois tout écrit
+     * @param check     ce qui reste à vérifier une fois les chunks chargés, ou {@code null} s'ils l'étaient à la demande
+     */
+    record Options(@Nullable StructureProcessor processor, boolean update, @Nullable Runnable check) {
     }
 
     private final StructureServiceImpl service;
@@ -109,6 +127,14 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     private int sizeX;
     private int sizeZ;
     private long cursor;
+    private int updateBatch;
+    private int updateCell;
+    /** Les places de la source d'un déplacement que le traitement d'un mod laisse où elles sont. */
+    private final BitSet leftBehind = new BitSet();
+    /** Les identités données aux porteurs de laisses, par numéro du plan. */
+    private final Map<Integer, UUID> holderIds = new HashMap<>();
+    /** Les numéros des porteurs d'un déplacement, fixés quand le transfert commence. */
+    private Map<UUID, Integer> holders = Map.of();
     private int dataAt;
     private int entityAt;
     private int transferAt;
@@ -153,6 +179,9 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             this.phase = Phase.BLOCKS;
             enter(spec.plan());
         }
+        if (spec.options().check() != null) {
+            this.phase = Phase.CHECKING;
+        }
     }
 
     // StructureJob
@@ -170,11 +199,12 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     @Override
     public double progress() {
         return switch (phase) {
+            case CHECKING -> 0;
             case READING -> 0.2 * reader.progress();
             case BLOCKS -> base() + share() * 0.9 * cursor / Math.max(1, volume);
             case ENTITIES, TRANSFER -> base() + share() * 0.9;
             case ERASING -> 0.6 + 0.35 * eraseProgress();
-            case COMMITTING -> 0.97;
+            case UPDATING, COMMITTING -> 0.97;
             case ROLLING_BACK -> undo == null ? 0 : 1 - undo.progress();
             case ENDED -> state == State.DONE ? 1.0 : 0;
         };
@@ -214,7 +244,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     @Override
     public void cancel() {
         service.onServerThread();
-        if (phase == Phase.ENDED || phase == Phase.ROLLING_BACK || phase == Phase.COMMITTING) {
+        if (phase == Phase.ENDED || phase == Phase.ROLLING_BACK || phase == Phase.UPDATING
+                || phase == Phase.COMMITTING) {
             return;
         }
         beginRollback(State.CANCELLED, null);
@@ -300,8 +331,10 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
                 state = State.RUNNING;
             }
             switch (phase) {
+                case CHECKING -> check();
                 case READING -> read();
                 case BLOCKS, ENTITIES, TRANSFER, ERASING -> write();
+                case UPDATING -> update();
                 case COMMITTING -> commit();
                 case ROLLING_BACK -> rollback();
                 default -> {
@@ -337,10 +370,60 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             waiting = 0;
             return true;
         }
-        if (++waiting > UNLOADED_TICKS) {
-            throw new IllegalStateException("the chunks of the zone were not loaded for " + UNLOADED_TICKS + " ticks");
+        int most = SpaceConfig.STRUCTURES_CHUNK_WAIT_TICKS.get();
+        if (++waiting > most) {
+            throw new IllegalStateException("the chunks of the zone were not loaded for " + most + " ticks");
         }
         return false;
+    }
+
+    // Vérifier ce qui demandait des chunks chargés
+
+    private void check() {
+        if (spec.source() != null && !ready(require(spec.sourceDimension()), spec.source(), true)) {
+            return;
+        }
+        if (!ready(require(spec.dimension()), spec.target(), true)) {
+            return;
+        }
+        spec.options().check().run();
+        phase = spec.kind() == UndoJournal.Kind.MOVE ? Phase.READING : Phase.BLOCKS;
+    }
+
+    // Mettre à jour les voisins
+
+    /** Comme après une structure de Minecraft : la forme de chaque bloc écrit suit ses voisins, puis eux sont prévenus. */
+    private void update() {
+        long deadline = System.nanoTime() + service.share();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        while (updateBatch < done.size()) {
+            UndoJournal.Batch batch = done.get(updateBatch);
+            boolean source = batch.zone() != 0;
+            ServerLevel level = require(source ? spec.sourceDimension() : spec.dimension());
+            if (!ready(level, source ? spec.source() : spec.target(), false)) {
+                return;
+            }
+            while (updateCell < batch.cells().size()) {
+                UndoJournal.Cell cell = batch.cells().get(updateCell++);
+                pos.set(cell.x(), cell.y(), cell.z());
+                BlockGuard.trusted(() -> settle(level, pos.immutable()));
+                if ((updateCell & 31) == 0 && System.nanoTime() >= deadline) {
+                    return;
+                }
+            }
+            updateBatch++;
+            updateCell = 0;
+        }
+        phase = Phase.COMMITTING;
+    }
+
+    private static void settle(ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        BlockState shaped = Block.updateFromNeighbourShapes(state, level, pos);
+        if (shaped != state) {
+            level.setBlock(pos, shaped, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        }
+        level.blockUpdated(pos, shaped.getBlock());
     }
 
     // Lire la source d'un déplacement
@@ -423,7 +506,8 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         }
         int preparedNow = 0;
         long budget = service.share();
-        while (pending == null && phase != Phase.COMMITTING && phase != Phase.ROLLING_BACK && phase != Phase.ENDED) {
+        while (pending == null && phase != Phase.UPDATING && phase != Phase.COMMITTING && phase != Phase.ROLLING_BACK
+                && phase != Phase.ENDED) {
             int cap = Math.max(1, SpaceConfig.STRUCTURES_BLOCKS_PER_TICK.get());
             int grant = pacing.grant(cap);
             if (grant <= 0) {
@@ -587,6 +671,21 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             pos.set(origin[0] + moved[0], origin[1] + moved[1], origin[2] + moved[2]);
             BlockState old = level.getBlockState(pos);
             BlockState rotated = turn(block);
+            if (spec.options().processor() != null) {
+                CompoundTag given = newData == null ? null : Nbts.tag(newData);
+                Optional<StructureBlock> kept = ProcessorFailure.guard(spec.options().processor(), pos.immutable(),
+                        new StructureBlock(rotated, given));
+                if (kept.isEmpty()) {
+                    if (spec.kind() == UndoJournal.Kind.MOVE) {
+                        leftBehind.set(index);
+                    }
+                    continue;
+                }
+                rotated = kept.get().state();
+                air = rotated.isAir();
+                CompoundTag data2 = rotated.hasBlockEntity() ? kept.get().data() : null;
+                newData = data2 == null ? null : Nbts.bytes(data2);
+            }
             if (!air) {
                 newPlaced++;
             }
@@ -649,17 +748,16 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
 
     /**
      * Crée l'entité de ce plan à cette place du plan (hors de la zone d'arrivée : elle est tournée et retournée ici), ou
-     * {@code null} si ce serveur ne sait pas la créer. Retire la laisse, que rien ne porte, et le dit.
+     * {@code null} si ce serveur ne sait pas la créer. Refait sa laisse.
      */
     @Nullable
     private Entity make(ServerLevel level, CompoundTag tag, double relX, double relY, double relZ) {
         Transform transform = spec.transform();
         int[] origin = spec.origin();
-        String type = tag.getString("id");
-        if (tag.contains("Leash")) {
-            tag.remove("Leash");
-            skipped.add("the leash of a " + type + " is not carried: the creature is placed free");
-        }
+        Leashes.decode(tag, at -> {
+            int[] knot = transform.apply(plan, at[0], at[1], at[2]);
+            return new BlockPos(origin[0] + knot[0], origin[1] + knot[1], origin[2] + knot[2]);
+        }, number -> holderIds.computeIfAbsent(number, key -> UUID.randomUUID()), this::note);
         double[] moved = transform.apply(plan, relX, relY, relZ);
         double x = origin[0] + moved[0];
         double y = origin[1] + moved[1];
@@ -699,6 +797,13 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
             } catch (IllegalArgumentException e) {
                 skipped.add("an entity of the plan cannot be read (" + e.getMessage() + "): not placed");
                 continue;
+            }
+            if (spec.options().processor() != null) {
+                Optional<CompoundTag> kept = ProcessorFailure.guard(spec.options().processor(), tag);
+                if (kept.isEmpty()) {
+                    continue;
+                }
+                tag = kept.get();
             }
             Entity entity = make(level, tag, data.x(), data.y(), data.z());
             if (entity == null) {
@@ -746,6 +851,11 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         if (players > 0) {
             skipped.add(players + " player(s) in the zone are never moved");
         }
+        Map<UUID, Entity> all = new LinkedHashMap<>();
+        found.forEach(uuid -> all.put(uuid, source.getEntity(uuid)));
+        holders = Leashes.holders(List.copyOf(all.values()));
+        // Qui est tenu part avant qui le tient : l'inverse ferait tomber la laisse entre deux tranches.
+        found.sort(Comparator.comparingInt((UUID uuid) -> Leashes.depth(all.get(uuid), all)).reversed());
         return found;
     }
 
@@ -782,7 +892,15 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
                 continue;
             }
             CompoundTag fresh = tag.copy();
+            Leashes.encode(fresh, zone, holders, true, spec.dimension().equals(spec.sourceDimension()), this::note);
             Nbts.forgetIdentity(fresh);
+            if (spec.options().processor() != null) {
+                Optional<CompoundTag> kept = ProcessorFailure.guard(spec.options().processor(), fresh);
+                if (kept.isEmpty()) {
+                    continue;
+                }
+                fresh = kept.get();
+            }
             Entity copy = make(target, fresh, clamp(entity.getX() - zone.minX(), plan.sizeX()),
                     clamp(entity.getY() - zone.minY(), plan.sizeY()), clamp(entity.getZ() - zone.minZ(), plan.sizeZ()));
             if (copy == null) {
@@ -846,6 +964,9 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         while (cursor < total && originals.size() < want && scanned < scanLimit && carried < MAX_BATCH_DATA) {
             long index = cursor++;
             scanned++;
+            if (leftBehind.get((int) index)) {
+                continue;
+            }
             int x = (int) (index % width);
             int z = (int) (index / width % depth);
             int y = (int) (index / ((long) width * depth));
@@ -926,7 +1047,7 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
     // La fin
 
     private void startCommit() {
-        phase = Phase.COMMITTING;
+        phase = spec.options().update() ? Phase.UPDATING : Phase.COMMITTING;
     }
 
     /**
@@ -1018,8 +1139,9 @@ public final class PlacementJob implements StructureJob<StructureResult>, Work {
         long deadline = System.nanoTime() + service.share();
         boolean finished = undo.step(deadline);
         if (!finished) {
-            if (undo.blockedTicks() > UNLOADED_TICKS) {
-                abandon("the world could not be reached for " + UNLOADED_TICKS + " ticks: the journal is kept, the zone stays "
+            int most = SpaceConfig.STRUCTURES_CHUNK_WAIT_TICKS.get();
+            if (undo.blockedTicks() > most) {
+                abandon("the world could not be reached for " + most + " ticks: the journal is kept, the zone stays "
                         + "locked, the job is undone as soon as it can be");
             }
             return;

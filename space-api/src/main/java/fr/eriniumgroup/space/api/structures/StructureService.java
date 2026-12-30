@@ -61,7 +61,10 @@ import java.util.UUID;
  * résultat les nomme ({@link StructureResult#skipped()}).</li>
  * <li><b>Les positions absolues</b> écrites dans les données d'un bloc ou d'une entité (bloc de commande, bloc de structure,
  * ruche, mémoire des villageois, destination d'un portail) <b>ne sont pas réécrites</b> : elles gardent le monde et les
- * coordonnées d'origine. <b>Les laisses ne sont pas portées</b> : la créature est posée libre, et le résultat le dit.</li>
+ * coordonnées d'origine.</li>
+ * <li><b>Les laisses</b> sont portées quand ce qui tient la créature (un nœud de clôture, une autre entité) est dans la
+ * zone. Sinon : un déplacement laisse Minecraft décider (la laisse tient si le porteur est assez près, elle tombe au sol
+ * sinon), une capture ou une pose posent la créature libre, et le résultat le dit.</li>
  * <li>Un bloc que le moteur ne peut pas poser sans le <i>vide</i> du plan ({@code eriniumspace:void}) : le vide n'est pas de
  * l'air, la pose n'y touche pas.</li>
  * </ul>
@@ -163,6 +166,16 @@ public interface StructureService {
      *                                                         {@code UNREADABLE} si son fichier est abîmé
      */
     void exportVanilla(Id blueprint, Path file);
+
+    /**
+     * {@return le contenu de ce plan, ou rien s'il n'existe pas} Une copie lue du fichier : la changer ne change pas le
+     * plan (voir {@link #register}).
+     *
+     * @param id l'identifiant
+     * @throws fr.eriniumgroup.space.api.SpaceRefusedException {@code UNREADABLE} si son fichier est abîmé, {@code TOO_LARGE}
+     *                                                         s'il dépasse {@code structures.maxVolume}
+     */
+    Optional<Blueprint> read(Id id);
 
     /**
      * {@return ce que l'on sait de ce plan}

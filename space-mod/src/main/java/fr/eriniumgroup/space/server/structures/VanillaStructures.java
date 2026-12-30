@@ -235,6 +235,7 @@ final class VanillaStructures {
             blockPos.add(IntTag.valueOf((int) Math.floor(entity.z())));
             out.put("blockPos", blockPos);
             CompoundTag data = Nbts.tag(entity.nbt());
+            Leashes.strip(data);
             data.put("Pos", pos.copy());
             out.put("nbt", data);
             entities.add(out);

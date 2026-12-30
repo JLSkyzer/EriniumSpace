@@ -67,6 +67,22 @@ public interface CaptureRequest {
     CaptureRequest actor(@Nullable ServerPlayer player);
 
     /**
+     * {@return cette demande} Fait passer chaque bloc et chaque entité par ce traitement ; voir {@link StructureProcessor}.
+     *
+     * @param processor le traitement
+     */
+    CaptureRequest processor(StructureProcessor processor);
+
+    /**
+     * {@return cette demande} N'exige pas que les chunks soient chargés à la demande : le moteur les tient et le travail les
+     * attend ({@code structures.chunkWaitTicks}). Ce qui ne peut se vérifier que sur des chunks chargés (engins d'AxionEngine,
+     * nombre d'entités, places libres) l'est alors par le travail, qui échoue au lieu d'être refusé. Non par défaut.
+     *
+     * @param load vrai pour les charger
+     */
+    CaptureRequest loadChunks(boolean load);
+
+    /**
      * {@return le travail} Tout ce qui peut être refusé l'est <em>ici</em>, avant que rien ne soit fait ni verrouillé ; la
      * capture s'étale ensuite sur plusieurs ticks.
      *

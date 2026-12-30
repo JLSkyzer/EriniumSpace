@@ -105,6 +105,7 @@ Every other setting is the same for the whole server.
 | `structures.blocksPerTick` | `4096` | Most places one placement or move writes in a server tick, from 1 to 1000000. Beyond the time budget, this is the other brake: a job's batch never goes above it. A starting value, **not measured** |
 | `structures.jobsPerOwner` | `4` | Most placements and moves one player may have running at once, from 0 to 10 000, `0` for no limit. Beyond it: `limit_reached`. Code without a player is not counted. A starting value, **not measured** |
 | `structures.maxQueued` | `16` | Most placements and moves running on the server at once, all owners together, from 0 to 100000, `0` for no limit. Beyond it: `limit_reached`. A starting value, **not measured** |
+| `structures.chunkWaitTicks` | `1200` | Server ticks a capture, a placement or a move waits for chunks that are not loaded (`loadChunks`, or a world that went away) before it gives up, from 1 to 1000000 |
 | `universe.seed` | *(empty)* | Seed of the universe, **read once, when the world is created**: an integer, or any text (reduced to a seed). Empty: drawn at random. A world keeps the seed it was born with, because the bodies a generator makes depend on it; if the setting names another one later, the engine says so in the log and ignores it |
 | `procedural.generator` | *(empty)* | Identifiers of the system generators that make new cells of the galaxy, separated by commas (mods declare generators, see MODDING.md): each adds its systems to the cell. A mod's generator may also serve by itself. Empty: only those; with none, nothing is generated. Naming one no mod declares keeps the cells already made and makes nothing new until the mod is back; with none of the named ones declared and no other serving, `ProceduralService.realize` fails with `unreachable` |
 | `procedural.excludedGenerators` | *(empty)* | Generators that must not make new cells, separated by commas: the way to switch off one that serves by itself. A mod can still use it by naming it in `realize` |
@@ -276,11 +277,13 @@ it is over.
 - Beside the setting, a request may ask for a gentler `pace(blocksPerSecond)`; it never goes above what the settings allow.
 - The disk is checked before anything is written (a rough estimate, itself not measured); a refusal says `limit_reached`.
 - Writes are made like Minecraft's `/place`: blocks update their clients and their own shape, **neighbours are not told**
-  (no update pass: a torch whose wall was replaced, a plant on a replaced block, a hanging entity whose support was replaced
-  may stay or pop off). Entities are recreated with **new identifiers**.
+  unless the request asks `updateNeighbors(true)` (without it, a torch whose wall was replaced, a plant on a replaced block,
+  a hanging entity whose support was replaced may stay or pop off). Entities are recreated with **new identifiers**.
 - A plan block this server does not know is **never placed**; each such block id is named in the result's `skipped`.
   `eriniumspace:void` (a place the plan leaves empty) is never written; air erases only if `replaceNonAir` is true.
-- **Limits**: a leash is not carried (the entity is placed, the leash is dropped and named in `skipped`); a position written
+- A leash follows when its holder (fence knot or entity) is in the zone; otherwise a move leaves it to Minecraft and a plan
+  does not carry it.
+- **Limits**: a position written
   inside a block's or entity's data (a command block, a spawner's target, a lodestone) is **not** rewritten for a rotation or a
   move; an entity that walks into a move's source after it was read is neither copied nor erased; **an AxionEngine craft in
   the zone refuses the job** (`in_use`, until AxionEngine's M10).
@@ -296,7 +299,7 @@ it is over.
   asynchronously; only a stop and `/save-all flush` wait for the disk). A power cut or a kill in the milliseconds to seconds
   between the save event and the real write can still leave chunks older than the journal's deletion. The window is the I/O
   worker's latency, **not measured**.
-- A job that cannot finish undoing (a world missing for 1200 ticks, an error) **keeps its zone locked and its journal**: a
+- A job that cannot finish undoing (a world missing for `structures.chunkWaitTicks` ticks, an error) **keeps its zone locked and its journal**: a
   recovery job with the same identity takes over, undoes what it can (the worlds that are there, each one's zone is handed back
   as soon as it is undone), says in `/space structure jobs` and in the server log what it waits for ("waiting for the world
   X"), and retries. A zone that was not put back as it was is never handed back. A journal the engine cannot read, or a

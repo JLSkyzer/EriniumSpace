@@ -105,6 +105,7 @@ public final class SpaceConfig {
     public static final Setting<Integer> STRUCTURES_BLOCKS_PER_TICK;
     public static final Setting<Integer> STRUCTURES_JOBS_PER_OWNER;
     public static final Setting<Integer> STRUCTURES_MAX_QUEUED;
+    public static final Setting<Integer> STRUCTURES_CHUNK_WAIT_TICKS;
 
     /** Vide : au hasard à la création du monde. */
     public static final Setting<String> UNIVERSE_SEED;
@@ -451,6 +452,8 @@ public final class SpaceConfig {
         STRUCTURES_MAX_QUEUED = global(builder.comment("Most placements and moves going at once, all owners together, 0 for no limit.",
                 "Refused beyond: limit_reached. Not measured: a starting value.")
                 .defineInRange("maxQueued", 16, 0, 100_000));
+        STRUCTURES_CHUNK_WAIT_TICKS = global(builder.comment("Server ticks a construction job waits for chunks that are not loaded before it fails.")
+                .defineInRange("chunkWaitTicks", 1200, 1, 1_000_000));
         builder.pop();
 
         builder.push("universe");

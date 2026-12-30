@@ -1,5 +1,7 @@
 package fr.eriniumgroup.space.server.structures;
 
+import fr.eriniumgroup.space.api.structures.StructureBlock;
+import fr.eriniumgroup.space.api.structures.StructureProcessor;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.blueprint.Blueprint;
@@ -8,6 +10,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
@@ -40,6 +43,8 @@ final class ZoneReader {
     private final int sizeZ;
     private long cursor;
     private int players;
+    @Nullable
+    private StructureProcessor processor;
 
     /**
      * @param strict vrai pour un déplacement, qui efface ce qu'il lit : des données de bloc qu'on ne sait pas porter (trop
@@ -56,6 +61,11 @@ final class ZoneReader {
         this.sizeX = zone.maxX() - zone.minX() + 1;
         this.sizeZ = zone.maxZ() - zone.minZ() + 1;
         this.volume = (long) sizeX * sizeZ * (zone.maxY() - zone.minY() + 1);
+    }
+
+    /** Le traitement d'un mod, pour une capture ; un déplacement le passe à l'écriture. */
+    void processor(@Nullable StructureProcessor processor) {
+        this.processor = processor;
     }
 
     /** {@return la part des blocs lue, de 0 à 1} */
@@ -88,11 +98,7 @@ final class ZoneReader {
             int worldZ = zone.minZ() + z;
             if (inMask(worldX, worldY, worldZ)) {
                 pos.set(worldX, worldY, worldZ);
-                BlockState block = level.getBlockState(pos);
-                builder.block(x, y, z, name(block));
-                if (block.hasBlockEntity()) {
-                    data(level, pos, block, x, y, z);
-                }
+                read(level, pos, x, y, z);
             }
             if (++counter % 64 == 0 && System.nanoTime() >= deadline) {
                 return false;
@@ -117,34 +123,48 @@ final class ZoneReader {
         return names.computeIfAbsent(block, BlockStateParser::serialize);
     }
 
-    private void data(ServerLevel level, BlockPos pos, BlockState block, int x, int y, int z) {
+    private void read(ServerLevel level, BlockPos pos, int x, int y, int z) {
+        BlockState block = level.getBlockState(pos);
+        CompoundTag data = block.hasBlockEntity() ? data(level, pos, block) : null;
+        if (processor != null) {
+            Optional<StructureBlock> kept = ProcessorFailure.guard(processor, pos.immutable(),
+                    new StructureBlock(block, data));
+            if (kept.isEmpty()) {
+                return;
+            }
+            block = kept.get().state();
+            data = block.hasBlockEntity() ? kept.get().data() : null;
+        }
+        builder.block(x, y, z, name(block));
+        if (data == null) {
+            return;
+        }
+        byte[] bytes = Nbts.bytes(data);
+        if (bytes.length <= Blueprint.MAX_NBT) {
+            builder.data(x, y, z, bytes);
+        } else if (strict) {
+            throw new IllegalStateException("the data of " + name(block) + " at " + pos.toShortString() + " is "
+                    + bytes.length + " bytes, over the " + Blueprint.MAX_NBT + " of a plan: the move cannot carry it, so "
+                    + "nothing is moved");
+        } else {
+            notes.accept("the data of " + name(block) + " at " + pos.toShortString() + " is " + bytes.length
+                    + " bytes, over the " + Blueprint.MAX_NBT + " of a plan: the block is kept, not its data");
+        }
+    }
+
+    /** {@return les données du bloc-entité, sans sa place, ou {@code null}} */
+    @Nullable
+    private CompoundTag data(ServerLevel level, BlockPos pos, BlockState block) {
         BlockEntity entity = level.getBlockEntity(pos);
         if (entity == null) {
-            return;
+            return null;
         }
         try {
             CompoundTag tag = entity.saveWithId();
             tag.remove("x");
             tag.remove("y");
             tag.remove("z");
-            byte[] bytes = Nbts.bytes(tag);
-            if (bytes.length > Blueprint.MAX_NBT) {
-                if (strict) {
-                    throw new IllegalStateException("the data of " + name(block) + " at " + pos.toShortString() + " is "
-                            + bytes.length + " bytes, over the " + Blueprint.MAX_NBT + " of a plan: the move cannot carry "
-                            + "it, so nothing is moved");
-                }
-                notes.accept("the data of " + name(block) + " at " + pos.toShortString() + " is " + bytes.length
-                        + " bytes, over the " + Blueprint.MAX_NBT + " of a plan: the block is kept, not its data");
-                return;
-            }
-            builder.data(x, y, z, bytes);
-        } catch (IllegalStateException e) {
-            if (strict) {
-                throw e;
-            }
-            notes.accept("the data of " + name(block) + " at " + pos.toShortString() + " could not be saved (" + e
-                    + "): the block is kept, not its data");
+            return tag;
         } catch (RuntimeException e) {
             if (strict) {
                 throw new IllegalStateException("the data of " + name(block) + " at " + pos.toShortString()
@@ -152,6 +172,7 @@ final class ZoneReader {
             }
             notes.accept("the data of " + name(block) + " at " + pos.toShortString() + " could not be saved (" + e
                     + "): the block is kept, not its data");
+            return null;
         }
     }
 
@@ -172,7 +193,7 @@ final class ZoneReader {
             return;
         }
         int max = SpaceConfig.STRUCTURES_MAX_ENTITIES.get();
-        int count = 0;
+        List<Entity> found = new ArrayList<>();
         for (Entity entity : level.getEntities((Entity) null, area, candidate -> true)) {
             if (entity instanceof Player) {
                 players++;
@@ -181,17 +202,19 @@ final class ZoneReader {
             if (entity.isRemoved() || entity.isPassenger() || !StructureServiceImpl.inside(zone, mask, entity)) {
                 continue;
             }
-            if (++count > max) {
+            if (found.size() >= max) {
                 throw new IllegalStateException("more than " + max + " entities in the zone (structures.maxEntities)");
             }
-            take(entity);
+            found.add(entity);
         }
+        Map<UUID, Integer> holders = Leashes.holders(found);
+        found.forEach(entity -> take(entity, holders));
         if (players > 0) {
             notes.accept(players + " player(s) in the zone are never captured");
         }
     }
 
-    private void take(Entity entity) {
+    private void take(Entity entity, Map<UUID, Integer> holders) {
         try {
             CompoundTag tag = new CompoundTag();
             if (!entity.save(tag)) {
@@ -199,7 +222,15 @@ final class ZoneReader {
                         + " does not save: left out");
                 return;
             }
+            Leashes.encode(tag, zone, holders, false, false, notes);
             Nbts.forgetIdentity(tag);
+            if (processor != null) {
+                Optional<CompoundTag> kept = ProcessorFailure.guard(processor, tag);
+                if (kept.isEmpty()) {
+                    return;
+                }
+                tag = kept.get();
+            }
             byte[] bytes = Nbts.bytes(tag);
             if (bytes.length > Blueprint.MAX_NBT) {
                 notes.accept("the entity " + entity.getType().builtInRegistryHolder().key().location() + " is "
@@ -211,6 +242,8 @@ final class ZoneReader {
             double z = clamp(entity.getZ() - zone.minZ(), sizeZ);
             builder.entity(x, y, z, bytes);
             taken.add(entity.getUUID());
+        } catch (ProcessorFailure e) {
+            throw e;
         } catch (RuntimeException e) {
             notes.accept("an entity could not be saved (" + e + "): left out");
         }

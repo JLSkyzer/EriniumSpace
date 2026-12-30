@@ -4,6 +4,7 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
 import fr.eriniumgroup.space.api.structures.BlueprintInfo;
 import fr.eriniumgroup.space.api.structures.StructureJob;
+import fr.eriniumgroup.space.api.structures.StructureProcessor;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.blueprint.Blueprint;
@@ -24,8 +25,6 @@ import net.minecraft.server.level.ServerLevel;
  * coup, puis écrit le fichier hors du fil du serveur. La zone est verrouillée et ses chunks tenus pendant ce temps.
  */
 final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
-    /** Au bout de ce nombre de ticks sans tous les chunks, le travail échoue : le serveur ne tient plus ce qu'il devait. */
-    private static final int UNLOADED_TICKS = 1200;
     private static final int MAX_NOTES = 100;
     private static final int CLOCK_CHECK = 64;
 
@@ -42,6 +41,7 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
     private final Id blueprint;
     private final Id dimension;
     private final Box zone;
+    private final boolean withEntities;
     private final Blueprint.Builder builder;
     private final ZoneReader reader;
     private final UUID hold;
@@ -57,13 +57,15 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
     private CompletableFuture<Written> written;
 
     CaptureJob(StructureServiceImpl service, Id blueprint, Id dimension, Box zone, @Nullable List<Box> mask,
-            boolean withEntities, Blueprint.Builder builder, UUID hold) {
+            boolean withEntities, @Nullable StructureProcessor processor, Blueprint.Builder builder, UUID hold) {
         this.service = service;
         this.blueprint = blueprint;
         this.dimension = dimension;
         this.zone = zone;
         this.builder = builder;
+        this.withEntities = withEntities;
         this.reader = new ZoneReader(zone, mask, withEntities, false, builder, this::note);
+        reader.processor(processor);
         this.hold = hold;
     }
 
@@ -172,15 +174,17 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
         return level;
     }
 
+    /** Vrai si les chunks sont là ; sinon compte l'attente et échoue passé {@code structures.chunkWaitTicks}. */
     private boolean chunksLoaded(ServerLevel level) {
-        for (int cx = zone.minX() >> 4; cx <= zone.maxX() >> 4; cx++) {
-            for (int cz = zone.minZ() >> 4; cz <= zone.maxZ() >> 4; cz++) {
-                if (!level.hasChunk(cx, cz)) {
-                    return false;
-                }
-            }
+        if (Undo.ready(level, zone, withEntities)) {
+            unloadedTicks = 0;
+            return true;
         }
-        return true;
+        int most = SpaceConfig.STRUCTURES_CHUNK_WAIT_TICKS.get();
+        if (++unloadedTicks > most) {
+            throw new IllegalStateException("the chunks of the zone were not loaded for " + most + " ticks");
+        }
+        return false;
     }
 
     // Les blocs
@@ -188,14 +192,8 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
     private void read() {
         ServerLevel level = level();
         if (!chunksLoaded(level)) {
-            unloadedTicks++;
-            if (unloadedTicks > UNLOADED_TICKS) {
-                throw new IllegalStateException("the chunks of the zone were not loaded for " + UNLOADED_TICKS
-                        + " ticks");
-            }
             return;
         }
-        unloadedTicks = 0;
         long deadline = System.nanoTime() + service.share();
         if (reader.readBlocks(level, deadline)) {
             phase = Phase.ENTITIES;
@@ -207,11 +205,6 @@ final class CaptureJob implements StructureJob<BlueprintInfo>, Work {
     private void entities() {
         ServerLevel level = level();
         if (!chunksLoaded(level)) {
-            unloadedTicks++;
-            if (unloadedTicks > UNLOADED_TICKS) {
-                throw new IllegalStateException("the chunks of the zone were not loaded for " + UNLOADED_TICKS
-                        + " ticks");
-            }
             return;
         }
         reader.takeEntities(level);
