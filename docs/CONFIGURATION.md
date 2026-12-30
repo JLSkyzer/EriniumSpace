@@ -211,9 +211,9 @@ accept the Minecraft EULA with `-AcceptEula`; it never copies another project's 
 of a `-Dir` outside `C:\srv\qa-transient\ModSpatial-QA-*` were checked. The `Pending` path itself is covered by a GameTest
 (`SitesGameTests`, the resume of a place whose build a stop had cut).
 
-**Known limits, not fixed.** The seed of a created world is fixed at its creation (`surface.seed`, else derived from the
-seed of the universe and the ids of the body and surface), so changing it in the definition later changes nothing for a
-world that exists. The seed of a **datapack** world comes from the definition only the first time the world is recorded.
+**What a definition does not redo.** The seed of a created world is taken at its creation (`surface.seed`, else derived
+from the seed of the universe and the ids of the body and surface): changing it in the definition later changes nothing
+for a world that exists (`/space dimension seed` and `DimensionService.setSeed` change it). The seed of a **datapack** world comes from the definition only the first time the world is recorded.
 The day and the weather laws a surface declares are applied once to a world that has none, and the engine remembers what
 declaration it laid: a law an operator removes afterwards is not laid again at a restart or a data reload, unless the
 declaration in the definition changes; a law set by an operator or a mod is not overwritten, and removing the field from the

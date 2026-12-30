@@ -606,3 +606,6 @@ Rien n'a été vu sur un vrai client. **Non vu** :
 - [x] Reste de A9 (ensembles amarrés d'un bloc, reprise après arrêt), compléments A34 (entités non vivantes), A35
   (palette, changements naturels, neige), A38 (données de plus de 1 Mio), section « Limits » de `MODDING.md` réécrite.
 - Restes à nous, dits dans l'audit : `VesselState` fermée, 2^26 places par plan, lots 5 à 10 (section B).
+- [x] Ajouts trouvés en vérifiant : météo d'un monde sans ciel, changement de type d'un monde (`setStem`).
+- À voir sur un vrai client (rien n'a été regardé) : ensemble amarré qui se pose et change de monde, messages en
+  français, éclair d'une météorite brûlée, grande miniature, bateau ou cadre protégé, pluie dans le Nether.
