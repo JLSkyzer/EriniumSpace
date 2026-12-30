@@ -1096,8 +1096,9 @@ space.structures().exportVanilla(id, path);        // a structure block can load
   acts *into* the zone is refused, while a liquid that flows *out* of the zone onto a place outside it is not (nothing in the zone
   is written by that). The chunks of the zone are held (a `ChunkHold`
   whose reason starts with `eriniumspace:structure capture`), so a player leaving does not unload them. A job that ends
-  (done, failed, cancelled) gives both back; a restart releases the holds a stopped capture left. What the engine cannot see
-  is not stopped: a direct `setBlock` of another mod, a pipe, a conveyor change a block under the capture's eyes.
+  (done, failed, cancelled) gives both back; a restart releases the holds a stopped capture left. A block another mod changes
+  directly (`setBlock`, without a Forge event) is refused there too, unless `protection.guardDirectChanges` is off. Only block
+  changes are seen: what a mod moves in or out of a block entity (a pipe filling a chest) still happens under the capture's eyes.
 - **Refusals** (`SpaceRefusedException`, thrown by `submit()`, nothing changed): `TOO_LARGE` (over `structures.maxVolume`, or
   more than `structures.maxEntities` entities), `UNREACHABLE` (world not loaded, zone outside the world, a chunk of the zone
   or its entities not loaded, unless the request says `loadChunks(true)`), `NOT_ALLOWED` (a region of the zone refuses `RegionType.mayCapture`), `IN_USE` (the plan exists

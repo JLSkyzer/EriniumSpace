@@ -41,3 +41,4 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 44 | Parcelles : par défaut une région les vide à sa disparition et ne peut pas être redessinée hors d'elles ; chaque type ouvre ce qu'il veut | hors des parcelles permis d'office, ou parcelles laissées pleines d'office |
 | 45 | Déplacement : ce que le traitement d'un mod refuse reste à la source | le détruire avec le reste de la source |
 | 46 | Voisins mis à jour et chunks chargés seulement si la demande le dit | l'un ou l'autre d'office |
+| 47 | Les pistons et les explosions sont surveillés d'office autour des volumes étanches (`environment.volume.watchPistonsAndExplosions`) | revus seulement quand un mod le demande (`recheck`) |
