@@ -14,6 +14,7 @@ import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselService;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.bodies.Surface;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.Quat;
@@ -244,6 +245,49 @@ public final class SkiffGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * A flat battery leaves a plain thruster: the speed governor of the controller lets go. Launched just under the top
+     * speed, far from everything, a charged skiff slows towards the governor's speed and a flat one keeps its own.
+     */
+    @GameTest(template = "empty", batch = "skiffBattery", timeoutTicks = 3000)
+    public static void aFlatBatteryCutsTheSpeedGovernor(GameTestHelper helper) {
+        if (!axionRuns()) {
+            helper.succeed();
+            return;
+        }
+        Trip trip = new Trip(helper, 4);
+        double[] speed = new double[2];
+        helper.startSequence()
+                .thenWaitUntil(trip::loaded)
+                .thenExecute(trip::launchFarAway)
+                .thenWaitUntil(trip::runway)
+                .thenWaitUntil(trip::embodied)
+                .thenExecute(trip::pilot)
+                .thenIdle(10)
+                .thenExecute(() -> trip.push(675))
+                .thenIdle(12)
+                .thenExecute(() -> {
+                    speed[0] = trip.craft().velocity().length();
+                    helper.assertTrue(speed[0] < 668, "a charged skiff is not held back: " + speed[0] + " m/s");
+                    helper.assertTrue(trip.craft().setEnergy(Skiffs.BATTERY, 0), "no battery to empty");
+                })
+                .thenIdle(5)
+                .thenExecute(() -> trip.push(675))
+                .thenIdle(12)
+                .thenExecute(() -> {
+                    speed[1] = trip.craft().velocity().length();
+                    double left = Skiffs.stores(trip.space, trip.vessel()).stream()
+                            .filter(store -> Skiffs.BATTERY.equals(store.name()))
+                            .mapToDouble(EnergyReading.Store::amount).findFirst().orElse(-1);
+                    EriniumSpaceExample.LOGGER.info("SKIFF GOVERNOR: {} m/s charged, {} m/s flat, battery {}",
+                            speed[0], speed[1], left);
+                    helper.assertTrue(left == 0, "the battery is not flat: " + left);
+                    helper.assertTrue(speed[1] > 673, "a flat skiff is still held back: " + speed[1] + " m/s");
+                    trip.close();
+                })
+                .thenSucceed();
+    }
+
     /** Without AxionEngine a skiff is still a vessel, with no craft and no error: dock and drive just find nothing. */
     @GameTest(template = "empty", batch = "skiffNoAxion")
     public static void withoutAxionEngineASkiffIsAVesselWithoutACraft(GameTestHelper helper) {
@@ -287,6 +331,7 @@ public final class SkiffGameTests {
         UUID id;
         private double lowest = Double.MAX_VALUE;
         private long began;
+        private boolean runwayHeld;
 
         Trip(GameTestHelper helper, int number) {
             this.helper = helper;
@@ -348,6 +393,44 @@ public final class SkiffGameTests {
             UUID made = vessels.request(Ids.SKIFF).landed(HOME, Surface.MAIN, at).create().id();
             this.made.add(made);
             return made;
+        }
+
+        /** A skiff in the flight world, 56 km over the planet: no air, hardly any pull. */
+        void launchFarAway() {
+            id = vessels.request(Ids.SKIFF).at(fr.eriniumgroup.space.core.vessels.Destination.orbit(HOME)).create()
+                    .id();
+            made.add(id);
+            vessels.fly(id, Ref.body(HOME), new Vec3d(0, 56_000, 0));
+        }
+
+        /** Holds and waits for the chunks ahead of the craft, towards +X. */
+        void runway() {
+            WorldPos at = ((VesselState.Flying) state()).at();
+            BlockPos here = BlockPos.containing(at.position().x(), at.position().y(), at.position().z());
+            List<BlockPos> path = new ArrayList<>();
+            for (int ahead = 0; ahead <= 1024; ahead += 32) {
+                path.add(here.offset(ahead, 0, 0));
+            }
+            if (!runwayHeld) {
+                runwayHeld = true;
+                path.forEach(block -> hold(flight, block));
+            }
+            flightWait.until(flight, path);
+        }
+
+        /** A player at a real network channel in the pilot's seat: the controller then flies a driven craft. */
+        void pilot() {
+            ServerPlayer player = TestPlayers.connected(helper);
+            players.add(player);
+            player.setGameMode(GameType.CREATIVE);
+            WorldPos at = craft().location();
+            player.teleportTo(flight, at.position().x(), at.position().y() + 2, at.position().z(), 0, 0);
+            vessels.transfer(id, Owner.player(player.getUUID()));
+            helper.assertTrue(craft().sit("pilot", player), "the pilot could not sit");
+        }
+
+        void push(double metresPerSecond) {
+            craft().setMotion(new Vec3d(metresPerSecond, 0, 0), Vec3d.ZERO);
         }
 
         Vessel vessel() {
