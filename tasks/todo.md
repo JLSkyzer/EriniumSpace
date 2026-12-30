@@ -620,3 +620,13 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   le fond du monde n'était jamais posé (`CraterPlan`, essai `aCraterReachingBelowTheWorldIsStillDug`).
 - Vus au tournage : ensemble amarré qui se pose et change de monde, messages en français, bateau et cadre protégés,
   pluie au-dessus du Nether. Toujours pas vus sur un client : éclair d'une météorite brûlée, grande miniature.
+
+# Mesures du vol spatial : orbite et vitesse (30/12, `docs/MESURES-VOL-SPATIAL.md`)
+
+- [x] Orbite mesurée avant correction, puis pesanteur visée à chaque tick et en avance (`radialLeadTicks`, choix 65).
+- [x] Arrêts de chunks : chemin dans un chunk endormi compté (`Flights.read`), vitesse prise par l'arrêt rendue
+  (`AxionEnvironments.givenBack`, provisoire, demande D20). Mesure : cinq orbites, un passage avant, un après.
+- [x] Vitesse 350 à 2000 m/s, client à bord, skiff sans régulateur.
+- [x] Passes complètes (667, 667, 6, 43 ; build et `listTemporary` : 7).
+- [ ] Aucun essai ne provoque un arrêt de chunks à coup sûr : la reprise n'est vue que par la mesure longue
+  (`-Pmeasure=0,0.4583333,0.15`).

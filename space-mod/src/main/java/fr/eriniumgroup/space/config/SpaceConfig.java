@@ -177,6 +177,7 @@ public final class SpaceConfig {
     public static final Setting<Boolean> AXION_ATMOSPHERE_DRAG;
     public static final Setting<Boolean> AXION_RADIAL_GRAVITY;
     public static final Setting<Integer> AXION_RADIAL_SAMPLE_TICKS;
+    public static final Setting<Double> AXION_RADIAL_LEAD_TICKS;
     public static final Setting<Boolean> AXION_LOCAL_GRAVITY;
     public static final Setting<Integer> MAX_SUBJECTS_PER_TICK;
     public static final Setting<Integer> MAX_ENTITIES_PER_TICK;
@@ -571,8 +572,14 @@ public final class SpaceConfig {
         AXION_RADIAL_GRAVITY = placed(builder.comment("A craft in a flight world is pulled toward the body that dominates it, as",
                 "gravity says (apply.gravity). AxionEngine has no radial gravity: a force is pushed every tick.")
                 .define("radialGravity", true));
-        AXION_RADIAL_SAMPLE_TICKS = global(builder.comment("Ticks between two computations of the radial gravity of a craft. The force",
-                "itself is given every tick.").defineInRange("radialSampleTicks", 5, 1, 200));
+        AXION_RADIAL_SAMPLE_TICKS = global(builder.comment("Ticks between two readings of the gravity that pulls a craft (which body, how",
+                "strong, the rules of mods). Its direction and its falloff with distance are computed every tick.")
+                .defineInRange("radialSampleTicks", 5, 1, 200));
+        AXION_RADIAL_LEAD_TICKS = global(builder.comment("The pull is aimed from where the craft will be this many ticks later. AxionEngine",
+                "moves a craft in small steps while the force of a tick stays as it was given: aimed from where the craft is,",
+                "it lags and an orbit slowly climbs. The default, 11/24, cancels the lag with its default steps (3 steps of",
+                "4 solver iterations a tick). 0: aimed from where the craft is.")
+                .defineInRange("radialLeadTicks", 11d / 24, 0d, 20d));
         AXION_LOCAL_GRAVITY = placed(builder.comment("Every craft gets the gravity the engine says where it is: regions, zones AxionEngine",
                 "does not take (attached to a craft or a point of space, hidden, of cells, over its limit), altitude laws.",
                 "The engine pushes the difference with what AxionEngine applies there, so it also wins over the zones of",

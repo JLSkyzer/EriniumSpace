@@ -437,10 +437,13 @@ final class Flights {
                 } else {
                     double limit = maxStep;
                     if (!craft.ticking) {
-                        // Pas déplacé tant que ses chunks ne tournent pas, et ce qui est dessus se repose après.
+                        // Ses chunks ne tournent pas : ce qui est dessus se repose après.
                         known.stalled = true;
                         known.jumped = ticks;
-                    } else if (Boolean.FALSE.equals(known.held)) {
+                    }
+                    // Le chemin fait compte même alors : AxionEngine avance un engin dans un chunk pas encore éveillé,
+                    // et un chemin oublié change son orbite.
+                    if (Boolean.FALSE.equals(known.held)) {
                         double factor = ModCalls.ask("body of vessel " + vessel.id(), 1.0, body::distanceFactor);
                         Vec3d velocity = ModCalls.ask("body of vessel " + vessel.id(), state.velocity(),
                                 body::velocity);

@@ -127,6 +127,14 @@ point), rangée pour l'audit d'ouverture de son M13, où la forme sera tranchée
 local) avec CAP-63, 66 et 70. Aucun engagement, aucune date, aucun jalon avancé. D'ici là notre repli reste la voie :
 conditions au centre de la zone, `environment.axion.localGravity` pour la pesanteur au point de l'engin.
 
+**Demandes nées des mesures d'orbite (30/12, épingle `-263`/`-256`, voir `MESURES-VOL-SPATIAL.md`)**
+
+| n° | Besoin | Forme attendue | État constaté |
+|---|---|---|---|
+| **D18** | Un engin qui glisse dans le vide garde sa vitesse, quel que soit son fichier — est-ce possible sans que le fichier change ? | au choix d'AxionEngine : `physics.linear_damping` sans effet là où la densité d'air est nulle ; ou lisible et réglable par assembly (un paramètre `damping.linear`) ; ou la réponse « c'est voulu, la definition déclare 0 » | l'amortissement s'applique sans air : la luge `axion:example/jet_sled` (`linear_damping` 0,02) passe de 45 m/s à moins en volant au-dessus de toute atmosphère, le buggy (0,05) aussi. `Parameters` n'a rien pour l'amortissement et `DefinitionDescription` ne le donne pas : un mod ne peut ni le lire ni le corriger |
+| **D19** | Viser juste une force qui dépend de la place (pesanteur d'un astre) | soit le champ radial de D11, intégré à chaque sous-pas ; soit, en attendant, lire `sim.fixed_dt` et `physics.velocity_iterations` par l'API | un mod donne sa force une fois par tick ; la physique avance en 3 sous-pas de 4 itérations. Visée de la place de l'engin, la force retarde : une orbite circulaire à 3 km d'altitude montait de 431 m par tour (pesanteur relue tous les 5 ticks) ; visée `(N − 1) / (2 N)` tick en avant (N = 12), elle tient. Ce N est supposé : rien dans l'API ne le dit |
+| **D20** | Un engin arrêté par un chunk pas prêt, reparti, garde la vitesse qu'il avait | la vitesse de reprise égale à celle lue pendant l'arrêt, et les forces données au tick de reprise appliquées | mesuré sur un engin sans conducteur : reparti, sa vitesse lue vaut celle de l'arrêt **moins la poussée d'un tick** (0,28 m/s pour une poussée de 0,28), qu'une force lui ait été donnée ou non au tick de la reprise ; chaque arrêt change son orbite (+1 700 m sur un tour d'une orbite de 28 à 46 km, serveur d'essais). Provisoire chez nous : la différence est rendue au premier tick reparti (`AxionEnvironments.givenBack`) ; calculée d’après la vitesse lue, elle s’annule d’elle-même si AxionEngine la rend entière. Ce qui, chez AxionEngine, arrête ces engins (R-649 ne les tient pas : aucun conducteur) est supposé |
+
 Restent aussi sans effet sur les joueurs les zones de gravité d'AxionEngine : le moteur applique les siennes lui-même,
 rien n'est demandé pour lui.
 

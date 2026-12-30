@@ -41,6 +41,7 @@ final class Scenarios {
             case "skiff" -> skiff();
             case "mondes", "mondes-mesure" -> mondes();
             case "environnement" -> Environnement.shots();
+            case "vitesse-mesure", "vitesse-vide-mesure" -> Vitesse.shots(name);
             default -> {
                 if (name.startsWith("limites")) {
                     yield LimitesLevees.shots(name);

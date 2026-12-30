@@ -67,6 +67,10 @@ minecraft {
                     property 'eriniumspace.repeat', project.property('repeat')
                 }
             }
+            // -Pmeasure=<n> : les mesures longues (OrbitGameTests), sans effet sur les passes ordinaires.
+            if (project.hasProperty('measure')) {
+                property 'eriniumspace.measure', project.property('measure')
+            }
             // -PaxionOff : AxionEngine chargé mais désactivé, comme sans sa bibliothèque native.
             if (project.hasProperty('axionOff')) {
                 property 'axion.general.enabled', 'false'

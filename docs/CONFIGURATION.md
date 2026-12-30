@@ -524,8 +524,16 @@ AxionEngine does not ask the engine: the engine pushes what its chain says, ever
   Where an `eriniumspace:environment_override` zone or a region says a gravity at the craft, `0` included, the engine
   does not pull: a zone AxionEngine was given applies its own, and one it was not given (hidden, made of cells, or of a
   point of space) leaves the craft with neither. The zones of the craft itself and of what is docked to it do not count.
-  AxionEngine has no radial gravity: a force is pushed every tick, a provisional measure, decided every
-  `environment.axion.radialSampleTicks`. A vehicle controller still reads a zero gravity there.
+  AxionEngine has no radial gravity: a force is pushed every tick, a provisional measure. Which body pulls, how hard
+  and by which rules is read every `environment.axion.radialSampleTicks`; the direction of the pull and its fall with
+  distance are computed every tick. A vehicle controller still reads a zero gravity there.
+- **Orbits**: a craft without thrust in vacuum keeps its orbit (measured in `MESURES-VOL-SPATIAL.md`). The pull is
+  aimed `environment.axion.radialLeadTicks` ahead of the craft, to cancel the lag of a force held while the physics
+  engine moves the craft in small steps: the default, 11/24 of a tick, is that of AxionEngine's default `sim.fixed_dt`
+  (1/60) and `physics.velocity_iterations` (4); for others it is `(1 − 1 / (3 × iterations)) / 2` ticks with 3 steps a
+  tick. A definition that declares `physics.linear_damping` loses that share of its speed every second, vacuum or not:
+  AxionEngine applies it, the engine does not correct it, so a craft meant to coast declares `0`. A craft that stood
+  still in front of chunks not ready gets back, the tick it moves again, the speed the stop took from it.
 - **Local gravity** (`environment.axion.localGravity`, off by default): every craft of AxionEngine, vehicle or not, gets
   the gravity the engine says where it is, so that the limits above on gravity (regions, attached and space zones, hidden
   zones, cells, the 64 zones, the altitude) no longer hold; a craft does not feel its own zones. The engine pushes the
@@ -565,7 +573,8 @@ AxionEngine does not ask the engine: the engine pushes what its chain says, ever
 | `environment.axion.densityPerKpa` | `0.01209` | Air density (kg/m³) of one kilopascal: 1.225 kg/m³ at 101.325 kPa |
 | `environment.axion.atmosphereDrag` | `true` | The brake of the atmosphere in flight worlds. A mod decides it craft by craft with `RegisterSpaceEvent.atmosphereDragRule` |
 | `environment.axion.radialGravity` | `true` | The pull toward the dominating body in flight worlds. A mod decides it craft by craft with `RegisterSpaceEvent.radialGravityRule` |
-| `environment.axion.radialSampleTicks` | `5` | Ticks between two computations of that pull, or of the local gravity, for a craft (1 to 200); the force is given every tick |
+| `environment.axion.radialSampleTicks` | `5` | Ticks between two readings of that pull, or of the local gravity, for a craft (1 to 200); the force is given, and aimed, every tick |
+| `environment.axion.radialLeadTicks` | `0.4583` | How many ticks ahead of the craft the pull is aimed (0 to 20), see above; `0`: from where it is, and orbits slowly climb |
 | `environment.axion.localGravity` | `false` | Every craft gets the gravity the engine says where it is, pushed as a force (see above) |
 
 ## Space and planetary weather

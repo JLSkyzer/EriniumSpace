@@ -61,8 +61,9 @@ import net.minecraft.server.level.ServerLevel;
  * Ce qu'AxionEngine sait de l'environnement, pour ses engins (M5b) : il ne nous interroge pas, le moteur pousse ce que
  * sa chaîne dit. Trois choses : l'environnement d'un monde entier (sa pesanteur et son air), les zones de conditions
  * propres fixées à ce monde, et, dans un monde de vol, la pesanteur de l'astre qui domine chaque engin. Mondes et zones
- * sont refaits tous les {@code environment.sampleTicks} ; la pesanteur radiale est calculée tous les
- * {@code environment.axion.radialSampleTicks} et sa force donnée à chaque tick. Fil du serveur.
+ * sont refaits tous les {@code environment.sampleTicks} ; la pesanteur radiale est lue (quel astre, quelle force, quelles
+ * règles) tous les {@code environment.axion.radialSampleTicks}, et sa direction et sa décroissance avec la distance
+ * recalculées à chaque tick. Fil du serveur.
  */
 final class AxionEnvironments {
     /** La place que prend un rang de priorité dans celle d'AxionEngine, et les rangs d'un côté de 0. */
@@ -75,6 +76,10 @@ final class AxionEnvironments {
     private static final int HEIGHTS = 32;
     /** Sous cette pesanteur poussée en un point, l'engin n'en reçoit aucune : la radiale ne double rien. */
     private static final double WEIGHTLESS = 0.01;
+    /** La durée d'un tick de la physique, en secondes. */
+    private static final double TICK_SECONDS = 0.05;
+    /** Sous cette vitesse (m/s), un engin qui n'avance pas est posé : rien à lui rendre quand il repart. */
+    private static final double MOVING = 1;
 
     /** Le vent le plus fort qu'AxionEngine accepte, en m/s. */
     private static final double MAX_WIND = 1.0e4;
@@ -92,13 +97,28 @@ final class AxionEnvironments {
     }
 
     /**
-     * Ce qui a été décidé pour un engin : quand, dans quel monde, et vers quel astre avec quelle accélération ;
-     * {@code pull} absent : rien à lui donner.
+     * La pesanteur d'un astre sur un engin, telle que lue à cette distance de son centre.
+     *
+     * @param gravity  l'accélération vers le centre, parts des règles comprises ; négative, elle repousse
+     * @param falloff  elle décroît comme le carré de la distance ({@code gravity.falloff})
      */
-    private record Local(int computed, @Nullable Vec3d push) {
+    private record Attraction(Id body, double gravity, double distance, boolean falloff) {
     }
 
-    private record Radial(int computed, Id dimension, @Nullable EnvironmentPush.Radial pull) {
+    /**
+     * Ce qui a été décidé pour la pesanteur locale d'un engin : une accélération fixe à ajouter, ou, vers un astre, ce
+     * qu'il faut retrancher ({@code axion}) de l'attraction recalculée à chaque tick.
+     */
+    private record Local(int computed, @Nullable Vec3d push, @Nullable Attraction attraction, @Nullable Vec3d axion) {
+    }
+
+    /** La lecture en cours pour un engin, et la poussée du dernier tick ; absentes : rien à lui donner. */
+    private record Radial(int computed, Id dimension, @Nullable Attraction attraction,
+            @Nullable EnvironmentPush.Radial pull) {
+    }
+
+    /** Où un engin tiré vers un astre se trouvait à ce tick ; {@code stopped} : sa vitesse s'il est arrêté, sinon nul. */
+    private record Place(int tick, Vec3d at, @Nullable Vec3d stopped) {
     }
 
     private final SpaceServer space;
@@ -113,6 +133,8 @@ final class AxionEnvironments {
     private final Map<UUID, Radial> radial = new HashMap<>();
     /** La pesanteur locale de chaque engin d'AxionEngine, quand le réglage la demande. */
     private final Map<UUID, Local> local = new HashMap<>();
+    /** Où chaque engin tiré vers un astre était au dernier tick, pour voir ses arrêts. */
+    private final Map<UUID, Place> places = new HashMap<>();
     /** Les règles de mods dont la panne a été dite. */
     private final Set<Id> failedRules = new HashSet<>();
     private long pullNanos;
@@ -139,6 +161,7 @@ final class AxionEnvironments {
         long before = System.nanoTime();
         pull(ticks);
         local(ticks);
+        places.values().removeIf(place -> place.tick() != ticks);
         pullNanos += System.nanoTime() - before;
         pullTicks++;
     }
@@ -596,6 +619,35 @@ final class AxionEnvironments {
         radial.keySet().retainAll(seen);
     }
 
+    /**
+     * {@return l'accélération d'un tick qui rend à un engin reparti ce qu'un arrêt lui a pris, ou zéro} Devant un chunk
+     * pas prêt, AxionEngine arrête un engin qui a de la vitesse ; reparti, il lui manque de la pesanteur (mesuré : un pas
+     * sur la vitesse de l'arrêt, et le pas de la reprise), et son orbite changerait de forme à chaque arrêt.
+     *
+     * @param gravity l'accélération de l'astre sur lui à ce tick
+     */
+    @Temporary(until = "AxionEngine D20 (un engin arrêté par un chunk repart avec sa vitesse)",
+            reason = "the speed a stop takes from a craft is given back as a push of one tick")
+    private Vec3d givenBack(UUID vessel, PilotableBody body, Vec3d gravity, int ticks) {
+        Vec3d at = body.location().position();
+        Vec3d velocity = body.velocity();
+        Place before = places.get(vessel);
+        Vec3d stopped = before == null || before.tick() != ticks - 1 ? null : before.stopped();
+        if (before != null && before.tick() == ticks - 1 && at.minus(before.at()).length() < 1e-9
+                && velocity.length() >= MOVING) {
+            places.put(vessel, new Place(ticks, at, stopped == null ? velocity : stopped));
+            return Vec3d.ZERO;
+        }
+        places.put(vessel, new Place(ticks, at, null));
+        if (stopped == null) {
+            return Vec3d.ZERO;
+        }
+        // La vitesse qu'un seul pas de vol aurait donnée depuis l'arrêt.
+        Vec3d missing = stopped.plus(gravity.scale(TICK_SECONDS)).minus(velocity);
+        // Au-delà de quelques pas de pesanteur, c'est autre chose qui a changé sa vitesse : un choc, un mod.
+        return missing.length() <= 3 * gravity.length() * TICK_SECONDS ? missing.scale(1 / TICK_SECONDS) : Vec3d.ZERO;
+    }
+
     private void pull(UUID vessel, Id dimension, int ticks, Set<UUID> seen, Set<UUID> pulled) {
         PilotableBody body = space.vessels().pilotable(vessel).orElse(null);
         // Le moins cher d'abord : un corps qui n'est pas un engin d'AxionEngine, ou que rien ne peut bouger, ne coûte rien.
@@ -605,18 +657,45 @@ final class AxionEnvironments {
         Radial known = radial.get(vessel);
         if (known == null || !known.dimension().equals(dimension)
                 || ticks - known.computed() >= SpaceConfig.AXION_RADIAL_SAMPLE_TICKS.get()) {
-            known = new Radial(ticks, dimension, decide(vessel, dimension, body));
-            radial.put(vessel, known);
+            known = new Radial(ticks, dimension, decide(vessel, dimension, body), null);
         }
         seen.add(vessel);
-        if (known.pull() != null) {
-            AxionBridge.pull(body, known.pull().acceleration(), pulled);
+        EnvironmentPush.Radial pull = known.attraction() == null ? null
+                : aim(vessel, known.attraction(), body.velocity());
+        radial.put(vessel, new Radial(known.computed(), dimension, known.attraction(), pull));
+        if (pull != null) {
+            Vec3d back = givenBack(vessel, body, pull.acceleration(), ticks);
+            AxionBridge.pull(body, pull.acceleration().plus(back), pulled);
         }
+    }
+
+    /**
+     * {@return l'accélération vers l'astre, visée de là où l'engin sera dans {@code radialLeadTicks} ticks} La physique
+     * avance un engin par petits pas pendant que la force d'un tick reste celle donnée : visée d'où il est, elle retarde
+     * toujours, et une orbite monte à chaque tour.
+     */
+    @Nullable
+    private EnvironmentPush.Radial aim(UUID vessel, Attraction attraction, Vec3d velocity) {
+        MotionContext context = space.places().context(space.simulation().clock().time());
+        Pose craft = context.poseOf(Ref.vessel(vessel)).orElse(null);
+        Pose centre = context.poseOf(Ref.body(attraction.body())).orElse(null);
+        if (craft == null || centre == null) {
+            return null;
+        }
+        Vec3d toward = centre.position().relativeTo(craft.position())
+                .minus(velocity.scale(SpaceConfig.AXION_RADIAL_LEAD_TICKS.get() * TICK_SECONDS));
+        double distance = toward.length();
+        if (!(distance > 0) || !Double.isFinite(distance)) {
+            return null;
+        }
+        double ratio = attraction.falloff() ? attraction.distance() / distance : 1;
+        return new EnvironmentPush.Radial(attraction.body(),
+                toward.scale(attraction.gravity() * ratio * ratio / distance));
     }
 
     /** {@return vers quel astre tirer cet engin et de combien, ou {@code null}} */
     @Nullable
-    private EnvironmentPush.Radial decide(UUID vessel, Id dimension, PilotableBody body) {
+    private Attraction decide(UUID vessel, Id dimension, PilotableBody body) {
         pullComputations++;
         double time = space.simulation().clock().time();
         MotionContext context = space.places().context(time);
@@ -653,7 +732,7 @@ final class AxionEnvironments {
                 || AxionBridge.gravityAt(level, at) > WEIGHTLESS) {
             return null;
         }
-        return new EnvironmentPush.Radial(around.id(), toward.scale(gravity / distance));
+        return new Attraction(around.id(), gravity, distance, SpaceConfig.GRAVITY_FALLOFF.at(spot));
     }
 
     // La pesanteur locale
@@ -677,12 +756,13 @@ final class AxionEnvironments {
                 for (EnvironmentPush.Craft craft : AxionBridge.bodies(level)) {
                     Local known = local.get(craft.id());
                     if (known == null || ticks - known.computed() >= SpaceConfig.AXION_RADIAL_SAMPLE_TICKS.get()) {
-                        known = new Local(ticks, decide(level, craft));
+                        known = decide(ticks, level, craft);
                         local.put(craft.id(), known);
                     }
                     seen.add(craft.id());
-                    if (known.push() != null) {
-                        AxionBridge.push(craft.id(), known.push());
+                    Vec3d push = known.attraction() == null ? known.push() : aimed(craft.vessel(), known, ticks);
+                    if (push != null) {
+                        AxionBridge.push(craft.id(), push);
                     }
                 }
             });
@@ -690,20 +770,40 @@ final class AxionEnvironments {
         local.keySet().retainAll(seen);
     }
 
-    /** {@return l'accélération à ajouter à cet engin, ou {@code null}} */
+    /** {@return ce qu'il faut ajouter à un véhicule tiré vers un astre, à ce tick, ou {@code null}} */
     @Nullable
-    private Vec3d decide(ServerLevel level, EnvironmentPush.Craft craft) {
+    private Vec3d aimed(UUID vessel, Local known, int ticks) {
+        PilotableBody body = space.vessels().pilotable(vessel).orElse(null);
+        EnvironmentPush.Radial now = body == null ? null : aim(vessel, known.attraction(), body.velocity());
+        if (now == null) {
+            return null;
+        }
+        Vec3d back = givenBack(vessel, body, now.acceleration(), ticks);
+        Vec3d push = difference(now.acceleration(), known.axion());
+        return push == null ? (back.length() > 0 ? back : null) : push.plus(back);
+    }
+
+    /** {@return ce qui manque à AxionEngine pour appliquer {@code target}, ou {@code null} si presque rien} */
+    @Nullable
+    private static Vec3d difference(Vec3d target, Vec3d axion) {
+        Vec3d push = new Vec3d(target.x() - axion.x(), target.y() - axion.y(), target.z() - axion.z());
+        return push.length() > WEIGHTLESS && Double.isFinite(push.length()) ? push : null;
+    }
+
+    /** {@return ce que la pesanteur locale donne à cet engin jusqu'à la prochaine lecture} */
+    private Local decide(int ticks, ServerLevel level, EnvironmentPush.Craft craft) {
+        Local nothing = new Local(ticks, null, null, null);
         Id dimension = Convert.dimension(level);
         Vec3d at = craft.at();
         SettingPlace spot = space.environment().place(level, BlockPos.containing(at.x(), at.y(), at.z()));
         if (!SpaceConfig.AXION_PUSH.at(spot) || !SpaceConfig.AXION_LOCAL_GRAVITY.at(spot)) {
-            return null;
+            return nothing;
         }
         Set<Ref> own = craft.vessel() == null ? Set.of() : linked(craft.vessel());
         Reading here = space.environment().craft(level, at, own::contains);
         double gravity = here.environment().gravity();
         if (!here.applies(SpaceConfig.APPLY_GRAVITY.at(spot), Contribution.GRAVITY) || !Double.isFinite(gravity)) {
-            return null;
+            return nothing;
         }
         Vec3d target = new Vec3d(0, -gravity, 0);
         if (space.flights().isZone(dimension)) {
@@ -713,26 +813,29 @@ final class AxionEnvironments {
             Pose pose = (craft.vessel() == null ? space.flights().poseAt(dimension, BlockPos.containing(at.x(), at.y(),
                     at.z())) : context.poseOf(Ref.vessel(craft.vessel()))).orElse(null);
             if (pose == null) {
-                return null;
+                return nothing;
             }
             if (!said(own, dimension, at, pose)) {
                 Body around = space.universe().universe().dominantBodyAt(pose.position(), time).orElse(null);
                 if (around == null || !SpaceConfig.AXION_RADIAL_GRAVITY.at(spot)) {
-                    return null;
+                    return nothing;
                 }
                 Vec3d toward = context.poseOf(Ref.body(around.id())).orElseThrow().position()
                         .relativeTo(pose.position());
                 double distance = toward.length();
                 if (!(distance > 0)) {
-                    return null;
+                    return nothing;
                 }
                 double share = craft.vessel() == null ? 1 : share(craft.vessel(), around);
+                if (craft.vessel() != null) {
+                    // Un véhicule suit son astre tick par tick ; le reste garde ce qui vient d'être lu.
+                    return new Local(ticks, null, new Attraction(around.id(), gravity * share, distance,
+                            SpaceConfig.GRAVITY_FALLOFF.at(spot)), AxionBridge.gravityVector(level, at));
+                }
                 target = toward.scale(gravity * share / distance);
             }
         }
-        Vec3d axion = AxionBridge.gravityVector(level, at);
-        Vec3d push = new Vec3d(target.x() - axion.x(), target.y() - axion.y(), target.z() - axion.z());
-        return push.length() > WEIGHTLESS && Double.isFinite(push.length()) ? push : null;
+        return new Local(ticks, difference(target, AxionBridge.gravityVector(level, at)), null, null);
     }
 
     /** {@return le produit des facteurs des règles de pesanteur radiale pour cet engin} */

@@ -66,6 +66,12 @@ minecraft {
                 property 'axion.vehicle.controller_budget_ns', '50000000'
                 // Le film du lot 4 fait voler la luge à réaction d'exemple d'AxionEngine (le skiff n'a pas de traînée).
                 property 'axion.content.examples', 'true'
+                // La mesure de vitesse (Vitesse) veut un engin sans assistance : le contrôleur du skiff, qui le tient sous
+                // 650 m/s, est coupé à son premier appel par le garde de coût d'AxionEngine (E-1011).
+                if (filmScenario.toString().startsWith('vitesse')) {
+                    property 'axion.vehicle.controller_budget_ns', '1000'
+                    property 'axion.vehicle.controller_strikes', '1'
+                }
                 mods {
                     "${exampleId}" { source sourceSets.film }
                 }
