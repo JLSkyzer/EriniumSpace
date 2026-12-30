@@ -589,10 +589,12 @@ Rien n'a été vu sur un vrai client. **Non vu** :
 - [x] Passes du 29/12 après A28 (mini PC) : moteur avec AxionEngine 605/605, `-PaxionOff` 605/605, `-Palone` 6/6,
   exemple 43/43, `build listTemporary` vert (5 `@Temporary`) après correction de deux oublis de javadoc.
 - [x] A29 à A33 (« Zones, météorites, événements ») levées le 29/12 ; états et preuves : `docs/AUDIT-LIMITES-2026-12-29.md`.
-  Choix 29 à 37 dans `docs/CHOIX-A-VALIDER.md`. Non fait, hors audit : voir un piston ou une explosion dans un volume étanche
-  sans que le mod le demande (événements de Forge).
+  Choix 29 à 37 dans `docs/CHOIX-A-VALIDER.md`. Piston ou explosion dans un volume étanche : vus sans demande
+  depuis le 30/12 (`environment.volume.watchPistonsAndExplosions`).
 - [x] Passes du 30/12 après A33 (mini PC) : moteur avec AxionEngine 622/622, `-PaxionOff` 622/622, `-Palone` 6/6, exemple
   43/43, `build listTemporary` vert (5 `@Temporary`, 6 depuis la demande D17 à AxionEngine). Une passe précédente avec AxionEngine a vu tomber une fois la sonde
   `FlightReachProbeGameTests.aSlantedPlungeIsNeverLostAtScaleOne` (engin pas remonté), verte 5/5 rejouée seule et dans la
-  passe suivante : à surveiller.
-- [ ] Les autres lignes du groupe A de l'audit (A34 et suite).
+  passe suivante. Cause trouvée le 30/12 : un chunk du trajet arrivé en retard faisait tenir l'engin par AxionEngine
+  (R-649) ; l'essai charge maintenant son trajet.
+- [x] A34 à A38 (« Protection, propriété, construction ») levées le 30/12 ; états et preuves dans l'audit, choix 38 à 46.
+- [ ] Les autres lignes de l'audit (A39 et suite, reste de A9).

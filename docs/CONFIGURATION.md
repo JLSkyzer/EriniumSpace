@@ -698,8 +698,9 @@ air when it is full (a closed door does on the side it covers, an open door does
 (`RegisterSpaceEvent.airtightRule`). The room is a zone of the type above, saved with the others, its shape the blocks of
 air found.
 
-It is checked again every `environment.volume.recheckSeconds`, and shortly after a block is broken or placed in or
-around it. A piston, an explosion, a liquid or a door are only seen at the next check, or at once when a mod asks
+It is checked again every `environment.volume.recheckSeconds`, and shortly after a block is broken or placed, a piston
+moves or an explosion destroys blocks in or around it (`environment.volume.watchPistonsAndExplosions`). A liquid, a door,
+fire or a block a mod writes is only seen at the next check, or at once when a mod asks
 (`VolumeService.recheck`). Holed or too big, it keeps its
 blocks and its gravity, but its pressure moves towards the pressure around it, `environment.volume.leakPerSecond` kPa a
 second; once there, its composition and temperature are gone too. Where nothing says a pressure around it (an ordinary
@@ -720,6 +721,7 @@ changed with `toBuilder()` leave unsaid what nobody had said there.
 | `environment.volume.recheckSeconds` | `5` | A volume is checked again after this many seconds |
 | `environment.volume.minRecheckTicks` | `10` | A volume where a block was broken or placed is not checked again sooner than this |
 | `environment.volume.blocksPerTick` | `20000` | Blocks of volumes checked in one tick; a volume started is finished, the others wait |
+| `environment.volume.watchPistonsAndExplosions` | `true` | A piston or an explosion near a volume has it checked again once the blocks have moved. It costs one look at each volume per piston move or explosion; the checks themselves stay within `blocksPerTick` and `minRecheckTicks` |
 | `environment.volume.leakPerSecond` | `10.0` | Kilopascals a leaking volume moves towards the pressure around it every second; `0` keeps its pressure |
 
 ## Permissions and limits per owner

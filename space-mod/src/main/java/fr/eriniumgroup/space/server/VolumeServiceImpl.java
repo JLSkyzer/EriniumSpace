@@ -59,6 +59,8 @@ final class VolumeServiceImpl implements VolumeService {
         private long[] chunks;
         private boolean leaking;
         private boolean dirty;
+        /** Aucun contrôle avant ce tick : un piston n'a pas fini de bouger, une explosion de détruire. */
+        private long notBefore;
         /** Le tick du dernier contrôle ; très ancien : jamais depuis le démarrage. */
         private long checked = Integer.MIN_VALUE;
         /** Ses balayages depuis le démarrage, pour les essais. */
@@ -305,6 +307,35 @@ final class VolumeServiceImpl implements VolumeService {
         return marked;
     }
 
+    /**
+     * Des blocs vont bouger ou sauter sans être cassés ni posés : les volumes dont la boîte, élargie d'un bloc, en
+     * contient un sont à revoir, dans {@code delayTicks} ticks au plus tôt. Le coût suit le nombre de volumes, pas leur
+     * taille ; les contrôles eux-mêmes restent dans {@code environment.volume.blocksPerTick}.
+     */
+    void moved(ServerLevel level, Collection<BlockPos> positions, int delayTicks) {
+        refresh();
+        if (tracked.isEmpty() || positions.isEmpty()) {
+            return;
+        }
+        Id dimension = Convert.dimension(level);
+        AABB all = positions.stream().map(AABB::new).reduce(AABB::minmax).orElseThrow();
+        for (Tracked volume : tracked.values()) {
+            if (!volume.dimension.equals(dimension)) {
+                continue;
+            }
+            AABB around = new AABB(volume.min.getX() - 1, volume.min.getY() - 1, volume.min.getZ() - 1,
+                    volume.max.getX() + 2, volume.max.getY() + 2, volume.max.getZ() + 2);
+            if (all.intersects(around) && positions.stream().anyMatch(pos -> around.contains(pos.getX() + 0.5,
+                    pos.getY() + 0.5, pos.getZ() + 0.5))) {
+                // Une horloge à pistons ne repousse pas sans fin le contrôle d'un volume déjà à revoir.
+                if (!volume.dirty) {
+                    volume.notBefore = space.server().getTickCount() + delayTicks;
+                }
+                volume.dirty = true;
+            }
+        }
+    }
+
     /** Recontrôle les volumes dus, les plus anciens d'abord, dans le budget de blocs du tick. */
     void tick() {
         refresh();
@@ -317,7 +348,7 @@ final class VolumeServiceImpl implements VolumeService {
         List<Map.Entry<UUID, Tracked>> due = new ArrayList<>();
         for (Map.Entry<UUID, Tracked> entry : tracked.entrySet()) {
             Tracked volume = entry.getValue();
-            if (now - volume.checked >= (volume.dirty ? soonest : period)) {
+            if (now >= volume.notBefore && now - volume.checked >= (volume.dirty ? soonest : period)) {
                 due.add(entry);
             }
         }

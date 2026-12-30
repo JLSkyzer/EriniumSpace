@@ -196,6 +196,7 @@ public final class SpaceConfig {
     public static final Setting<Integer> VOLUME_RECHECK_SECONDS;
     public static final Setting<Integer> VOLUME_MIN_RECHECK_TICKS;
     public static final Setting<Integer> VOLUME_BLOCKS_PER_TICK;
+    public static final Setting<Boolean> VOLUME_WATCH_MOVES;
     public static final Setting<Double> VOLUME_LEAK_PER_SECOND;
 
     static {
@@ -611,6 +612,9 @@ public final class SpaceConfig {
                 "than this many ticks after its last check.").defineInRange("minRecheckTicks", 10, 1, 72_000));
         VOLUME_BLOCKS_PER_TICK = global(builder.comment("Blocks of volumes checked in one tick. A volume started is finished; the",
                 "others wait for the next ticks.").defineInRange("blocksPerTick", 20_000, 1, 10_000_000));
+        VOLUME_WATCH_MOVES = global(builder.comment("Also check a volume again when a piston moves or an explosion destroys blocks in or",
+                "next to it. false: only broken or placed blocks, the periodic check and a mod's recheck.")
+                .define("watchPistonsAndExplosions", true));
         VOLUME_LEAK_PER_SECOND = placed(builder.comment("Kilopascals a leaking volume moves towards the pressure around it, every",
                 "second. 0 keeps its pressure.").defineInRange("leakPerSecond", 10.0, 0.0, 1e12));
         builder.pop();

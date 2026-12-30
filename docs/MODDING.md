@@ -1617,8 +1617,9 @@ What the engine cannot do, as opposed to what it has not been asked to do yet. E
    and AxionEngine takes **64 zones at most** per world, all mods together.
 5. **No impact damage by the engine** from a meteor, on a craft or anything else: a craft gets an impulse, and a mod
    does the damage from the hit events.
-6. **A sealed volume is measured by walking blocks**: bounded by `environment.volume.maxBlocks`, checked again at its
-   own pace, not at every block a piston or an explosion moves, unless a mod asks (`VolumeService.recheck`).
+6. **A sealed volume is measured by walking blocks**: bounded by `environment.volume.maxBlocks`, checked again after a
+   broken or placed block, a piston or an explosion, and at its own pace otherwise (a liquid, a door, fire, a block a mod
+   writes), unless the mod asks (`VolumeService.recheck`).
 
 **More on gravity and air.**
 - Minecraft writes the gravity of items, arrows and falling blocks in its code: the engine pushes them every tick, on

@@ -129,6 +129,8 @@ En plus : L66 levé (Visibility.java:242), L67 et L68 encore là (lot 7).
 33. Pas de revérification d'un volume étanche à la demande. `S\VolumeServiceImpl.java`. P
     - **Levé (29/12).** `VolumeService.recheck(volume)` le recontrôle tout de suite ; `recheck(level, pos)` marque à revoir
       les volumes autour d'un bloc qu'un mod a changé.
+    - **Complété (30/12).** Un piston ou une explosion qui perce ou rebouche un volume est vu seul
+      (`environment.volume.watchPistonsAndExplosions`) : plus besoin de `recheck` pour eux.
 
 **Protection, propriété, constructions**
 34. Joueurs et monstres jamais protégés par une région ; un chevauchement exige l'accord des deux types ; les opérateurs passent partout. `S\RegionProtection.java:401`, `S\RegionServiceImpl.java:367-376`, `S\VesselServiceImpl.java:1630`. P

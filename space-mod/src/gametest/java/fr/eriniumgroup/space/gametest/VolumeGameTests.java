@@ -457,6 +457,76 @@ public final class VolumeGameTests {
                 .thenSucceed();
     }
 
+    /** Un piston rebouche une paroi puis en perce une, une explosion en détruit une : vus sans que rien ne le dise. */
+    @GameTest(template = "empty", batch = "volumeMoves", timeoutTicks = 200)
+    public static void pistonsAndExplosionsAreSeen(GameTestHelper helper) {
+        Room plugged = new Room(helper, 30, 3, Blocks.STONE);
+        Room pierced = new Room(helper, 31, 3, Blocks.STONE);
+        Room blown = new Room(helper, 32, 3, Blocks.GLASS);
+        // Seuls les événements peuvent les faire voir avant la fin de l'essai.
+        hold(3600, 2);
+        Zone[] zones = new Zone[3];
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    zones[0] = volumes(helper).pressurize(plugged.level, plugged.middle(), air(9.81));
+                    zones[1] = volumes(helper).pressurize(pierced.level, pierced.middle(), air(9.81));
+                    zones[2] = volumes(helper).pressurize(blown.level, blown.middle(), air(9.81));
+                    // Percée sans événement, et dite au moteur : elle fuit.
+                    plugged.set(plugged.wall(), Blocks.AIR);
+                    volumes(helper).recheck(zones[0]);
+                    helper.assertTrue(volumes(helper).leaking(zones[0]), "the hole is not seen");
+                })
+                .thenIdle(4)
+                .thenExecute(() -> {
+                    // Un piston pousse une pierre dans le trou.
+                    piston(plugged, plugged.wall().west(2), Direction.EAST);
+                    plugged.set(plugged.wall().west(), Blocks.STONE);
+                    power(plugged, plugged.wall().west(3));
+                    // Un autre, dans l'épaisseur de la paroi, la fait glisser : sa tête prend la place d'un bloc plein, et
+                    // l'air passe par ses côtés.
+                    piston(pierced, pierced.wall().south(), Direction.NORTH);
+                    power(pierced, pierced.wall().south().west());
+                    BlockPos out = blown.wall().west();
+                    blown.level.explode(null, out.getX() + 0.5, out.getY() + 0.5, out.getZ() + 0.5, 2.0f,
+                            net.minecraft.world.level.Level.ExplosionInteraction.BLOCK);
+                })
+                .thenIdle(12)
+                .thenExecute(() -> {
+                    boolean restored = !volumes(helper).leaking(zones[0]);
+                    boolean leaking = volumes(helper).leaking(zones[1]);
+                    boolean exploded = volumes(helper).leaking(zones[2]);
+                    for (Zone zone : zones) {
+                        volumes(helper).release(zone);
+                    }
+                    for (int west = 1; west <= 3; west++) {
+                        plugged.set(plugged.wall().west(west), Blocks.AIR);
+                    }
+                    pierced.set(pierced.wall().south().west(), Blocks.AIR);
+                    pierced.set(pierced.wall().south(), Blocks.STONE);
+                    plugged.unload();
+                    pierced.unload();
+                    blown.unload();
+                    Settings.reset();
+                    helper.assertTrue(restored && leaking && exploded, "plugged by a piston " + restored
+                            + ", pierced by a piston " + leaking + ", blown up " + exploded);
+                })
+                .thenSucceed();
+    }
+
+    /** Un piston à cette place, tourné de ce côté. */
+    private static void piston(Room room, BlockPos at, Direction facing) {
+        room.level.setBlock(at, Blocks.PISTON.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.DirectionalBlock.FACING, facing),
+                Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+    }
+
+    /** Un bloc de redstone, posé avec les mises à jour : le piston voisin part. */
+    private static void power(Room room, BlockPos at) {
+        room.level.setBlockAndUpdate(at, Blocks.REDSTONE_BLOCK.defaultBlockState());
+    }
+
     @GameTest(template = "empty", batch = "volumeRepair", timeoutTicks = 200)
     public static void repairingTheWallRestoresThePressure(GameTestHelper helper) {
         listen();
@@ -536,13 +606,14 @@ public final class VolumeGameTests {
     }
 
     /**
-     * La limite connue : une explosion (comme un piston ou un fluide) ne prévient pas, le trou n'est vu qu'au
-     * recontrôle suivant.
+     * Sans la veille des pistons et des explosions (le réglage à {@code false}), un trou qu'ils font n'est vu qu'au
+     * recontrôle suivant, comme celui d'un fluide.
      */
     @GameTest(template = "empty", batch = "volumeExplosion", timeoutTicks = 200)
     public static void aPistonOrExplosionHoleIsFoundAtTheNextRecheck(GameTestHelper helper) {
         Room room = new Room(helper, 8, 3, Blocks.GLASS);
         hold(3, 1);
+        Settings.hold(SpaceConfig.VOLUME_WATCH_MOVES, false);
         Zone[] zone = new Zone[1];
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))

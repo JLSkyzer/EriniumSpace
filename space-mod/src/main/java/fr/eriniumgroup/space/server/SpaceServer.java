@@ -901,6 +901,42 @@ public final class SpaceServer {
             }
         }
 
+        /**
+         * Un piston va bouger, sans casser ni poser : un volume qu'il perce ou rebouche est à revoir, le mouvement fini
+         * (deux ticks). Après tous les autres : un piston refusé ne bouge rien.
+         */
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+        public void volumePiston(net.minecraftforge.event.level.PistonEvent.Pre event) {
+            if (current != null && SpaceConfig.VOLUME_WATCH_MOVES.get() && event.getLevel() instanceof ServerLevel level) {
+                guard("volume change", () -> current.volumes.moved(level, pistonPlaces(event), 3));
+            }
+        }
+
+        /** Les places que ce piston quitte ou gagne : sa tête, ce qu'il pousse ou tire, ce qu'il détruit. */
+        private static java.util.List<net.minecraft.core.BlockPos> pistonPlaces(
+                net.minecraftforge.event.level.PistonEvent.Pre event) {
+            java.util.List<net.minecraft.core.BlockPos> places = new java.util.ArrayList<>();
+            places.add(event.getPos());
+            places.add(event.getFaceOffsetPos());
+            net.minecraft.world.level.block.piston.PistonStructureResolver structure = event.getStructureHelper();
+            if (structure != null && structure.resolve()) {
+                structure.getToPush().forEach(pos -> {
+                    places.add(pos);
+                    places.add(pos.relative(structure.getPushDirection()));
+                });
+                places.addAll(structure.getToDestroy());
+            }
+            return places;
+        }
+
+        /** Une explosion détruit des blocs sans événement de casse : de même, au tick suivant. */
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+        public void volumeExploded(net.minecraftforge.event.level.ExplosionEvent.Detonate event) {
+            if (current != null && SpaceConfig.VOLUME_WATCH_MOVES.get() && event.getLevel() instanceof ServerLevel level) {
+                guard("volume change", () -> current.volumes.moved(level, event.getAffectedBlocks(), 1));
+            }
+        }
+
         /** Un joueur casse un bloc : la surface où il le casse n'est plus à l'état où le moteur l'a faite. */
         @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.LOWEST)
         public void broke(net.minecraftforge.event.level.BlockEvent.BreakEvent event) {
