@@ -706,8 +706,11 @@ Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
 - **Reprise** : ce qui retient compte aussi les événements prévus, les enchaînements et les scénarios en attente, les passages
   interrompus, les points de vue choisis, les surveillances d'approche (`ProximityWatch`) et un objet parti près de quelqu'un.
   Des objets du même secteur accrochés entre eux ne se retiennent pas. Dans le doute, rien n'est retiré : remplisseur, type
-  d'objet ou de destination dont le mod est absent, chose ou événement sans place connue ; et tant qu'un enregistrement de la
-  sauvegarde ne se lit pas, aucun secteur n'est repris.
+  d'objet ou de destination dont le mod est absent, clé de destination illisible, chose ou événement sans place connue ; et tant
+  qu'un enregistrement de la sauvegarde ne se lit pas, ou qu'un fichier abîmé mis de côté (`*.corrupt-*`) est encore là, aucun
+  secteur n'est repris. Un événement dont le repère n'existe plus ne retient rien.
+- **Table `sectors_touched`** : un changement dans un secteur dont l'enregistrement ne se lit pas, ou s'est perdu, y est noté sous
+  la même clé, puis rendu au secteur (« touché ») dès qu'il se relit ou qu'on le remplit de nouveau.
 - **Une seule question par secteur** (`SectorReclaimEvent`), après `mayReclaim`, puis `ObjectRemovedEvent` par objet, une fois
   le lot acquis. `ObjectRemovedEvent` part pour tout retrait d'objet libre, d'un seul endroit (`ObjectServiceImpl.gone`).
 - **`SectorService.dominates`** et `sectors.reclaimCheckSeconds` viennent de la relecture.

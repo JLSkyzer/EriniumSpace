@@ -202,6 +202,43 @@ class FleetTest {
         assertFalse(new Fleet(store(), rules(2)).get(fine.id()).orElseThrow().unreadable(new Destination(beacon, "a/v")));
     }
 
+    /** Un passage dont un lieu ne se lit pas promet on ne sait quoi : il compte parmi les illisibles tant qu'il dure. */
+    @Test
+    void aPassageToAPlaceItCannotReadCountsUntilItEnds() throws IOException {
+        VesselState gate = new VesselState.Parked(new Destination(Id.parse("t:beacon"), "a"));
+        Id from = Id.parse("minecraft:overworld");
+        WorldPos at = new WorldPos(Id.parse("t:zone"), Vec3d.ZERO, Quat.IDENTITY);
+        CachedStore store = store();
+        Fleet newer = new Fleet(store, rules(2));
+        FleetVessel leaving = newer.add(ship(ALICE, parked()), -1);
+        FleetVessel arriving = newer.add(ship(ALICE, parked()), -1);
+        FleetVessel fine = newer.add(ship(ALICE, parked()), -1);
+        FleetVessel again = newer.add(ship(ALICE, parked()), -1);
+        newer.note(leaving.id(), new Passage(gate, parked(), from, at, Map.of()));
+        newer.note(arriving.id(), new Passage(parked(), gate, from, at, Map.of()));
+        newer.note(fine.id(), new Passage(parked(), parked(), from, at, Map.of()));
+        newer.note(again.id(), new Passage(gate, gate, from, at, Map.of()));
+        assertEquals(0, newer.unreadable());
+        store.flush();
+
+        CachedStore second = store();
+        Fleet older = new Fleet(second, rules(1));
+        assertEquals(4, older.passages().size());
+        assertEquals(3, older.unreadable(), "one per passage, however many places");
+        assertThrows(IllegalStateException.class, () -> second.batch(false, () -> {
+            older.clearPassage(leaving.id());
+            throw new IllegalStateException("a batch that breaks");
+        }));
+        assertEquals(3, older.unreadable(), "after a rollback");
+        older.clearPassage(leaving.id());
+        assertEquals(2, older.unreadable());
+        older.remove(arriving.id());
+        assertEquals(1, older.unreadable());
+        older.note(again.id(), new Passage(parked(), parked(), from, at, Map.of()));
+        assertEquals(0, older.unreadable(), "noted again, with places it can read");
+        assertEquals(0, new Fleet(second, rules(1)).unreadable());
+    }
+
     @Test
     void crewIsBoundedAndAnEntityIsAboardOnlyOneVessel() throws IOException {
         Fleet fleet = new Fleet(store(), rules(0));

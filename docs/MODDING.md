@@ -1640,7 +1640,9 @@ then taken back whole, and filled again the next time someone comes. The engine 
   is on, planned, or that a chain or a scenario will start there, the viewpoint of a player, a hold, a `ProximityWatch`;
 - if an event is going on there, or somewhere in its system that nobody can tell because its law fails;
 - if the mod of a filler, or of one of the objects, is missing;
-- and no sector at all is taken back while a record of the save cannot be read. `/space sector info` tells which.
+- and no sector at all is taken back while a record of the save cannot be read or a damaged file waits to be dealt with
+  (`/space sector info` tells which), nor while nobody can tell where a vessel goes or what an event hangs on: a missing mod, a
+  key written by a newer version, a law that fails (the log says so). An event whose anchor is gone holds nothing.
 
 It cannot know what your own tables say, nor what a motion law of yours looks at. For these, any mod may answer the one question
 asked for the whole sector, after `SectorFiller.mayReclaim`:

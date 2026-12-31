@@ -102,10 +102,7 @@ final class ObjectServiceImpl implements ObjectService {
 
     /** Écrit cet objet changé par un mod et, avec lui, que son secteur n'est plus tel qu'on l'a rempli. */
     private SpaceObject change(FreeObject object) {
-        // Là où cette marque ne peut pas s'écrire, c'est l'objet qui cesse d'être de son secteur.
-        FreeObject kept = object.origin() != null && space.sectors().unreadable(object.origin().sector())
-                ? object.withoutOrigin() : object;
-        return view(touching(kept, () -> registry.update(kept)));
+        return view(touching(object, () -> registry.update(object)));
     }
 
     private <T> T touching(FreeObject object, Supplier<T> change) {

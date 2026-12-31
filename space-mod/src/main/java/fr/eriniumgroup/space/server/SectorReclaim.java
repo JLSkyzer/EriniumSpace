@@ -98,6 +98,7 @@ final class SectorReclaim {
         space.events().unreadable(told);
         told.accept("objects", space.objects().unreadable());
         told.accept("sectors", sectors.unreadable());
+        told.accept("damaged files", space.simulation().damagedFiles());
         return found;
     }
 

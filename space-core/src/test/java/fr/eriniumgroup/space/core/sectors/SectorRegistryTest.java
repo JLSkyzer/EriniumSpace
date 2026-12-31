@@ -60,6 +60,12 @@ class SectorRegistryTest {
         return new SectorRegistry(store(), now);
     }
 
+    /** Le seul secteur de cette sauvegarde. */
+    private static Key only(CachedStore store) {
+        return store.shards("sectors").stream().flatMap(shard -> store.readShard("sectors", shard).keySet().stream()
+                .map(id -> new Key("sectors", shard, id))).findFirst().orElseThrow();
+    }
+
     private static FreeObject rock(SectorKey sector, double x) {
         return new FreeObject(UUID.randomUUID(), ROCK, new Anchor(sector.frame(), Motion.fixed(x, 0, 0)), null, Blob.EMPTY,
                 Double.POSITIVE_INFINITY, new FreeObject.Origin(sector, ROCKS));
@@ -157,8 +163,7 @@ class SectorRegistryTest {
     void aNewerFormatIsKept() throws IOException {
         CachedStore store = store();
         new SectorRegistry(store, 0).fill(HERE, ROCKS, 1024);
-        Key at = store.shards("sectors").stream().flatMap(shard -> store.readShard("sectors", shard).keySet().stream()
-                .map(id -> new Key("sectors", shard, id))).findFirst().orElseThrow();
+        Key at = only(store);
         byte[] newer = Wire.bytes(out -> out.writeInt(99));
         store.commit(new Transaction().put(at, newer));
         store.flush();
@@ -170,7 +175,7 @@ class SectorRegistryTest {
         assertFalse(again.isEmpty());
         again.wake(HERE);
         again.rest(HERE, 4);
-        again.touch(HERE);
+        assertTrue(again.touch(HERE));
         again.remove(HERE);
         assertThrows(IllegalStateException.class, () -> again.fill(HERE, WRECKS, 1024));
         assertEquals(List.of(), again.untouchedSince(Double.MAX_VALUE));
@@ -178,13 +183,67 @@ class SectorRegistryTest {
         assertArrayEquals(newer, store().get(at).orElseThrow());
     }
 
+    /** Changé pendant qu'il ne se lisait pas : noté à part, une fois, puis su dès qu'il se relit. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void whatChangesWhileItCannotBeReadIsKnownOnceItIs(boolean awake) throws IOException {
+        CachedStore store = store();
+        SectorRegistry first = new SectorRegistry(store, 0);
+        first.fill(HERE, ROCKS, 1024);
+        if (!awake) {
+            first.rest(HERE, 3);
+        }
+        Key at = only(store);
+        byte[] written = store.readShard(at.table(), at.shard()).get(at.id());
+        store.commit(new Transaction().put(at, new byte[] {0, 0, 0, 99}));
+
+        SectorRegistry lost = new SectorRegistry(store, 4);
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            assertTrue(lost.touch(HERE));
+            throw new IllegalStateException("a change that breaks");
+        }));
+        assertTrue(lost.touch(HERE), "the first change was given up");
+        assertFalse(lost.touch(HERE), "noted once");
+        assertFalse(new SectorRegistry(store, 5).touch(HERE), "noted before the restart");
+        assertTrue(lost.untouchedSince(Double.MAX_VALUE).isEmpty());
+
+        store.commit(new Transaction().put(at, written));
+        store.flush();
+        CachedStore second = store();
+        SectorRegistry found = new SectorRegistry(second, 6);
+        SectorRecord known = new SectorRecord(HERE, 1024, Set.of(ROCKS), awake ? 6 : 3, true);
+        assertEquals(known, found.get(HERE).orElseThrow());
+        assertEquals(List.of(), found.untouchedSince(Double.MAX_VALUE));
+        second.flush();
+        assertEquals(List.of("sectors"), store().tables(), "the note is gone");
+        assertEquals(known, new SectorRegistry(store(), 7).get(HERE).orElseThrow());
+    }
+
+    /** Son enregistrement s'est perdu avec un fichier abîmé : rempli de nouveau, il n'est pas pour autant à reprendre. */
+    @Test
+    void whatChangedInALostSectorIsKnownWhenItIsFilledAgain() throws IOException {
+        CachedStore store = store();
+        SectorRegistry sectors = new SectorRegistry(store, 0);
+        assertTrue(sectors.touch(HERE));
+        assertFalse(sectors.touch(HERE), "noted once");
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            assertTrue(sectors.fill(HERE, ROCKS, 1024).touched());
+            throw new IllegalStateException("a filler that breaks");
+        }));
+        assertTrue(sectors.get(HERE).isEmpty());
+        assertFalse(sectors.touch(HERE), "still noted");
+        assertTrue(sectors.fill(HERE, ROCKS, 1024).touched());
+        assertFalse(sectors.fill(THERE, ROCKS, 1024).touched(), "another one");
+        store.flush();
+        assertEquals(List.of("sectors"), store().tables(), "the note is gone");
+    }
+
     /** L'arête est le deuxième nombre de tout enregistrement, d'aujourd'hui ou de plus tard : elle se lit toujours. */
     @Test
     void whatItCannotReadStillTellsTheEdge() throws IOException {
         CachedStore store = store();
         new SectorRegistry(store, 0).fill(HERE, ROCKS, 512);
-        Key at = store.shards("sectors").stream().flatMap(shard -> store.readShard("sectors", shard).keySet().stream()
-                .map(id -> new Key("sectors", shard, id))).findFirst().orElseThrow();
+        Key at = only(store);
         store.commit(new Transaction().put(at, Wire.bytes(out -> {
             out.writeInt(99);
             out.writeInt(512);

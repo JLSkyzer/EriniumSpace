@@ -64,6 +64,8 @@ public final class Fleet {
     private final Set<UUID> abandoned = new HashSet<>();
     private final Set<UUID> replaced = new HashSet<>();
     private final Map<UUID, Passage> passages = new HashMap<>();
+    /** Les passages dont un lieu est écrit sous une clé qu'on ne sait pas lire. */
+    private final Set<UUID> vague = new HashSet<>();
     private final Map<UUID, Convoy> convoys = new HashMap<>();
     private final List<Notice> problems = new ArrayList<>();
     /** Les véhicules et les passages qui ne se lisent pas : un convoi ou un corps écarté ne place rien dans l'espace. */
@@ -124,8 +126,12 @@ public final class Fleet {
         }
         byte[] left = new byte[in.readInt()];
         in.readFully(left);
-        VesselState departure = Wire.read(left, shut -> decode(id, shut)).state();
-        return new Passage(departure, decode(id, in).state(), from, at, seats);
+        FleetVessel departure = Wire.read(left, shut -> decode(id, shut));
+        FleetVessel arrival = decode(id, in);
+        if (!departure.keptKeys().isEmpty() || !arrival.keptKeys().isEmpty()) {
+            vague.add(id);
+        }
+        return new Passage(departure.state(), arrival.state(), from, at, seats);
     }
 
     /** Les passages notés et pas encore terminés, par véhicule. */
@@ -141,7 +147,9 @@ public final class Fleet {
     public void note(UUID id, Passage passage) {
         FleetVessel arrived = require(id).withState(passage.arrival());
         FleetVessel left = arrived.withState(passage.departure());
+        rememberPassage(id);
         passages.put(id, passage);
+        vague.remove(id);
         store.commit(new Transaction().put(passageKey(id), Wire.bytes(out -> {
             Wire.worldPos(out, passage.at());
             Wire.id(out, passage.from());
@@ -157,7 +165,27 @@ public final class Fleet {
         })));
     }
 
+    /** Si le lot en cours est abandonné, la note de ce véhicule redevient ce qu'elle est maintenant. */
+    private void rememberPassage(UUID id) {
+        Passage before = passages.get(id);
+        boolean unknown = vague.contains(id);
+        store.onRollback(() -> {
+            if (before == null) {
+                passages.remove(id);
+            } else {
+                passages.put(id, before);
+            }
+            if (unknown) {
+                vague.add(id);
+            } else {
+                vague.remove(id);
+            }
+        });
+    }
+
     public void clearPassage(UUID id) {
+        rememberPassage(id);
+        vague.remove(id);
         if (passages.remove(id) != null) {
             store.commit(new Transaction().remove(passageKey(id)));
         }
@@ -269,7 +297,7 @@ public final class Fleet {
 
     /** {@return combien d'enregistrements restent sur le disque sans qu'on sache les lire : ce qu'ils disent manque ici} */
     public int unreadable() {
-        return unreadable;
+        return unreadable + vague.size();
     }
 
     public List<Notice> problems() {

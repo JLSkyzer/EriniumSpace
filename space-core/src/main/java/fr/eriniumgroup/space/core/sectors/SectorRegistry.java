@@ -31,10 +31,13 @@ import java.util.TreeMap;
  * viennent : les deux s'écrivent dans le même lot.
  *
  * <p>Un enregistrement illisible, ou écrit par un moteur plus récent, est signalé et laissé tel quel ; son secteur
- * passe pour rempli par on ne sait qui, et rien n'y est ajouté ni repris.
+ * passe pour rempli par on ne sait qui, et rien n'y est ajouté ni repris. Ce que quelqu'un y change est noté à part
+ * ({@code sectors_touched}), et rendu à son enregistrement dès qu'il se relit.
  */
 public final class SectorRegistry {
     private static final String TABLE = "sectors";
+    /** Une table dont seules les clés comptent, les mêmes que celles de l'autre. */
+    private static final String TOUCHED = "sectors_touched";
     private static final int FORMAT = 1;
     /** Les secteurs voisins partagent un fragment, donc un fichier, par cubes de seize. */
     private static final int SHARD_BITS = 4;
@@ -75,6 +78,8 @@ public final class SectorRegistry {
     /** Ceux qui dorment sans qu'on y ait touché, par l'heure où ils se sont endormis. */
     private final NavigableMap<Double, Set<SectorKey>> resting = new TreeMap<>();
     private final Set<SectorKey> unreadable = new HashSet<>();
+    /** Ceux qu'on a changés sans pouvoir l'écrire chez eux : leur enregistrement ne se lit pas, ou s'est perdu. */
+    private final Set<SectorKey> noted = new HashSet<>();
     private final List<Notice> problems = new ArrayList<>();
     /** L'arête que dit un enregistrement d'un moteur plus récent ; 0 si aucun ne l'a dite. */
     private int newerSize;
@@ -82,7 +87,16 @@ public final class SectorRegistry {
     /** @param now l'heure de l'univers, à laquelle s'endort un secteur que l'arrêt du serveur a trouvé éveillé */
     public SectorRegistry(Records store, double now) {
         this.store = store;
-        List<SectorRecord> awake = new ArrayList<>();
+        for (String shard : store.shards(TOUCHED)) {
+            store.readShard(TOUCHED, shard).keySet().forEach(id -> {
+                try {
+                    noted.add(parse(id));
+                } catch (RuntimeException e) {
+                    unread(id, e);
+                }
+            });
+        }
+        List<SectorRecord> changed = new ArrayList<>();
         for (String shard : store.shards(TABLE)) {
             store.readShard(TABLE, shard).forEach((id, bytes) -> {
                 SectorKey key = null;
@@ -92,19 +106,24 @@ public final class SectorRegistry {
                     SectorRecord sector = Wire.read(bytes, in -> decode(known, in));
                     index(sector);
                     if (sector.awake()) {
-                        awake.add(sector);
+                        changed.add(sector.at(now));
+                    } else if (noted.contains(key)) {
+                        changed.add(sector);
                     }
                 } catch (IOException | RuntimeException e) {
                     if (key != null) {
                         unreadable.add(key);
                         newerSize = Math.max(newerSize, newerSize(bytes));
                     }
-                    problems.add(Notice.of("data.sector", "sector %1$s is unreadable and ignored: %2$s", id,
-                            e.getMessage()));
+                    unread(id, e);
                 }
             });
         }
-        awake.forEach(sector -> write(sector.at(now)));
+        changed.forEach(this::write);
+    }
+
+    private void unread(String id, Exception e) {
+        problems.add(Notice.of("data.sector", "sector %1$s is unreadable and ignored: %2$s", id, e.getMessage()));
     }
 
     /** {@return combien d'enregistrements restent sur le disque sans qu'on sache les lire : ce qu'ils disent manque ici} */
@@ -198,13 +217,25 @@ public final class SectorRegistry {
                 .at(Double.POSITIVE_INFINITY));
     }
 
+    /** {@return vrai si personne d'autre qu'un remplisseur n'y a encore rien changé, pour autant qu'on le sache} */
+    public boolean untouched(SectorKey key) {
+        SectorRecord known = sectors.get(key);
+        return known == null ? !noted.contains(key) : !known.touched();
+    }
+
     /** {@return vrai si c'est la première fois que quelqu'un d'autre qu'un remplisseur y change quelque chose} */
     public boolean touch(SectorKey key) {
-        SectorRecord known = sectors.get(key);
-        if (known == null || known.touched()) {
+        if (!untouched(key)) {
             return false;
         }
-        write(known.changed());
+        SectorRecord known = sectors.get(key);
+        if (known != null) {
+            write(known.changed());
+        } else {
+            remember(key);
+            noted.add(key);
+            store.commit(new Transaction().put(address(TOUCHED, key), new byte[0]));
+        }
         return true;
     }
 
@@ -223,7 +254,7 @@ public final class SectorRegistry {
         if (sectors.containsKey(key)) {
             remember(key);
             unindex(key);
-            store.commit(new Transaction().remove(address(key)));
+            store.commit(new Transaction().remove(address(TABLE, key)));
         }
     }
 
@@ -234,22 +265,34 @@ public final class SectorRegistry {
         return found;
     }
 
-    private SectorRecord write(SectorRecord sector) {
-        byte[] bytes = Wire.bytes(out -> encode(out, sector));
-        remember(sector.key());
-        unindex(sector.key());
+    /** Écrit ce secteur ; ce qu'on avait noté à part, faute de pouvoir l'écrire ici, y revient dans le même lot. */
+    private SectorRecord write(SectorRecord given) {
+        SectorKey key = given.key();
+        SectorRecord sector = noted.contains(key) ? given.changed() : given;
+        Transaction changes = new Transaction().put(address(TABLE, key), Wire.bytes(out -> encode(out, sector)));
+        remember(key);
+        unindex(key);
         index(sector);
-        store.commit(new Transaction().put(address(sector.key()), bytes));
+        if (noted.remove(key)) {
+            changes.remove(address(TOUCHED, key));
+        }
+        store.commit(changes);
         return sector;
     }
 
     /** Si le lot en cours est abandonné, ce secteur revient à ce qu'il est maintenant. */
     private void remember(SectorKey key) {
         SectorRecord before = sectors.get(key);
+        boolean apart = noted.contains(key);
         store.onRollback(() -> {
             unindex(key);
             if (before != null) {
                 index(before);
+            }
+            if (apart) {
+                noted.add(key);
+            } else {
+                noted.remove(key);
             }
         });
     }
@@ -282,10 +325,10 @@ public final class SectorRegistry {
         }
     }
 
-    private static Key address(SectorKey key) {
+    private static Key address(String table, SectorKey key) {
         String place = key.frame().kind() + " " + key.frame().key() + " " + (key.x() >> SHARD_BITS) + " "
                 + (key.y() >> SHARD_BITS) + " " + (key.z() >> SHARD_BITS);
-        return new Key(TABLE, String.format("%02x", (place.hashCode() ^ place.hashCode() >>> 16) & 0xFF), id(key));
+        return new Key(table, String.format("%02x", (place.hashCode() ^ place.hashCode() >>> 16) & 0xFF), id(key));
     }
 
     /** Le secteur se lit dans la clé : on sait lequel c'est, même quand son contenu ne se lit pas. */

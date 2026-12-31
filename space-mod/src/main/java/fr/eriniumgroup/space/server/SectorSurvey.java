@@ -19,6 +19,7 @@ import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -55,13 +56,14 @@ final class SectorSurvey {
         this.context = space.places().context(space.simulation().clock().time()).remembering();
         for (FleetVessel vessel : space.vessels().records()) {
             looked++;
-            state(vessel.state());
+            state(vessel, vessel.state());
         }
         // L'engin d'un passage interrompu peut revenir à l'un ou à l'autre de ces états.
-        for (Passage passage : space.vessels().passageNotes().values()) {
+        for (Map.Entry<UUID, Passage> passage : space.vessels().passageNotes().entrySet()) {
             looked++;
-            state(passage.departure());
-            state(passage.arrival());
+            FleetVessel vessel = space.vessels().record(passage.getKey()).orElse(null);
+            state(vessel, passage.getValue().departure());
+            state(vessel, passage.getValue().arrival());
         }
         for (RegionImpl region : space.regions().records()) {
             looked++;
@@ -143,7 +145,7 @@ final class SectorSurvey {
         thing(at.around());
     }
 
-    private void state(VesselState state) {
+    private void state(@Nullable FleetVessel vessel, VesselState state) {
         if (state instanceof VesselState.Free free) {
             anchor(free.anchor());
         } else if (state instanceof VesselState.Custom custom) {
@@ -151,19 +153,21 @@ final class SectorSurvey {
         } else if (state instanceof VesselState.Flying flying) {
             thing(flying.around());
         } else if (state instanceof VesselState.Parked parked) {
-            place(parked.at());
+            place(vessel, parked.at());
         } else if (state instanceof VesselState.Travelling leg) {
-            place(leg.to());
-            leg.from().ifPresent(this::place);
+            place(vessel, leg.to());
+            leg.from().ifPresent(from -> place(vessel, from));
         }
     }
 
-    private void place(Destination place) {
-        if (place.type().equals(Destination.OBJECT)) {
+    /** @param vessel celui qui s'y tient, en vient ou y va : lui seul sait si la clé de ce lieu se lit */
+    private void place(@Nullable FleetVessel vessel, Destination place) {
+        boolean readable = vessel == null || !vessel.unreadable(place);
+        if (readable && place.type().equals(Destination.OBJECT)) {
             thing(new Ref(Ref.OBJECT, place.key()));
             return;
         }
-        DestinationType type = types.destinationTypes.get(place.type()).orElse(null);
+        DestinationType type = readable ? types.destinationTypes.get(place.type()).orElse(null) : null;
         Optional<Anchor> at = type == null ? null : ModCalls.askOften("destination " + place.type(), null,
                 () -> type.anchor(place.key(), context));
         if (at == null) {
@@ -194,8 +198,41 @@ final class SectorSurvey {
         Pose around = context.poseOf(at.around()).orElse(null);
         if (around != null) {
             lost.add(around.position().system());
-        } else {
+        } else if (!nowhere(at.around())) {
             anywhere = "event " + event.id() + " of type " + event.type();
         }
+    }
+
+    /**
+     * Vrai si l'on sait que cette chose n'a pas de place dans l'espace : elle, ou ce à quoi elle tient de proche en
+     * proche, n'existe plus ou n'est que dans un monde. Faux si elle a une place que personne ne sait dire.
+     */
+    private boolean nowhere(Ref thing) {
+        Set<Ref> seen = new HashSet<>();
+        Ref next = thing;
+        while (seen.add(next)) {
+            if (next.kind().equals(Ref.SYSTEM)) {
+                return Places.id(next).flatMap(space.universe().universe()::system).isEmpty();
+            }
+            if (next.kind().equals(Ref.LEVEL) || !space.feeder().exists(next)) {
+                return true;
+            }
+            boolean vessel = next.kind().equals(Ref.VESSEL);
+            Anchor at = vessel ? adrift(next) : space.feeder().anchorOf(next);
+            if (at == null) {
+                // Sans ancrage, une région ou une zone est dans un monde ; à quai ou en route, un véhicule est quelque part.
+                return !vessel;
+            }
+            next = at.around();
+        }
+        return false;
+    }
+
+    /** {@return ce que suit ce véhicule, {@code null} s'il ne dérive pas} */
+    @Nullable
+    private Anchor adrift(Ref vessel) {
+        VesselState state = Places.uuid(vessel).flatMap(space.vessels()::record).map(FleetVessel::state).orElse(null);
+        return state instanceof VesselState.Free free ? free.anchor()
+                : state instanceof VesselState.Custom custom ? custom.anchor() : null;
     }
 }

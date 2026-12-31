@@ -18,7 +18,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.CRC32;
 
 /**
@@ -29,11 +31,14 @@ import java.util.zip.CRC32;
 public final class RecordStore implements Records {
     private static final String SUFFIX = ".esr";
     private static final String JOURNAL = "journal.esj";
+    /** Suit le nom d'un fichier mis de côté ; aucun autre nom ne peut le contenir (voir {@link Names}). */
+    private static final String ASIDE = ".corrupt-";
     private static final int JOURNAL_MAGIC = 0x45534A4C;
 
     private final Path root;
     private final CommitHook hook;
     private final List<Notice> problems = new ArrayList<>();
+    private final Set<Path> setAside = ConcurrentHashMap.newKeySet();
 
     private record ShardName(String table, String shard) {
     }
@@ -50,7 +55,7 @@ public final class RecordStore implements Records {
 
     public static RecordStore open(Path root, CommitHook hook) throws IOException {
         RecordStore store = new RecordStore(root, hook);
-        store.removeTemporaryFiles();
+        store.sweep();
         store.recover();
         return store;
     }
@@ -105,6 +110,16 @@ public final class RecordStore implements Records {
     /** Les fichiers trouvés abîmés depuis l'ouverture, et ce qui en a été fait. */
     public synchronized List<Notice> problems() {
         return List.copyOf(problems);
+    }
+
+    /**
+     * {@return combien de fichiers abîmés, mis de côté par cette ouverture ou par une autre, sont encore là} Ce qu'ils
+     * ont perdu ne se sait qu'en les regardant : ils comptent tant que personne ne les a retirés. N'attend pas une
+     * écriture en cours.
+     */
+    public int damaged() {
+        setAside.removeIf(Files::notExists);
+        return setAside.size();
     }
 
     /** Relit tous les fichiers et rend les problèmes découverts par cette passe. */
@@ -206,6 +221,7 @@ public final class RecordStore implements Records {
             // Copié de côté, pas déplacé : si la réécriture échoue, l'original reste là et sera retraité.
             Path aside = asideName(file);
             DurableFiles.replace(aside, content);
+            setAside.add(aside);
             hook.at("salvage");
             write(file, decoded.records());
             problems.add(Notice.of("data.file", "%1$s: %2$s; original kept as %3$s, %4$s record(s) recovered",
@@ -216,20 +232,26 @@ public final class RecordStore implements Records {
 
     private static Path asideName(Path file) {
         long now = System.currentTimeMillis();
-        Path aside = file.resolveSibling(file.getFileName() + ".corrupt-" + now);
+        Path aside = file.resolveSibling(file.getFileName() + ASIDE + now);
         for (int n = 1; Files.exists(aside); n++) {
-            aside = file.resolveSibling(file.getFileName() + ".corrupt-" + now + "-" + n);
+            aside = file.resolveSibling(file.getFileName() + ASIDE + now + "-" + n);
         }
         return aside;
     }
 
-    private void removeTemporaryFiles() throws IOException {
+    /** Retire les fichiers provisoires, et retrouve ceux qui ont été mis de côté. */
+    private void sweep() throws IOException {
         if (!Files.isDirectory(root)) {
             return;
         }
         try (var walk = Files.walk(root)) {
-            for (Path path : walk.filter(p -> p.getFileName().toString().endsWith(".tmp")).toList()) {
-                Files.delete(path);
+            for (Path path : walk.toList()) {
+                String name = path.getFileName().toString();
+                if (name.endsWith(".tmp")) {
+                    Files.delete(path);
+                } else if (name.contains(ASIDE)) {
+                    setAside.add(path);
+                }
             }
         }
     }
@@ -247,6 +269,7 @@ public final class RecordStore implements Records {
         if (ops == null) {
             Path aside = asideName(journal);
             DurableFiles.rename(journal, aside);
+            setAside.add(aside);
             problems.add(Notice.of("data.journal", "%1$s is unreadable; kept as %2$s and not applied", JOURNAL,
                     aside.getFileName()));
             return;

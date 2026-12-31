@@ -295,6 +295,14 @@ public final class SpaceSimulation {
         return all;
     }
 
+    /**
+     * Combien de fichiers abîmés ont été mis de côté et attendent que quelqu'un les retire ; un support fourni par un mod
+     * garde les siens pour lui.
+     */
+    public int damagedFiles() {
+        return backend instanceof RecordBackend files ? files.damaged() : 0;
+    }
+
     /** Ce que les écritures ratées depuis l'ouverture ont à dire, s'il y en a eu. */
     public Optional<Notice> writeFailures() {
         synchronized (failures) {

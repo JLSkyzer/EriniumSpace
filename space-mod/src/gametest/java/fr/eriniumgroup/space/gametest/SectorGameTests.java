@@ -35,6 +35,8 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.fleet.Fleet;
+import fr.eriniumgroup.space.core.fleet.FleetVessel;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.MotionContext;
@@ -50,7 +52,12 @@ import fr.eriniumgroup.space.core.storage.Transaction;
 import fr.eriniumgroup.space.core.time.UniverseClock;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
+import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.server.SpaceServer;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -74,6 +81,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
@@ -1300,33 +1308,247 @@ public final class SectorGameTests {
                 .thenExecute(field::close).thenSucceed();
     }
 
-    /** La marque « touché » ne peut pas s'écrire : c'est l'objet qui cesse d'être de ce secteur. */
+    /**
+     * Ce qui change dans un secteur qu'on ne sait pas lire est noté quand même : une fois relu, il n'est pas repris avec
+     * ce que quelqu'un y a déplacé, ni avec ce qui reste d'un objet retiré.
+     */
     @GameTest(template = "empty", batch = "sectorUnreadableMark", timeoutTicks = 300)
-    public static void anObjectTouchedInAnUnreadableSectorIsKept(GameTestHelper helper) {
+    public static void whatChangesInAnUnreadableSectorIsKept(GameTestHelper helper) {
         Field field = new Field(helper, "unreadable_mark");
         field.rocks.fill = context -> {
             field.rock(context, 0);
             field.rock(context, 1);
         };
-        UUID[] moved = new UUID[1];
-        filled(field, 0)
+        List<List<UUID>> made = new ArrayList<>();
+        filled(field, 0, 1, 2)
                 .thenExecute(field.step(() -> {
-                    Runnable readable = field.unreadable("sectors", id -> id.startsWith("0 0 0 ")
+                    Runnable readable = field.unreadable("sectors", id -> id.matches("[012] 0 0 .*")
                             && id.endsWith(" " + field.frame.key()), SpaceServer.get()::restartSectors);
-                    SectorView lost = field.sectors().view(field.key(0));
-                    field.same(Set.of(), lost.filledBy(), "who filled a sector it cannot read");
-                    moved[0] = lost.objects().get(0);
-                    field.space.objects().move(moved[0], field.still(3));
-                    field.check(!field.sectors().view(field.key(0)).objects().contains(moved[0]),
-                            "what someone moved still belongs to the sector");
-                    field.same(1, field.sectors().view(field.key(0)).objects().size(), "the others");
+                    for (int x = 0; x <= 2; x++) {
+                        SectorView lost = field.sectors().view(field.key(x));
+                        field.same(Set.of(), lost.filledBy(), "who filled a sector it cannot read");
+                        made.add(lost.objects());
+                    }
+                    field.space.objects().move(made.get(0).get(0), field.still(3));
+                    field.space.objects().remove(made.get(1).get(0));
+                    // Un redémarrage de plus avant qu'il ne se relise.
+                    SpaceServer.get().restartSectors();
                     readable.run();
+                    field.same(Set.copyOf(made.get(0)), Set.copyOf(field.sectors().view(field.key(0)).objects()),
+                            "what was moved is still of it");
+                    field.same(List.of(true, true, false), LongStream.rangeClosed(0, 2).mapToObj(x -> field.sectors()
+                            .view(field.key(x)).touched()).toList(), "the sectors someone touched");
                     field.later(2);
                 }))
                 .thenIdle(3)
                 .thenExecute(field.step(() -> {
-                    field.gone(0);
-                    field.check(field.space.objects().get(moved[0]).isPresent(), "what someone moved is gone");
+                    field.same(List.of(2L), field.taken(0, 1, 2), "taken back");
+                    field.same(Set.copyOf(made.get(0)), Set.copyOf(field.sectors().view(field.key(0)).objects()),
+                            "objects of the first");
+                    field.same(made.get(1).subList(1, 2), field.sectors().view(field.key(1)).objects(), "what was left");
+                    field.hold(field.frame, 1024);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(2, field.sectors().view(field.key(0)).objects().size(), "objects when someone is back");
+                    field.same(1, field.sectors().view(field.key(1)).objects().size(), "nothing is made again");
+                }))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** La clé d'un lieu écrite par une version à venir de son mod, ou du moteur : personne ne sait où va ce véhicule. */
+    private static void boundForANewerPlace(GameTestHelper helper, String name, Id type) {
+        Field field = new Field(helper, name);
+        UUID[] ship = new UUID[1];
+        filled(field, 0, 1)
+                .thenExecute(field.step(() -> {
+                    ship[0] = field.space.vessels().request(TestDeclarations.SHIP).free(field.still(400)).create().id();
+                    field.left.add(() -> field.space.vessels().remove(ship[0]));
+                    // Une clé d'aujourd'hui à la lire : c'est sa version qui dit qu'elle peut vouloir dire autre chose.
+                    Destination place = new Destination(type, field.only(0).toString());
+                    Fleet fleet = fleet(field);
+                    FleetVessel vessel = fleet.get(ship[0]).orElseThrow();
+                    // Ce que donne au chargement une clé d'une version plus récente : gardée, avec sa version.
+                    fleet.update(new FleetVessel(vessel.id(), vessel.type(), vessel.owner(), vessel.name(),
+                            new VesselState.Parked(place), vessel.crew(), vessel.data(), vessel.attachments(),
+                            Map.of(place, 99), vessel.embodiment()));
+                    field.later(2);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(List.of(), field.taken(0, 1), "taken back without knowing where a vessel goes");
+                    field.space.vessels().remove(ship[0]);
+                    SpaceServer.get().reclaimSectors();
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> field.same(List.of(0L, 1L), field.taken(0, 1), "taken back without it")))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    private static Fleet fleet(Field field) {
+        try {
+            java.lang.reflect.Field fleet = field.space.vessels().getClass().getDeclaredField("fleet");
+            fleet.setAccessible(true);
+            return (Fleet) fleet.get(field.space.vessels());
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "sectorNewerPlace", timeoutTicks = 300)
+    public static void aVesselBoundForANewerPlaceKeepsEverything(GameTestHelper helper) {
+        boundForANewerPlace(helper, "newer_place", TestDeclarations.GATE);
+    }
+
+    @GameTest(template = "empty", batch = "sectorNewerObject", timeoutTicks = 300)
+    public static void aVesselBoundForAnObjectOfANewerEngineKeepsEverything(GameTestHelper helper) {
+        boundForANewerPlace(helper, "newer_object", Destination.OBJECT);
+    }
+
+    /** Un fichier de la sauvegarde s'est abîmé : ce qu'il a perdu tenait peut-être à un objet. */
+    @GameTest(template = "empty", batch = "sectorDamagedFile", timeoutTicks = 300)
+    public static void nothingIsTakenBackUntilADamagedFileIsDealtWith(GameTestHelper helper) {
+        Field field = new Field(helper, "damaged_file");
+        Path data = helper.getLevel().getServer().getWorldPath(LevelResource.ROOT).resolve(EriniumSpace.ID)
+                .resolve("data").resolve("t_damaged");
+        CachedStore store = SpaceServer.get().simulation().store();
+        Key first = new Key("damaged", "a", "first");
+        Key second = new Key("damaged", "a", "second");
+        field.left.add(() -> {
+            store.commit(new Transaction().remove(first).remove(second));
+            store.flush();
+            files(data).forEach(SectorGameTests::delete);
+        });
+        ServerPlayer[] player = new ServerPlayer[1];
+        filled(field, 0)
+                .thenExecute(field.step(() -> {
+                    player[0] = field.visitor(500);
+                    store.commit(new Transaction().put(first, new byte[] {1}));
+                    store.flush();
+                    field.same(1, files(data).size(), "files of this table");
+                    write(files(data).get(0), "not a file of records");
+                    store.commit(new Transaction().put(second, new byte[] {2}));
+                    store.flush();
+                    field.same(2, files(data).size(), "the damaged file set aside, and the new one");
+                    field.later(2);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(List.of(), field.taken(0), "taken back without knowing what was lost");
+                    String said = ask(field, player[0], "space sector info");
+                    field.check(said.contains("damaged files 1"), "not told: " + said);
+                    files(data).stream().filter(file -> file.toString().contains(".corrupt-"))
+                            .forEach(SectorGameTests::delete);
+                    SpaceServer.get().reclaimSectors();
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> field.same(List.of(0L), field.taken(0), "taken back once it is removed")))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    private static List<Path> files(Path directory) {
+        if (!Files.isDirectory(directory)) {
+            return List.of();
+        }
+        try (var files = Files.list(directory)) {
+            return files.toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void write(Path file, String content) {
+        try {
+            Files.writeString(file, content);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void delete(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Ce à quoi un événement tenait n'existe plus, ou n'est pas dans l'espace : il n'y a lieu nulle part. */
+    @GameTest(template = "empty", batch = "sectorVanishedAnchor", timeoutTicks = 300)
+    public static void anEventWhoseAnchorIsGoneHoldsNothing(GameTestHelper helper) {
+        Field field = new Field(helper, "vanished_anchor");
+        Id other = new Id(EriniumSpace.ID, field.system.path() + "_other");
+        field.space.bodies().putSystems(List.of(StarSystem.builder(other).build()));
+        field.left.add(() -> field.space.bodies().removeSystem(other));
+        UUID[] astray = new UUID[1];
+        filled(field, 0, 1)
+                .thenExecute(field.step(() -> {
+                    SpaceService space = field.space;
+                    UUID gone = field.probe(field.still(50));
+                    Anchor on = new Anchor(Ref.object(gone), Motion.fixed(10, 0, 0));
+                    UUID carried = field.probe(on);
+                    UUID adrift = space.vessels().request(TestDeclarations.SHIP).free(on).create().id();
+                    field.left.add(() -> space.vessels().remove(adrift));
+                    UUID region = space.regions().request(RegionGameTests.PLAIN)
+                            .inSpace(new Id(EriniumSpace.ID, "test"), 1, 1).create().id();
+                    field.left.add(() -> space.regions().remove(region));
+                    // Celui-là est toujours là, sans qu'on sache où.
+                    led = () -> {
+                        throw new IllegalStateException("this led law is broken on purpose");
+                    };
+                    astray[0] = field.probe(new Anchor(field.frame, new Motion(LED, "{}")));
+                    for (Ref around : List.of(Ref.object(gone), Ref.object(carried), Ref.vessel(adrift),
+                            Ref.region(region), Ref.system(other), Ref.object(astray[0]))) {
+                        UUID event = space.events().request(EventGameTests.STORM)
+                                .anchor(new Anchor(around, Motion.still())).duration(Double.POSITIVE_INFINITY)
+                                .ignoreConditions().start().id();
+                        field.left.add(() -> space.events().end(event));
+                    }
+                    space.objects().remove(gone);
+                    space.bodies().removeSystem(other);
+                    field.later(2);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(List.of(), field.taken(0, 1), "taken back while nobody knows where an event is");
+                    field.space.objects().remove(astray[0]);
+                    SpaceServer.get().reclaimSectors();
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> field.same(List.of(0L, 1L), field.taken(0, 1), "taken back")))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** Le remplissage est fini quand il est acquis : ce qu'un auditeur change juste après n'en fait plus partie. */
+    @GameTest(template = "empty", batch = "sectorAfterFilling", timeoutTicks = 200)
+    public static void aChangeRightAfterAFillingIsNoted(GameTestHelper helper) {
+        Field field = new Field(helper, "after_filling");
+        SectorContext[] kept = new SectorContext[1];
+        UUID[] rocks = new UUID[2];
+        List<String> late = new ArrayList<>();
+        field.rocks.fill = context -> {
+            kept[0] = context;
+            rocks[0] = field.rock(context, 0).id();
+            rocks[1] = field.rock(context, 1).id();
+            field.space.objects().remove(rocks[0]);
+        };
+        field.listen(ObjectRemovedEvent.class, event -> {
+            if (field.closed || !event.object().id().equals(rocks[0])) {
+                return;
+            }
+            field.space.objects().move(rocks[1], field.still(0));
+            try {
+                field.rock(kept[0], 2);
+                late.add("made one more");
+            } catch (IllegalStateException e) {
+                late.add("refused");
+            }
+        });
+        filled(field, 0)
+                .thenExecute(field.step(() -> {
+                    field.same(List.of("refused"), late, "a rock added once the filling is done");
+                    field.check(field.sectors().view(field.key(0)).touched(), "what a listener moved is not noted");
+                    field.same(rocks[1], field.only(0), "what is left");
                 }))
                 .thenExecute(field::close).thenSucceed();
     }

@@ -47,6 +47,11 @@ public final class RecordBackend implements StorageBackend {
         return store.problems();
     }
 
+    /** Combien de fichiers abîmés, mis de côté cette fois ou une autre, sont encore là. */
+    public int damaged() {
+        return store.damaged();
+    }
+
     public List<Notice> verify() {
         return store.verify();
     }

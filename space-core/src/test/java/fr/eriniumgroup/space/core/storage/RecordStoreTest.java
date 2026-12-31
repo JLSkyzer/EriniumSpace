@@ -142,6 +142,29 @@ class RecordStoreTest {
         assertFalse(Files.exists(dir.resolve("journal.esj")));
     }
 
+    /** Ce qui a été mis de côté compte, après un redémarrage aussi, jusqu'à ce que quelqu'un l'ait retiré. */
+    @Test
+    void whatIsSetAsideCountsUntilSomeoneRemovesIt() throws IOException {
+        Key named = new Key("t", "x.esr.corrupt-1", "k");
+        RecordStore.open(dir).commit(new Transaction().put(A, bytes("one")).put(named, bytes("a strange name")));
+        assertEquals(0, RecordStore.open(dir).damaged());
+        Path file = files().stream().filter(path -> !path.toString().contains("corrupt")).findFirst().orElseThrow();
+        Files.write(file, bytes("not a shard at all"));
+
+        RecordStore store = RecordStore.open(dir);
+        assertEquals(null, read(store, A));
+        assertEquals(1, store.damaged());
+        Files.write(dir.resolve("journal.esj"), bytes("garbage"));
+        RecordStore again = RecordStore.open(dir);
+        assertEquals(2, again.damaged(), "one from before, and the journal");
+        assertEquals("a strange name", read(again, named));
+        for (Path aside : files().stream().filter(path -> path.getFileName().toString().contains(".corrupt-")).toList()) {
+            Files.delete(aside);
+        }
+        assertEquals(0, again.damaged(), "removed by hand, without a restart");
+        assertEquals(0, RecordStore.open(dir).damaged());
+    }
+
     @Test
     void hostileNamesStayInsideTheFolder() throws IOException {
         Path root = dir.resolve("root");

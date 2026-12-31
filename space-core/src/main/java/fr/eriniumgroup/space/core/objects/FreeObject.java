@@ -60,9 +60,4 @@ public record FreeObject(UUID id, Id type, Anchor anchor, Owner owner, Blob data
     public FreeObject expiring(double when) {
         return new FreeObject(id, type, anchor, owner, data, when, origin);
     }
-
-    /** {@return le même, qui ne fait plus partie d'aucun secteur} */
-    public FreeObject withoutOrigin() {
-        return new FreeObject(id, type, anchor, owner, data, expiresAt, null);
-    }
 }

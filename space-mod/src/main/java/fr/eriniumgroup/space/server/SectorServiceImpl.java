@@ -295,10 +295,6 @@ final class SectorServiceImpl implements SectorService {
         return registry.unreadable();
     }
 
-    boolean unreadable(SectorKey sector) {
-        return registry.unreadable(sector);
-    }
-
     // Qui se tient où
 
     private void settle() {
@@ -580,6 +576,9 @@ final class SectorServiceImpl implements SectorService {
             store.batch(false, () -> {
                 filler.fill(context);
                 registry.fill(sector, filler.id(), size);
+                // Fini ici : ceux à qui l'on dit ensuite ce qui a changé ne remplissent plus rien.
+                context.open = false;
+                filling = null;
             });
         } catch (RuntimeException e) {
             failure(filler, sector, e);
@@ -646,8 +645,7 @@ final class SectorServiceImpl implements SectorService {
     /** Vrai si le changement de cet objet est à noter : un remplisseur l'avait mis là, et personne n'y avait touché. */
     boolean touches(FreeObject object) {
         FreeObject.Origin origin = object.origin();
-        return origin != null && !origin.equals(filling)
-                && registry.get(origin.sector()).filter(known -> !known.touched()).isPresent();
+        return origin != null && !origin.equals(filling) && registry.untouched(origin.sector());
     }
 
     /** Quelqu'un a changé ce que contient ce secteur, dans le lot en cours. */
