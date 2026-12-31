@@ -38,7 +38,7 @@ do not overlap (the overlapping surface of the later id is dropped).
 | Field | Required | Meaning |
 |---|---|---|
 | `dimension` | yes | Dimension id |
-| `entry_y` | yes | Height at which one arrives |
+| `entry_y` | yes | Height at which one arrives. Taken as written: put it above the highest terrain, or a craft can arrive inside a mountain |
 | `exit_y` | yes | Height above which one leaves for space; strictly above `entry_y` |
 | `id` | no | Unique within the body; `eriniumspace:surface` by default |
 | `box` | no | `[minX, minY, minZ, maxX, maxY, maxZ]`; the whole dimension by default |
@@ -915,7 +915,8 @@ A pilotable craft goes from a surface to the flight zone and back with its crew,
   at the event's anchor, pushed past the entry threshold if the anchor is under it. An event that sets a destination
   keeps the crew behaviour of a bodiless vessel.
 - **In**: a flying craft under `flight.entryFactor` radii of a body with a surface arrives at its arrival column and
-  `entry_y`, never on the ground.
+  `entry_y`. The engine does not look at the terrain: set `entry_y` above it, or choose the place in
+  `AtmosphereEntryEvent`.
 - **What an entry does is yours.** A body may write its own in the component `eriniumspace:atmosphere_entry`
   (`AtmosphereEntry`, data pack or `AtmosphereEntry.KEY.set`), every field optional, the server's setting otherwise:
 

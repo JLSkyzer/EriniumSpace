@@ -203,7 +203,7 @@ public final class PassageGameTests {
                 // Un engin que Minecraft cache le temps que son chunk voisin se charge n'est pas perdu : on attend qu'il se montre.
                 .thenWaitUntil(trip::oneCopy)
                 .thenExecute(() -> {
-                    helper.assertTrue(arrived[0] > 90 && arrived[0] <= 101, "arrived at y " + arrived[0]);
+                    helper.assertTrue(arrived[0] > 290 && arrived[0] <= 301, "arrived at y " + arrived[0]);
                     helper.assertTrue(arrived[1] >= -21, "falling at " + arrived[1]);
                     trip.neverTwo();
                     trip.close();
@@ -245,7 +245,7 @@ public final class PassageGameTests {
                             .factor(3).speed(60).build()).build());
                     listen(AtmosphereEntryEvent.class, decide);
                     trip.vessels.fly(trip.id, Ref.body(HOME), new Vec3d(0, 25_000, 0));
-                    // La chute tick par tick, dite si l'essai tombe : la cause d'un échec rare n'est pas connue.
+                    // La chute tick par tick, dite si l'essai tombe.
                     helper.onEachTick(() -> {
                         if (history.size() < HISTORY && trip.state() instanceof VesselState.Landed) {
                             var body = trip.body();
