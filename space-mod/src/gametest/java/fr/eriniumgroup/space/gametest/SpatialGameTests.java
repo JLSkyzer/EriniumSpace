@@ -317,12 +317,6 @@ public final class SpatialGameTests {
         }
 
         @Override
-        public int size() {
-            check("size");
-            return real.size();
-        }
-
-        @Override
         public void near(SpacePos centre, double radius, Frames frames, Consumer<Ref> found) {
             check("search");
             real.near(centre, radius, frames, found);
@@ -1298,7 +1292,7 @@ public final class SpatialGameTests {
                 .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
                 .thenIdle(2)
                 .thenExecute(() -> {
-                    for (String what : List.of("search", "size", "nothing")) {
+                    for (String what : List.of("search", "nothing")) {
                         SpaceServer.get().restartSpatial();
                         try (Sky sky = new Sky(helper, "brittle_" + what)) {
                             Ref point = sky.point(1, 0, 0);

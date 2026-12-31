@@ -75,6 +75,11 @@ class IndexTest {
     }
 
     /** Ce que rend une recherche, qui ne doit rien dire deux fois et ne demander chaque repère qu'une fois. */
+    /** Combien de choses un index du moteur garde ; celui d'un mod n'a pas à le dire. */
+    private static int size(SpatialIndex index) {
+        return index instanceof FrameIndex frames ? frames.size() : ((LinearIndex) index).size();
+    }
+
     private Set<Ref> near(SpatialIndex index, SpacePos centre, double radius) {
         world.asked.clear();
         List<Ref> found = new ArrayList<>();
@@ -282,7 +287,7 @@ class IndexTest {
                 Entry removed = drawing.truth.remove(gone);
                 for (SpatialIndex index : drawing.indexes) {
                     assertEquals(removed != null, index.remove(gone));
-                    assertEquals(drawing.truth.size(), index.size());
+                    assertEquals(drawing.truth.size(), size(index));
                 }
                 drawing.move(drawing.one(drawing.bodies));
             }
@@ -404,7 +409,7 @@ class IndexTest {
             things.add(thing("t" + i));
             index.put(entry(things.get(i), ORIGIN, i * 10, 0, 0, 1));
         }
-        assertEquals(300, index.size());
+        assertEquals(300, size(index));
         assertEquals(Set.copyOf(things), near(index, sol(0, 0, 0), 1e4));
         for (int i = 0; i < 300; i += 2) {
             assertTrue(index.remove(things.get(i)));
@@ -413,7 +418,7 @@ class IndexTest {
         for (int i = 1; i < 300; i += 4) {
             index.put(entry(things.get(i), ORIGIN, i * 10, 5e6, 0, 1));
         }
-        assertEquals(150, index.size());
+        assertEquals(150, size(index));
         Set<Ref> left = new HashSet<>();
         for (int i = 3; i < 300; i += 4) {
             left.add(things.get(i));
@@ -421,7 +426,7 @@ class IndexTest {
         assertEquals(left, near(index, sol(0, 0, 0), 1e4), "neither what was removed, nor what went away");
         assertEquals(150, near(index, sol(0, 0, 0), 1e8).size());
         index.clear();
-        assertEquals(0, index.size());
+        assertEquals(0, size(index));
         assertTrue(near(index, sol(0, 0, 0), Double.POSITIVE_INFINITY).isEmpty());
         index.put(entry(things.get(0), ORIGIN, 0, 0, 0, 1));
         assertEquals(Set.of(things.get(0)), near(index, sol(0, 0, 0), 1));
@@ -476,7 +481,7 @@ class IndexTest {
         index.put(entry(ship, there, 500, 0, 0, 1));
         assertTrue(near(index, sol(2_500, 0, 0), 5).isEmpty());
         assertEquals(Set.of(thing("crate")), near(index, sol(1e10 + 2_500, 0, 0), 5));
-        assertEquals(4, index.size());
+        assertEquals(4, size(index));
     }
 
     /** Des choses qui se portent en rond n'ont pas de place ; les ranger et chercher rend quand même la main. */
@@ -504,7 +509,7 @@ class IndexTest {
             assertEquals(Set.of(a, b, c), near(index, sol(1e6, 0, 0), 25));
             assertEquals(Set.of(thing("other")), near(index, sol(0, 0, 0), 25), "and the radii shrank back");
             assertTrue(index.remove(thing("self")));
-            assertEquals(4, index.size());
+            assertEquals(4, size(index));
         });
     }
 

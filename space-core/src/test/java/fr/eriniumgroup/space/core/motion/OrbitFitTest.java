@@ -172,6 +172,42 @@ class OrbitFitTest {
         }
     }
 
+    /** Autour d'un astre léger ou loin de lui, c'est le tour, trop long, qui ne s'écrit pas : la pesanteur reste. */
+    @Test
+    void aTurnTooLongToBeWrittenKeepsItsGravity() {
+        // Une tonne lancée de la Terre à un million de kilomètres, à peine trop lentement pour s'échapper.
+        double away = 1e9;
+        double leaving = Math.sqrt(2 * MU / away) * (1 - 5e-7);
+        Motion launched = OrbitFit.of(new Vec3d(away, 0, 0), new Vec3d(0, 0, leaving), MU, 0);
+        assertEquals(Motion.HYPERBOLIC, launched.type());
+        Pose later = motions.compile(new Anchor(STAR, launched)).apply(at(away / leaving));
+        assertEquals(1.2173, place(later).length() / away, 2e-4, "1.414 without gravity");
+        Vec3d side = new Vec3d(0.3, 0.5, Math.sqrt(0.66));
+        for (double mu : new double[] {1, 1e7, MU, 4e16}) {
+            double longest = Math.min(1e15, Math.cbrt(mu * Math.pow(1e15 / (2 * Math.PI), 2)));
+            for (double part : new double[] {1e-7, 1e-6, 1e-5, 1e-3, 0.03, 0.1, 0.18}) {
+                double r = part * longest;
+                if (part > 0.1 && mu > 1e7) {
+                    continue;
+                }
+                double escape = Math.sqrt(2 * mu / r);
+                for (int i = 0; i <= 40; i++) {
+                    // De la vitesse de libération à celle, plus lente d'un vingtième au plus, de la plus longue orbite.
+                    double off = part / 4 * i / 40;
+                    String name = "mu " + mu + " at " + r + " m, " + off + " under escape speed";
+                    Vec3d position = new Vec3d(0, r, 0);
+                    Vec3d velocity = side.scale(escape * (1 - off));
+                    double told = Math.min(Math.max(5e-7, part / 2 * 1.03), 0.052) + 1e-7;
+                    assertGivesBack(name, Motion.HYPERBOLIC, position, velocity, mu, 5e4, 1e-6, told);
+                }
+            }
+        }
+        // Plus lente encore, l'ouvrir la changerait de plus d'un vingtième.
+        double r = 0.5 * Math.cbrt(MU * Math.pow(1e15 / (2 * Math.PI), 2));
+        assertGivesBack("too slow to be opened", Motion.LINEAR, new Vec3d(r, 0, 0),
+                new Vec3d(0, 0, 0.9 * Math.sqrt(2 * MU / r)), MU, 5);
+    }
+
     @Test
     void anyStateIsGivenBack() {
         Random random = new Random(17);

@@ -33,8 +33,8 @@ public final class LinearIndex implements SpatialIndex {
         entries.clear();
     }
 
-    @Override
-    public int size() {
+    /** Combien de choses sont rangées. */
+    int size() {
         return entries.size();
     }
 

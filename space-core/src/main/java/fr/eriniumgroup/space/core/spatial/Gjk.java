@@ -7,13 +7,20 @@ import fr.eriniumgroup.space.core.coordinates.Vec3d;
  * L'écart entre deux noyaux convexes, par l'algorithme de Gilbert, Johnson et Keerthi : le point le plus proche de
  * l'origine dans la différence {@code a - b}, cherché de sommet en sommet.
  *
- * <p>Il est rendu encadré, et les deux bornes tiennent quoi qu'il arrive à la recherche : un plan sépare les noyaux
- * d'au moins {@link Gap#near}, et deux de leurs points sont à {@link Gap#far}. Une fonction d'appui fausse écarte les
- * bornes sans empêcher la recherche de finir.
+ * <p>Il est rendu encadré, et les deux bornes tiennent au grain près, quoi qu'il arrive à la recherche : un plan
+ * sépare les noyaux d'au moins {@link Gap#near}, et deux de leurs points sont à {@link Gap#far}. Une fonction d'appui
+ * fausse écarte les bornes sans empêcher la recherche de finir.
  */
 final class Gjk {
     /** Un noyau lisse demande une vingtaine de tours ; au-delà de ceux-ci, on ne gagne plus rien. */
     private static final int ROUNDS = 128;
+
+    /**
+     * Ce que l'arrondi peut ôter ou ajouter au poids d'un sommet. Un sommet à des millions de kilomètres n'a souvent
+     * qu'un poids nul à cela près : le point le plus proche est à l'autre bout de l'arête. Il compte quand même, car la
+     * direction doit être perpendiculaire à cette arête. Sur sa longueur, c'est de l'ordre du grain des nombres.
+     */
+    private static final double HAIR = 0x1p-50;
 
     private final Core a;
     private final Core b;
@@ -79,6 +86,7 @@ final class Gjk {
         Vec3d nearest = fresh.point();
         double near = nearest.dot(guess);
         double far = nearest.length();
+        double closest = far;
         for (int round = 1; round < ROUNDS && !settled(near, far, accuracy); round++) {
             Vec3d way = Vectors.direction(nearest);
             fresh = furthest(way);
@@ -90,19 +98,20 @@ final class Gjk {
             if (settled(near, far, accuracy)) {
                 break;
             }
-            nearest = add(fresh, far);
-            if (nearest == null) {
+            Vec3d next = add(fresh, closest);
+            if (next == null) {
                 break;
             }
+            nearest = next;
             far = nearest.length();
+            closest = Math.min(closest, far);
         }
         double grain = grain();
         if (near < -grain) {
             // Aucun plan ne sépare : la recherche s'est arrêtée trop tôt, ou les noyaux se traversent.
-            Vec3d way = far > grain ? Vectors.direction(combine(false)) : null;
-            normal = way == null ? guess : way;
+            normal = far > grain ? Vectors.direction(nearest) : guess;
         }
-        return new Gap(near, far, normal, combine(true), grain);
+        return new Gap(near, far, normal, onSecond(), grain);
     }
 
     private boolean settled(double near, double far, double accuracy) {
@@ -128,9 +137,20 @@ final class Gjk {
      * par lui. Chaque candidat est un vrai point du solide : sa distance est un majorant, si aplati que soit le
      * simplexe.
      *
-     * @return le point le plus proche, ou {@code null} s'il ne l'est pas plus que {@code far}
+     * <p>Quand le sommet ajouté est un million de fois plus loin que l'écart, celui-ci ne baisse que d'une part de
+     * l'arrondi, et plusieurs faces donnent la même distance. Ce qui les départage est leur direction : la bonne est
+     * celle qui laisse tous les sommets connus le plus loin devant l'origine. La distance peut donc remonter, mais
+     * jamais de plus que le grain au-dessus de la plus petite trouvée.
+     *
+     * @param closest la plus petite distance trouvée jusqu'ici
+     * @return le point le plus proche, ou {@code null} si ce sommet n'apprend plus rien
      */
-    private Vec3d add(Vertex fresh, double far) {
+    private Vec3d add(Vertex fresh, double closest) {
+        for (int i = 0; i < count; i++) {
+            if (kept[i].point().equals(fresh.point())) {
+                return null;
+            }
+        }
         Vertex[] others = new Vertex[3];
         Vec3d[] edges = new Vec3d[3];
         int old = Math.min(count, 3);
@@ -138,17 +158,25 @@ final class Gjk {
             others[i] = kept[i];
             edges[i] = kept[i].point().minus(fresh.point());
         }
+        double grain = grain();
         double[] best = null;
+        int face = 0;
         Vec3d nearest = null;
-        double least = far;
+        double highest = Double.NEGATIVE_INFINITY;
         // Chaque bit dit si l'ancien sommet de ce rang est pris avec le nouveau.
         for (int taken = 0; taken < 1 << old; taken++) {
             double[] shares = new double[3];
             Vec3d point = nearest(fresh.point(), edges, taken, shares);
-            if (point != null && point.length() < least) {
-                least = point.length();
+            double length = point == null ? Double.NaN : point.length();
+            if (!(length < closest + grain)) {
+                continue;
+            }
+            double ahead = length > grain ? ahead(point, fresh, others, old) / length : Double.POSITIVE_INFINITY;
+            if (nearest == null || ahead > highest) {
+                highest = ahead;
                 nearest = point;
                 best = shares;
+                face = taken;
             }
         }
         if (nearest == null) {
@@ -157,12 +185,21 @@ final class Gjk {
         kept[0] = fresh;
         count = 1;
         for (int i = 0; i < old; i++) {
-            if (best[i] > 0) {
+            if ((face & 1 << i) != 0) {
                 kept[count] = others[i];
                 weights[count++] = best[i];
             }
         }
         return nearest;
+    }
+
+    /** Jusqu'où, dans la direction de ce point et multiplié par sa longueur, tous les sommets connus sont devant. */
+    private static double ahead(Vec3d point, Vertex fresh, Vertex[] others, int old) {
+        double least = point.dot(fresh.point());
+        for (int i = 0; i < old; i++) {
+            least = Math.min(least, point.dot(others[i].point()));
+        }
+        return least;
     }
 
     /**
@@ -219,16 +256,16 @@ final class Gjk {
         }
     }
 
-    /** Vrai si chaque sommet pris porte une part, et le nouveau aussi ; faux pour NaN, ce que rend un simplexe plat. */
+    /** Vrai si aucun sommet pris n'a une part négative, le nouveau non plus ; faux pour NaN, d'un simplexe plat. */
     private static boolean inside(double[] shares, int taken) {
         double sum = 0;
         for (int i = 0; i < 3; i++) {
-            if ((taken & 1 << i) != 0 && !(shares[i] > 0)) {
+            if ((taken & 1 << i) != 0 && !(shares[i] >= -HAIR)) {
                 return false;
             }
             sum += shares[i];
         }
-        return sum < 1;
+        return sum <= 1 + HAIR;
     }
 
     /** Ce vecteur sans sa part le long de cet axe, dont on donne le carré de la longueur. */
@@ -236,13 +273,12 @@ final class Gjk {
         return Vectors.along(v, axis, -v.dot(axis) / square);
     }
 
-    /** Le point le plus proche dans la différence, ou celui de {@code b} qui lui répond. */
-    private Vec3d combine(boolean second) {
-        Vec3d sum = second ? kept[0].onSecond() : kept[0].point();
-        Vec3d origin = sum;
+    /** Le point de {@code b} qui répond au point le plus proche. */
+    private Vec3d onSecond() {
+        Vec3d origin = kept[0].onSecond();
+        Vec3d sum = origin;
         for (int i = 1; i < count; i++) {
-            Vec3d other = second ? kept[i].onSecond() : kept[i].point();
-            sum = Vectors.along(sum, other.minus(origin), weights[i]);
+            sum = Vectors.along(sum, kept[i].onSecond().minus(origin), weights[i]);
         }
         return sum;
     }

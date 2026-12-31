@@ -537,6 +537,112 @@ class SweepTest {
         }
     }
 
+    /** Le cas de la relecture : une petite boîte à un mètre du bout d'une poutre de deux mille kilomètres. */
+    @Test
+    void besideTheEndOfALongBeam() {
+        Quat turn = new Quat(-0.07859288684176836, -0.07027195949246458, -0.25594073502415055, 0.9609262979033636);
+        Vec3d there = turn.rotate(new Vec3d(1_000_001, 0, -9));
+        assertEquals(1, Sweep.distance(SpaceShapes.box(new Vec3d(1, 1, 3)),
+                turned(at(there.x(), there.y(), there.z()), turn), SpaceShapes.box(new Vec3d(1e6, 5, 5)),
+                turned(at(0, 0, 0), turn)), 1e-7);
+    }
+
+    /** Une petite boîte qui entre dans le coin d'une immense plaque : trois des coins de celle-ci sont à l'infini. */
+    @Test
+    void insideTheCornerOfAnImmensePlate() {
+        SpaceShape small = SpaceShapes.box(new Vec3d(1, 1, 3));
+        // Deux faces y donnent la même distance à l'arrondi près : choisir la plus courte fait tourner en rond.
+        Quat turn = new Quat(-0.3426505419704114, -0.2699345094504322, -0.8998154591904194, -0.007622735537348246);
+        assertEquals(0, Sweep.distance(small,
+                turned(at(-1443052116.6913366, 6792631432.808285, 12319811640.059172), turn),
+                SpaceShapes.box(new Vec3d(1e10, 5, 1e10)), turned(at(0, 0, 0), turn)));
+        // Le poids du sommet lointain y est nul à l'arrondi près : l'écarter arrête la recherche au premier tour.
+        turn = new Quat(-0.06446801298012736, 0.7614520804157968, -0.17738230752152173, -0.620137179591088);
+        assertEquals(0, Sweep.distance(small,
+                turned(at(-1144086030.4729216, -228270156.45922503, 799349669.7608595), turn),
+                SpaceShapes.box(new Vec3d(1e9, 0.01, 1e9)), turned(at(0, 0, 0), turn)));
+    }
+
+    /**
+     * Au bout d'une très longue forme, tout se passe comme au bout d'une courte : des sommets des deux formes y sont
+     * proches, et d'autres à des millions de kilomètres.
+     */
+    @Test
+    void theEndOfAVeryLongShapeIsAsFineAsAShortOne() {
+        Random random = new Random(43);
+        for (double half : new double[] {1e4, 1e6, 1e8, 1e9, 1e12}) {
+            // Ce que la javadoc de Sweep annonce, pour la plus grande longueur en jeu : la diagonale d'une plaque.
+            double fine = 3 * half * 1.5e-14;
+            for (int i = 0; i < 3_000; i++) {
+                double thick = i % 4 < 2 ? 5 : 0.01;
+                boolean plate = i % 5 == 0;
+                Quat turn = turn(random);
+                // Même orientation une fois sur deux : des arêtes parallèles, des coins l'un en face de l'autre.
+                Quat own = i % 2 == 0 ? turn : turn(random);
+                SpaceShape small = switch (i % 3) {
+                    case 0 -> SpaceShapes.hull(List.of(point(random, 3), point(random, 3), point(random, 3),
+                            point(random, 3), point(random, 3), point(random, 3)), 0);
+                    case 1 -> SpaceShapes.box(new Vec3d(1, 1, 3));
+                    default -> SpaceShapes.sphere(0.5);
+                };
+                Vec3d end = i % 7 < 3 ? new Vec3d(random.nextInt(9) - 4, random.nextInt(19) - 9, random.nextInt(19) - 9)
+                        : new Vec3d(between(random, -30, 4), between(random, -9, 9), between(random, -9, 9));
+                double[] told = new double[2];
+                double[] lengths = {100, half};
+                for (int k = 0; k < 2; k++) {
+                    double z = plate ? lengths[k] : thick;
+                    Vec3d middle = new Vec3d(-lengths[k], 0, plate ? -z : 0);
+                    SpaceShape shape = SpaceShapes.box(new Vec3d(lengths[k], thick, z));
+                    // La petite forme reste près de l'origine : seule la longueur de l'autre change.
+                    Vec3d there = turn.rotate(end.minus(middle));
+                    told[k] = Sweep.distance(small, turned(at(there.x(), there.y(), there.z()), own), shape,
+                            turned(at(0, 0, 0), turn));
+                }
+                String name = half + " m, place " + i + " at " + end;
+                assertEquals(told[0], told[1], fine + 1e-9, name);
+            }
+        }
+    }
+
+    /** Et une chose qui arrive sur ce bout le touche au même endroit, sans que la recherche reste en plan. */
+    @Test
+    void theEndOfAVeryLongShapeIsHitWhereItIs() {
+        Random random = new Random(44);
+        for (double half : new double[] {1e4, 1e6, 1e8, 1e9}) {
+            SpaceShape small = SpaceShapes.box(new Vec3d(1, 1, 3));
+            int hits = 0;
+            for (int i = 0; i < 2_000; i++) {
+                double tolerance = i % 2 == 0 ? 0.1 : 1e-3;
+                Quat turn = turn(random);
+                Quat own = i % 4 < 2 ? turn : turn(random);
+                Vec3d aim = new Vec3d(between(random, -20, 3), between(random, -9, 9), between(random, -9, 9));
+                Vec3d way = Vectors.direction(point(random, 1)).scale(50);
+                Contact[] met = new Contact[2];
+                double[] lengths = {100, half};
+                for (int k = 0; k < 2; k++) {
+                    SpaceShape beam = SpaceShapes.box(new Vec3d(lengths[k], 5, 5));
+                    Vec3d from = turn.rotate(aim.minus(way).plus(new Vec3d(lengths[k], 0, 0)));
+                    Vec3d to = turn.rotate(aim.plus(way).plus(new Vec3d(lengths[k], 0, 0)));
+                    Pose still = turned(at(0, 0, 0), turn);
+                    met[k] = Sweep.first(small, turned(at(from.x(), from.y(), from.z()), own),
+                            turned(at(to.x(), to.y(), to.z()), own), beam, still, still, tolerance).orElse(null);
+                }
+                String name = half + " m, way " + i + ": " + met[0] + " then " + met[1];
+                if (met[0] == null || met[1] == null) {
+                    // Un passage juste à la tolérance peut être dit ou non.
+                    Contact one = met[0] == null ? met[1] : met[0];
+                    assertTrue(one == null || i % 2 == 1 || one.converged(), name);
+                    continue;
+                }
+                hits++;
+                assertTrue(met[1].converged(), name);
+                // Deux instants où l'écart est entre 99,9 et 100 % de la tolérance ; de biais, ils s'éloignent un peu.
+                assertEquals(met[0].fraction(), met[1].fraction(), 1e-3, name);
+            }
+            assertTrue(hits > 800, hits + " hits: the drawing proves little");
+        }
+    }
+
     @Test
     void aStarAndAShipAreMeasuredFinely() {
         double radius = 7e8;

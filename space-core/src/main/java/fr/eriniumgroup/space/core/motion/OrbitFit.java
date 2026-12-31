@@ -18,6 +18,12 @@ public final class OrbitFit {
      */
     private static final double FARTHEST_PUSH = 0.1;
 
+    /** De combien la vitesse peut être multipliée pour ouvrir une orbite fermée qui ne s'écrit pas : un vingtième. */
+    private static final double FASTEST = Math.sqrt((2 + FARTHEST_PUSH) / (2 - FARTHEST_PUSH));
+
+    /** Un peu plus que juste ce qu'il faut : l'arrondi ne doit pas laisser une orbite fermée un cheveu trop grande. */
+    private static final double AMPLE = 1 + 1e-9;
+
     /** Sous ce carré, relatif à celui d'un cercle, la trajectoire est une droite aux yeux d'un double. */
     private static final double FLAT = 1e-12;
 
@@ -41,19 +47,23 @@ public final class OrbitFit {
      * where the {@link Motion#KEPLER} law itself is.
      *
      * <p>Near escape speed the velocity is made slightly greater, its direction kept. No law can write a parabola, nor
-     * a closed orbit whose half axis is beyond {@link OrbitElements#MAX}, so the thing gets the open path next to it.
-     * At {@code r} metres from the body, the velocity changes by at most:
+     * a closed orbit whose half axis is beyond {@link OrbitElements#MAX} metres or whose turn is longer than
+     * {@link OrbitElements#MAX} seconds, so the thing gets the open path next to it. Let {@code a} be the longest half
+     * axis that can be written: 1e15 metres around a star, and less when {@code mu} is below 4e16, where it is the turn
+     * that gets too long: {@code cbrt(mu * (1e15 / 2π)²)}, so 2.2e14 metres around the Earth. At {@code r} metres from
+     * the body, the velocity changes by at most:
      * <ul>
-     * <li>half a millionth of itself, up to 1e9 metres;</li>
-     * <li>about {@code r / 2e15} of itself from there on: 75 millionths at 1.5e11 metres, the distance from the Earth
-     * to the Sun;</li>
-     * <li>about a twentieth of itself, from 1e14 metres on.</li>
+     * <li>half a millionth of itself, up to a millionth of {@code a};</li>
+     * <li>about {@code r / 2a} of itself from there on: 75 millionths at 1.5e11 metres from the Sun, the distance of
+     * the Earth;</li>
+     * <li>about a twentieth of itself, from a tenth of {@code a} on.</li>
      * </ul>
-     * Exactly at escape speed it is half of that.
+     * Exactly at escape speed it is half of that at most.
      *
-     * <p>Two kinds of closed orbits cannot be written and are too far from escape speed for that. They are
-     * {@link Motion#LINEAR} too: a turn shorter than one second or longer than {@link OrbitElements#MAX} seconds, and,
-     * farther than 1e14 metres from the body only, a half axis beyond {@link OrbitElements#MAX}.
+     * <p>Two kinds of closed orbits that cannot be written are {@link Motion#LINEAR} too, because the open path is too
+     * unlike them. One is too long, as above, but opening it would change the velocity by more than a twentieth: that
+     * only happens farther than a tenth of {@code a}, more than 2.5 % under escape speed. The other has a turn shorter
+     * than one second: it stays next to the body, and the open path would leave it.
      *
      * @param position from the centre of the body to the thing, in metres, in the axes of the system
      * @param velocity next to the body, in metres per second of universe time, in the same axes
@@ -86,10 +96,10 @@ public final class OrbitFit {
         // L'inverse du demi-grand axe, en rayons : positif sur une orbite fermée, zéro à la vitesse de libération.
         double inverse = 2 - r * square / mu;
         Vec3d v = velocity;
-        // Un peu plus que juste ce qu'il faut : l'arrondi ne doit pas laisser une orbite fermée un cheveu trop grande.
-        double push = Math.max(PARABOLA, Math.min(r / OrbitElements.MAX * (1 + 1e-9), FARTHEST_PUSH));
-        if (Math.abs(inverse) < push) {
-            v = velocity.scale(Math.sqrt((2 + push) * mu / r / square));
+        double push = Math.max(PARABOLA, Math.min(r / OrbitElements.MAX * AMPLE, FARTHEST_PUSH));
+        double faster = Math.sqrt((2 + push) * mu / r / square);
+        if (inverse > -push && inverse < Math.max(push, r / longest(mu) * AMPLE) && faster <= FASTEST) {
+            v = velocity.scale(faster);
             inverse = -push;
         }
         double axis = r / Math.abs(inverse);
@@ -114,6 +124,12 @@ public final class OrbitFit {
         return inverse > 0
                 ? closed(axis, 1 - inverse, climb, motion, inclination, node, along, time)
                 : open(axis, flat, climb, motion, inclination, node, along, time);
+    }
+
+    /** Le plus long demi-grand axe d'une orbite fermée qui s'écrit : par lui-même, ou par la durée de son tour. */
+    private static double longest(double mu) {
+        double turn = OrbitElements.MAX / (2 * Math.PI);
+        return Math.min(OrbitElements.MAX, Math.cbrt(mu * turn * turn));
     }
 
     /** Une ellipse : {@code level} est e cos E, {@code climb} e sin E, {@code along} l'angle depuis le nœud. */

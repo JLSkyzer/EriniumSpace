@@ -469,11 +469,6 @@ class LiveIndexTest {
                 }
 
                 @Override
-                public int size() {
-                    throw new IllegalStateException("nobody needs to ask");
-                }
-
-                @Override
                 public void near(SpacePos centre, double radius, Frames frames, Consumer<Ref> found) {
                     may("near");
                     real.near(centre, radius, frames, found);
@@ -522,11 +517,6 @@ class LiveIndexTest {
             @Override
             public void clear() {
                 real.clear();
-            }
-
-            @Override
-            public int size() {
-                return ever.size();
             }
 
             @Override

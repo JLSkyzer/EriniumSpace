@@ -14,7 +14,8 @@ import java.util.List;
 public final class SpaceShapes {
     /**
      * The furthest a point of a shape may be from its origin on each axis, in metres. Not a rule of the game, but what
-     * a double can hold: the search for the nearest points raises lengths to the fourth power.
+     * a double can hold: the search for the nearest points multiplies lengths together, and must do so without ever
+     * reaching infinity.
      */
     public static final double FARTHEST = 1e75;
 

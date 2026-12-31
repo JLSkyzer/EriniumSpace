@@ -17,8 +17,10 @@ import java.util.OptionalDouble;
  * <p>Everything is computed on differences of positions, so the answer is as fine at the far end of a system as at its
  * origin. It is never finer than what a {@code double} can hold:
  * <ul>
- * <li>for shapes or distances of a million kilometres, a gap below about ten micrometres is no gap, and below half a
- * millimetre when one of the shapes is that long and only a few metres wide;</li>
+ * <li>a gap is known to about one part in 1e14 of the greatest length in play, a distance or the size of a shape,
+ * however thin that shape is and wherever along it the other one stands: ten micrometres for a million kilometres, a
+ * centimetre for 1e12 metres, a metre for 1e14 metres. A smaller gap is no gap, and a thing smaller than that is
+ * not seen well next to such a length;</li>
  * <li>a moment is a fraction of the way, known to about one part in 1e16: over a way of 1e16 metres it advances by one
  * metre at a time, and a thing smaller than that may be jumped. Shorter steps have no such limit.</li>
  * </ul>

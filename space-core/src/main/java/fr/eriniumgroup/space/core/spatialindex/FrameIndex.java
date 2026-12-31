@@ -78,8 +78,8 @@ public final class FrameIndex implements SpatialIndex {
         loose.clear();
     }
 
-    @Override
-    public int size() {
+    /** Combien de choses sont rangées. */
+    int size() {
         return entries.size();
     }
 
