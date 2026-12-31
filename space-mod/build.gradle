@@ -67,6 +67,14 @@ minecraft {
                     property 'eriniumspace.repeat', project.property('repeat')
                 }
             }
+            // -Pslow=<ms> : chaque tick dure au moins ce temps, comme sur une machine qui ne suit plus (voir SlowServer).
+            if (project.hasProperty('slow')) {
+                property 'eriniumspace.slow', project.property('slow')
+            }
+            // -Pstarve=<ms> : les fils qui chargent les chunks sont occupés jusqu'à ce temps à chaque fois, sans brûler de processeur.
+            if (project.hasProperty('starve')) {
+                property 'eriniumspace.starve', project.property('starve')
+            }
             // -Pmeasure=<n> : les mesures longues (OrbitGameTests), sans effet sur les passes ordinaires.
             if (project.hasProperty('measure')) {
                 property 'eriniumspace.measure', project.property('measure')
