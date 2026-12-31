@@ -8,6 +8,7 @@ import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
 import fr.eriniumgroup.space.api.event.CollisionEvent;
 import fr.eriniumgroup.space.api.event.ObjectRemovedEvent;
 import fr.eriniumgroup.space.api.event.ProximityEvent;
+import fr.eriniumgroup.space.api.event.RegionRemoveEvent;
 import fr.eriniumgroup.space.api.sectors.SectorPriority;
 import fr.eriniumgroup.space.api.spatial.CollisionResponse;
 import fr.eriniumgroup.space.api.spatial.CollisionRule;
@@ -19,6 +20,7 @@ import fr.eriniumgroup.space.api.spatial.SpatialService;
 import fr.eriniumgroup.space.api.storage.Durability;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
@@ -54,6 +56,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -821,12 +824,17 @@ public final class CollisionGameTests {
     // Ce qui n'est pas un chemin
 
     /**
-     * Dix heures de plus, puis un mod qui pose un véhicule de l'autre côté d'un astre : personne n'a rien traversé. La même
-     * route, parcourue pour de bon, se dit.
+     * Dix heures de plus, puis un mod qui pose un véhicule, ou le corps d'un engin en vol, de l'autre côté d'un astre :
+     * personne n'a rien traversé. La même route, parcourue pour de bon, se dit.
      */
-    @GameTest(template = "empty", batch = "collisionJump", timeoutTicks = 300)
+    @GameTest(template = "empty", batch = "collisionJump", timeoutTicks = 800)
     public static void aTimeJumpInventsNoCollision(GameTestHelper helper) {
-        Stage stage = new Stage(helper, "jump");
+        Air stage = new Air(helper, "jump", 11);
+        // Seul un corps d'AxionEngine sait être téléporté dans l'espace.
+        Ref craft = AxionBridge.ready() ? stage.craft(TestDeclarations.CRATE, 0) : null;
+        if (craft != null) {
+            stage.dress(craft, ball(2, 0, Ref.BODY));
+        }
         Ref star = stage.body("star", 1000, 0);
         Ref wall = stage.region(stage.fixed(0, 50_000, 0));
         Ref shot = stage.point(-1e6, 50_000, 0);
@@ -835,7 +843,13 @@ public final class CollisionGameTests {
         stage.dress(wall, ball(20, 0));
         stage.dress(shot, ball(1, 1, Ref.REGION));
         stage.dress(ship, ball(5, 1, Ref.BODY));
-        helper.startSequence().thenIdle(3)
+        helper.startSequence()
+                .thenWaitUntil(stage.until(() -> {
+                    if (craft != null) {
+                        stage.ready(craft);
+                    }
+                }))
+                .thenIdle(3)
                 .thenExecute(stage.step(() -> stage.launch(shot, 1000, 0, 0)))
                 .thenIdle(3)
                 .thenExecute(stage.step(() -> {
@@ -850,6 +864,12 @@ public final class CollisionGameTests {
                 .thenExecute(stage.step(() -> {
                     stage.space.vessels().release(id, stage.fixed(-3000, 0, 0));
                     stage.space.vessels().release(id, stage.fixed(3000, 0, 0));
+                    if (craft != null) {
+                        SpacePos home = stage.pose(Ref.body(HOME)).position();
+                        stage.near(stage.altitude, stage.pose(craft).position().relativeTo(home).y(), 1000, "height before");
+                        stage.body(craft).teleport(Pose.at(home.plus(new Vec3d(0, -stage.altitude, 0))));
+                        stage.near(-stage.altitude, stage.pose(craft).position().relativeTo(home).y(), 1, "height after");
+                    }
                 }))
                 .thenIdle(3)
                 .thenExecute(stage.step(() -> {
@@ -1575,6 +1595,82 @@ public final class CollisionGameTests {
                 .thenExecute(stage::close).thenSucceed();
     }
 
+    /** Une région finit de la même façon : ce qui l'a touchée se dit, et rebondit, avant qu'elle ne s'en aille. */
+    @GameTest(template = "empty", batch = "collisionRegionExpiry", timeoutTicks = 400)
+    public static void aRegionThatExpiresIsJudgedToItsEnd(GameTestHelper helper) {
+        Stage stage = new Stage(helper, "region_expiry");
+        Settings.hold(SpaceConfig.COLLISIONS_IDLE_TICKS, 400);
+        Ref wall = stage.region(stage.fixed(0, 0, 0));
+        Ref shot = stage.point(-1000, 0, 0);
+        stage.dress(wall, ball(20, 0));
+        stage.dress(shot, ball(1, 1, Ref.REGION));
+        FIRST.put(shot, hit -> CollisionResponse.bounce(1));
+        List<String> told = new ArrayList<>();
+        stage.listen(CollisionEvent.class, hit -> {
+            if (hit.involves(wall)) {
+                told.add("met " + stage.space.regions().get(id(wall)).isPresent());
+            }
+        });
+        stage.listen(RegionRemoveEvent.class, event -> {
+            if (event.region().id().equals(id(wall))) {
+                told.add("gone " + event.expired());
+            }
+        });
+        helper.startSequence().thenIdle(5)
+                .thenExecute(stage.step(() -> {
+                    stage.launch(shot, 10_000, 0, 0);
+                    stage.space.regions().setLifetime(id(wall), 0.5);
+                }))
+                .thenIdle(40)
+                .thenExecute(stage.step(() -> {
+                    stage.same(List.of("met true", "gone true"), told, "what is told");
+                    stage.near(new Vec3d(-10_000, 0, 0), stage.velocity(shot), 1e-3, "velocity of what met it");
+                }))
+                .thenExecute(stage::close).thenSucceed();
+    }
+
+    /**
+     * Un projectile enfermé finit après des dizaines de rebonds que personne n'a regardés : tous se disent avant sa fin, tant
+     * que le réglage les permet, et sans limite s'il est à zéro.
+     */
+    @GameTest(template = "empty", batch = "collisionLastBounces", timeoutTicks = 400)
+    public static void everyBounceBeforeTheEndIsTold(GameTestHelper helper) {
+        Stage stage = new Stage(helper, "last_bounces");
+        Settings.hold(SpaceConfig.COLLISIONS_IDLE_TICKS, 400);
+        hollow(stage);
+        int[] most = {100, 0};
+        Ref[] shots = new Ref[2];
+        double[] start = new double[2];
+        double[] end = new double[2];
+        stage.listen(ObjectRemovedEvent.class, event -> {
+            int which = Arrays.asList(shots).indexOf(event.object().ref());
+            if (which >= 0) {
+                end[which] = stage.space.time();
+            }
+        });
+        GameTestSequence sequence = helper.startSequence();
+        for (int i = 0; i < 2; i++) {
+            int which = i;
+            sequence.thenExecute(stage.step(() -> {
+                Settings.hold(SpaceConfig.COLLISIONS_MAX_BOUNCES, most[which]);
+                shots[which] = stage.point(0, 0, 0);
+                stage.dress(shots[which], ball(1, 1, Ref.REGION));
+                FIRST.put(shots[which], hit -> CollisionResponse.bounce(1));
+            })).thenIdle(5).thenExecute(stage.step(() -> {
+                start[which] = stage.space.time();
+                stage.launch(shots[which], 10_000, 0, 0);
+                stage.space.objects().setLifetime(id(shots[which]), 0.5);
+            })).thenIdle(30).thenExecute(stage.step(() -> {
+                double passed = end[which] - start[which];
+                stage.check(passed >= 0.5, "it did not end: " + passed);
+                int expected = (int) Math.floor((passed * 10_000 + 99) / 198);
+                stage.check(expected > 20, "too few bounces to prove anything: " + expected);
+                stage.same(expected, stage.of(shots[which]).size(), "bounces with a limit of " + most[which]);
+            }));
+        }
+        sequence.thenExecute(stage::close).thenSucceed();
+    }
+
     /**
      * Trois secondes sans regarder, et des astres qu'un mod déplace pendant ce temps : chacun est jugé là où il était, et
      * changer l'univers ne fait regarder personne.
@@ -1636,6 +1732,45 @@ public final class CollisionGameTests {
                     stage.same(1, stage.of(shot).size(), "meetings of " + shot);
                     stage.near(start[0] + 979 / 1e4, stage.of(shot).get(0).time(), 1e-6, "time");
                 })))
+                .thenExecute(stage::close).thenSucceed();
+    }
+
+    /**
+     * Deux chocs à dire, et le premier fait sauter l'heure : la chose du second, qu'un mod avait posée ailleurs entre-temps,
+     * est toujours en retard, et on la laisse où il l'a mise.
+     */
+    @GameTest(template = "empty", batch = "collisionJumpWhileTelling", timeoutTicks = 400)
+    public static void aTimeJumpWhileTellingForgetsNoChange(GameTestHelper helper) {
+        Stage stage = unseen(helper, "jump_while_telling");
+        List<Ref> shots = lanes(stage, 2);
+        shots.forEach(shot -> FIRST.put(shot, hit -> CollisionResponse.bounce(1)));
+        double[] start = new double[1];
+        stage.listen(CollisionEvent.class, hit -> {
+            if (hit.involves(shots.get(0))) {
+                stage.space.setTime(start[0] + 1000);
+            }
+        });
+        helper.startSequence().thenIdle(5)
+                .thenExecute(stage.step(() -> {
+                    start[0] = stage.space.time();
+                    stage.left.add(() -> stage.space.setTime(start[0]));
+                    stage.launch(shots.get(0), 10_000, 0, 0);
+                    stage.launch(shots.get(1), 9000, 0, 0);
+                }))
+                .thenIdle(10)
+                .thenExecute(stage.step(() -> {
+                    stage.none(stage.hits, "seen too early");
+                    stage.space.objects().move(id(shots.get(1)), stage.fixed(0, 9000, 0));
+                }))
+                .thenIdle(70)
+                .thenExecute(stage.step(() -> {
+                    stage.same(1, stage.of(shots.get(0)).size(), "meetings of the first");
+                    stage.same(1, stage.of(shots.get(1)).size(), "meetings of the second");
+                    stage.same(1, new HashSet<>(stage.ticks).size(), "ticks they were told in");
+                    stage.check(stage.space.time() > start[0] + 1000, "the time did not jump");
+                    stage.check(stage.of(shots.get(1)).get(0).late(), "a mod has put it elsewhere since");
+                    stage.near(new Vec3d(0, 9000, 0), stage.at(shots.get(1)), 1e-6, "where the mod put it");
+                }))
                 .thenExecute(stage::close).thenSucceed();
     }
 
@@ -1833,11 +1968,17 @@ public final class CollisionGameTests {
         Ref wall = stage.region(stage.fixed(0, 0, 0));
         Ref shot = stage.point(-1000, 0, 0);
         Ref ship = stage.ship(stage.fixed(0, -1000, 0), 30);
+        // Sa vitesse dit qu'il pourrait revenir, en un tick, d'où on ne l'aura finalement pas posé.
+        Ref driven = stage.ship(stage.fixed(0, -1000, 0), 30);
+        Vec3d back = new Vec3d(0, -40_000, 0);
+        stage.space.vessels().drive(id(driven), said(stage, 0, -1000, back));
         stage.dress(wall, ball(20, 0));
         stage.dress(shot, ball(1, 1, Ref.REGION));
         stage.dress(ship, ball(1, 1, Ref.REGION));
+        stage.dress(driven, ball(1, 1, Ref.REGION));
         helper.startSequence().thenIdle(3)
                 .thenExecute(stage.step(() -> abandon(stage, () -> {
+                    stage.space.vessels().drive(id(driven), said(stage, 0, 1000, back), Displacement.JUMP);
                     stage.space.objects().move(id(shot), stage.fixed(1000, 0, 0), Displacement.WAY);
                     stage.space.vessels().drive(id(ship), Pose.at(stage.origin.plus(new Vec3d(0, 1000, 0))),
                             Displacement.WAY);
@@ -1861,6 +2002,47 @@ public final class CollisionGameTests {
                         Displacement.WAY)))
                 .thenIdle(3)
                 .thenExecute(stage.step(() -> stage.only(shot, wall)))
+                .thenExecute(stage::close).thenSucceed();
+    }
+
+    /**
+     * Un mod conduit un véhicule à travers un mur et le dit ; au même tick, un lot qui le mettait ailleurs est abandonné :
+     * le trajet a bien eu lieu.
+     */
+    @GameTest(template = "empty", batch = "collisionKeptWay", timeoutTicks = 200)
+    public static void aWaySurvivesABatchThatIsGivenUp(GameTestHelper helper) {
+        Stage stage = new Stage(helper, "kept_way");
+        List<Ref> walls = new ArrayList<>();
+        List<Ref> ships = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            walls.add(stage.region(stage.fixed(i * 1000, 0, 0)));
+            stage.dress(walls.get(i), ball(20, 0));
+            ships.add(stage.ship(stage.fixed(i * 1000, -1000, 0), 30));
+            stage.dress(ships.get(i), ball(1, 1, Ref.REGION));
+        }
+        // Le dernier y est posé, et non mené : un trajet abandonné ne lui en invente pas un.
+        helper.startSequence().thenIdle(3)
+                .thenExecute(stage.step(() -> {
+                    for (int i = 0; i < 4; i++) {
+                        stage.space.vessels().drive(id(ships.get(i)), said(stage, i * 1000, 1000, Vec3d.ZERO),
+                                i == 3 ? Displacement.JUMP : Displacement.WAY);
+                    }
+                    abandon(stage, () -> {
+                        stage.space.vessels().drive(id(ships.get(0)), said(stage, 0, 5000, Vec3d.ZERO), Displacement.JUMP);
+                        stage.space.vessels().drive(id(ships.get(1)), said(stage, 1000, 5000, Vec3d.ZERO), Displacement.WAY);
+                        stage.space.vessels().release(id(ships.get(2)), stage.fixed(2000, 5000, 0));
+                        stage.space.vessels().drive(id(ships.get(3)), said(stage, 3000, -5000, Vec3d.ZERO),
+                                Displacement.WAY);
+                    });
+                }))
+                .thenIdle(3)
+                .thenExecute(stage.step(() -> {
+                    for (int i = 0; i < 4; i++) {
+                        stage.near(new Vec3d(i * 1000, 1000, 0), stage.at(ships.get(i)), 1e-9, "place of number " + i);
+                    }
+                    stage.same(List.of(1, 1, 1, 0), ships.stream().map(ship -> stage.of(ship).size()).toList(),
+                            "meetings of each");
+                }))
                 .thenExecute(stage::close).thenSucceed();
     }
 
@@ -1948,11 +2130,7 @@ public final class CollisionGameTests {
     @GameTest(template = "empty", batch = "collisionHollow", timeoutTicks = 400)
     public static void whatBouncesInAHollowStationStaysIn(GameTestHelper helper) {
         Stage stage = unseen(helper, "hollow");
-        Ref station = stage.region(stage.fixed(0, 0, 0));
-        SpaceShape.Convex wall = SpaceShapes.box(new Vec3d(1, 50, 50)).parts().get(0).convex();
-        stage.dress(station, PhysicalProfile.builder().shape(SpaceShapes.compound(List.of(
-                new SpaceShape.Part(new Vec3d(-101, 0, 0), Quat.IDENTITY, wall),
-                new SpaceShape.Part(new Vec3d(101, 0, 0), Quat.IDENTITY, wall)))).build());
+        hollow(stage);
         Ref shot = stage.point(0, 0, 0);
         stage.dress(shot, ball(1, 1, Ref.REGION));
         FIRST.put(shot, hit -> CollisionResponse.bounce(1));
@@ -1976,6 +2154,15 @@ public final class CollisionGameTests {
                     }
                 }))
                 .thenExecute(stage::close).thenSucceed();
+    }
+
+    /** Une région faite de deux murs, à cent mètres de part et d'autre du milieu. */
+    private static void hollow(Stage stage) {
+        Ref station = stage.region(stage.fixed(0, 0, 0));
+        SpaceShape.Convex wall = SpaceShapes.box(new Vec3d(1, 50, 50)).parts().get(0).convex();
+        stage.dress(station, PhysicalProfile.builder().shape(SpaceShapes.compound(List.of(
+                new SpaceShape.Part(new Vec3d(-101, 0, 0), Quat.IDENTITY, wall),
+                new SpaceShape.Part(new Vec3d(101, 0, 0), Quat.IDENTITY, wall)))).build());
     }
 
     // Ce qu'une réponse sait faire d'autre
@@ -2358,6 +2545,22 @@ public final class CollisionGameTests {
         void move(Ref craft, double speed) {
             body(craft).setMotion(new Vec3d(speed, 0, 0), Vec3d.ZERO);
         }
+
+        /** Un mur de quarante mètres de côté et de deux d'épaisseur, qui heurte ces couches. */
+        Ref wall(double east, double north, Id... hits) {
+            Ref wall = region(new Anchor(Ref.body(HOME), Motion.fixed(east, altitude, north)));
+            dress(wall, PhysicalProfile.builder().shape(SpaceShapes.box(new Vec3d(1, 20, 20))).hits(hits).build());
+            return wall;
+        }
+
+        /** La somme des impulsions que son corps a reçues. */
+        Vec3d pushes(Ref craft) {
+            return drone(craft).impulses.stream().reduce(Vec3d.ZERO, Vec3d::plus);
+        }
+
+        List<Boolean> late(Ref craft) {
+            return of(craft).stream().map(CollisionEvent::late).toList();
+        }
     }
 
     /** Un corps de mod que rien n'arrête dans son monde : le moteur lui donne l'impulsion du rebond, une fois. */
@@ -2456,6 +2659,8 @@ public final class CollisionGameTests {
             return CollisionResponse.bounce(1);
         });
         double[] kept = new double[1];
+        Runnable lead = () -> air.check(air.spatial.setVelocity(striker,
+                air.pose(Ref.body(HOME)).velocity().plus(new Vec3d(20, 0, 0))), "no velocity in flight");
         helper.startSequence()
                 .thenWaitUntil(air.until(() -> air.ready(striker, target)))
                 .thenExecute(air.step(() -> air.witness(striker)))
@@ -2463,7 +2668,7 @@ public final class CollisionGameTests {
                 .thenExecute(air.step(() -> {
                     air.check(SpaceServer.get().collidePhysically(striker, target), "not in the hands of AxionEngine");
                     air.move(target, 0);
-                    air.move(striker, 20);
+                    lead.run();
                 }))
                 .thenWaitUntil(air.until(() -> helper.assertTrue(air.body(target).velocity().x() > 3, "not hit yet")))
                 .thenIdle(5)
@@ -2477,6 +2682,7 @@ public final class CollisionGameTests {
                     Vec3d carried = air.pose(Ref.body(HOME)).velocity().scale(air.space.time() - hit.time());
                     air.check(air.pose(target).position().distanceTo(hit.position().plus(carried)) < 30, "place");
                     air.same(1, asked.size(), "rules asked");
+                    air.check(!hit.late(), "its velocity was given before");
                     // Le rebond est celui d'AxionEngine : la réponse n'en ajoute pas un.
                     kept[0] = air.body(target).velocity().x();
                 }))
@@ -2485,12 +2691,16 @@ public final class CollisionGameTests {
                     air.near(kept[0], air.body(target).velocity().x(), 0.5, "velocity after the answer");
                     air.same(1, air.hits.size(), "meetings");
                     air.move(target, 0);
-                    air.move(striker, 20);
                 }))
-                .thenWaitUntil(air.until(() -> helper.assertTrue(air.body(target).velocity().x() > 3, "not hit again yet")))
+                .thenWaitUntil(air.until(() -> {
+                    // Un mod le mène en redisant sa vitesse à chaque tick : il l'a donnée depuis le choc, qui s'apprend après.
+                    lead.run();
+                    helper.assertTrue(air.hits.size() > 1, "not told of a second blow yet");
+                }))
                 .thenIdle(5)
                 .thenExecute(air.step(() -> {
                     air.same(2, air.hits.size(), "meetings after a second blow");
+                    air.check(air.hits.get(1).late(), "it was given a velocity since");
                     Settings.hold(SpaceConfig.COLLISIONS_AXION_MIN_IMPULSE, 1e9);
                 }))
                 .thenIdle(20)
@@ -2592,28 +2802,120 @@ public final class CollisionGameTests {
                 .thenExecute(air::close).thenSucceed();
     }
 
-    /** Contre deux murs qui se touchent, un engin reçoit une impulsion et une seule ; ce qu'il y a derrière ne compte pas. */
+    /**
+     * Contre deux murs qui se touchent, un engin reçoit une impulsion et une seule. Il a volé jusqu'à maintenant : le mur
+     * juste derrière, il l'a touché aussi, et cela se dit, sans qu'on lui réponde. De même si la réponse, ou celui qui
+     * l'apprend, lui donne une vitesse.
+     */
     @GameTest(template = "empty", batch = "collisionTwice", timeoutTicks = 800)
     public static void aCraftAgainstTwoThingsIsPushedOnce(GameTestHelper helper) {
         Air air = new Air(helper, "twice", 5);
-        Ref craft = air.craft(TestDrone.TYPE, 0);
-        air.dress(craft, ball(10, 2000, Ref.REGION));
-        double[][] walls = {{60, 20}, {60, -20}, {60.3, 0}};
-        for (double[] wall : walls) {
-            Ref region = air.region(new Anchor(Ref.body(HOME), Motion.fixed(wall[0], air.altitude, wall[1])));
-            air.dress(region, PhysicalProfile.builder().shape(SpaceShapes.box(new Vec3d(1, 20, 20))).build());
+        Ref[] crafts = new Ref[3];
+        Vec3d[] wanted = new Vec3d[1];
+        for (int i = 0; i < 3; i++) {
+            crafts[i] = air.craft(TestDrone.TYPE, i * 3000);
+            air.dress(crafts[i], ball(10, 2000, Ref.REGION));
+            air.wall(i * 3000 + 60, 20);
+            air.wall(i * 3000 + 60, -20);
+            air.wall(i * 3000 + 60.3, 0);
         }
+        FIRST.put(crafts[0], hit -> CollisionResponse.bounce(1));
+        FIRST.put(crafts[1], hit -> CollisionResponse.builder().velocity(crafts[1], wanted[0]).build());
+        FIRST.put(crafts[2], hit -> CollisionResponse.bounce(1));
+        air.listen(CollisionEvent.class, hit -> {
+            if (hit.involves(crafts[2]) && air.of(crafts[2]).size() == 1) {
+                air.check(air.spatial.setVelocity(crafts[2], wanted[0]), "no velocity in flight");
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(air.until(() -> air.ready(crafts)))
+                .thenIdle(5)
+                .thenExecute(air.step(() -> {
+                    wanted[0] = air.pose(Ref.body(HOME)).velocity().plus(new Vec3d(-50, 0, 0));
+                    List.of(crafts).forEach(craft -> air.move(craft, 200));
+                }))
+                .thenExecuteFor(12, air.step(() -> List.of(crafts).forEach(craft -> air.drone(craft).step())))
+                .thenIdle(3)
+                .thenExecute(air.step(() -> {
+                    air.near(new Vec3d(-2 * 200 * 2000, 0, 0), air.pushes(crafts[0]), 8000, "impulses in all");
+                    air.near(Vec3d.ZERO, air.pushes(crafts[1]), 0, "impulses of the one its answer turns");
+                    air.near(Vec3d.ZERO, air.pushes(crafts[2]), 0, "impulses of the one a listener turns");
+                    for (int i = 1; i < 3; i++) {
+                        air.near(new Vec3d(-50, 0, 0), air.drone(crafts[i]).velocity, 1, "velocity of number " + i);
+                    }
+                    air.same(List.of(List.of(false, false, true), List.of(false, false, true), List.of(false, true, true)),
+                            List.of(crafts).stream().map(air::late).toList(), "told, and said to be late");
+                }))
+                .thenExecute(air::close).thenSucceed();
+    }
+
+    /**
+     * Deux murs qui regardent chacun à son tour, et un engin qui les heurte au même instant : les deux chocs se disent, à
+     * des ticks différents, et un seul le repousse.
+     */
+    @GameTest(template = "empty", batch = "collisionTurns", timeoutTicks = 800)
+    public static void aCraftToldOfTwoMeetingsApartIsPushedOnce(GameTestHelper helper) {
+        Air air = new Air(helper, "turns", 9);
+        Settings.hold(SpaceConfig.COLLISIONS_IDLE_TICKS, 20);
+        Ref craft = air.craft(TestDrone.TYPE, 0);
+        air.dress(craft, ball(10, 2000));
         FIRST.put(craft, hit -> CollisionResponse.bounce(1));
         helper.startSequence()
                 .thenWaitUntil(air.until(() -> air.ready(craft)))
-                .thenIdle(5)
+                .thenExecute(air.step(() -> air.wall(60, 20, Ref.VESSEL)))
+                .thenIdle(10)
+                .thenExecute(air.step(() -> air.wall(60, -20, Ref.VESSEL)))
+                .thenIdle(2)
                 .thenExecute(air.step(() -> air.move(craft, 200)))
                 .thenExecuteFor(12, air.step(() -> air.drone(craft).step()))
-                .thenIdle(3)
+                .thenIdle(30)
                 .thenExecute(air.step(() -> {
-                    Vec3d given = air.drone(craft).impulses.stream().reduce(Vec3d.ZERO, Vec3d::plus);
-                    air.near(new Vec3d(-2 * 200 * 2000, 0, 0), given, 8000, "impulses in all, " + air.of(craft).size()
-                            + " meetings");
+                    air.same(2, air.of(craft).size(), "meetings");
+                    air.near(air.hits.get(0).time(), air.hits.get(1).time(), 1e-6, "their moments");
+                    air.check(air.ticks.get(1) - air.ticks.get(0) >= 5, "told almost together: " + air.ticks);
+                    air.near(new Vec3d(-2 * 200 * 2000, 0, 0), air.pushes(craft), 8000, "impulses in all");
+                    air.same(List.of(false, true), air.late(craft), "said to be late");
+                }))
+                .thenExecute(air::close).thenSucceed();
+    }
+
+    /** Un mod donne sa vitesse à un engin après son choc et avant qu'on l'apprenne, fût-ce la même : il la garde. */
+    @GameTest(template = "empty", batch = "collisionGiven", timeoutTicks = 800)
+    public static void aCraftGivenAVelocitySinceKeepsIt(GameTestHelper helper) {
+        Air air = new Air(helper, "given", 10);
+        Settings.hold(SpaceConfig.COLLISIONS_IDLE_TICKS, 20);
+        double[] wanted = {-30, 200};
+        Ref[] crafts = new Ref[2];
+        for (int i = 0; i < 2; i++) {
+            crafts[i] = air.craft(TestDrone.TYPE, i * 3000);
+            air.dress(crafts[i], ball(10, 2000));
+            FIRST.put(crafts[i], hit -> CollisionResponse.bounce(1));
+        }
+        helper.startSequence()
+                .thenWaitUntil(air.until(() -> air.ready(crafts)))
+                .thenExecute(air.step(() -> {
+                    air.wall(60, 0, Ref.VESSEL);
+                    air.wall(3060, 0, Ref.VESSEL);
+                }))
+                .thenIdle(2)
+                .thenExecute(air.step(() -> List.of(crafts).forEach(craft -> air.move(craft, 200))))
+                .thenExecuteFor(10, air.step(() -> List.of(crafts).forEach(craft -> air.drone(craft).step())))
+                .thenExecute(air.step(() -> {
+                    air.none(air.hits, "seen too early");
+                    Vec3d carried = air.pose(Ref.body(HOME)).velocity();
+                    for (int i = 0; i < 2; i++) {
+                        air.check(air.spatial.setVelocity(crafts[i], carried.plus(new Vec3d(wanted[i], 0, 0))),
+                                "no velocity in flight");
+                    }
+                }))
+                .thenIdle(30)
+                .thenExecute(air.step(() -> {
+                    for (int i = 0; i < 2; i++) {
+                        air.same(List.of(true), air.late(crafts[i]), "meetings of number " + i + ", and if late");
+                        air.near(Vec3d.ZERO, air.pushes(crafts[i]), 0, "impulses of number " + i);
+                        air.near(new Vec3d(wanted[i], 0, 0), air.drone(crafts[i]).velocity, 1e-3,
+                                "velocity of number " + i);
+                    }
                 }))
                 .thenExecute(air::close).thenSucceed();
     }

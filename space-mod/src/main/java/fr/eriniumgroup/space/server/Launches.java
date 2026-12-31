@@ -69,6 +69,12 @@ final class Launches {
                 .filter(body -> now.body(body.id()).isEmpty()).isPresent() ? now : then;
     }
 
+    /** Vrai si c'est un véhicule en vol : son corps va où il va, et sa route ne fait que le suivre. */
+    boolean flying(Ref ref) {
+        return ref.kind().equals(Ref.VESSEL) && Places.uuid(ref).flatMap(id -> space.vessels().record(id))
+                .filter(vessel -> vessel.state() instanceof VesselState.Flying).isPresent();
+    }
+
     /** Vrai si un choc peut la faire bouger ; faux pour ce qui reste où il est, quelle que soit sa masse. */
     boolean movable(Ref ref) {
         UUID id = Places.uuid(ref).orElse(null);
@@ -191,6 +197,7 @@ final class Launches {
             space.vessels().record(id).map(FleetVessel::state).filter(VesselState.Flying.class::isInstance)
                     .map(VesselState.Flying.class::cast).ifPresent(now -> space.vessels().flightState(id,
                             new VesselState.Flying(now.around(), now.offset(), now.orientation(), real, now.at())));
+            paths.pushed(ref);
         });
         return true;
     }
@@ -211,11 +218,14 @@ final class Launches {
         if (body == null || space.passages().passing(id) || !(rate > 0)) {
             return refused(ref, "its body is not loaded, or the time of the universe is stopped");
         }
-        after.execute(() -> ModCalls.tell("impulse of a flying vessel", () -> {
-            WorldPos at = body.location();
-            Vec3d impulse = change.scale(rate * body.mass().orElse(mass));
-            body.applyImpulse(impulse, at.position().plus(arm.scale(1 / body.distanceFactor())));
-        }));
+        after.execute(() -> {
+            ModCalls.tell("impulse of a flying vessel", () -> {
+                WorldPos at = body.location();
+                Vec3d impulse = change.scale(rate * body.mass().orElse(mass));
+                body.applyImpulse(impulse, at.position().plus(arm.scale(1 / body.distanceFactor())));
+            });
+            paths.pushed(ref);
+        });
         return true;
     }
 

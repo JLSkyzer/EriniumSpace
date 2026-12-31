@@ -58,8 +58,6 @@ final class Collisions {
     private static final int JUDGED_PER_STEP = 16;
     /** Un index dont chaque repère en demande un autre ne fait pas chercher sans fin. */
     private static final int ROUNDS = 8;
-    /** Une chose qui finit, et que des réponses font repartir, est regardée de nouveau autant de fois au plus. */
-    private static final int ENDINGS = 16;
     /** Les ticks après lesquels la fenêtre demandée à l'index peut rétrécir : il range alors tout de nouveau. */
     private static final int WINDOW_TICKS = 1200;
     /** Le service des secteurs oublie qu'on a besoin de lui au bout de 1 200 ticks. */
@@ -180,7 +178,8 @@ final class Collisions {
 
     /**
      * Ces choses vont finir : ce qu'elles ont touché jusqu'à maintenant se juge et se dit tant qu'elles existent. Une
-     * réponse a pu en faire repartir une : elle se regarde encore.
+     * réponse a pu en faire repartir une : elle se regarde encore, tant que {@code collisions.maxBounces} la laisse
+     * repartir du passé.
      */
     void ending(Collection<Ref> refs) {
         if (seekers.isEmpty() || asking()) {
@@ -188,14 +187,12 @@ final class Collisions {
         }
         Set<Ref> urgent = Set.copyOf(refs);
         urgent.forEach(this::last);
-        for (int round = 0;; round++) {
+        List<Ref> again;
+        do {
             tell(urgent);
-            List<Ref> again = urgent.stream().filter(revised::contains).toList();
-            if (again.isEmpty() || round == ENDINGS) {
-                break;
-            }
+            again = urgent.stream().filter(revised::contains).toList();
             again.forEach(this::lookAgain);
-        }
+        } while (!again.isEmpty());
         for (Ref ref : urgent) {
             Track track = paths.track(ref);
             if (track != null) {
@@ -229,7 +226,7 @@ final class Collisions {
 
     /** Un guetteur de plus : son premier regard est pour le prochain tick. */
     void begin(Seeker seeker) {
-        paths.wake();
+        paths.wake(seekers::changed);
         await(seeker, tick + 1);
     }
 

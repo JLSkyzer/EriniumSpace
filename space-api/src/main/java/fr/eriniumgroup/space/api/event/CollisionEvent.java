@@ -172,13 +172,20 @@ public class CollisionEvent extends Event {
     /**
      * {@return true when one of the two, or what carries it, has changed its way since they met} Nobody could see them, and
      * the engine looked later: in between a mod has moved one, given it a velocity or attached it, or another meeting has
-     * made it bounce. A vessel that flies, or that its mod drives along, is still on its way.
+     * made it bounce. A vessel that flies, or that its mod drives along, is still on its way until an answer or
+     * {@code SpatialService.setVelocity} gives its body a velocity. One that you give to the body itself, or through
+     * AxionEngine, is not seen here. A touch that AxionEngine sees is told one tick after: for a vessel that is given a
+     * velocity by {@code setVelocity} at every tick, it is always late.
+     *
+     * <p>Two meetings of a thing at the same moment are both answered, if they are told in the same tick. Told later, because
+     * two others watched for it and did not look at the same tick, the second one is late.
      *
      * <p>The answer of a {@code CollisionRule} then leaves its way alone, so as not to undo that; what it says of the other
      * one is done, except a bounce, which needs both. Removing still happens. A listener or a rule remains free to act by
      * itself, from where the things are now.
      *
-     * <p>With {@code collisions.idleTicks} at 0 or 1, it hardly happens unless the engine has too much to do.
+     * <p>With {@code collisions.idleTicks} at 0 or 1, it hardly happens, unless the engine has too much to do or a vessel
+     * in flight meets several things in one tick.
      */
     public boolean late() {
         return late;

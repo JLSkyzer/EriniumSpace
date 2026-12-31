@@ -938,7 +938,6 @@ public final class SpaceServer {
             guard("passages", () -> passages.tick());
             guard("ground watch", ground::tick);
             guard("atmospheres", atmospheres::tick);
-            guard("regions", regions::tick);
         }
         long before = System.nanoTime();
         guard("flights", () -> flights.tick());
@@ -977,6 +976,7 @@ public final class SpaceServer {
         if (ticks % SpaceConfig.VESSEL_WATCH_TICKS.get() == 0) {
             // Une fois relevé où sont les choses : ce qui finit est d'abord jugé jusque-là.
             guard("objects", objects::tick);
+            guard("regions", regions::tick);
         }
         guard("abstract work", () -> work.run(SpaceConfig.SECTOR_NANOS_PER_TICK.get(),
                 SpaceConfig.SECTOR_CLIMB_AFTER_TICKS.get()));

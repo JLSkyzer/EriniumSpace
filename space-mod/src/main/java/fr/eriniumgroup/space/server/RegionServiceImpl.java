@@ -715,12 +715,22 @@ final class RegionServiceImpl implements RegionService {
 
     // Temps qui passe
 
+    /** Retire celles dont la durée est écoulée, leur type prévenu d'abord. */
     void tick() {
-        for (RegionImpl region : registry.due(now())) {
-            RegionType type = types.regionTypes.get(region.type()).orElse(null);
-            if (type == null || !registry.get(region.id()).equals(Optional.of(region))) {
+        List<RegionImpl> due = registry.due(now()).stream()
+                .filter(region -> types.regionTypes.get(region.type()).isPresent()).toList();
+        if (due.isEmpty()) {
+            return;
+        }
+        // Ce qui les a touchées jusque-là se dit tant qu'elles existent.
+        space.collisions().ending(due.stream().map(region -> Ref.region(region.id())).toList());
+        for (RegionImpl ended : due) {
+            RegionImpl region = registry.get(ended.id()).orElse(null);
+            // Retirée ou prolongée entre-temps, par une réponse à l'un de ces chocs ou par le rappel d'une autre.
+            if (region == null || region.expiresAt() > now()) {
                 continue;
             }
+            RegionType type = types.regionTypes.get(region.type()).orElseThrow();
             Region view = view(region);
             RegionRemoveEvent event = removal(view, true);
             ModCalls.accepted(event);

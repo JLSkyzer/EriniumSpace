@@ -419,7 +419,8 @@ public final class SpaceConfig {
         COLLISIONS_MAX_BOUNCES = global(builder.comment("Times in a row one thing goes back to the moment of a meeting before it "
                 + "catches up with the present, at most: one that bounces more often than that in a single look goes on from where "
                 + "it touched last, but from now. 0: no limit; two things that never stop bouncing on each other then take all "
-                + "the time of sectors.nanosPerTick, and the server if that is 0 too.")
+                + "the time of sectors.nanosPerTick, and the server if that is 0 too, or if the lifetime of one of them "
+                + "ends.")
                 .defineInRange("maxBounces", 20, 0, Integer.MAX_VALUE));
         COLLISIONS_PATH_TOLERANCE = global(builder.comment("A vessel a mod drives itself, or whose body is a mod's own: how far "
                 + "it may be from where its speed was taking it, as a part of the way that speed makes seen from the body that "

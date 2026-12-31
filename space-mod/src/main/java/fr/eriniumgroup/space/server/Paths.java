@@ -126,6 +126,8 @@ final class Paths {
         /** Combien de réponses de suite l'ont fait repartir du passé, et l'heure où la dernière a été donnée. */
         int answers;
         double answered = Double.NEGATIVE_INFINITY;
+        /** L'heure où l'on a donné une vitesse à son corps, en vol : sa route n'en dit rien. Indéfinie : jamais. */
+        double pushed = Double.NaN;
         boolean gone;
 
         private Track(Ref ref, double birth, Stand stand, double now) {
@@ -309,16 +311,25 @@ final class Paths {
         return awake;
     }
 
-    /** Quelqu'un guette : à partir de maintenant, on retient où va chaque chose. */
-    void wake() {
+    /**
+     * Quelqu'un guette : à partir de maintenant, on retient où va chaque chose.
+     *
+     * @param outdated reçoit celles qui ont changé depuis qu'on les a mesurées, quand personne ne le notait
+     */
+    void wake(Consumer<Ref> outdated) {
         if (!awake) {
             awake = true;
             last = now();
             skies.add(new Sky(Double.NEGATIVE_INFINITY, space.universe().universe()));
+            Profiles profiles = space.feeder().profiles();
             space.feeder().all().forEach(ref -> {
                 follow(ref, Double.NEGATIVE_INFINITY, true);
-                // Ce dont elle est faite jusqu'ici, si on l'a déjà demandé : elle peut changer avant qu'on la regarde.
-                tracks.get(ref).known = space.feeder().profiles().last(ref);
+                if (profiles.outdated(ref)) {
+                    outdated.accept(ref);
+                } else {
+                    // Ce dont elle est faite jusqu'ici, si on l'a demandé : elle peut changer avant qu'on la regarde.
+                    tracks.get(ref).known = profiles.last(ref);
+                }
             });
         }
     }
@@ -393,6 +404,9 @@ final class Paths {
             // Autre chose d'elle a changé, pas sa place : celle que donne un mod se relève au prochain tick.
             return;
         }
+        if (!gliding) {
+            undoable(track, waiting);
+        }
         boolean driving = vessel != null && vessel.state() instanceof VesselState.Driven;
         if (polled || how == Displacement.WAY || driving && how == null) {
             boolean elsewhere = !next.equals(track.course.last());
@@ -401,9 +415,6 @@ final class Paths {
             }
             if (given || elsewhere) {
                 driven.put(ref, new Placed(how, next));
-            } else {
-                // Un lot abandonné l'a rendue où elle était.
-                driven.remove(ref);
             }
             return;
         }
@@ -412,6 +423,30 @@ final class Paths {
         if (given) {
             track.placed = now();
         }
+    }
+
+    /**
+     * Un lot abandonné lui rend aussi ce que le registre ne sait pas : sa route, l'heure où on l'a placée, et ce que le
+     * prochain relevé devait en lire.
+     */
+    private void undoable(Track track, @Nullable Placed waiting) {
+        Stand stood = track.course.last();
+        double placed = track.placed;
+        long written = track.written;
+        space.simulation().store().onRollback(() -> {
+            if (tracks.get(track.ref) != track) {
+                return;
+            }
+            // Écrite puis rendue à la même heure, elle n'a pas bougé.
+            write(track, stood, Displacement.JUMP);
+            track.placed = placed;
+            track.written = written;
+            if (waiting == null) {
+                driven.remove(track.ref);
+            } else {
+                driven.put(track.ref, waiting);
+            }
+        });
     }
 
     /** @param how ce qu'un mod dit du chemin qui mène là, {@code null} s'il n'en dit rien */
@@ -511,6 +546,20 @@ final class Paths {
         return true;
     }
 
+    /** Une réponse, ou un mod, vient de donner une vitesse au corps de cet engin en vol : il a volé jusqu'à maintenant. */
+    void pushed(Ref ref) {
+        Track track = tracks.get(ref);
+        if (track != null) {
+            track.pushed = now();
+        }
+    }
+
+    /** Vrai si l'on a donné une vitesse au corps de cet engin à cette heure, ou depuis. */
+    boolean pushedSince(Ref ref, double time) {
+        Track track = tracks.get(ref);
+        return track != null && time <= track.pushed;
+    }
+
     /** Un tick commence : ce que les mods placent eux-mêmes est relevé. */
     void sample() {
         contexts.clear();
@@ -549,6 +598,7 @@ final class Paths {
             track.placed = now();
             track.fresh = Double.NEGATIVE_INFINITY;
             track.answered = Double.NEGATIVE_INFINITY;
+            track.pushed = Double.NaN;
             track.revisedFrom = Double.POSITIVE_INFINITY;
             track.revised = 0;
         }
@@ -881,7 +931,8 @@ final class Paths {
 
     /**
      * Vrai si cette chose, ou ce qui la porte, n'est plus sur la route qu'elle suivait à cette heure : on l'a écrite ailleurs,
-     * ou une réponse l'a fait repartir. Un engin qui vole, ou qu'un mod conduit, y est encore tant qu'il n'a pas sauté.
+     * ou une réponse l'a fait repartir. Un engin qui vole, ou qu'un mod conduit, y est encore tant qu'il n'a pas sauté :
+     * voir aussi {@link #pushedSince}.
      *
      * @param before vrai pour ce qui précède une écriture de cette même heure
      */

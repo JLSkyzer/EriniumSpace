@@ -1711,11 +1711,11 @@ event.collisionRule(new Hulls());   // RegisterSpaceEvent
   (`layers(...)`). A thing without a shape is the ball its type gives, or a point. A body is always a ball.
 - **Nothing is missed.** The whole way is looked at, not only where things are at each tick: one that crosses 50 km in a tick
   meets the 20 m on its way. Time sped up included. A look that must wait (`collisions.*` and `sectors.nanosPerTick`) covers
-  what it missed: `CollisionEvent.time()` is always the real moment. An object whose lifetime ends is judged to its end, and
-  what it met is told while it still exists. `SpaceService.setTime` first judges all that waits, whatever the limits (that call
-  may be long on a busy server), and it is told at the end of the tick, with its real moment. Only two things are lost: what
-  a thing **you remove** had met since its last look (`collisions.idleTicks` where nobody is), and what was still waiting when
-  the server stops.
+  what it missed: `CollisionEvent.time()` is always the real moment. An object or a region whose lifetime ends is judged to its
+  end, and what it met is told while it still exists. `SpaceService.setTime` first judges all that waits, whatever the limits
+  (that call may be long on a busy server), and it is told at the end of the tick, with its real moment. Only two things are
+  lost: what a thing **you remove**, or let a sector take back, had met since its last look (`collisions.idleTicks` where
+  nobody is), and what was still waiting when the server stops.
 - **Nothing is invented.** A jump is not a way: time that is set, a thing a mod puts elsewhere, a body that leaves its orbit, a
   batch of writes that is given up. What is made or put against something has not met it.
 - **Once each.** Two surfaces 1 mm from each other touch, and the same two meet again after they have been apart, by 1 cm (more
@@ -1732,6 +1732,9 @@ event.collisionRule(new Hulls());   // RegisterSpaceEvent
 - **The last word on where a thing is belongs to whoever wrote it last.** If its way has changed between the meeting and the
   moment it is told (your mod hooked it to something, another answer sent it elsewhere), `CollisionEvent.late()` is true and the
   answer leaves that thing alone; a `bounce` is then given up for both. The event is still told, and what you do yourself is done.
+  A craft in flight does not go back: it is pushed from where it is now, and what it had already met by then is told as late.
+  A touch that AxionEngine sees is told one tick after: if you call `setVelocity` on that craft at every tick, it is always late,
+  so act on it yourself, in the event.
 - **The first rule that answers is obeyed**, from the greatest priority; `CollisionResponse.pass()` is an answer. Cancelling
   `CollisionEvent` asks none. A listener or a rule may do anything, remove one of the two included.
 - `space.spatial().setVelocity(ref, velocity)` gives a velocity to a vessel that is free or in flight, or to an object.
@@ -1751,6 +1754,10 @@ or a watch, nothing is searched and AxionEngine is not listened to.
 **What it does not see, or not for you.**
 - During a step (a tick, or `collisions.maxStepSeconds` when time is sped up) a thing goes in a straight line, and is turned the
   way it is at the end of the step.
+- A thing that leaves a hollow shape and comes back in it within one step, for less than a sixteenth of that step, may be taken
+  for one that never left: the second meeting is then not told.
+- A thing you place every few ticks is seen going straight from one place to the next during the last tick, not since you placed
+  it before. Against something that moves, the moment it is said to have met it is then only about right.
 - Two things of different systems never meet: no distance exists between them.
 - A thing you put somewhere yourself was carried there, or put there at once: only you know. Say it, with
   `VesselService.drive(id, pose, Displacement.WAY)` or `ObjectService.move(id, anchor, Displacement.WAY)`: it then met what was

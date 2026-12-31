@@ -240,6 +240,21 @@ final class Profiles {
 
     // Ce qu'on en sait
 
+    /** Vrai si cette chose a changé depuis qu'on a demandé ce qu'elle est. */
+    boolean outdated(Ref ref) {
+        Known before = known.get(ref);
+        if (before == null || before.stale || !ref.kind().equals(Ref.VESSEL)) {
+            return before != null && before.stale;
+        }
+        FleetVessel vessel = vessel(ref);
+        return vessel != null && before.vessel != vessel && !onlyFlew(before.vessel, vessel);
+    }
+
+    @Nullable
+    private FleetVessel vessel(Ref ref) {
+        return Places.uuid(ref).flatMap(id -> space.vessels().record(id)).orElse(null);
+    }
+
     /** Ce qu'on savait de cette chose la dernière fois qu'on l'a demandé, {@code null} si on ne l'a pas fait. */
     @Nullable
     Known last(Ref ref) {
@@ -252,7 +267,7 @@ final class Profiles {
         Known before = known.get(ref);
         FleetVessel vessel = null;
         if (ref.kind().equals(Ref.VESSEL)) {
-            vessel = Places.uuid(ref).flatMap(id -> space.vessels().record(id)).orElse(null);
+            vessel = vessel(ref);
             if (vessel == null) {
                 return null;
             }

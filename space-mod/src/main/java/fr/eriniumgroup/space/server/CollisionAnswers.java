@@ -16,7 +16,6 @@ import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.spatial.Sweep;
-import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.server.Paths.Track;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -92,6 +91,10 @@ final class CollisionAnswers {
             this.gap = gap;
         }
 
+        boolean has(Ref ref) {
+            return pair.first().equals(ref) || pair.second().equals(ref);
+        }
+
         boolean involves(Set<Ref> things) {
             return things.contains(pair.first()) || things.contains(pair.second());
         }
@@ -115,7 +118,10 @@ final class CollisionAnswers {
     /** Ce qu'on est en train de dire, et ce qui y attend un regard qui n'a pas fini. */
     private List<Found> telling = List.of();
     private long order;
-    /** Pendant qu'on dit : depuis quand chacune n'est plus sur la route où l'on a trouvé la suite. */
+    /**
+     * Pendant qu'on dit : depuis quand chacune n'est plus sur la route où l'on a trouvé la suite, qui n'a pas eu lieu. Un
+     * engin en vol n'y est jamais : il a volé jusqu'à maintenant, et la suite est seulement en retard.
+     */
     private final Map<Ref, Double> left = new HashMap<>();
     /** Les mêmes, quand cette route est effacée depuis une heure passée : même les approches n'ont pas eu lieu. */
     private final Map<Ref, Double> undone = new HashMap<>();
@@ -174,7 +180,9 @@ final class CollisionAnswers {
 
     /** {@return l'heure de la plus ancienne chose à dire, l'infini s'il n'y en a pas} */
     double oldest() {
-        return found.stream().filter(one -> one.era == collisions.era()).mapToDouble(one -> one.time).min()
+        // Ce qu'on est en train de dire compte aussi : ce code de mod peut faire sauter l'heure.
+        return Stream.of(found, telling).flatMap(List::stream).filter(one -> one.era == collisions.era())
+                .mapToDouble(one -> one.time).min()
                 .orElse(Double.POSITIVE_INFINITY);
     }
 
@@ -245,11 +253,13 @@ final class CollisionAnswers {
         if (one.strayed.contains(ref)) {
             return true;
         }
-        if (one.era != collisions.era()) {
-            return paths.strayed(ref, Double.NEGATIVE_INFINITY, false);
-        }
         Double mine = answered.get(ref);
-        return (mine == null || mine != one.time) && paths.strayed(ref, one.time, one.contact.before);
+        if (mine != null && mine == one.time) {
+            return false;
+        }
+        boolean current = one.era == collisions.era();
+        double time = current ? one.time : Double.NEGATIVE_INFINITY;
+        return paths.pushedSince(ref, time) || paths.strayed(ref, time, current && one.contact.before);
     }
 
     /** Vrai si les deux étaient encore sur leur route ; ce qui arrive à l'instant même où elles la quittent en est. */
@@ -277,13 +287,19 @@ final class CollisionAnswers {
     private boolean touched(Found one, long first, long second) {
         boolean changed = place(one.pair.first()) != first;
         if (changed) {
-            left.merge(one.pair.first(), one.time, Math::min);
+            leave(one.pair.first(), one.time);
         }
         if (place(one.pair.second()) != second) {
-            left.merge(one.pair.second(), one.time, Math::min);
+            leave(one.pair.second(), one.time);
             changed = true;
         }
         return changed;
+    }
+
+    private void leave(Ref ref, double time) {
+        if (!launches.flying(ref)) {
+            left.merge(ref, time, Math::min);
+        }
     }
 
     /** {@return faux si un auditeur l'annule, ou lève} */
@@ -364,9 +380,9 @@ final class CollisionAnswers {
             return;
         }
         doing.removed.forEach(ref -> left.merge(ref, one.time, Math::min));
-        doing.pushed.forEach(ref -> left.merge(ref, one.time, Math::min));
+        doing.pushed.stream().filter(one::has).forEach(ref -> answered.put(ref, one.time));
         doing.moved.forEach((ref, since) -> {
-            boolean met = one.pair.first().equals(ref) || one.pair.second().equals(ref);
+            boolean met = one.has(ref);
             // Une chose tierce part de maintenant : ce qu'elle a touché avant est arrivé.
             left.merge(ref, met ? one.time : since, Math::min);
             if (met) {
@@ -390,7 +406,7 @@ final class CollisionAnswers {
         /** Les choses qui ont pris une autre route, et l'heure d'où elles l'ont prise. */
         private final Map<Ref, Double> moved = new LinkedHashMap<>();
         private final Set<Ref> removed = new LinkedHashSet<>();
-        /** Les engins que le choc a poussés dans leur monde. */
+        /** Les engins en vol qui ont reçu une vitesse dans leur monde : ils partent d'où ils sont maintenant. */
         private final Set<Ref> pushed = new LinkedHashSet<>();
         /** Ce qui touche à un monde, et ne se défait pas : une fois le reste acquis. */
         private final List<Runnable> after = new ArrayList<>();
@@ -467,7 +483,11 @@ final class CollisionAnswers {
             if (from == null || !attempt(() -> action.test(from))) {
                 return false;
             }
-            moved.put(ref, from.since());
+            if (launches.flying(ref)) {
+                pushed.add(ref);
+            } else {
+                moved.put(ref, from.since());
+            }
             return true;
         }
 
@@ -515,9 +535,7 @@ final class CollisionAnswers {
                 return;
             }
             Side side = side(ref);
-            boolean flying = Places.uuid(ref).flatMap(id -> space.vessels().record(id))
-                    .filter(vessel -> vessel.state() instanceof VesselState.Flying).isPresent();
-            if (flying) {
+            if (launches.flying(ref)) {
                 Vec3d arm = Sweep.between(side.place, of.contact.point);
                 if (attempt(() -> launches.push(ref, change, mass, arm, after::add))) {
                     taken.put(ref, new Taken(of.time, side.velocity.plus(change)));

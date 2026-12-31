@@ -751,9 +751,17 @@ Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
   - `setTime` est refusé pendant une question du moteur (choix 88) ; un objet qui expire est jugé jusqu'à sa fin ; ce qui ne
     bougera pas compte comme immobile dans un rebond ; `ProximityWatch.close()` suit un lot abandonné ; loin de l'origine, la
     séparation tient compte des arrondis.
+- **Relecture, tour 2** (1 point important, 6 mineurs) :
+  - un engin en vol retient l'heure où une réponse, ou `setVelocity`, lui a donné une vitesse : un choc d'avant, appris après,
+    est tardif, et ne le pousse plus une seconde fois ; ce qu'il a touché ensuite jusqu'à maintenant se dit aussi, tardif ;
+  - un lot abandonné rend à une chose sa route, l'heure où on l'avait placée et le trajet que le prochain relevé devait lire ;
+  - une région qui expire est jugée jusqu'à sa fin, comme un objet (`regions::tick` passe après `collisions.tick()`) ; seule
+    `collisions.maxBounces` borne les rebonds d'une chose qui finit ;
+  - ce qui avait changé avant que quelqu'un ne guette est mesuré de nouveau au réveil.
 - **`Collisions` découpé en trois** : `Collisions` (quand regarder chacun, et qui il a pu approcher), `Seekers` (qui heurte ou
   guette quoi : profils et surveillances) et `PairJudge` (ce que deux choses se sont fait). Les tâches 7 et 10 peuvent appeler
   `PairJudge.along` sans passer par un regard.
 - **À savoir** : une chose dont la forme change repart de cet instant ; ce qui se pose après un rebond est à accrocher par le mod ;
-  avant un saut du temps, ce qui attendait est jugé d'un coup, hors budget ; un véhicule garé ou posé n'est pas déplacé par un
-  choc ; dès qu'un mod déclare une règle de profil, le profil de chaque chose est lu une fois.
+  avant un saut du temps, et avant la fin d'un objet ou d'une région, ce qui attendait est jugé d'un coup, hors budget ; un
+  véhicule garé ou posé n'est pas déplacé par un choc ; dès qu'un mod déclare une règle de profil, le profil de chaque chose
+  est lu une fois.
