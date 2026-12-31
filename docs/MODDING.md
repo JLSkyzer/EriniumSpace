@@ -1710,9 +1710,10 @@ event.collisionRule(new Hulls());   // RegisterSpaceEvent
 - **Nothing is missed.** The whole way is looked at, not only where things are at each tick: one that crosses 50 km in a tick
   meets the 20 m on its way. Time sped up included. A look that must wait (`collisions.*` and `sectors.nanosPerTick`) covers
   what it missed: `CollisionEvent.time()` is always the real moment. An object whose lifetime ends is judged to its end, and
-  what it met is told while it still exists. `SpaceService.setTime` first judges and tells all that waits, whatever the limits:
-  that call may be long on a busy server. Only two things are lost: what a thing **you remove** had met since its last look
-  (`collisions.idleTicks` where nobody is), and what was still waiting when the server stops.
+  what it met is told while it still exists. `SpaceService.setTime` first judges all that waits, whatever the limits (that call
+  may be long on a busy server), and it is told at the end of the tick, with its real moment. Only two things are lost: what
+  a thing **you remove** had met since its last look (`collisions.idleTicks` where nobody is), and what was still waiting when
+  the server stops.
 - **Nothing is invented.** A jump is not a way: time that is set, a thing a mod puts elsewhere, a body that leaves its orbit, a
   batch of writes that is given up. What is made or put against something has not met it.
 - **Once each.** Two surfaces 1 mm from each other touch, and the same two meet again after they have been apart, by 1 cm (more

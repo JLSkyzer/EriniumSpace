@@ -178,7 +178,7 @@ public class CollisionEvent extends Event {
      * one is done, except a bounce, which needs both. Removing still happens. A listener or a rule remains free to act by
      * itself, from where the things are now.
      *
-     * <p>With {@code collisions.idleTicks} at 0 or 1, it only happens when the engine has too much to do.
+     * <p>With {@code collisions.idleTicks} at 0 or 1, it hardly happens unless the engine has too much to do.
      */
     public boolean late() {
         return late;

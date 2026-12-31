@@ -41,8 +41,9 @@ public interface SpaceService {
      * Pose l'heure de l'univers, en avant ou en arrière, et la sauvegarde : {@code setTime(time() + d)} fait sauter du
      * temps. Les clients la reçoivent aussitôt et {@code UniverseTimeSetEvent} est publié.
      *
-     * <p>Ce que les choses ont heurté jusque-là et qui attendait son tour est d'abord jugé et dit, d'un coup, quels que
-     * soient les réglages qui étalent ce travail : sur un serveur chargé, cet appel peut être long.
+     * <p>Ce que les choses ont heurté jusque-là et qui attendait son tour est d'abord jugé d'un coup, quels que soient les
+     * réglages qui étalent ce travail : sur un serveur chargé, cet appel peut être long. C'est dit à la fin du tick, avec
+     * l'heure où cela a eu lieu.
      *
      * <p>Tout ce qui est daté en heure d'univers suit : un trajet, la fin d'un objet ou d'une région arrivent plus tôt ou
      * plus tard. Les événements spatiaux sautés par un bond en avant entrent dans l'historique sans qu'on en soit prévenu,

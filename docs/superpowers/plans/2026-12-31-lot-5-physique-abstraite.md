@@ -748,6 +748,9 @@ Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
   - `setTime` est refusé pendant une question du moteur (choix 88) ; un objet qui expire est jugé jusqu'à sa fin ; ce qui ne
     bougera pas compte comme immobile dans un rebond ; `ProximityWatch.close()` suit un lot abandonné ; loin de l'origine, la
     séparation tient compte des arrondis.
+- **`Collisions` découpé en trois** : `Collisions` (quand regarder chacun, et qui il a pu approcher), `Seekers` (qui heurte ou
+  guette quoi : profils et surveillances) et `PairJudge` (ce que deux choses se sont fait). Les tâches 7 et 10 peuvent appeler
+  `PairJudge.along` sans passer par un regard.
 - **À savoir** : une chose dont la forme change repart de cet instant ; ce qui se pose après un rebond est à accrocher par le mod ;
   avant un saut du temps, ce qui attendait est jugé d'un coup, hors budget ; un véhicule garé ou posé n'est pas déplacé par un
   choc ; dès qu'un mod déclare une règle de profil, le profil de chaque chose est lu une fois.
