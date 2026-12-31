@@ -168,7 +168,9 @@ public final class CellReleaseGameTests {
         regions.remove(gone.id());
         regions.remove(spared.id());
         helper.startSequence()
-                .thenWaitUntil(() -> helper.assertTrue(space.getBlockState(stone).isAir(), "not emptied yet"))
+                // La pierre peut être dans le morceau voisin, vidé avant celui du coffre.
+                .thenWaitUntil(() -> helper.assertTrue(space.getBlockState(stone).isAir() && !seen.isEmpty(),
+                        "not emptied yet"))
                 .thenExecute(() -> {
                     MinecraftForge.EVENT_BUS.unregister(erasing);
                     MinecraftForge.EVENT_BUS.unregister(removing);
