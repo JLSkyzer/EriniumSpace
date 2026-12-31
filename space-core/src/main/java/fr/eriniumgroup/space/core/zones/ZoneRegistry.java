@@ -17,9 +17,11 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
@@ -50,6 +52,8 @@ public final class ZoneRegistry {
     private final Set<UUID> locked = new HashSet<>();
     private final List<Notice> unreadable = new ArrayList<>();
     private long revision;
+    private Consumer<UUID> onChange = id -> {
+    };
 
     /**
      * @param lawVersion la version actuelle d'une loi de mouvement, pour les ancrages écrits
@@ -93,6 +97,14 @@ public final class ZoneRegistry {
                 }
             });
         }
+    }
+
+    /**
+     * À qui dire qu'une zone vient d'être créée, changée ou retirée, celles des data packs et lot abandonné compris. Il
+     * ne fait que le noter : le registre est au milieu de son travail.
+     */
+    public void onChange(Consumer<UUID> listener) {
+        onChange = Objects.requireNonNull(listener, "listener");
     }
 
     public List<Notice> problems() {
@@ -148,6 +160,7 @@ public final class ZoneRegistry {
         rememberChange(id);
         changes.remove(id);
         revision++;
+        onChange.accept(id);
         store.commit(new Transaction().remove(changeKey(id)));
     }
 
@@ -166,6 +179,7 @@ public final class ZoneRegistry {
         rememberChange(id);
         changes.put(id, change);
         revision++;
+        onChange.accept(id);
         store.commit(new Transaction().put(changeKey(id), bytes));
     }
 
@@ -178,6 +192,7 @@ public final class ZoneRegistry {
                 changes.put(id, before);
             }
             revision++;
+            onChange.accept(id);
         });
     }
 
@@ -217,6 +232,7 @@ public final class ZoneRegistry {
         remember(id);
         zones.remove(id);
         revision++;
+        onChange.accept(id);
         store.commit(new Transaction().remove(key(id)));
     }
 
@@ -225,6 +241,7 @@ public final class ZoneRegistry {
         remember(zone.id());
         zones.put(zone.id(), zone);
         revision++;
+        onChange.accept(zone.id());
         store.commit(new Transaction().put(key(zone.id()), bytes));
         return zone;
     }
@@ -239,6 +256,7 @@ public final class ZoneRegistry {
                 zones.put(id, before);
             }
             revision++;
+            onChange.accept(id);
         });
     }
 

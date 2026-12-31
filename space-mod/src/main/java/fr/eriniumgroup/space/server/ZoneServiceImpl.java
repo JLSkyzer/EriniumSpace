@@ -59,6 +59,9 @@ import net.minecraft.server.level.ServerPlayer;
  * l'univers ou à un monde ; une zone fixée à un véhicule posé suit aussi le véhicule dans son monde.
  */
 final class ZoneServiceImpl implements ZoneService {
+    /** Ce que l'arrondi peut ajouter au rayon d'une zone, en mètres. */
+    private static final double EDGE = 1e-6;
+
     private final SpaceServer space;
     private final Registrations types = EriniumSpace.registrations();
     private final ZoneRegistry registry;
@@ -78,10 +81,11 @@ final class ZoneServiceImpl implements ZoneService {
     }
 
     /**
-     * Les zones à une révision : celles d'un monde par colonnes, celles des véhicules, celles de l'espace.
+     * Les zones à une révision : celles d'un monde par colonnes, celles des véhicules, celles de l'espace, que l'index
+     * commun à toutes les choses trouve pour elles.
      * {@code environmental} : l'une d'elles modifie les conditions.
      */
-    private record Index(long revision, ZoneGrid<Indexed> worlds, List<Indexed> vessels, List<Indexed> space,
+    private record Index(long revision, ZoneGrid<Indexed> worlds, List<Indexed> vessels, Map<Ref, Indexed> space,
             boolean environmental, Map<Id, List<ZoneRecord>> environmentalByWorld) {
     }
 
@@ -119,6 +123,7 @@ final class ZoneServiceImpl implements ZoneService {
         this.registry = new ZoneRegistry(space.simulation().store(),
                 law -> types.motions().type(law).map(type -> type.version()).orElse(0),
                 type -> types.zoneTypes.get(type).isPresent());
+        registry.onChange(id -> space.feeder().changed(Ref.zone(id), registry.get(id).isEmpty()));
         this.packs = ZoneDataPacks.read(Definitions.zones());
         registry.all().forEach(zone -> upgrade(zone, registry::update));
         registry.changes().values().stream().map(ZoneRegistry.Change::zone).filter(java.util.Objects::nonNull)
@@ -444,7 +449,35 @@ final class ZoneServiceImpl implements ZoneService {
         return tracker.occupants(zone.id());
     }
 
-    private Optional<ZoneRecord> record(UUID id) {
+    /** Les zones qui ont une place dans l'univers : toutes, sauf celles d'un monde. */
+    List<UUID> anchored() {
+        return records().stream().filter(zone -> !zone.anchor().around().kind().equals(Ref.LEVEL)).map(ZoneRecord::id)
+                .toList();
+    }
+
+    /** L'ancrage de cette zone dans l'univers, vide pour celle d'un monde. */
+    Optional<Anchor> anchor(UUID id) {
+        return record(id).map(record -> entry(record).anchor())
+                .filter(anchor -> !anchor.around().kind().equals(Ref.LEVEL));
+    }
+
+    /** Le rayon de la boule qui la contient toute. */
+    double radius(UUID id) {
+        return record(id).map(record -> ModCalls.ask("size of zone " + id, 0.0,
+                entry(record).shape()::boundingRadius)).orElse(0.0);
+    }
+
+    /** Sa place dans l'univers, pour tout ce qui s'y réfère ; vide pour celle d'un monde. */
+    Optional<Pose> pose(UUID id, MotionContext context) {
+        ZoneRecord record = record(id).orElse(null);
+        if (record == null || record.anchor().around().kind().equals(Ref.LEVEL)) {
+            return Optional.empty();
+        }
+        Entry entry = entry(record);
+        return entry.law() == null ? Optional.empty() : Optional.ofNullable(pose(record, entry, context));
+    }
+
+    Optional<ZoneRecord> record(UUID id) {
         Optional<ZoneRecord> made = registry.get(id);
         if (made.isPresent()) {
             return made;
@@ -574,7 +607,7 @@ final class ZoneServiceImpl implements ZoneService {
     private Index build(long revision) {
         ZoneGrid<Indexed> worlds = new ZoneGrid<>();
         List<Indexed> vessels = new ArrayList<>();
-        List<Indexed> elsewhere = new ArrayList<>();
+        Map<Ref, Indexed> elsewhere = new LinkedHashMap<>();
         boolean environmental = false;
         Map<Id, List<ZoneRecord>> environmentalByWorld = new HashMap<>();
         MotionContext context = context();
@@ -599,7 +632,7 @@ final class ZoneServiceImpl implements ZoneService {
                 continue;
             }
             if (!around.kind().equals(Ref.LEVEL)) {
-                elsewhere.add(new Indexed(record, entry, radius, null));
+                elsewhere.put(Ref.zone(record.id()), new Indexed(record, entry, radius, null));
                 continue;
             }
             Id world = parse(around.key());
@@ -722,7 +755,7 @@ final class ZoneServiceImpl implements ZoneService {
         }
         keep(index.vessels(), context, placed, wanted, place, found);
         if (place.space() != null) {
-            keep(index.space(), context, placed, wanted, place, found);
+            keep(near(index, place.space()), context, placed, wanted, place, found);
         }
         if (found.size() > 1) {
             found.sort(Comparator.<Located>comparingInt(zone -> zone.zone().priority()).reversed()
@@ -731,7 +764,20 @@ final class ZoneServiceImpl implements ZoneService {
         return found.stream().map(Located::zone).toList();
     }
 
-    private void keep(List<Indexed> zones, MotionContext context, Map<Indexed, Located> placed,
+    /** Celles de l'espace qui peuvent contenir ce point ; sans aucune, l'index commun reste endormi. */
+    private Collection<Indexed> near(Index index, SpacePos at) {
+        if (index.space().isEmpty()) {
+            return List.of();
+        }
+        if (space.feeder().busy()) {
+            // Demandé par ce qui dit où sont les choses, l'index ne peut pas répondre : toutes sont regardées.
+            return index.space().values();
+        }
+        return space.feeder().near(at, EDGE).stream().map(index.space()::get).filter(java.util.Objects::nonNull)
+                .toList();
+    }
+
+    private void keep(Collection<Indexed> zones, MotionContext context, Map<Indexed, Located> placed,
             Predicate<ZoneRecord> wanted, Place place, List<Located> found) {
         for (Indexed zone : zones) {
             if (!wanted.test(zone.record())) {
@@ -759,7 +805,7 @@ final class ZoneServiceImpl implements ZoneService {
             }
             offset = at.relativeTo(zone.pose().position());
         }
-        if (offset.length() > zone.radius() + 1e-6) {
+        if (offset.length() > zone.radius() + EDGE) {
             return false;
         }
         Vec3d local = zone.pose().orientation().conjugate().rotate(offset);

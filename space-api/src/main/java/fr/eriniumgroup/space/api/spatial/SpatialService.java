@@ -4,28 +4,109 @@ import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.motion.Ref;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.function.Predicate;
 
-/** Recherches dans l'espace : astres, véhicules, objets et régions ancrées. */
+/**
+ * Searches in space: bodies, vessels, free objects, regions with a place in space, and zones that are not tied to a
+ * world. Server thread only.
+ *
+ * <p><b>An answer is exact and of this very moment.</b> It is judged on the real shape of each thing
+ * ({@link PhysicalProfile#shape}, or the radius its type gives, or a point) at the place {@code SpaceService.poseOf}
+ * gives now, a craft moved a line above included. What has no place now (the mod of its law of motion is missing, its
+ * frame is gone) is not found. A vessel landed in a world is at the centre of its body. What a world holds is not in
+ * space: a zone tied to a world is found by {@code ZoneService}, not here.
+ *
+ * <p><b>It hides nothing.</b> This is a service of the server, which knows everything: a search does not look at who
+ * may see what. Before telling a player what was found, ask who may know it; nothing here reaches a client by itself.
+ *
+ * <p><b>It costs nothing until it is used.</b> The first search sorts everything once; from then on the engine keeps it
+ * sorted. The settings {@code spatial.index} and {@code spatial.refreshTicks} say how.
+ *
+ * <p><b>Your code during a search.</b> Filters are called one thing at a time, from the nearest to the furthest, on a
+ * list made beforehand: a filter may search again, move things or remove them. What it removes is left out of the
+ * answer. A filter that throws refuses the thing, and is logged. On the other hand, no search can be made while the
+ * engine is asking where things are and what they are made of: inside {@code physics}, a {@link PhysicalProfileRule},
+ * a law of motion or a {@code SpatialIndex}, a search throws {@link IllegalStateException}.
+ */
 public interface SpatialService {
 
     /**
-     * {@return la première chose touchée}
+     * {@return the first thing a ray meets}
      *
-     * @param from        le départ
-     * @param direction   la direction, de longueur quelconque
-     * @param maxDistance la portée en mètres
-     * @param filter      ce qu'on cherche
+     * @param from        where the ray starts
+     * @param direction   which way it goes, in the axes of the system; its length does not count
+     * @param maxDistance how far it goes in metres, infinite for no limit
+     * @param filter      what it may meet; it goes through the rest
+     * @throws IllegalArgumentException if the direction is zero or not finite, or if the distance is negative or not a
+     *                                  number
      */
     Optional<Hit> raycast(SpacePos from, Vec3d direction, double maxDistance, Predicate<Ref> filter);
 
     /**
-     * {@return tout ce qui est à cette distance}
+     * {@return everything that a ball touches, from the nearest to the furthest}
      *
-     * @param centre le point
-     * @param radius la distance en mètres
-     * @param filter ce qu'on cherche
+     * @param centre the centre of the ball
+     * @param radius its radius in metres, infinite for the whole system
+     * @param filter what is wanted
+     * @throws IllegalArgumentException if the radius is negative or not a number
      */
     Collection<Ref> within(SpacePos centre, double radius, Predicate<Ref> filter);
+
+    /**
+     * {@return what a search finds, from the nearest to the furthest} At the same distance, in the order of the kinds
+     * and of the keys, so that the same search gives the same list.
+     *
+     * @param query the search
+     */
+    List<Hit> find(SpatialQuery query);
+
+    /**
+     * {@return the nearest thing, by its surface}
+     *
+     * @param centre from where
+     * @param max    how far to look in metres, infinite for the whole system
+     * @param filter what is wanted; to leave out the one that asks, {@code ref -> !ref.equals(mine)}
+     * @throws IllegalArgumentException if the distance is negative or not a number
+     */
+    Optional<Hit> nearest(SpacePos centre, double max, Predicate<Ref> filter);
+
+    /**
+     * {@return the distance between the surfaces of two things in metres, zero when they touch} Empty when they are in
+     * two systems, or when one has no place now.
+     *
+     * @param one   the first thing
+     * @param other the second thing
+     */
+    OptionalDouble distance(Ref one, Ref other);
+
+    /**
+     * {@return true if something stands between two places} A line that only grazes a ball, or ends on its surface, is
+     * not blocked: an antenna on the ground sees its zenith and not what is below its horizon. A point hides nothing.
+     * Between two systems nothing blocks.
+     *
+     * @param from     one end of the line
+     * @param to       the other end; the order does not matter
+     * @param blockers what may block it. The things at the two ends are asked too: leave them out here
+     */
+    boolean blocked(SpacePos from, SpacePos to, Predicate<Ref> blockers);
+
+    /**
+     * {@return the body of a thing: what its type says, then what the rules change} {@link PhysicalProfile#NONE} for
+     * what does not exist or says nothing. The shape is empty when nobody gave one: searches then use the radius the
+     * type gives, or a point.
+     *
+     * @param ref the thing
+     */
+    PhysicalProfile profile(Ref ref);
+
+    /**
+     * Asks again for the profile of a thing. The engine does it by itself whenever the thing is written (its data, its
+     * owner, its anchor); call this when the answer of your {@code physics} or of your rule depends on something else.
+     *
+     * @param ref the thing; one that does not exist is ignored
+     */
+    void refresh(Ref ref);
 }

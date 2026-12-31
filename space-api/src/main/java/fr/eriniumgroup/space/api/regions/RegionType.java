@@ -4,6 +4,7 @@ import fr.eriniumgroup.space.api.DataType;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.environment.Environment;
 import fr.eriniumgroup.space.api.ownership.Actions;
+import fr.eriniumgroup.space.api.spatial.PhysicalProfile;
 import fr.eriniumgroup.space.core.Id;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -341,5 +342,17 @@ public interface RegionType extends DataType {
      */
     default Environment environment(Region region, ServerLevel level, BlockPos pos, Environment current) {
         return current;
+    }
+
+    /**
+     * {@return what a region is made of: its shape, its mass, what it meets} By default nothing, and searches then see
+     * a point.
+     *
+     * <p>Kept until the region is written, or {@code SpatialService.refresh} is called. It must not search space.
+     *
+     * @param region the region
+     */
+    default PhysicalProfile physics(Region region) {
+        return PhysicalProfile.NONE;
     }
 }

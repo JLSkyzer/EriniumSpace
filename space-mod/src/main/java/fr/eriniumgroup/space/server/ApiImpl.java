@@ -344,6 +344,12 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
+    public fr.eriniumgroup.space.api.spatial.SpatialService spatial() {
+        onServerThread();
+        return space.spatial();
+    }
+
+    @Override
     public fr.eriniumgroup.space.api.zones.ZoneService zones() {
         onServerThread();
         return space.zones();

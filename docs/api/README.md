@@ -33,7 +33,7 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 | `api.regions` | Protected boxes with rules and, for some, a place in space | `server.Stations`, `server.Sites`, `server.Areas` |
 | `api.scheduling` | Saved tasks at universe time. Declared, not provided yet (lot 6) | `ShapeCheck` |
 | `api.spaceevents` | What happens in the universe: comet, storm, wreck | `server.Events`, `server.Sites` |
-| `api.spatial` | Searching space. Declared, not provided yet (lot 5) | none |
+| `api.spatial` | Searching space: everything in a ball, a box or along a line, the nearest thing, what blocks a line (`SpatialService`, `SpatialQuery`); what a thing is made of (`PhysicalProfile`, given by its type or changed by a `PhysicalProfileRule`) | gametests (`SpatialGameTests`) |
 | `api.storage` | Tables for a mod's data, saved with the engine's guarantees | gametests (`ApiGameTests`), `ShapeCheck` |
 | `api.transit` | Changing world without a visible jump, and where a player looks at space from | `server.Shuttles`, `server.Deck` |
 | `api.vessels` | Vehicles: data that exists and travels without any loaded chunk, and their bodies, seats and crews in a world | `server.Shuttles`, `server.Places`, `skiff.Skiffs` (type, energy, dock), `skiff.Autopilot` |

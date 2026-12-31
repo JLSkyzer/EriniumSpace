@@ -15,12 +15,16 @@ import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.internal.Throttle;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.MotionContext;
+import fr.eriniumgroup.space.core.motion.MotionType.DistanceRange;
 import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.spatial.Sweep;
 import fr.eriniumgroup.space.core.vessels.Destination;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -267,6 +271,9 @@ public final class Universes {
         private final Map<Id, Integer> ranks;
         /** Une règle en panne est appelée à chaque tick : elle ne remplit pas le journal. */
         private final Map<Id, Throttle> ruleFailures = new ConcurrentHashMap<>();
+        private final Map<Id, List<Body>> bySystem;
+        /** Par système, à sa première question : qui peut y dominer, dans l'ordre où on l'emporte. */
+        private final Map<Id, Candidate[]> candidates = new ConcurrentHashMap<>();
 
         Snapshot(Map<Id, StarSystem> systems, Map<Id, Body> bodies, Map<Id, Function<MotionContext, Pose>> laws,
                 Motions motions, List<DominanceRule> rules) {
@@ -291,6 +298,9 @@ public final class Universes {
             }
             index.replaceAll((dimension, list) -> List.copyOf(list));
             this.byDimension = Collections.unmodifiableMap(index);
+            Map<Id, List<Body>> grouped = new HashMap<>();
+            this.bodies.values().forEach(body -> grouped.computeIfAbsent(body.system(), id -> new ArrayList<>()).add(body));
+            this.bySystem = grouped;
             this.laws = Map.copyOf(laws);
             this.motions = motions;
         }
@@ -340,29 +350,70 @@ public final class Universes {
 
         @Override
         public Optional<Body> dominantBodyAt(SpacePos at, double time) {
-            Body best = null;
-            int rank = 0;
-            for (Body body : bodies.values()) {
-                double reach = body.sphereOfInfluence();
-                if (reach <= 0 || !body.system().equals(at.system())) {
-                    continue;
-                }
-                int its = ranks.getOrDefault(body.id(), 0);
-                // Le plus grand rang, puis la plus petite sphère : on ne calcule la place que de ce qui gagnerait.
-                if (best != null && (its < rank || its == rank && reach >= best.sphereOfInfluence())) {
-                    continue;
-                }
-                Optional<Pose> pose = poseOf(Ref.body(body.id()), time);
-                if (pose.isPresent() && pose.get().position().distanceTo(at) <= reach) {
-                    best = body;
-                    rank = its;
-                }
-            }
-            Optional<Body> answer = Optional.ofNullable(best);
+            Optional<Body> answer = holding(at, time);
             for (DominanceRule rule : rules) {
                 answer = asked(rule, at, time, answer);
             }
             return answer;
+        }
+
+        /** Le premier des candidats, rangés dans l'ordre où ils l'emportent, dont la sphère contient ce point. */
+        private Optional<Body> holding(SpacePos at, double time) {
+            Candidate[] all = candidates.get(at.system());
+            if (all == null) {
+                // Hors de tout verrou : les bornes d'une loi sont demandées à son mod. Deux fils font au pire le même tri.
+                all = sorted(at.system());
+                candidates.put(at.system(), all);
+            }
+            if (all.length == 0) {
+                return Optional.empty();
+            }
+            Distances from = new Distances(at, new Context(this, time, null, new Memory()));
+            for (Candidate candidate : all) {
+                if (candidate.mayHold(from) && from.to(candidate.ref) <= candidate.reach) {
+                    return Optional.of(candidate.body);
+                }
+            }
+            return Optional.empty();
+        }
+
+        /** Ceux d'un système qui ont une sphère et une loi : le plus grand rang, la plus petite sphère, l'identifiant. */
+        private Candidate[] sorted(Id system) {
+            Map<Id, DistanceRange> ranges = new HashMap<>();
+            List<Candidate> all = new ArrayList<>();
+            for (Body body : bySystem.getOrDefault(system, List.of())) {
+                if (body.sphereOfInfluence() > 0 && laws.containsKey(body.id())) {
+                    all.add(candidate(body, ranges));
+                }
+            }
+            all.sort(Comparator.<Candidate>comparingInt(candidate -> candidate.rank).reversed()
+                    .thenComparingDouble(candidate -> candidate.reach).thenComparing(candidate -> candidate.body.id()));
+            return all.toArray(Candidate[]::new);
+        }
+
+        private Candidate candidate(Body body, Map<Id, DistanceRange> ranges) {
+            Deque<Ref> frames = new ArrayDeque<>();
+            Deque<DistanceRange> within = new ArrayDeque<>();
+            DistanceRange range = range(body, ranges);
+            Body carrier = body.parent().map(bodies::get).orElse(null);
+            while (carrier != null) {
+                frames.addFirst(Ref.body(carrier.id()));
+                within.addFirst(range);
+                range = carried(range(carrier, ranges), range);
+                carrier = carrier.parent().map(bodies::get).orElse(null);
+            }
+            within.addFirst(range);
+            return new Candidate(body, ranks.getOrDefault(body.id(), 0), List.copyOf(frames), List.copyOf(within));
+        }
+
+        private DistanceRange range(Body body, Map<Id, DistanceRange> known) {
+            return known.computeIfAbsent(body.id(), id -> motions.range(body.motion()));
+        }
+
+        /** Entre quelles distances d'un point reste ce qui tourne autour de ce qui tourne autour de lui. */
+        private static DistanceRange carried(DistanceRange carrier, DistanceRange thing) {
+            return new DistanceRange(Math.max(0, Math.max(carrier.min() - thing.max(), thing.min() - carrier.max())),
+                    carrier.max() + thing.max());
         }
 
         /** La réponse d'une règle ; la précédente si elle lève ou désigne un astre qui n'est pas ici. */
@@ -409,22 +460,107 @@ public final class Universes {
         }
     }
 
+    /** Ce qu'on sait d'un astre sans calculer où il est : de quoi l'écarter d'une recherche. */
+    private static final class Candidate {
+        /** Ce que l'arrondi peut faire perdre à une distance, relativement à elle, et en mètres. */
+        private static final double ROUNDING = 0x1p-46;
+        private static final double LEAST = 1e-9;
+
+        final Body body;
+        final Ref ref;
+        final double reach;
+        final int rank;
+        /** Les astres qui le portent, du plus haut à son parent. */
+        private final Ref[] carriers;
+        /** Entre quelles distances il reste de l'origine du système, puis de chacun d'eux. */
+        private final double[] least;
+        private final double[] most;
+
+        Candidate(Body body, int rank, List<Ref> carriers, List<DistanceRange> within) {
+            this.body = body;
+            this.ref = Ref.body(body.id());
+            this.reach = body.sphereOfInfluence();
+            this.rank = rank;
+            this.carriers = carriers.toArray(Ref[]::new);
+            this.least = within.stream().mapToDouble(range -> range.min() * (1 - ROUNDING) - LEAST).toArray();
+            this.most = within.stream().mapToDouble(range -> range.max() * (1 + ROUNDING) + LEAST).toArray();
+        }
+
+        /** Faux quand sa sphère ne peut pas atteindre ce point, où qu'il soit dans sa course. */
+        boolean mayHold(Distances from) {
+            if (outside(from.origin, 0)) {
+                return false;
+            }
+            for (int i = 0; i < carriers.length; i++) {
+                if (outside(from.to(carriers[i]), i + 1)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** Une distance indéfinie, celle d'un astre sans place, n'écarte rien : la loi répondra. */
+        private boolean outside(double far, int from) {
+            return far * (1 - ROUNDING) > most[from] + reach || far * (1 + ROUNDING) < least[from] - reach;
+        }
+    }
+
+    /** Les distances d'un point à l'origine et aux astres de son système, chacune calculée une fois. */
+    private static final class Distances {
+        final double origin;
+        private final SpacePos at;
+        private final Context context;
+        private final Map<Ref, Double> known = new HashMap<>();
+
+        Distances(SpacePos at, Context context) {
+            this.at = at;
+            this.context = context;
+            this.origin = Sweep.between(SpacePos.origin(at.system()), at).length();
+        }
+
+        /** Indéfinie si cet astre n'a pas de place dans ce système. */
+        double to(Ref body) {
+            Double distance = known.get(body);
+            if (distance == null) {
+                SpacePos there = context.poseOf(body).map(Pose::position).orElse(null);
+                distance = there == null || !there.system().equals(at.system()) ? Double.NaN
+                        : Sweep.between(there, at).length();
+                known.put(body, distance);
+            }
+            return distance;
+        }
+    }
+
+    /** Les places déjà calculées pour une question, à un seul instant. */
+    private static final class Memory {
+        final Map<Id, Optional<Pose>> placed = new HashMap<>();
+        /** Une boucle a été coupée : ce qui en dépend ne vaut que vu de là où l'on est entré. */
+        boolean cut;
+    }
+
     /** Un calcul en cours : il retient ce qu'il est en train de placer, pour arrêter une boucle. */
     private static final class Context implements MotionContext {
         private final Snapshot universe;
         private final double time;
         private final List<Id> resolving;
         private final Set<Id> loops;
+        /** Nulle : rien n'est gardé d'un appel à l'autre. */
+        private final Memory memory;
 
         /** @param loops reçoit les astres pris dans une boucle ; nul quand on ne les compte pas */
         Context(Snapshot universe, double time, Set<Id> loops) {
-            this(universe, time, loops, new ArrayList<>());
+            this(universe, time, loops, null);
         }
 
-        private Context(Snapshot universe, double time, Set<Id> loops, List<Id> resolving) {
+        Context(Snapshot universe, double time, Set<Id> loops, Memory memory) {
+            this(universe, time, loops, memory, new ArrayList<>());
+        }
+
+        private Context(Snapshot universe, double time, Set<Id> loops, Memory memory, List<Id> resolving) {
             this.universe = universe;
             this.time = time;
             this.loops = loops;
+            this.memory = memory;
             this.resolving = resolving;
         }
 
@@ -435,7 +571,7 @@ public final class Universes {
 
         @Override
         public MotionContext at(double other) {
-            return new Context(universe, other, loops, resolving);
+            return new Context(universe, other, loops, null, resolving);
         }
 
         @Override
@@ -454,8 +590,29 @@ public final class Universes {
             if (law == null) {
                 return Optional.empty();
             }
+            if (memory == null) {
+                return place(id, law);
+            }
+            Optional<Pose> known = memory.placed.get(id);
+            if (known != null) {
+                return known;
+            }
+            if (resolving.isEmpty()) {
+                memory.cut = false;
+            }
+            Optional<Pose> pose = place(id, law);
+            if (resolving.isEmpty() || !memory.cut) {
+                memory.placed.put(id, pose);
+            }
+            return pose;
+        }
+
+        private Optional<Pose> place(Id id, Function<MotionContext, Pose> law) {
             int seen = resolving.indexOf(id);
             if (seen >= 0) {
+                if (memory != null) {
+                    memory.cut = true;
+                }
                 if (loops != null) {
                     loops.addAll(resolving.subList(seen, resolving.size()));
                 }

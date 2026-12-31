@@ -46,22 +46,25 @@ final class EngineTypes {
 
     private static DestinationType type(Id id, Function<String, Optional<Anchor>> anchor,
             Function<String, Label> name) {
-        return new DestinationType() {
-            @Override
-            public Id id() {
-                return id;
-            }
+        return new Lasting(id, anchor, name);
+    }
 
-            @Override
-            public Optional<Anchor> anchor(String key, MotionContext context) {
-                return anchor.apply(key);
-            }
+    /** Un lieu du moteur : son ancrage ne dépend que de l'univers, pas de l'instant. */
+    record Lasting(Id id, Function<String, Optional<Anchor>> where, Function<String, Label> named)
+            implements DestinationType {
+        Optional<Anchor> anchor(String key) {
+            return where.apply(key);
+        }
 
-            @Override
-            public Label name(String key) {
-                return name.apply(key);
-            }
-        };
+        @Override
+        public Optional<Anchor> anchor(String key, MotionContext context) {
+            return anchor(key);
+        }
+
+        @Override
+        public Label name(String key) {
+            return named.apply(key);
+        }
     }
 
     private static Optional<Body> body(String key) {

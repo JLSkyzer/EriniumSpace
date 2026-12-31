@@ -25,6 +25,7 @@ import fr.eriniumgroup.space.core.storage.RecordBackend;
 import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.StorageBackend;
 import fr.eriniumgroup.space.core.universe.BodyLayers;
+import fr.eriniumgroup.space.core.universe.MotionCache;
 import fr.eriniumgroup.space.core.universe.Universes;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import java.io.File;
@@ -91,6 +92,10 @@ public final class SpaceServer {
     private final OwnershipImpl ownership;
     private final ObjectServiceImpl objects;
     private final Places places;
+    private final MotionCache laws;
+    private IndexFeeder feeder;
+    private SpatialServiceImpl spatial;
+    private long spatialNanos;
     private final Transits transits;
     private final VesselServiceImpl vessels;
     private final Atmospheres atmospheres;
@@ -152,6 +157,10 @@ public final class SpaceServer {
         this.api = new ApiImpl(this);
         this.ownership = new OwnershipImpl(this);
         this.places = new Places(this);
+        // Avant tout ce qui range des choses : chaque registre lui dit ce qui change.
+        this.laws = new MotionCache(EriniumSpace.registrations().motions());
+        this.feeder = new IndexFeeder(this, laws);
+        this.spatial = new SpatialServiceImpl(this, feeder);
         this.transits = new Transits(server);
         this.atmospheres = new Atmospheres(this);
         this.vessels = new VesselServiceImpl(this);
@@ -515,6 +524,36 @@ public final class SpaceServer {
         return flights;
     }
 
+    /** Les lois déjà lues, une par chose. */
+    MotionCache laws() {
+        return laws;
+    }
+
+    IndexFeeder feeder() {
+        return feeder;
+    }
+
+    SpatialServiceImpl spatial() {
+        return spatial;
+    }
+
+    /** Comme un redémarrage pour les recherches dans l'espace : {@code spatial.index} est relu, rien n'est rangé. */
+    public void restartSpatial() {
+        feeder = new IndexFeeder(this, laws);
+        spatial = new SpatialServiceImpl(this, feeder);
+    }
+
+    /** Combien de choses sont rangées pour les recherches ; zéro tant que personne n'a cherché, ou sans moteur. */
+    public static int spatialSize() {
+        SpaceServer space = current;
+        return space == null ? 0 : space.feeder.size();
+    }
+
+    /** Ce qu'a coûté le dernier entretien de l'index, en nanosecondes. */
+    public long spatialNanos() {
+        return spatialNanos;
+    }
+
     ZoneServiceImpl zones() {
         return zones;
     }
@@ -522,6 +561,7 @@ public final class SpaceServer {
     /** Comme un redémarrage pour les zones : relues de la sauvegarde, personne n'est encore dedans. */
     public void restartZones() {
         zones = new ZoneServiceImpl(this);
+        feeder.forget();
         volumes = new VolumeServiceImpl(this);
     }
 
@@ -618,6 +658,7 @@ public final class SpaceServer {
         // Les fichiers écartés ou les composants gardés ont pu changer même si l'univers est le même.
         publish(universe.universe());
         zones.dataReloaded();
+        feeder.forget();
     }
 
     /** Pose l'heure : la sauvegarde, les clients et les événements la suivent. */
@@ -657,6 +698,10 @@ public final class SpaceServer {
         @Override
         public void changed(fr.eriniumgroup.space.core.bodies.Universe snapshot, Universes.Changes changes) {
             publish(snapshot);
+            // Le premier univers se lit avant que quoi que ce soit n'existe pour le chercher.
+            if (feeder != null) {
+                feeder.universeChanged(changes);
+            }
             // Un auditeur qui lève ne doit ni défaire le changement ni arrêter le serveur.
             guard("universe listeners", () -> MinecraftForge.EVENT_BUS.post(new UniverseChangedEvent(snapshot,
                     changes.added(), changes.removed(), changes.changed())));
@@ -665,6 +710,9 @@ public final class SpaceServer {
         @Override
         public void restored(fr.eriniumgroup.space.core.bodies.Universe snapshot) {
             publish(snapshot);
+            if (feeder != null) {
+                feeder.forget();
+            }
         }
 
         @Override
@@ -741,6 +789,9 @@ public final class SpaceServer {
         guard("procedural universe", () -> procedural.tick(ticks));
         guard("surfaces", () -> surfaces.tick(ticks));
         guard("storage", () -> simulation.tick(0.05));
+        long sorting = System.nanoTime();
+        guard("searches in space", feeder::tick);
+        spatialNanos = System.nanoTime() - sorting;
         guard("world time and weather", () -> {
             long began = System.nanoTime();
             levels.tick(server.getTickCount());

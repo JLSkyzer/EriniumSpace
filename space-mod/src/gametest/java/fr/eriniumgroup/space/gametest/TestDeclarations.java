@@ -226,6 +226,7 @@ public final class TestDeclarations {
         EnvironmentGameTests.declare(event);
         AxionEnvironmentGameTests.declare(event);
         ZoneGameTests.declare(event);
+        SpatialGameTests.declare(event);
         VolumeGameTests.declare(event);
         EnvironmentApplyGameTests.declare(event);
         SkyGameTests.declare(event);

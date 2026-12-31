@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.api.zones;
 
 import fr.eriniumgroup.space.api.DataType;
 import fr.eriniumgroup.space.api.environment.Environment;
+import fr.eriniumgroup.space.api.spatial.PhysicalProfile;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import net.minecraft.core.BlockPos;
@@ -174,5 +175,17 @@ public interface ZoneType extends DataType {
      * @param entity l'entité
      */
     default void onEntityTick(Zone zone, Entity entity) {
+    }
+
+    /**
+     * {@return what a zone is made of: its shape, its mass, what it meets} By default nothing, and searches then see a
+     * ball that holds the whole zone.
+     *
+     * <p>Kept until the zone is written, or {@code SpatialService.refresh} is called. It must not search space.
+     *
+     * @param zone the zone
+     */
+    default PhysicalProfile physics(Zone zone) {
+        return PhysicalProfile.NONE;
     }
 }

@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.api.objects;
 
 import fr.eriniumgroup.space.api.DataType;
+import fr.eriniumgroup.space.api.spatial.PhysicalProfile;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -44,5 +45,17 @@ public interface SpaceObjectType extends DataType {
      * @param object l'objet
      */
     default void expired(MinecraftServer server, SpaceObject object) {
+    }
+
+    /**
+     * {@return what an object is made of: its shape, its mass, what it meets} By default nothing, and searches then see
+     * a ball of the radius given by {@link #radius}.
+     *
+     * <p>Kept until the object is written, or {@code SpatialService.refresh} is called. It must not search space.
+     *
+     * @param object the object
+     */
+    default PhysicalProfile physics(SpaceObject object) {
+        return PhysicalProfile.NONE;
     }
 }

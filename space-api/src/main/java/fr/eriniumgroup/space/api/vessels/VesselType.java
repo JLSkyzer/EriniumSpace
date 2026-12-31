@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.api.vessels;
 import fr.eriniumgroup.space.api.DataType;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.ownership.Actions;
+import fr.eriniumgroup.space.api.spatial.PhysicalProfile;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
@@ -206,5 +207,18 @@ public interface VesselType extends DataType {
      * @param vessel le véhicule, à l'arrêt à sa destination, ou dans le monde si elle est une surface
      */
     default void arrived(MinecraftServer server, Vessel vessel) {
+    }
+
+    /**
+     * {@return what a vessel is made of: its shape, its mass, what it meets} By default nothing, and searches then see
+     * a point.
+     *
+     * <p>Kept until the vessel is written (the moves of a flight do not count) or {@code SpatialService.refresh} is
+     * called. It must not search space.
+     *
+     * @param vessel the vessel
+     */
+    default PhysicalProfile physics(Vessel vessel) {
+        return PhysicalProfile.NONE;
     }
 }

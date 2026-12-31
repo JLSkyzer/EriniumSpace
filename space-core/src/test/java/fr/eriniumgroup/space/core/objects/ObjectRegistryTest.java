@@ -14,18 +14,22 @@ import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.spatialindex.FrameIndex;
+import fr.eriniumgroup.space.core.spatialindex.LiveIndex;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.RecordStore;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -43,23 +47,15 @@ class ObjectRegistryTest {
 
     /** Les repères que les essais font bouger. */
     private final Map<Ref, SpacePos> frames = new HashMap<>();
-    private int framesAsked;
     private int positionsAsked;
+    /** Le rayon d'une sonde ; une roche est un point. */
+    private double probeRadius = 50;
 
-    private final ObjectRegistry.Rules rules = new ObjectRegistry.Rules() {
-        @Override
-        public int motionVersion(Id law) {
-            return law.equals(Motion.FIXED) || law.equals(Motion.KEPLER) ? 0 : -1;
-        }
-
-        @Override
-        public double radius(FreeObject object) {
-            return object.type().equals(PROBE) ? 50 : 0;
-        }
-    };
+    private static final ToIntFunction<Id> LAWS =
+            law -> law.equals(Motion.FIXED) || law.equals(Motion.KEPLER) ? 0 : -1;
 
     private ObjectRegistry open() throws IOException {
-        return new ObjectRegistry(RecordStore.open(dir), 100, rules);
+        return new ObjectRegistry(RecordStore.open(dir), LAWS);
     }
 
     private static FreeObject at(Id system, double x) {
@@ -77,18 +73,50 @@ class ObjectRegistryTest {
         return frames.get(ref);
     }
 
-    private List<FreeObject> near(ObjectRegistry registry, SpacePos centre, double radius) {
-        return registry.within(centre, radius, type -> true, ref -> {
-            framesAsked++;
-            return Optional.ofNullable(frame(ref)).map(Pose::at);
-        }, anchor -> {
-            positionsAsked++;
-            // Les essais n'ont besoin que des décalages fixes.
-            SpacePos around = frame(anchor.around());
-            String params = anchor.motion().params();
-            double x = params.equals("{}") ? 0 : Double.parseDouble(params.substring(5, params.indexOf(',')));
-            return Optional.ofNullable(around).map(p -> Pose.at(p.plus(new Vec3d(x, 0, 0))));
+    /** Les essais n'ont besoin que des décalages fixes. */
+    private static Vec3d offset(FreeObject object) {
+        String params = object.anchor().motion().params();
+        return new Vec3d(params.equals("{}") ? 0 : Double.parseDouble(params.substring(5, params.indexOf(','))), 0, 0);
+    }
+
+    private double radius(FreeObject object) {
+        return object.type().equals(PROBE) ? probeRadius : 0;
+    }
+
+    /** L'index des recherches, tenu à jour par ce que le registre annonce, comme le serveur les relie. */
+    private LiveIndex indexed(ObjectRegistry registry) {
+        LiveIndex index = new LiveIndex(new FrameIndex(), new LiveIndex.Source() {
+            @Override
+            public Collection<Ref> all() {
+                return registry.all().stream().map(object -> Ref.object(object.id())).toList();
+            }
+
+            @Override
+            public Optional<LiveIndex.Place> place(Ref ref) {
+                return registry.get(UUID.fromString(ref.key())).map(object ->
+                        new LiveIndex.Place(object.anchor().around(), offset(object), radius(object), 0));
+            }
+
+            @Override
+            public void problem(String what, RuntimeException cause) {
+                throw new AssertionError(what, cause);
+            }
         });
+        registry.onChange(id -> index.changed(Ref.object(id)));
+        return index;
+    }
+
+    private final Map<ObjectRegistry, LiveIndex> indexes = new HashMap<>();
+
+    /** Ce que l'index propose, jugé à la vraie place : le rayon de l'objet compte. */
+    private List<FreeObject> near(ObjectRegistry registry, SpacePos centre, double radius) {
+        LiveIndex index = indexes.computeIfAbsent(registry, this::indexed);
+        return index.near(centre, radius, 0, 1, ref -> Optional.ofNullable(frame(ref)).map(Pose::at)).stream()
+                .map(ref -> registry.get(UUID.fromString(ref.key())).orElseThrow()).filter(object -> {
+                    positionsAsked++;
+                    return frame(object.anchor().around()).plus(offset(object)).distanceTo(centre)
+                            <= radius + radius(object);
+                }).toList();
     }
 
     private static Set<UUID> ids(List<FreeObject> objects) {
@@ -114,13 +142,11 @@ class ObjectRegistryTest {
     }
 
     @Test
-    void theRadiusOfAnObjectCountsAndTypesAreFiltered() throws IOException {
+    void theRadiusOfAnObjectCounts() throws IOException {
         ObjectRegistry registry = open();
         FreeObject probe = registry.add(object(PROBE, new Anchor(Ref.system(SOL), Motion.fixed(140, 0, 0)),
                 Double.POSITIVE_INFINITY));
         assertEquals(Set.of(probe.id()), ids(near(registry, sol(0), 100)));
-        assertTrue(registry.within(sol(0), 1000, ROCK::equals, ref -> Optional.of(Pose.at(sol(0))),
-                anchor -> Optional.of(Pose.at(sol(0)))).isEmpty());
         assertThrows(IllegalArgumentException.class, () -> near(registry, sol(0), -1));
     }
 
@@ -142,17 +168,8 @@ class ObjectRegistryTest {
     /** Un objet immense élargit toutes les recherches de son système : elles rendent quand même la main. */
     @Test
     void anImmenseObjectDoesNotStopTheSearchesOfItsSystem() throws IOException {
-        ObjectRegistry registry = new ObjectRegistry(RecordStore.open(dir), 100, new ObjectRegistry.Rules() {
-            @Override
-            public int motionVersion(Id law) {
-                return 0;
-            }
-
-            @Override
-            public double radius(FreeObject object) {
-                return object.type().equals(PROBE) ? Double.POSITIVE_INFINITY : 0;
-            }
-        });
+        ObjectRegistry registry = open();
+        probeRadius = Double.POSITIVE_INFINITY;
         FreeObject immense = registry.add(object(PROBE, new Anchor(Ref.system(SOL), Motion.fixed(1e9, 0, 0)),
                 Double.POSITIVE_INFINITY));
         registry.add(at(SOL, 1_000));
@@ -205,7 +222,7 @@ class ObjectRegistryTest {
     @Test
     void everythingSurvivesAReopenAndWhatIsUnreadableIsLeftAlone() throws IOException {
         RecordStore store = RecordStore.open(dir);
-        ObjectRegistry registry = new ObjectRegistry(store, 100, rules);
+        ObjectRegistry registry = new ObjectRegistry(store, LAWS);
         FreeObject kept = registry.add(new FreeObject(UUID.randomUUID(), Id.parse("gone:thing"),
                 new Anchor(Ref.system(SOL), Motion.fixed(1, 2, 3)), Owner.team("red"), new Blob(7, new byte[] {4}),
                 90));
@@ -213,7 +230,7 @@ class ObjectRegistryTest {
         store.commit(new Transaction().put(broken, new byte[] {0, 0, 0, 99}));
 
         RecordStore again = RecordStore.open(dir);
-        ObjectRegistry reopened = new ObjectRegistry(again, 100, rules);
+        ObjectRegistry reopened = new ObjectRegistry(again, LAWS);
         FreeObject back = reopened.get(kept.id()).orElseThrow();
         assertEquals(kept.withAnchor(new Anchor(Ref.system(SOL),
                 new Motion(Motion.FIXED, kept.anchor().motion().params(), 0))), back);
@@ -225,7 +242,7 @@ class ObjectRegistryTest {
     void anAbandonedBatchLeavesTheObjectsAsTheyWere() throws IOException {
         fr.eriniumgroup.space.core.storage.CachedStore store = new fr.eriniumgroup.space.core.storage.CachedStore(
                 fr.eriniumgroup.space.core.storage.RecordBackend.open(dir), Runnable::run);
-        ObjectRegistry registry = new ObjectRegistry(store, 100, rules);
+        ObjectRegistry registry = new ObjectRegistry(store, LAWS);
         FreeObject removed = registry.add(at(SOL, 10));
         FreeObject moved = registry.add(object(PROBE,
                 new Anchor(Ref.system(SOL), Motion.fixed(20, 0, 0)), 50));

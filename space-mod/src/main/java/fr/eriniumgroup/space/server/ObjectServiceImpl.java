@@ -19,6 +19,8 @@ import fr.eriniumgroup.space.core.motion.MotionType;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.objects.FreeObject;
 import fr.eriniumgroup.space.core.objects.ObjectRegistry;
+import fr.eriniumgroup.space.core.spatial.Sweep;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -42,24 +44,26 @@ final class ObjectServiceImpl implements ObjectService {
 
     ObjectServiceImpl(SpaceServer space) {
         this.space = space;
-        this.registry = new ObjectRegistry(space.simulation().store(), SpaceConfig.OBJECT_SECTOR_SIZE.get(),
-                new Rules());
+        this.registry = new ObjectRegistry(space.simulation().store(),
+                law -> types.motions().type(law).map(MotionType::version).orElse(-1));
+        registry.onChange(id -> space.feeder().changed(Ref.object(id), registry.get(id).isEmpty()));
         registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
         registry.all().forEach(this::upgrade);
     }
 
-    private final class Rules implements ObjectRegistry.Rules {
-        @Override
-        public int motionVersion(Id law) {
-            return types.motions().type(law).map(MotionType::version).orElse(-1);
-        }
+    /** Le rayon que donne le type de cet objet ; un point si son mod est absent. */
+    double radius(UUID id) {
+        FreeObject object = registry.get(id).orElse(null);
+        SpaceObjectType type = object == null ? null : types.objectTypes.get(object.type()).orElse(null);
+        return type == null ? 0 : ModCalls.ask("radius of " + type.id(), 0.0, () -> type.radius(view(object)));
+    }
 
-        @Override
-        public double radius(FreeObject object) {
-            return types.objectTypes.get(object.type())
-                    .map(type -> ModCalls.ask("radius of " + type.id(), 0.0, () -> type.radius(view(object))))
-                    .orElse(0.0);
-        }
+    Optional<FreeObject> record(UUID id) {
+        return registry.get(id);
+    }
+
+    Collection<FreeObject> records() {
+        return registry.all();
     }
 
     /** Au chargement : les données écrites par une version plus ancienne du mod sont converties. */
@@ -140,10 +144,32 @@ final class ObjectServiceImpl implements ObjectService {
         onServerThread();
         Objects.requireNonNull(centre, "centre");
         Objects.requireNonNull(types, "types");
-        MotionContext context = space.places().context(now());
-        return registry.within(centre, radius, types, context::poseOf,
-                anchor -> Optional.ofNullable(this.types.motions().at(anchor, context))).stream()
-                .map(ObjectServiceImpl::view).toList();
+        if (!(radius >= 0)) {
+            throw new IllegalArgumentException("a radius must be zero or more: " + radius);
+        }
+        if (registry.isEmpty()) {
+            return List.of();
+        }
+        IndexFeeder feeder = space.feeder();
+        // Demandé par ce qui dit où sont les choses, l'index ne peut pas répondre : tout est regardé.
+        List<Ref> near = feeder.busy() ? registry.all().stream().map(object -> Ref.object(object.id())).toList()
+                : feeder.near(centre, radius);
+        MotionContext context = space.places().context(now()).remembering();
+        List<SpaceObject> found = new ArrayList<>();
+        for (Ref ref : near) {
+            FreeObject object = ref.kind().equals(Ref.OBJECT) ? registry.get(UUID.fromString(ref.key())).orElse(null)
+                    : null;
+            if (object == null || !types.test(object.type())) {
+                continue;
+            }
+            IndexFeeder.Known known = feeder.known(ref);
+            Pose pose = known == null ? null : context.poseOf(ref).orElse(null);
+            if (pose != null && pose.position().system().equals(centre.system())
+                    && Sweep.between(centre, pose.position()).length() <= radius + known.typeRadius) {
+                found.add(view(object));
+            }
+        }
+        return List.copyOf(found);
     }
 
     @Override
@@ -185,7 +211,8 @@ final class ObjectServiceImpl implements ObjectService {
 
     /** La pose d'un objet, pour tout ce qui s'y réfère. */
     Optional<Pose> pose(UUID id, MotionContext context) {
-        return registry.get(id).flatMap(object -> Optional.ofNullable(types.motions().at(object.anchor(), context)));
+        return registry.get(id)
+                .flatMap(object -> Optional.ofNullable(space.laws().at(Ref.object(id), object.anchor(), context)));
     }
 
     /** Vrai si un objet est placé autour de cet astre. */

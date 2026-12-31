@@ -22,6 +22,7 @@ import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.spaceevents.EventCondition;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
+import fr.eriniumgroup.space.api.spatial.PhysicalProfileRule;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.api.storage.TableMigration;
 import fr.eriniumgroup.space.api.vessels.AtmosphereDragRule;
@@ -47,6 +48,7 @@ import fr.eriniumgroup.space.core.environment.SolarLaw;
 import fr.eriniumgroup.space.core.flight.FlightZone;
 import fr.eriniumgroup.space.core.motion.MotionType;
 import fr.eriniumgroup.space.core.regions.CellSpace;
+import fr.eriniumgroup.space.core.spatial.SpatialIndexFactory;
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.fml.event.IModBusEvent;
 
@@ -315,6 +317,21 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param rule la règle
      */
     public abstract void dominanceRule(DominanceRule rule);
+
+    /**
+     * Adds a rule that changes the body of things, those of other mods included: see {@link PhysicalProfileRule}.
+     *
+     * @param rule the rule
+     */
+    public abstract void physicalProfile(PhysicalProfileRule rule);
+
+    /**
+     * Declares a way of sorting space for searches. It serves when the setting {@code spatial.index} names it. If it
+     * throws while the server runs, the error is logged and the plainest index of the engine takes its place.
+     *
+     * @param factory what makes it
+     */
+    public abstract void spatialIndex(SpatialIndexFactory factory);
 
     /**
      * Déclare un fournisseur de surface : ce qui fabrique le monde d'une surface d'astre à la place du modèle de data pack.

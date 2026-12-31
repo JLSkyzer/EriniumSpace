@@ -5,7 +5,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Désigne une chose qui a une pose : astre, système, véhicule, objet, région ; ou un monde de Minecraft, pour les
+ * Désigne une chose qui a une pose : astre, système, véhicule, objet, région, zone ; ou un monde de Minecraft, pour les
  * zones.
  *
  * @param kind le genre de chose
@@ -22,6 +22,8 @@ public record Ref(Id kind, String key) {
     public static final Id OBJECT = new Id("eriniumspace", "object");
     /** Une région ; la clé est son UUID. */
     public static final Id REGION = new Id("eriniumspace", "region");
+    /** Une zone ; la clé est son UUID. Celle d'un monde n'a pas de place dans l'univers. */
+    public static final Id ZONE = new Id("eriniumspace", "zone");
     /**
      * Un monde de Minecraft, pour les zones : la clé est l'identifiant de sa dimension et les décalages sont des blocs.
      * Ce monde n'a pas de place dans l'univers : rien d'autre qu'une zone ne s'y ancre.
@@ -85,6 +87,15 @@ public record Ref(Id kind, String key) {
      */
     public static Ref region(UUID id) {
         return new Ref(REGION, id.toString());
+    }
+
+    /**
+     * {@return la référence d'une zone}
+     *
+     * @param id la zone
+     */
+    public static Ref zone(UUID id) {
+        return new Ref(ZONE, id.toString());
     }
 
     /**

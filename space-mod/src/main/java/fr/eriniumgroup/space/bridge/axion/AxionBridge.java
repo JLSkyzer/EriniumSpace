@@ -15,6 +15,7 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.vessels.ForwardingPilotableBody;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Pose;
@@ -313,6 +314,11 @@ public final class AxionBridge {
             under = dressed.delegate();
         }
         return under;
+    }
+
+    /** {@return vrai si la place de ce corps est celle que le moteur calcule, sans rien demander à un mod} */
+    public static boolean placedByEngine(VesselBody body) {
+        return body instanceof AxionBody;
     }
 
     /** {@return vrai si ce corps est un engin d'AxionEngine dont la traînée se règle} */

@@ -13,7 +13,7 @@ import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Où sont les véhicules, les objets, les régions et les lieux : ce qu'il faut pour placer n'importe quoi. */
+/** Où sont les véhicules, les objets, les régions, les zones et les lieux : ce qu'il faut pour placer n'importe quoi. */
 final class Places implements SpaceContext.Places {
     private final SpaceServer space;
 
@@ -35,6 +35,9 @@ final class Places implements SpaceContext.Places {
         }
         if (ref.kind().equals(Ref.OBJECT)) {
             return uuid(ref).flatMap(id -> space.objects().pose(id, context));
+        }
+        if (ref.kind().equals(Ref.ZONE)) {
+            return uuid(ref).flatMap(id -> space.zones().pose(id, context));
         }
         return Optional.empty();
     }

@@ -11,6 +11,7 @@ import fr.eriniumgroup.space.api.ownership.OwnershipService;
 import fr.eriniumgroup.space.api.regions.RegionService;
 import fr.eriniumgroup.space.api.surfaces.SurfaceService;
 import fr.eriniumgroup.space.api.spaceevents.EventService;
+import fr.eriniumgroup.space.api.spatial.SpatialService;
 import fr.eriniumgroup.space.api.storage.SpaceStorage;
 import fr.eriniumgroup.space.api.structures.StructureService;
 import fr.eriniumgroup.space.api.transit.TransitService;
@@ -145,6 +146,9 @@ public interface SpaceService {
 
     /** {@return les zones : des volumes avec un effet, et qui est dedans} */
     fr.eriniumgroup.space.api.zones.ZoneService zones();
+
+    /** {@return searches in space: what is near, what a line meets, what hides what} */
+    SpatialService spatial();
 
     /**
      * {@return la graine de l'univers, écrite une fois à la création du monde de jeu ; les graines des mondes en sont

@@ -55,7 +55,8 @@ public final class Settings {
             SpaceConfig.EVENT_RESTART_GRACE, SpaceConfig.EVENT_SCENARIO_RETRY, SpaceConfig.AXION_RADIAL_SAMPLE_TICKS,
             SpaceConfig.AXION_RADIAL_LEAD_TICKS,
             SpaceConfig.SOLAR_LAW, SpaceConfig.SOLAR_ACTIVITY, SpaceConfig.SOLAR_PERIOD, SpaceConfig.SOLAR_STARS,
-            SpaceConfig.SOLAR_RADIATION_GAIN, SpaceConfig.SOLAR_TEMPERATURE, SpaceConfig.WEATHER_AXION);
+            SpaceConfig.SOLAR_RADIATION_GAIN, SpaceConfig.SOLAR_TEMPERATURE, SpaceConfig.WEATHER_AXION,
+            SpaceConfig.SPATIAL_INDEX, SpaceConfig.SPATIAL_REFRESH_TICKS);
     private static final Map<Setting<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean detached;
 

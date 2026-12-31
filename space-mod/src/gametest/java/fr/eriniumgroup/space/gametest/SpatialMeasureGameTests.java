@@ -20,6 +20,7 @@ import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.core.universe.Motions;
 import fr.eriniumgroup.space.core.universe.Universes;
+import fr.eriniumgroup.space.server.SpaceServer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -33,6 +34,7 @@ import java.util.function.LongSupplier;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -157,6 +159,16 @@ public final class SpatialMeasureGameTests {
                         return read.apply(context);
                     };
                 }
+
+                @Override
+                public double maxSpeed(Motion motion) {
+                    return real.maxSpeed(motion);
+                }
+
+                @Override
+                public DistanceRange distance(Motion motion) {
+                    return real.distance(motion);
+                }
             });
         }
         return motions;
@@ -247,7 +259,9 @@ public final class SpatialMeasureGameTests {
         log("M3 %d objects %s made in %.0f ms (%d were there before)", count, how, (System.nanoTime() - start) / 1e6,
                 before);
         try {
+            start = System.nanoTime();
             int near = space.objects().within(centre, 10_000, type -> true).size();
+            log("M3 first search after %d objects %s were made: %.1f ms", count, how, (System.nanoTime() - start) / 1e6);
             int all = space.objects().within(centre, Double.POSITIVE_INFINITY, type -> true).size();
             helper.assertTrue(near >= count / 100 && near < count && all >= count,
                     how + ": " + near + " within 10 km, " + all + " in the whole system");
@@ -259,6 +273,60 @@ public final class SpatialMeasureGameTests {
             space.storage().batch(Durability.DEFERRED, batch -> made.forEach(id -> space.objects().remove(id)));
         }
         helper.assertTrue(space.objects().all().size() == before, "objects left behind");
+    }
+
+    /** Ce que l'index coûte à chaque tick une fois réveillé, puis la première recherche d'un tick. */
+    @GameTest(template = "empty", batch = "spatialMeasureUpkeep", timeoutTicks = 2000)
+    public static void measureTheUpkeep(GameTestHelper helper) {
+        if (idle(helper)) {
+            return;
+        }
+        SpaceService space = SpaceApi.require(helper.getLevel().getServer());
+        Settings.reset();
+        SpacePos centre = SpacePos.origin(StarSystem.DEFAULT).plus(new Vec3d(FAR, 0, 0));
+        Ref star = Ref.body(new Id(EriniumSpace.ID, "sun"));
+        List<UUID> made = new ArrayList<>();
+        List<Double> upkeep = new ArrayList<>();
+        List<Double> searches = new ArrayList<>();
+        Random random = new Random(7);
+        GameTestSequence sequence = helper.startSequence();
+        upkeep(sequence, space, "10000 fixed objects", centre, made, upkeep, searches, i -> new Anchor(SYSTEM,
+                Motion.fixed(FAR + spread(random, 1e8), spread(random, 1e8), spread(random, 1e8))));
+        upkeep(sequence, space, "10000 orbiting objects", centre, made, upkeep, searches, i -> new Anchor(star,
+                orbit(1e8 + random.nextDouble() * 1e10, random.nextDouble() * 6, 1e6)));
+        sequence.thenSucceed();
+    }
+
+    private static void upkeep(GameTestSequence sequence, SpaceService space, String what, SpacePos centre, List<UUID> made,
+            List<Double> upkeep, List<Double> searches, IntFunction<Anchor> places) {
+        sequence.thenExecute(() -> {
+            space.storage().batch(Durability.DEFERRED, batch -> {
+                for (int i = 0; i < 10_000; i++) {
+                    made.add(space.objects().spawn(TestDeclarations.PROBE, places.apply(i), new CompoundTag(),
+                            Double.POSITIVE_INFINITY).id());
+                }
+            });
+            space.objects().within(centre, 10_000, type -> true);
+        }).thenIdle(200).thenExecuteFor(200, () -> {
+            upkeep.add(SpaceServer.get().spatialNanos() / 1e3);
+            long start = System.nanoTime();
+            space.objects().within(centre, 10_000, type -> true);
+            searches.add((System.nanoTime() - start) / 1e3);
+        }).thenExecute(() -> {
+            log("M4 upkeep of one tick, %s, %d sorted: %s", what, SpaceServer.spatialSize(), spread(upkeep));
+            log("M4 first search of a tick, 10 km, %s: %s", what, spread(searches));
+            space.storage().batch(Durability.DEFERRED, batch -> made.forEach(id -> space.objects().remove(id)));
+            made.clear();
+            upkeep.clear();
+            searches.clear();
+        }).thenIdle(2);
+    }
+
+    private static String spread(List<Double> samples) {
+        double[] sorted = samples.stream().mapToDouble(Double::doubleValue).sorted().toArray();
+        return String.format(Locale.ROOT, "median %.1f us (min %.1f, p95 %.1f, max %.1f; %d ticks)",
+                sorted[sorted.length / 2], sorted[0], sorted[sorted.length * 95 / 100], sorted[sorted.length - 1],
+                sorted.length);
     }
 
     @GameTest(template = "empty", batch = "spatialMeasureZones", timeoutTicks = 200)

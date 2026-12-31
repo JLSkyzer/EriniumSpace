@@ -119,6 +119,9 @@ final class Visibility {
             if (ref.kind().equals(Ref.OBJECT)) {
                 return space.objects().get(id).map(this::object).orElse(false);
             }
+            if (ref.kind().equals(Ref.ZONE)) {
+                return space.zones().get(id).map(this::zone).orElse(false);
+            }
             return ref.kind().equals(Ref.REGION) && space.regions().get(id).map(this::region).orElse(false);
         }
 

@@ -20,9 +20,11 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 
 /**
@@ -52,6 +54,8 @@ public final class RegionRegistry {
     private final Map<Id, Dimension> dimensions = new HashMap<>();
     private final List<Notice> problems = new ArrayList<>();
     private long revision;
+    private Consumer<UUID> onChange = id -> {
+    };
 
     /** @param lawVersion la version actuelle d'une loi de mouvement, pour les ancrages écrits */
     public RegionRegistry(Records store, ToIntFunction<Id> lawVersion) {
@@ -67,6 +71,14 @@ public final class RegionRegistry {
                 }
             });
         }
+    }
+
+    /**
+     * À qui dire qu'une région vient d'être créée, changée ou retirée, lot abandonné compris. Il ne fait que le noter : le
+     * registre est au milieu de son travail.
+     */
+    public void onChange(Consumer<UUID> listener) {
+        onChange = Objects.requireNonNull(listener, "listener");
     }
 
     public List<Notice> problems() {
@@ -162,6 +174,7 @@ public final class RegionRegistry {
             unindex(region);
             revision++;
             store.commit(new Transaction().remove(key(id)));
+            onChange.accept(id);
         }
     }
 
@@ -179,6 +192,7 @@ public final class RegionRegistry {
         remember(region.id());
         index(region);
         store.commit(new Transaction().put(key(region.id()), bytes));
+        onChange.accept(region.id());
         return region;
     }
 
@@ -194,6 +208,7 @@ public final class RegionRegistry {
                 index(before);
             }
             revision++;
+            onChange.accept(id);
         });
     }
 

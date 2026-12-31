@@ -25,10 +25,12 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Les véhicules du serveur et leur sauvegarde. Un enregistrement illisible, ou écrit par un moteur plus récent, est
@@ -64,6 +66,8 @@ public final class Fleet {
     private final Map<UUID, Passage> passages = new HashMap<>();
     private final Map<UUID, Convoy> convoys = new HashMap<>();
     private final List<Notice> problems = new ArrayList<>();
+    private Consumer<UUID> onChange = id -> {
+    };
 
     public Fleet(Records store, SaveRules rules) {
         this.store = store;
@@ -251,6 +255,14 @@ public final class Fleet {
         return abandoned.contains(body);
     }
 
+    /**
+     * À qui dire qu'un véhicule vient d'être créé, changé ou retiré, lot abandonné compris. Il ne fait que le noter : le
+     * registre est au milieu de son travail.
+     */
+    public void onChange(Consumer<UUID> listener) {
+        onChange = Objects.requireNonNull(listener, "listener");
+    }
+
     public List<Notice> problems() {
         return List.copyOf(problems);
     }
@@ -314,6 +326,7 @@ public final class Fleet {
                 changes.put(new Key(ABANDONED, body.toString().substring(0, 1), body.toString()), new byte[0]);
             }
             store.commit(changes);
+            onChange.accept(id);
         }
     }
 
@@ -370,6 +383,7 @@ public final class Fleet {
         store.commit(new Transaction().put(key(vessel.id()), Wire.bytes(out -> encode(out, vessel))));
         remember(vessel.id());
         index(vessel);
+        onChange.accept(vessel.id());
         return vessel;
     }
 
@@ -386,6 +400,7 @@ public final class Fleet {
             } else {
                 index(before);
             }
+            onChange.accept(id);
         });
     }
 

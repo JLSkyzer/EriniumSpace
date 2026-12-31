@@ -123,6 +123,7 @@ final class RegionServiceImpl implements RegionService {
         this.space = space;
         this.registry = new RegionRegistry(space.simulation().store(),
                 law -> types.motions().type(law).map(MotionType::version).orElse(-1));
+        registry.onChange(id -> space.feeder().changed(Ref.region(id), registry.get(id).isEmpty()));
         this.cells = new CellAllocator(space.simulation().store());
         registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
         cells.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
@@ -676,7 +677,7 @@ final class RegionServiceImpl implements RegionService {
     /** La pose d'une région ancrée, pour tout ce qui s'y réfère. */
     Optional<Pose> pose(UUID id, MotionContext context) {
         return registry.get(id).flatMap(region -> region.anchorIfAny())
-                .flatMap(anchor -> Optional.ofNullable(types.motions().at(anchor, context)));
+                .flatMap(anchor -> Optional.ofNullable(space.laws().at(Ref.region(id), anchor, context)));
     }
 
     /** Vrai si une région est placée autour de cet astre. */

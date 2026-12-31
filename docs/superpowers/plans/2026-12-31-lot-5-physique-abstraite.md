@@ -217,8 +217,8 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 
 **Nourrir l'index :** une entrée vaut `refreshTicks`, avec une marge `maxSpeed × durée d'univers`. `fixed` autour d'un astre : marge `ω × décalage` ; autour d'un véhicule : boule centrée sur lui, car il pivote sans prévenir. Vitesse inconnue, `Flying`, `Driven`, `Travelling`, `Custom` : remis à chaque tick. Les autres sont remis par tranches, un vingtième par tick. Un saut d'heure, un changement de vitesse du temps, un univers changé ou un lot abandonné : l'index est reconstruit à la prochaine requête.
 
-- [ ] **Step 1: essais rouges du cœur** (`UniverseTest`, `ObjectRegistryTest`) : `dominantBodyStopsAtTheFirstOneInside` (compteur de poses : 1 quand le point est dans la première candidate), `otherSystemsCostNothing` (0 pose), `aBodyThatCannotReachThePointCostsNoLaw` (point au centre de l'étoile, 1 000 planètes : une seule loi), `aLawWithoutARangeIsStillAsked`, `dominanceIsUnchanged` (graine fixe, 300 astres, 1 000 points : même réponse que l'ancien parcours, gardé dans l'essai), `aPoseIsComputedOncePerInstant` (si la tâche 1 a décidé de garder les poses), `aCachedLawFollowsItsAnchor`.
-- [ ] **Step 2: essais rouges en jeu** (`SpatialGameTests`) :
+- [x] **Step 1: essais rouges du cœur** (`UniverseTest`, `ObjectRegistryTest`) : `dominantBodyStopsAtTheFirstOneInside` (compteur de poses : 1 quand le point est dans la première candidate), `otherSystemsCostNothing` (0 pose), `aBodyThatCannotReachThePointCostsNoLaw` (point au centre de l'étoile, 1 000 planètes : une seule loi), `aLawWithoutARangeIsStillAsked`, `dominanceIsUnchanged` (graine fixe, 300 astres, 1 000 points : même réponse que l'ancien parcours, gardé dans l'essai), `aPoseIsComputedOncePerInstant` (si la tâche 1 a décidé de garder les poses), `aCachedLawFollowsItsAnchor`.
+- [x] **Step 2: essais rouges en jeu** (`SpatialGameTests`) :
   - `everyKindIsFound` : un astre, un véhicule, un objet, une région ancrée et une zone de l'espace dans une boule → les cinq `Ref`, triées par distance.
   - `aRayStopsAtTheFirstShape` ; `filtersKindsTypesAndLimit` ; `aBoxQueryFollowsItsOrientation` ; `nearestIgnoresTheOneAsked`.
   - `anOrbitingThingIsFoundWhereItIsNow` : requête refaite à +1 h d'univers, temps ×1000, sans écriture entre les deux.
@@ -227,9 +227,9 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
   - `anInfiniteRadiusDoesNotFreeze` : `ObjectService.within` à rayon infini rend tous les objets du système (défaut 1).
   - `objectsWithinAndZonesAtAreUnchanged` : mêmes réponses qu'avant sur le jeu d'essai de `ObjectGameTests` et `ZoneGameTests`.
   - `DormantSpatialGameTests.nothingDeclaredNothingIndexed` (`-Palone`) : `size() == 0` après 100 ticks.
-- [ ] **Step 3: voir échouer**, puis implémenter. L64, en deux temps, chacun mesuré : (1) astres triés par système, par rang puis par sphère d'influence, donc le premier qui contient le point gagne ; et, avant de calculer une place, comparer la distance du point au **parent** à `MotionType.distance` élargie de la sphère d'influence : hors de cette bande, l'astre ne peut pas contenir le point et sa loi n'est pas calculée (aucun état gardé, vrai dès la première question d'un instant ; la place d'un parent n'est calculée qu'une fois par appel) ; (2) les poses gardées pour le dernier instant demandé, dans un objet remplacé d'un bloc (`Snapshot` se lit de tout fil), **seulement si** la première question d'un instant dépasse encore 50 µs à 1 000 astres. Une loi de mod sans bande connue se calcule toujours.
-- [ ] **Step 4: vert** : cœur `UniverseTest`, `ObjectRegistryTest`, `IndexTest` ; jeu `SpatialGameTests,ObjectGameTests,ZoneGameTests,UniverseGameTests,SkyGameTests` ; refaire M1 à M3 et les écrire à côté des premières.
-- [ ] **Step 5: commit** `feat(spatial): SpatialService fourni, profil physique, astres et lois sans calcul refait`.
+- [x] **Step 3: voir échouer**, puis implémenter. L64, en deux temps, chacun mesuré : (1) astres triés par système, par rang puis par sphère d'influence, donc le premier qui contient le point gagne ; et, avant de calculer une place, comparer la distance du point au **parent** à `MotionType.distance` élargie de la sphère d'influence : hors de cette bande, l'astre ne peut pas contenir le point et sa loi n'est pas calculée (aucun état gardé, vrai dès la première question d'un instant ; la place d'un parent n'est calculée qu'une fois par appel) ; (2) les poses gardées pour le dernier instant demandé, dans un objet remplacé d'un bloc (`Snapshot` se lit de tout fil), **seulement si** la première question d'un instant dépasse encore 50 µs à 1 000 astres. Une loi de mod sans bande connue se calcule toujours.
+- [x] **Step 4: vert** : cœur `UniverseTest`, `ObjectRegistryTest`, `IndexTest` ; jeu `SpatialGameTests,ObjectGameTests,ZoneGameTests,UniverseGameTests,SkyGameTests` ; refaire M1 à M3 et les écrire à côté des premières.
+- [x] **Step 5: commit** `feat(spatial): SpatialService fourni, profil physique, astres et lois sans calcul refait`.
 
 ---
 
@@ -591,9 +591,48 @@ Médianes en microsecondes, premier passage puis second (200 relevés chacun, ap
 
 Chauffe plus courte que 2 000 appels, faute de temps : à 1 000 objets, environ 1 800 appels (fixes, tout le système) et 1 080 (en orbite) ; à 10 000 objets, 200 appels pour ces trois mêmes lignes.
 
+### Mesures après la tâche 3
+
+Même protocole, même machine, seules (`-Sensible`), code du commit. Avant → après, médianes en microsecondes, premier passage puis second.
+
+| M1, astres d'un même système | 10 | 100 | 1 000 | 10 000 |
+|---|---|---|---|---|
+| `dominantBodyAt` au centre de l'étoile | 73,5 / 19,0 → 1,73 / 2,04 | 470 / 476 → 4,83 / 2,62 | 6 206 / 6 138 → **13,1 / 7,83** | 57 871 / 57 679 → 119 / 119 |
+| hors de toute influence | 40,1 / 40,2 → 0,13 / 0,48 | 472 / 469 → 0,18 / 0,38 | 6 394 / 6 181 → 3,75 / 3,78 | 57 871 / 58 183 → 85,7 / 77,7 |
+| sur une lune | 44,9 / 38,5 → 27,5 / 27,9 | 441 / 440 → 21,7 / 24,0 | 5 764 / 5 786 → 17,0 / 17,2 | 54 488 / 54 140 → 215 / 173 |
+| lois calculées : centre, dehors, sur une lune | 27 au centre → 1, 0, 3 | 288 → 1, 0, 5 | 2 898 → 1, 0, 3 | 28 998 → 1, 0, 9 |
+| `poseOf` d'une lune (code inchangé) | 4,46 / 4,54 → 10,1 / 6,53 | 4,87 / 4,84 → 5,18 / 5,25 | 5,20 / 5,25 → 5,67 / 5,63 | 5,28 / 5,15 → 5,85 / 5,85 |
+
+| M2 | `Motions.at` | loi rendue par `Motions.compile` |
+|---|---|---|
+| `fixed` | 4,60 / 4,32 → 2,38 / 4,57 | 0,47 / 0,67 → 0,31 / 0,68 |
+| `kepler` | 9,03 / 9,00 → 10,5 / 5,25 | 1,17 / 1,14 → 1,81 / 1,68 |
+| `hyperbolic` | 21,6 / 10,6 → 28,7 / 11,3 | 1,14 / 2,33 → **3,33 / 3,26** |
+
+La tâche 3 ne change pas ces lois : l'écart de `hyperbolic` vient du solveur affiné par la tâche 2, qui sera repris ; le reste est l'écart d'un lancement à l'autre.
+
+| M3 | 1 000 | 10 000 |
+|---|---|---|
+| objets fixes, 10 km (10 puis 100 trouvés) | 165 / 99,8 → 59,4 / 33,6 | 1 053 / 1 053 → 98,0 / 93,9 |
+| objets fixes, tout le système | 7 898 / 7 962 → 941 / 908 | 83 925 / 83 810 → 14 418 / 22 204 |
+| objets en orbite, 10 km (10 puis 100 trouvés) | 13 102 / 13 116 → **21,1 / 20,8** | 136 164 / 136 624 → **285 / 253** |
+| objets en orbite, tout le système | 13 155 / 13 332 → 1 590 / 1 591 | 137 071 / 137 692 → 22 808 / 21 465 |
+| `ZoneService.at`, zones fixes, dedans puis dehors | 277 / 207 puis 215 / 214 → 22,6 / 18,0 puis 6,10 / 2,76 | non demandé |
+| `ZoneService.at`, zones en orbite, dedans puis dehors | 1 099 / 1 240 puis 1 225 / 895 → 21,2 / 11,3 puis 5,75 / 4,53 | non demandé |
+
+| M4 (nouvelle), 10 000 choses, 200 ticks | fixes | en orbite |
+|---|---|---|
+| entretien de l'index par tick | 28,5 | **2 922** (5,8 % d'un tick, 500 choses rangées de nouveau par tick) |
+| première recherche d'un tick, 10 km, rien à cet endroit | 29,3 | 10,4 |
+| toute première recherche, qui range tout (une fois) | 236 500 | 336 900 |
+
+L'entretien n'existe qu'après la première recherche et se divise par `spatial.refreshTicks` (déduit du code, non mesuré). La toute première recherche coûte 42 et 33 ms à 1 000 choses.
+
 ### Décision L64
 
 À 1 000 astres, `dominantBodyAt` coûte **6 206 µs** par appel pour un seuil de 50 µs : la tâche 3 fait **les deux** corrections, astres triés et poses gardées par instant. Le tri seul ne changerait rien au centre de l'étoile ni dehors : aucun astre plus proche ne contient le point, donc toutes les places sont calculées. Pour refaire M1, séparer la première question d'un instant (lignes « centre » et « hors de toute influence », où le temps avance) de la question reposée (ligne « sur une lune ») : les poses gardées n'accélèrent pleinement que la seconde. La première calculerait encore une loi par astre, 1 000 au lieu de 2 898 (déduit du code, à mesurer).
+
+**Après la tâche 3** : le premier temps suffit. À 1 000 astres, la première question d'un instant coûte 13,1 µs (7,8 µs au second passage), sous le seuil de 50 µs : les poses ne sont pas gardées d'un appel à l'autre, et `aPoseIsComputedOncePerInstant` n'a pas lieu d'être.
 
 ### Décisions prises après la tâche 1
 
@@ -615,3 +654,18 @@ Aucune signature de l'énoncé n'a changé. Ce qui s'y ajoute ou s'en écarte :
 - **`OrbitFit` à la vitesse de libération** : aucune des deux lois ne sait écrire une parabole. À moins d'un millionième (en énergie), la vitesse est poussée vers l'hyperbole, d'un demi-millionième au plus.
 
 **Ce que la tâche 3 doit tenir** : tant qu'une chose rangée porte d'autres choses, la position rendue par `Frames.pose` reste dans la boule de son entrée (contrat écrit sur `SpatialIndex`). La marge de rafraîchissement doit donc entrer dans `Entry.radius`, et la chose être rangée de nouveau avant d'en sortir.
+
+### Tâche 3
+
+Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
+
+- **`LiveIndex`** (`core/spatialindex`, interne) porte la règle « juste à l'instant où l'on cherche », en Java pur et éprouvée sans le jeu ; `IndexFeeder` ne fait que lui dire où sont les choses. Au lieu d'une reconstruction à un saut du temps ou à un changement de vitesse, l'index sait jusqu'à quelle heure vaut chaque place et redemande celles qui ont passé.
+- **Contrat de la tâche 2 sur les repères qui bougent** : une loi connue a sa marge dans le rayon de l'entrée ; un vol, une pose écrite ou un lot abandonné sont dits par les registres (`onChange`) et rangés de nouveau avant la recherche suivante, dans le même tick ; ce qui bouge sans le dire (corps fourni par un mod, loi sans vitesse connue) est redemandé avant chaque recherche ou à chaque instant. Prouvé par `whatAFlyingCraftCarriesIsFoundWhereItJustWent` et `whatMovesWithoutTellingIsFoundWhereItIs`.
+- **`fixed` autour d'un repère qui peut tourner** : la boule est centrée sur le repère, avec le décalage pour rayon, au lieu d'une vitesse tirée de sa rotation : un repère peut tourner d'un coup, sans vitesse.
+- **Univers changé** : seuls les astres touchés, les arrêts en orbite et ce qui suit la loi d'un mod sont redemandés ; tout l'est si un astre se met à tourner, ou cesse, et quand l'univers est rétabli ou les data packs relus.
+- **`Ref.ZONE`** et `Ref.zone(UUID)` : une zone n'avait pas de référence. `SpaceService.poseOf` place donc aussi une zone de l'espace.
+- **`SpaceContext.remembering()`** : pendant une recherche, un repère commun à mille choses n'est placé qu'une fois.
+- **Interdit** : chercher depuis `physics`, une règle de profil, une loi ou un index (`IllegalStateException`, choix 88). `ObjectService.within` et `ZoneService.at`, qui le permettaient, le permettent encore : ils regardent alors tout.
+- **`objects.sectorSize`** n'est plus lu depuis que la grille des objets a disparu ; la clé reste, avec un texte qui le dit, pour les secteurs de la tâche 4.
+- **Points de la relecture de la tâche 2** : `Sweep.java`, `Occlusion.java`, `OrbitFit.java` et le solveur de `hyperbolic` ne sont pas touchés ; `Sweep.first` n'est pas employé.
+- **À savoir** : la toute première recherche range tout d'un coup, environ un quart de seconde à 10 000 choses ; une seule recherche suffit à lancer l'entretien pour toute la partie.

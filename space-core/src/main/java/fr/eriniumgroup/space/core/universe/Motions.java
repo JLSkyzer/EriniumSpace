@@ -10,6 +10,7 @@ import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.MotionContext;
 import fr.eriniumgroup.space.core.motion.MotionType;
+import fr.eriniumgroup.space.core.motion.MotionType.DistanceRange;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import fr.eriniumgroup.space.core.orbits.Orbits;
 import java.util.Map;
@@ -18,6 +19,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
@@ -28,6 +30,8 @@ public final class Motions {
     private final Map<Id, MotionType> types = new ConcurrentHashMap<>();
     private volatile BiConsumer<Id, Throwable> onFailure = (type, error) -> {
     };
+    /** Les bornes de lois de mods déjà signalées comme inutilisables. */
+    private final Set<String> doubted = ConcurrentHashMap.newKeySet();
 
     public Motions() {
         register(new Fixed());
@@ -61,6 +65,55 @@ public final class Motions {
 
     void report(Id type, Throwable error) {
         onFailure.accept(type, error);
+    }
+
+    /** Entre quelles distances de son repère ce mouvement reste ; {@code ANY} si la loi ne le dit pas, ou le dit mal. */
+    DistanceRange range(Motion motion) {
+        return bound("distance", motion, DistanceRange.ANY,
+                (type, current) -> Objects.requireNonNull(type.distance(current), "distance"));
+    }
+
+    /** La plus grande vitesse de ce mouvement par rapport à son repère ; l'infini si la loi ne le dit pas, ou le dit mal. */
+    double speed(Motion motion) {
+        return bound("maxSpeed", motion, Double.POSITIVE_INFINITY, (type, current) -> {
+            double speed = type.maxSpeed(current);
+            if (!(speed >= 0)) {
+                throw new IllegalArgumentException("invalid greatest speed: " + speed);
+            }
+            return speed;
+        });
+    }
+
+    /** Une borne fausse serait redite à chaque recherche : elle ne l'est qu'une fois par loi. */
+    private <T> T bound(String what, Motion motion, T unknown, BiFunction<MotionType, Motion, T> question) {
+        MotionType type = types.get(motion.type());
+        if (type == null) {
+            return unknown;
+        }
+        try {
+            Motion current = current(motion);
+            return current.version() == Motion.CURRENT ? question.apply(type, current) : unknown;
+        } catch (RuntimeException e) {
+            if (doubted.add(what + ' ' + motion.type())) {
+                report(motion.type(), e);
+            }
+            return unknown;
+        }
+    }
+
+    /** Vrai pour une loi du moteur : ce qui la suit ne tourne pas, tant que son repère ne tourne pas. */
+    public boolean neverTurns(Id type) {
+        return types.get(type) instanceof BuiltIn;
+    }
+
+    /** Vrai pour une loi du moteur qui ajoute sa place à celle du repère, sans le regarder ni jamais tourner. */
+    boolean upright(Id type) {
+        return types.get(type) instanceof BuiltIn law && !(law instanceof Fixed);
+    }
+
+    /** Vrai pour la loi du moteur dont la chose tourne avec son repère. */
+    boolean carried(Id type) {
+        return types.get(type) instanceof Fixed;
     }
 
     /**

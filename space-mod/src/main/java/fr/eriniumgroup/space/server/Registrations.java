@@ -37,6 +37,7 @@ import com.google.gson.JsonElement;
 import fr.eriniumgroup.space.api.spaceevents.EventCondition;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
+import fr.eriniumgroup.space.api.spatial.PhysicalProfileRule;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.api.storage.TableMigration;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
@@ -71,6 +72,9 @@ import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.motion.MotionType;
 import fr.eriniumgroup.space.core.registration.Registry;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
+import fr.eriniumgroup.space.core.spatial.SpatialIndexFactory;
+import fr.eriniumgroup.space.core.spatialindex.FrameIndex;
+import fr.eriniumgroup.space.core.spatialindex.LinearIndex;
 import fr.eriniumgroup.space.core.universe.BodyLayers;
 import fr.eriniumgroup.space.core.universe.Motions;
 import fr.eriniumgroup.space.core.world_generation.DefinitionLoader;
@@ -162,6 +166,8 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<fr.eriniumgroup.space.api.meteors.MeteorTrajectory> meteorTrajectories =
             new Registry<>("meteor trajectory");
     final Registry<fr.eriniumgroup.space.api.meteors.MeteorCraterLaw> meteorCraters = new Registry<>("meteor crater law");
+    final Registry<PhysicalProfileRule> physicalProfiles = new Registry<>("physical profile rule");
+    final Registry<SpatialIndexFactory> spatialIndexes = new Registry<>("spatial index");
 
     private final Motions motions = new Motions();
 
@@ -194,6 +200,8 @@ public final class Registrations extends RegisterSpaceEvent {
         components.add(BodySettings.KEY.id(), BodySettings.KEY, EriniumSpace.ID);
         altitudeLaws.add(BuiltinAltitudeLaws.EXPONENTIAL_FADE, exponentialFade(), EriniumSpace.ID);
         skyLaws.add(BuiltinSkyVisibility.DAYLIGHT, daylight(), EriniumSpace.ID);
+        spatialIndexes.add(FrameIndex.FACTORY.id(), FrameIndex.FACTORY, EriniumSpace.ID);
+        spatialIndexes.add(LinearIndex.FACTORY.id(), LinearIndex.FACTORY, EriniumSpace.ID);
     }
 
     private static SkyVisibilityType daylight() {
@@ -288,7 +296,7 @@ public final class Registrations extends RegisterSpaceEvent {
                 airtightRules, environmentRules, environmentProtections, hazards, exposedEntities, fallingEntities, breathableGases, breathRules, temperatureLaws, sunlightLaws,
                 starlightLaws, leakLaws, solarLaws, meteorTrajectories,
                 meteorCraters, radialGravityRules, atmosphereDragRules, trajectoryLoadingRules, flightZones, cellSpaces, flightArrangements, bodyDecorators,
-                dominanceRules));
+                dominanceRules, physicalProfiles, spatialIndexes));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -679,6 +687,16 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void dominanceRule(DominanceRule rule) {
         add(dominanceRules, rule.id(), rule);
+    }
+
+    @Override
+    public void physicalProfile(PhysicalProfileRule rule) {
+        add(physicalProfiles, rule.id(), rule);
+    }
+
+    @Override
+    public void spatialIndex(SpatialIndexFactory factory) {
+        add(spatialIndexes, factory.id(), factory);
     }
 
     /** {@return les règles de domination des mods} Le client s'en sert comme le serveur. */

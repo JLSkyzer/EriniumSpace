@@ -123,6 +123,8 @@ public final class SpaceConfig {
     public static final Setting<Integer> PROCEDURAL_MAX_CELLS;
     public static final Setting<Integer> PROCEDURAL_CELLS_PER_TICK;
 
+    public static final Setting<String> SPATIAL_INDEX;
+    public static final Setting<Integer> SPATIAL_REFRESH_TICKS;
     public static final Setting<Integer> OBJECT_SECTOR_SIZE;
     public static final Setting<Integer> SYNC_INTERVAL_TICKS;
     public static final Setting<Integer> REQUESTS_PER_SECOND;
@@ -322,9 +324,20 @@ public final class SpaceConfig {
                 .defineInRange("regionCellsPerSide", 64, 1, 4096));
         builder.pop();
 
+        builder.push("spatial");
+        SPATIAL_INDEX = global(builder.comment("How space is sorted for searches: eriniumspace:frames, eriniumspace:linear "
+                + "(looks at everything: right for a few things, or to check another), or one a mod declares. "
+                + "Read when the server starts.").define("index", "eriniumspace:frames"));
+        SPATIAL_REFRESH_TICKS = global(builder.comment("Ticks for which the place of a moving thing stays sorted. More: "
+                + "less work each tick, but searches look at more things. 0: every moving thing is sorted again at the "
+                + "first search of each tick. It never changes what a search finds.")
+                .defineInRange("refreshTicks", 20, 0, Integer.MAX_VALUE));
+        builder.pop();
+
         builder.push("objects");
-        OBJECT_SECTOR_SIZE = global(builder.comment("Edge in metres of the sectors free objects are sorted in for searches. "
-                + "It only changes how fast searches are.").defineInRange("sectorSize", 1024, 16, 1 << 24));
+        OBJECT_SECTOR_SIZE = global(builder.comment("Edge in metres of the cubes space is cut into around a thing. "
+                + "Nothing reads it yet: searches sort space by themselves (see spatial.index).")
+                .defineInRange("sectorSize", 1024, 16, 1 << 24));
         builder.pop();
 
         builder.push("clients");

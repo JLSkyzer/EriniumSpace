@@ -64,7 +64,9 @@ Every other setting is the same for the whole server.
 | `permissions.operator_bypass` | `true` | Operators pass the rules of regions and vessels without their owner's rights. `false`: they need the rights like anyone (administration commands stay theirs). A type refuses them on its own with `operatorsBypass` |
 | `permissions.default_owner` | `eriniumspace:player` | Ownership provider of what a player creates; a player it gives nothing keeps it |
 | `permissions.disabled_commands` | `[]` | Commands of the engine nobody sees: subcommand names (`"meteor"`, `"zone"`…) or `"*"` for `/space` altogether, for a mod or a pack that brings its own |
-| `objects.sectorSize` | `1024` | Edge in metres of the sectors free objects are sorted in for searches; changes search speed only |
+| `spatial.index` | `eriniumspace:frames` | How space is sorted for searches: `eriniumspace:frames`, `eriniumspace:linear` (looks at everything: right for a few things, or to check another), or one a mod declares with `RegisterSpaceEvent.spatialIndex`. An unknown name is logged and gives `eriniumspace:linear`. Read when the server starts; it changes the speed of searches, never what they find |
+| `spatial.refreshTicks` | `20` | Ticks for which the place of a moving thing stays sorted. More: less work each tick, but searches look at more things. `0`: every moving thing is sorted again at the first search of each tick. It never changes what a search finds. Nothing is sorted until a mod searches |
+| `objects.sectorSize` | `1024` | Edge in metres of the cubes space is cut into around a thing. Nothing reads it yet: searches sort space by themselves (see `spatial.index`) |
 | `clients.syncIntervalTicks` | `20` | Ticks between two updates of what each player's client knows. Players are spread over the interval, so they are not all updated on the same tick |
 | `clients.requestsPerSecond` | `20` | Request packets read per player and second, departure orders included. Past it a few are answered `busy`, the rest are dropped unread |
 | `clients.destinationListsPerSecond` | `4` | Destination lists computed per player and second: each one costs an estimate per destination |
