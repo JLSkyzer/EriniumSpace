@@ -6,7 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.spatial.SectorKey;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -77,5 +80,19 @@ class SeedsTest {
     void nullIsRefused() {
         assertThrows(NullPointerException.class, () -> Seeds.parse(null));
         assertThrows(NullPointerException.class, () -> Seeds.derive(1, null));
+    }
+
+    /** Un secteur repris puis réapproché redonne le même contenu : sa graine ne change jamais non plus. */
+    @Test
+    void aSectorDependsOnItsFrameItsPlaceAndItsFiller() {
+        SectorKey sector = new SectorKey(Ref.body(LUNA), 1, 0, -2);
+        long seed = Seeds.derive(7, sector, CINDER);
+        assertEquals(-6121727371653262335L, seed, "relevée une fois, ne change plus jamais");
+        Set<Long> others = new HashSet<>(List.of(seed, Seeds.derive(8, sector, CINDER), Seeds.derive(7, sector, LUNA),
+                Seeds.derive(7, new SectorKey(Ref.system(LUNA), 1, 0, -2), CINDER),
+                Seeds.derive(7, new SectorKey(Ref.body(LUNA), 0, 1, -2), CINDER),
+                Seeds.derive(7, new SectorKey(Ref.body(LUNA), 1, -2, 0), CINDER),
+                Seeds.derive(7, new SectorKey(Ref.body(LUNA), 1, 0, -3), CINDER)));
+        assertEquals(7, others.size());
     }
 }

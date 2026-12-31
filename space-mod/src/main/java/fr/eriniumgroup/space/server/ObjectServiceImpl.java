@@ -19,6 +19,7 @@ import fr.eriniumgroup.space.core.motion.MotionType;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.objects.FreeObject;
 import fr.eriniumgroup.space.core.objects.ObjectRegistry;
+import fr.eriniumgroup.space.core.spatial.SectorKey;
 import fr.eriniumgroup.space.core.spatial.Sweep;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -27,6 +28,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
 
@@ -64,6 +66,31 @@ final class ObjectServiceImpl implements ObjectService {
 
     Collection<FreeObject> records() {
         return registry.all();
+    }
+
+    /** Ce qu'un remplisseur a mis dans ce secteur et qui existe encore, où que ce soit maintenant. */
+    List<FreeObject> madeIn(SectorKey sector) {
+        return registry.madeIn(sector);
+    }
+
+    /** Retire ce que son secteur reprend : les mods ont déjà donné leur accord. */
+    void takeBack(UUID id) {
+        registry.remove(id);
+    }
+
+    /** Écrit cet objet changé par un mod et, dans le même lot, que son secteur n'est plus tel qu'on l'a rempli. */
+    private SpaceObject change(FreeObject object) {
+        return view(touching(object, () -> registry.update(object)));
+    }
+
+    private <T> T touching(FreeObject object, Supplier<T> change) {
+        if (object.origin() == null) {
+            return change.get();
+        }
+        return space.simulation().store().batch(false, () -> {
+            space.sectors().touched(object);
+            return change.get();
+        });
     }
 
     /** Au chargement : les données écrites par une version plus ancienne du mod sont converties. */
@@ -119,10 +146,15 @@ final class ObjectServiceImpl implements ObjectService {
 
     @Override
     public SpaceObject spawn(Id type, Anchor at, CompoundTag data, double lifetime) {
+        return spawn(type, at, data, lifetime, null);
+    }
+
+    /** @param origin le secteur dont il fait partie et le remplisseur qui l'y met, {@code null} s'il n'en vient pas */
+    SpaceObject spawn(Id type, Anchor at, CompoundTag data, double lifetime, @Nullable FreeObject.Origin origin) {
         onServerThread();
         SpaceObjectType kind = type(type);
         FreeObject object = new FreeObject(UUID.randomUUID(), type, checked(at), null,
-                new Blob(kind.dataVersion(), Convert.bytes(data)), expiry(lifetime));
+                new Blob(kind.dataVersion(), Convert.bytes(data)), expiry(lifetime), origin);
         ModCalls.publish(new ObjectSpawnEvent(view(object)));
         return view(registry.add(object));
     }
@@ -174,7 +206,7 @@ final class ObjectServiceImpl implements ObjectService {
 
     @Override
     public SpaceObject move(UUID id, Anchor at) {
-        return view(registry.update(require(id).withAnchor(checked(at))));
+        return change(require(id).withAnchor(checked(at)));
     }
 
     @Override
@@ -186,17 +218,17 @@ final class ObjectServiceImpl implements ObjectService {
             throw Convert.refused(Refused.Reason.NEWER_DATA, "the mod of object type " + object.type() + " is missing");
         }
         Blob blob = Convert.refusing(() -> object.data().replacedBy(Convert.bytes(data), type.dataVersion()));
-        return view(registry.update(object.withData(blob)));
+        return change(object.withData(blob));
     }
 
     @Override
     public SpaceObject transfer(UUID id, @Nullable Owner owner) {
-        return view(registry.update(require(id).withOwner(owner)));
+        return change(require(id).withOwner(owner));
     }
 
     @Override
     public SpaceObject setLifetime(UUID id, double lifetime) {
-        return view(registry.update(require(id).expiring(expiry(lifetime))));
+        return change(require(id).expiring(expiry(lifetime)));
     }
 
     @Override
@@ -205,7 +237,10 @@ final class ObjectServiceImpl implements ObjectService {
         FreeObject object = registry.get(id).orElse(null);
         if (object != null) {
             ModCalls.publish(new ObjectRemoveEvent(view(object), false));
-            registry.remove(id);
+            touching(object, () -> {
+                registry.remove(id);
+                return id;
+            });
         }
     }
 

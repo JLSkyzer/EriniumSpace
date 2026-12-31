@@ -126,6 +126,17 @@ public final class SpaceConfig {
     public static final Setting<String> SPATIAL_INDEX;
     public static final Setting<Integer> SPATIAL_REFRESH_TICKS;
     public static final Setting<Integer> OBJECT_SECTOR_SIZE;
+    /** 0 : personne ne réveille de secteur, seules les prises le font. */
+    public static final Setting<Double> SECTOR_ACTIVE_RADIUS;
+    public static final Setting<Integer> SECTOR_IDLE_SECONDS;
+    /** 0 : sans limite. */
+    public static final Setting<Integer> SECTOR_NANOS_PER_TICK;
+    /** 0 : jamais. */
+    public static final Setting<Integer> SECTOR_CLIMB_AFTER_TICKS;
+    /** 0 : sans limite. */
+    public static final Setting<Integer> SECTOR_FILL_PER_TICK;
+    /** 0 : jamais. */
+    public static final Setting<Double> SECTOR_RECLAIM_HOURS;
     public static final Setting<Integer> SYNC_INTERVAL_TICKS;
     public static final Setting<Integer> REQUESTS_PER_SECOND;
     public static final Setting<Integer> DESTINATION_LISTS_PER_SECOND;
@@ -335,9 +346,30 @@ public final class SpaceConfig {
         builder.pop();
 
         builder.push("objects");
-        OBJECT_SECTOR_SIZE = global(builder.comment("Edge in metres of the cubes space is cut into around a thing. "
-                + "Nothing reads it yet: searches sort space by themselves (see spatial.index).")
+        OBJECT_SECTOR_SIZE = global(builder.comment("Edge in metres of the sectors, the cubes space is cut into around every "
+                + "body and system. A world keeps the size it had when its first sector was filled. Searches do not use it.")
                 .defineInRange("sectorSize", 1024, 16, 1 << 24));
+        builder.pop();
+
+        builder.push("sectors");
+        SECTOR_ACTIVE_RADIUS = global(builder.comment("How far around each player, and each craft with a player aboard, the "
+                + "sectors of space are active, in metres. 0: they wake nothing up, only the holds of mods do.")
+                .defineInRange("activeRadius", 8192.0, 0, Double.MAX_VALUE));
+        SECTOR_IDLE_SECONDS = global(builder.comment("Seconds a sector stays active after everyone has left. 0: none.")
+                .defineInRange("idleSeconds", 30, 0, Integer.MAX_VALUE));
+        SECTOR_NANOS_PER_TICK = global(builder.comment("Nanoseconds of each server tick for the work of space that no world "
+                + "holds: for now, filling sectors and taking them back. What does not fit waits for the next tick; at least "
+                + "one work is done per tick. 0: no limit. Not measured: a starting value (2 ms).")
+                .defineInRange("nanosPerTick", 2_000_000, 0, Integer.MAX_VALUE));
+        SECTOR_CLIMB_AFTER_TICKS = global(builder.comment("Ticks after which a waiting work goes up one rank (players, "
+                + "interactions, events, physics, background), so that nothing waits for ever. 0: it never does.")
+                .defineInRange("climbAfterTicks", 20, 0, Integer.MAX_VALUE));
+        SECTOR_FILL_PER_TICK = global(builder.comment("Sectors filled per tick, at most. 0: no limit but nanosPerTick.")
+                .defineInRange("fillPerTick", 2, 0, Integer.MAX_VALUE));
+        SECTOR_RECLAIM_HOURS = global(builder.comment("Hours of the universe without activity after which what a mod put in a "
+                + "sector is taken back, if nobody touched any of it, if nothing holds on to it and if the mod agrees. It is "
+                + "made again the next time someone comes. 0: never.")
+                .defineInRange("reclaimUntouchedHours", 0.0, 0, Double.MAX_VALUE));
         builder.pop();
 
         builder.push("clients");

@@ -32,6 +32,7 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 | `api.ownership` | Who owns vehicles, objects and regions, and what each may do | `server.Areas`, `server.Shuttles` |
 | `api.regions` | Protected boxes with rules and, for some, a place in space | `server.Stations`, `server.Sites`, `server.Areas` |
 | `api.scheduling` | Saved tasks at universe time. Declared, not provided yet (lot 6) | `ShapeCheck` |
+| `api.sectors` | The cubes space is cut into around every body: which are active near someone (`SectorService`, `SectorHold`, `SectorStateEvent`), and what a mod puts in them the first time someone comes (`SectorFiller`) | gametests (`SectorGameTests`) |
 | `api.spaceevents` | What happens in the universe: comet, storm, wreck | `server.Events`, `server.Sites` |
 | `api.spatial` | Searching space: everything in a ball, a box or along a line, the nearest thing, what blocks a line (`SpatialService`, `SpatialQuery`); what a thing is made of (`PhysicalProfile`, given by its type or changed by a `PhysicalProfileRule`) | gametests (`SpatialGameTests`) |
 | `api.storage` | Tables for a mod's data, saved with the engine's guarantees | gametests (`ApiGameTests`), `ShapeCheck` |
@@ -40,6 +41,6 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 | `api.zones` | Volumes of space with an effect: `ZoneService`, zone types and shapes, enter and leave events | gametests (`ZoneGameTests`) |
 
 The values these services exchange live in `core.bodies`, `core.coordinates`, `core.environment`, `core.motion`,
-`core.orbits`, `core.vessels`, `core` and three storage types; they are immutable and part of the API jar.
+`core.orbits`, `core.spatial`, `core.vessels`, `core` and three storage types; they are immutable and part of the API jar.
 (`core.environment` also holds the pure environment laws the engine applies; the chain of layers in it is how the engine
 puts them together, mods change the environment with an `EnvironmentProvider`.)

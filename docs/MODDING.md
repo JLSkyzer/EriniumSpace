@@ -1586,6 +1586,65 @@ the target is.
 as the one who keeps the chunks loaded, and ties a second skiff by its rope. With `-PaxionOff` it checks that a skiff is
 a vessel without a craft and that nothing throws.
 
+## What is out there: sectors (Java)
+
+Every body and every system carries a grid of cubes, `objects.sectorSize` metres wide: the **sectors**. The grid moves and
+turns with its body. The sectors near a player, or near a craft with a player aboard, are active (`sectors.activeRadius`).
+
+**Putting things in space.** A `SectorFiller` is called once for each sector it wants, the first time someone comes near:
+
+```java
+public final class Rocks implements SectorFiller {
+    public Id id() { return new Id("mymod", "rocks"); }
+
+    /** Asked for every sector around everyone who moves: answer fast. */
+    public boolean fills(SectorKey sector, MinecraftServer server) {
+        return sector.frame().equals(Ref.body(new Id("mymod", "ringed"))) && Math.abs(sector.y()) <= 1;
+    }
+
+    public void fill(SectorContext context) {
+        Random random = new Random(context.seed());
+        for (int i = random.nextInt(4); i > 0; i--) {
+            Vec3d at = context.sector().centre(context.size()).plus(new Vec3d(random.nextInt(900) - 450,
+                    random.nextInt(900) - 450, random.nextInt(900) - 450));
+            context.spawn(MyMod.ROCK, new Anchor(context.sector().frame(), Motion.fixed(at.x(), at.y(), at.z())),
+                    new CompoundTag());
+        }
+    }
+}
+```
+
+```java
+event.sectorFiller(new Rocks());   // RegisterSpaceEvent
+```
+
+- **All or nothing.** If `fill` throws, whatever it made through the engine is undone, the error is logged, and it is called
+  again the next time someone comes. Other fillers are not affected.
+- **Once each.** The mark is saved per filler: a mod added to an old world fills in turn the sectors others filled before it.
+- **Same seed, same content.** `context.seed()` depends on the seed of the universe, the sector and the filler only.
+- **Whose grid.** Someone fills the sectors around them in the grid of the body that dominates where they are, or of the system
+  if none does: `space.sectors().at(position)` says which one a place is in. At the edge of the reach of a body, a sector of its
+  grid and one of the system's may cover the same place: `fills` chooses. A moon passing by wakes the sectors it already has,
+  without making new ones.
+- What was made stays for good. With `sectors.reclaimUntouchedHours`, a sector nobody came back to is taken back whole, but
+  never if one of its objects was changed or removed by anything but the filler, if something is anchored to one of them
+  (object, vessel, region, zone, event, viewpoint, hold), if an event is going on there, if a mod cancels `ObjectRemoveEvent`,
+  or if `SectorFiller.mayReclaim` says no. It is then filled again the next time someone comes.
+- What you make in `fill` other than with `context.spawn` (a vessel, a zone) is undone with the rest if it throws, but does
+  not belong to the sector: taking it back is up to you.
+
+**Keeping a place active with nobody there.** A hold follows a thing, whatever the radius:
+
+```java
+SectorHold hold = space.sectors().hold(Ref.vessel(probe), 2_000, SectorPriority.EVENTS);
+hold.close();
+```
+
+It lives in memory: take it again when the server starts. `space.sectors().active()` and `SectorStateEvent` tell a mod where
+it is worth working. `/space sector info` describes the sector you are in, `/space stats` counts them. The settings are the
+`sectors.*` ones in `CONFIGURATION.md`. Nothing is watched and nothing is written until a mod declares a filler, takes a hold
+or asks which sectors are active.
+
 ## A procedural universe
 
 The galaxy is cut into **cells** (cubes of `procedural.cellLightYears`). A `SystemGenerator` that your mod declares

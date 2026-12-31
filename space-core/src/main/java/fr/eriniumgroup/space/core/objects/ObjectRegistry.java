@@ -3,6 +3,8 @@ package fr.eriniumgroup.space.core.objects;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Notice;
 import fr.eriniumgroup.space.core.internal.Wire;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.spatial.SectorKey;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
@@ -11,6 +13,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,12 +35,15 @@ import java.util.function.ToIntFunction;
  */
 public final class ObjectRegistry {
     private static final String TABLE = "objects";
-    private static final int FORMAT = 1;
+    /** Le format 2 ajoute le secteur d'où vient l'objet ; le 1 se lit toujours. */
+    private static final int FORMAT = 2;
 
     private final Records store;
     private final ToIntFunction<Id> lawVersion;
     private final Map<UUID, FreeObject> objects = new LinkedHashMap<>();
     private final NavigableMap<Double, Set<UUID>> expiries = new TreeMap<>();
+    /** Par secteur, ceux qu'un remplisseur y a mis, où qu'ils soient allés depuis. */
+    private final Map<SectorKey, Set<UUID>> bySector = new HashMap<>();
     private final List<Notice> problems = new ArrayList<>();
     private Consumer<UUID> onChange = id -> {
     };
@@ -80,6 +86,11 @@ public final class ObjectRegistry {
 
     public Collection<FreeObject> all() {
         return List.copyOf(objects.values());
+    }
+
+    /** Ce qu'un remplisseur a mis dans ce secteur et qui existe encore, où que ce soit maintenant. */
+    public List<FreeObject> madeIn(SectorKey sector) {
+        return bySector.getOrDefault(sector, Set.of()).stream().map(objects::get).toList();
     }
 
     public FreeObject add(FreeObject object) {
@@ -148,6 +159,9 @@ public final class ObjectRegistry {
         if (object.expiresAt() != Double.POSITIVE_INFINITY) {
             expiries.computeIfAbsent(object.expiresAt(), ignored -> new LinkedHashSet<>()).add(object.id());
         }
+        if (object.origin() != null) {
+            bySector.computeIfAbsent(object.origin().sector(), ignored -> new LinkedHashSet<>()).add(object.id());
+        }
     }
 
     private void unindex(FreeObject object) {
@@ -156,6 +170,13 @@ public final class ObjectRegistry {
             ending.remove(object.id());
             if (ending.isEmpty()) {
                 expiries.remove(object.expiresAt());
+            }
+        }
+        if (object.origin() != null) {
+            Set<UUID> made = bySector.get(object.origin().sector());
+            made.remove(object.id());
+            if (made.isEmpty()) {
+                bySector.remove(object.origin().sector());
             }
         }
     }
@@ -171,13 +192,29 @@ public final class ObjectRegistry {
         Wire.owner(out, object.owner());
         Wire.data(out, object.data());
         out.writeDouble(object.expiresAt());
+        FreeObject.Origin origin = object.origin();
+        out.writeBoolean(origin != null);
+        if (origin != null) {
+            Wire.id(out, origin.sector().frame().kind());
+            Wire.text(out, origin.sector().frame().key());
+            out.writeLong(origin.sector().x());
+            out.writeLong(origin.sector().y());
+            out.writeLong(origin.sector().z());
+            Wire.id(out, origin.filler());
+        }
     }
 
     private FreeObject decode(UUID id, DataInputStream in) throws IOException {
         int format = in.readInt();
-        if (format != FORMAT) {
+        if (format < 1 || format > FORMAT) {
             throw new IOException("unknown object format " + format);
         }
-        return new FreeObject(id, Wire.id(in), Wire.anchor(in), Wire.owner(in), Wire.data(in), in.readDouble());
+        return new FreeObject(id, Wire.id(in), Wire.anchor(in), Wire.owner(in), Wire.data(in), in.readDouble(),
+                format > 1 && in.readBoolean() ? origin(in) : null);
+    }
+
+    private static FreeObject.Origin origin(DataInputStream in) throws IOException {
+        Ref frame = new Ref(Wire.id(in), Wire.text(in));
+        return new FreeObject.Origin(new SectorKey(frame, in.readLong(), in.readLong(), in.readLong()), Wire.id(in));
     }
 }

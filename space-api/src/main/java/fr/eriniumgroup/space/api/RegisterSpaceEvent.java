@@ -22,6 +22,7 @@ import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.spaceevents.EventCondition;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
+import fr.eriniumgroup.space.api.sectors.SectorFiller;
 import fr.eriniumgroup.space.api.spatial.PhysicalProfileRule;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.api.storage.TableMigration;
@@ -333,6 +334,14 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param factory what makes it
      */
     public abstract void spatialIndex(SpatialIndexFactory factory);
+
+    /**
+     * Declares what puts things in space where someone comes for the first time: see {@link SectorFiller}. It fills in its
+     * turn the sectors that others have filled in this world before.
+     *
+     * @param filler what fills them
+     */
+    public abstract void sectorFiller(SectorFiller filler);
 
     /**
      * Déclare un fournisseur de surface : ce qui fabrique le monde d'une surface d'astre à la place du modèle de data pack.

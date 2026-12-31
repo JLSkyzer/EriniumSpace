@@ -40,6 +40,7 @@ A shuttle stays where you left it. Using a launch pad elsewhere calls it, with t
 | `/space station restore <name> [backup]` | level 3 | Put missing blocks and lost block states back, from the current mirror or a dated backup |
 | `/space event list`, `start <type>` | operator | Watch or trigger events |
 | `/space scenario list`, `start <id>`, `stop <id>` | operator | Run a scenario: a sequence of events |
+| `/space sector info` | operator | The sector of space you are in, its state and what mods put there |
 | `/space stats`, `check`, `backup` | operator | Maintenance |
 
 `restore` never removes or replaces another block, and gives back no item stacks (it would duplicate them).

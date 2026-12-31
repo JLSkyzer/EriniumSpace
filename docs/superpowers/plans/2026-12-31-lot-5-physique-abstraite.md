@@ -264,11 +264,11 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 
 **Avant de reprendre un secteur**, dans le même lot : aucun de ses objets n'a changé, rien n'est ancré à l'un d'eux (objet, véhicule, région, zone, relais), aucun événement en cours ne s'y tient, aucune prise ne le garde, et `mayReclaim` dit oui. Un seul « non » : rien n'est retiré.
 
-- [ ] **Step 1: essais rouges du cœur** : `prioritiesRunInOrder`, `nothingIsEverDropped` (1 000 travaux, budget d'un seul par tick : tous faits), `waitingWorkClimbs`, `sectorsRoundTrip`, `aNewerFormatIsKept`, `aRolledBackFillLeavesNoMark`, `anObjectOfFormatOneStillReads`.
-- [ ] **Step 2: essais rouges du passage et du compactage** (`SectorRegistryTest`, avec `CommitHook` qui coupe à `journal`, `shard:0`, `shard:1` et `cleanup`) : `crossingASectorSurvivesACutAtEveryStep` (rouvert, l'objet est à une seule place, l'ancienne ou la nouvelle) ; `fillingIsAllOrNothing` (les objets **et** la marque du secteur, ou rien) ; `deletedObjectsFreeTheirFiles` (10 000 créés puis retirés : plus aucun fichier `s_*` dans la table).
-- [ ] **Step 3: essais rouges en jeu** : `aSectorWakesNearAPlayerAndSleepsAfter` ; `aHoldKeepsItActiveWithNobody` ; `aSectorIsFilledOnce` (approché, quitté, service relancé par `restartSectors()`, réapproché : même nombre d'objets) ; `aTouchedSectorIsNeverReclaimed` (un objet déplacé, retiré ou dont les données ont changé) ; `somethingAnchoredPreventsReclaim` ; `reclaimAsksTheMod` ; `aFillerThatThrowsLeavesTheSectorKnown` ; `unloadingNeverDeletes`.
-- [ ] **Step 4: voir échouer, implémenter, vert** : cœur `sectors`, `ObjectRegistryTest` ; jeu `SectorGameTests,ObjectGameTests`. `/space stats` dit les secteurs par état et le travail en attente ; `/space sector info` (niveau 0).
-- [ ] **Step 5: commit** `feat(secteurs): activité, priorités et remplissage des secteurs`.
+- [x] **Step 1: essais rouges du cœur** : `prioritiesRunInOrder`, `nothingIsEverDropped` (1 000 travaux, budget d'un seul par tick : tous faits), `waitingWorkClimbs`, `sectorsRoundTrip`, `aNewerFormatIsKept`, `aRolledBackFillLeavesNoMark`, `anObjectOfFormatOneStillReads`.
+- [x] **Step 2: essais rouges du passage et du compactage** (`SectorRegistryTest`, avec `CommitHook` qui coupe à `journal`, `shard:0`, `shard:1` et `cleanup`) : `crossingASectorSurvivesACutAtEveryStep` (rouvert, l'objet est à une seule place, l'ancienne ou la nouvelle) ; `fillingIsAllOrNothing` (les objets **et** la marque du secteur, ou rien) ; `deletedObjectsFreeTheirFiles` (10 000 créés puis retirés : plus aucun fichier `s_*` dans la table).
+- [x] **Step 3: essais rouges en jeu** : `aSectorWakesNearAPlayerAndSleepsAfter` ; `aHoldKeepsItActiveWithNobody` ; `aSectorIsFilledOnce` (approché, quitté, service relancé par `restartSectors()`, réapproché : même nombre d'objets) ; `aTouchedSectorIsNeverReclaimed` (un objet déplacé, retiré ou dont les données ont changé) ; `somethingAnchoredPreventsReclaim` ; `reclaimAsksTheMod` ; `aFillerThatThrowsLeavesTheSectorKnown` ; `unloadingNeverDeletes`.
+- [x] **Step 4: voir échouer, implémenter, vert** : cœur `sectors`, `ObjectRegistryTest` ; jeu `SectorGameTests,ObjectGameTests`. `/space stats` dit les secteurs par état et le travail en attente ; `/space sector info` (niveau 0).
+- [x] **Step 5: commit** `feat(secteurs): activité, priorités et remplissage des secteurs`.
 
 ---
 
@@ -684,3 +684,25 @@ Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
 - **`objects.sectorSize`** n'est plus lu depuis que la grille des objets a disparu ; la clé reste, avec un texte qui le dit, pour les secteurs de la tâche 4.
 - **Points de la relecture de la tâche 2** : `Sweep.java`, `Occlusion.java`, `OrbitFit.java` et le solveur de `hyperbolic` ne sont pas touchés ; `Sweep.first` n'est pas employé.
 - **À savoir** : la toute première recherche range tout d'un coup, environ un quart de seconde à 10 000 choses ; une seule recherche suffit à lancer l'entretien pour toute la partie.
+
+### Tâche 4
+
+Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
+
+- **`WorkBudget` est générique** (`WorkBudget<P extends Enum<P>>`) : le cœur ne voit pas l'énumération de l'API. Il sait aussi
+  faire un travail par étapes (`submitSteps`, qui rend `DONE`, `MORE` ou `LATER`) : remplir une boule de deux mille secteurs est
+  un seul travail, coupé entre deux secteurs. `run` prend le temps et les tours avant de monter. Il est unique et partagé
+  (`SpaceServer.work()`) : les tâches 5 et 8 y déposent le leur, elles ne créent pas le leur.
+- **`SectorContext.seed()`** (note du contrôleur), `spawn` avec une durée, `SectorService.size()`.
+- **Un monde garde l'arête de son premier secteur rempli** : changer `objects.sectorSize` déplacerait tout ce qui l'est déjà. Le
+  journal le dit si le réglage diffère.
+- **Autour d'un astre ou d'un système, une prise suit sa propre grille**, autour du reste celle de qui domine à cet endroit.
+- **Personne n'est guetté tant que rien ne s'en sert** (ni remplisseur, ni secteur rempli, ni prise). Un mod qui demande seulement
+  `view` ou `active` fait guetter pendant une minute, pour que la réponse soit juste.
+- **Les événements** (`SectorStateEvent`) ne parlent que des secteurs remplis, à la fin du tick.
+- **« Touché »** compte aussi la durée changée par un mod et un déplacement sur place ; pas la fin de la durée prévue.
+- **Reprise** : ce qui retient compte aussi les événements prévus, les points de vue choisis et un objet parti près de quelqu'un.
+  Des objets du même secteur accrochés entre eux ne se retiennent pas. Un remplisseur ou un type de destination dont le mod est
+  absent garde le secteur : dans le doute, rien n'est retiré.
+- **Les relais** n'existent pas encore : la tâche 9 les ajoute à `SectorReclaim.hanging`.
+- **À savoir** : un objet autour d'un astre procédural le garde matérialisé, une prise seule non.

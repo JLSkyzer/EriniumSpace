@@ -39,6 +39,9 @@ public final class CachedStore implements Records {
     private LinkedHashMap<Key, byte[]> pending = new LinkedHashMap<>();
     private volatile Batch batch;
     private final AtomicBoolean scheduled = new AtomicBoolean();
+    /** Le numéro de la dernière écriture, et de la dernière que le support a reçue. */
+    private long written;
+    private long saved;
     /** Un seul vidage à la fois, pour que les lots atteignent le support dans l'ordre. */
     private final Object writing = new Object();
     private volatile Consumer<RuntimeException> onFailure = failure -> {
@@ -241,11 +244,13 @@ public final class CachedStore implements Records {
     public void flush() {
         synchronized (writing) {
             LinkedHashMap<Key, byte[]> taken;
+            long upTo;
             synchronized (this) {
                 if (pending.isEmpty()) {
                     return;
                 }
                 taken = pending;
+                upTo = written;
                 pending = new LinkedHashMap<>();
             }
             Transaction transaction = new Transaction();
@@ -266,12 +271,25 @@ public final class CachedStore implements Records {
                 }
                 throw e;
             }
+            synchronized (this) {
+                saved = upTo;
+            }
         }
     }
 
     /** {@return si des écritures attendent encore le support : rien ne les a encore forcées jusqu'à lui} */
     public synchronized boolean hasPending() {
         return !pending.isEmpty();
+    }
+
+    /** {@return le numéro de la dernière écriture, pour demander plus tard à {@link #saved} si elle a atteint le support} */
+    public synchronized long written() {
+        return written;
+    }
+
+    /** {@return si le support a tout reçu jusqu'à cette écriture} */
+    public synchronized boolean saved(long mark) {
+        return mark <= saved;
     }
 
     /** Demande un vidage au fil d'écriture ; un échec y est signalé, et les données attendent le suivant. */
@@ -296,6 +314,7 @@ public final class CachedStore implements Records {
     private synchronized void store(Key key, byte[] value) {
         apply(shard(new ShardName(key.table(), key.shard())), key.id(), value);
         pending.put(key, value);
+        written++;
     }
 
     /** Lu du support une fois, avant la première écriture : la mémoire est ensuite la vérité. */

@@ -28,6 +28,7 @@ import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.MotionType;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -335,6 +336,13 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
     /** Les événements en cours, tels qu'ils sont gardés. */
     List<SpaceEventImpl> running() {
         return registry.active();
+    }
+
+    /** Les événements en cours et ceux qui attendent leur heure, tels qu'ils sont gardés. */
+    List<SpaceEventImpl> ahead() {
+        List<SpaceEventImpl> ahead = new ArrayList<>(registry.active());
+        ahead.addAll(registry.scheduled());
+        return ahead;
     }
 
     int finished() {

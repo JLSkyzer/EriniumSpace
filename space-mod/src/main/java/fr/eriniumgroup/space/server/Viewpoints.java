@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -101,6 +102,17 @@ final class Viewpoints implements ViewpointService {
                 : view.pose();
     }
 
+    /** Où ce joueur est maintenant ; vide s'il n'est pas dans l'espace. */
+    Optional<Pose> now(ServerPlayer player) {
+        return current(player).flatMap(this::pose);
+    }
+
+    /** Vrai si la place choisie pour un joueur, même absent, tient à l'une de ces choses. */
+    boolean following(Set<Ref> things) {
+        return chosen.values().stream().anyMatch(view -> view.follows().filter(things::contains).isPresent()
+                || view.anchor().filter(anchor -> things.contains(anchor.around())).isPresent());
+    }
+
     /**
      * Ce qu'on envoie à ce joueur. Suivre une chose qui lui est cachée ne la lui fait pas connaître : il n'en reçoit
      * que la pose.
@@ -117,7 +129,7 @@ final class Viewpoints implements ViewpointService {
         onServerThread();
         ServerPlayer online = space.server().getPlayerList().getPlayer(player);
         if (online != null) {
-            Optional<Pose> now = current(online).flatMap(this::pose);
+            Optional<Pose> now = now(online);
             if (now.isPresent()) {
                 return now;
             }
@@ -133,7 +145,7 @@ final class Viewpoints implements ViewpointService {
 
     /** Retient où ce joueur en est, au départ ou à l'arrêt. */
     void remember(ServerPlayer player) {
-        current(player).flatMap(this::pose).ifPresent(pose -> last.put(player.getUUID().toString(),
+        now(player).ifPresent(pose -> last.put(player.getUUID().toString(),
                 Wire.bytes(out -> Wire.pose(out, pose))));
     }
 }

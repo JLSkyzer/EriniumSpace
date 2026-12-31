@@ -66,7 +66,13 @@ Every other setting is the same for the whole server.
 | `permissions.disabled_commands` | `[]` | Commands of the engine nobody sees: subcommand names (`"meteor"`, `"zone"`…) or `"*"` for `/space` altogether, for a mod or a pack that brings its own |
 | `spatial.index` | `eriniumspace:frames` | How space is sorted for searches: `eriniumspace:frames`, `eriniumspace:linear` (looks at everything: right for a few things, or to check another), or one a mod declares with `RegisterSpaceEvent.spatialIndex`. An unknown name is logged and gives `eriniumspace:linear`. Read when the server starts; it changes the speed of searches, never what they find |
 | `spatial.refreshTicks` | `20` | Ticks for which the place of a moving thing stays sorted. More: less work each tick, but searches look at more things. `0`: every moving thing is sorted again at the first search of each tick. It never changes what a search finds. Nothing is sorted until a mod searches, or until there are more than a few dozen zones in space |
-| `objects.sectorSize` | `1024` | Edge in metres of the cubes space is cut into around a thing. Nothing reads it yet: searches sort space by themselves (see `spatial.index`) |
+| `objects.sectorSize` | `1024` | Edge in metres of the sectors, the cubes space is cut into around every body and system. A world keeps the size it had when its first sector was filled; the log says so if the setting differs. Searches do not use it (see `spatial.index`) |
+| `sectors.activeRadius` | `8192.0` | How far around each player, and each craft with a player aboard, sectors are active, in metres, from the middle of a sector to the middle of another. `0`: players wake nothing up, only the holds of mods do |
+| `sectors.idleSeconds` | `30` | Seconds a sector stays active after everyone has left. `0`: none |
+| `sectors.nanosPerTick` | `2000000` | Nanoseconds of each server tick for the work of space that no world holds: filling sectors and taking them back. What does not fit waits for the next tick, and at least one work is done per tick. `0`: no limit. A starting value, not measured |
+| `sectors.climbAfterTicks` | `20` | Ticks after which a waiting work goes up one rank (players, interactions, events, physics, background), so that nothing waits for ever. `0`: it never does |
+| `sectors.fillPerTick` | `2` | Sectors filled per tick, at most. `0`: no limit but `sectors.nanosPerTick` |
+| `sectors.reclaimUntouchedHours` | `0.0` | Hours of the universe without anyone near, after which what a mod put in a sector is taken back, if nobody changed any of it, if nothing holds on to it, and if the mod agrees. It is made again the next time someone comes. `0`: never. Looked at once a minute |
 | `clients.syncIntervalTicks` | `20` | Ticks between two updates of what each player's client knows. Players are spread over the interval, so they are not all updated on the same tick |
 | `clients.requestsPerSecond` | `20` | Request packets read per player and second, departure orders included. Past it a few are answered `busy`, the rest are dropped unread |
 | `clients.destinationListsPerSecond` | `4` | Destination lists computed per player and second: each one costs an estimate per destination |
@@ -757,7 +763,7 @@ and the settings decide.
 | Node | Type | Effect |
 |---|---|---|
 | `eriniumspace.admin` | boolean | Counts as operator |
-| `eriniumspace.command.<name>` | boolean | Use one administration command: `environment`, `zone`, `event` (and `scenario`), `time`, `dimension`, `surface`, `holds`, `procedural`, `meteor`, `structure`, `stats`, `check`, `backup`, `dock`, `undock`, `links`, `energy` |
+| `eriniumspace.command.<name>` | boolean | Use one administration command: `environment`, `zone`, `sector`, `event` (and `scenario`), `time`, `dimension`, `surface`, `holds`, `procedural`, `meteor`, `structure`, `stats`, `check`, `backup`, `dock`, `undock`, `links`, `energy` |
 | `eriniumspace.limit.vessels`, `.regions`, `.zones`, `.chunks`, `.structure_jobs` | integer | This player's limit: `-1` none, `0` nothing. Unset: the Rank key or the setting decides |
 
 A limit of an owner is decided, in order, by a mod's rule (`RegisterSpaceEvent.ownerLimit`, any owner, teams included),

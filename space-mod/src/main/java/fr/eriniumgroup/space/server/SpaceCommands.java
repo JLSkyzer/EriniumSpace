@@ -24,6 +24,7 @@ import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.sectors.SectorView;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.ScenarioProgress;
 import fr.eriniumgroup.space.api.spaceevents.ScenarioStart;
@@ -42,6 +43,7 @@ import fr.eriniumgroup.space.core.generation.GalaxyGrid;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.spatial.SectorKey;
 import fr.eriniumgroup.space.core.time.UniverseClock;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -122,6 +124,8 @@ public final class SpaceCommands {
                                 .requires(Permissions.command("environment", 0))
                                 .executes(context -> run(context, (command, space) -> environment(command, space,
                                         BlockPosArgument.getBlockPos(command, "pos"))))))
+                .then(Commands.literal("sector").requires(gate("sector", Permissions.command("sector", 0)))
+                        .then(Commands.literal("info").executes(context -> run(context, SpaceCommands::sectorInfo))))
                 .then(Commands.literal("zone").requires(gate("zone", Permissions.command("zone", 0)))
                         .then(Commands.literal("list")
                                 .executes(context -> run(context, (command, space) -> zones(command, space, 1)))
@@ -394,6 +398,26 @@ public final class SpaceCommands {
         Set<UUID> inside = space.zones().occupants(zone);
         reply(context, Say.of("zone.inside", "inside %1$s %2$s", inside.size(),
                 inside.stream().limit(ZONES_PER_PAGE).toList()));
+        return 1;
+    }
+
+    /** Le secteur où se tient un joueur, sinon celui de l'endroit d'où vient la commande. */
+    private static int sectorInfo(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        CommandSourceStack source = context.getSource();
+        Optional<Pose> here = source.getEntity() instanceof ServerPlayer player ? space.viewpoints().now(player)
+                : space.viewpoints().positionOf(source.getLevel(), BlockPos.containing(source.getPosition()));
+        if (here.isEmpty()) {
+            return fail(context, Say.of("sector.nowhere", "This place is not in space"));
+        }
+        SectorView sector = space.sectors().view(space.sectors().at(here.get().position()));
+        SectorKey key = sector.key();
+        reply(context, Say.of("sector.place", "sector %1$s %2$s %3$s of %4$s %5$s, %6$s m wide: %7$s", key.x(), key.y(),
+                key.z(), key.frame().kind(), key.frame().key(), sector.size(), Say.word(sector.state())));
+        if (!sector.filledBy().isEmpty()) {
+            reply(context, Say.of("sector.content", "filled by %1$s; %2$s object(s) of it left; %3$s", sector.filledBy(),
+                    sector.objects().size(), sector.touched() ? Say.of("sector.touched", "changed since, never taken back")
+                            : Say.of("sector.untouched", "nobody changed it")));
+        }
         return 1;
     }
 
@@ -1119,6 +1143,10 @@ public final class SpaceCommands {
                 space.regions().records().size(), space.vessels().all().size(),
                 space.vessels().all().stream().filter(v -> v.state() instanceof VesselState.Travelling).count(),
                 space.events().running().size()));
+        List<MutableComponent> sectors = space.sectors().states().entrySet().stream()
+                .map(entry -> Say.word(entry.getKey()).append(" " + entry.getValue())).toList();
+        reply(context, Say.of("stats.sectors", "filled sectors: %1$s; works waiting: %2$s",
+                sectors.isEmpty() ? Say.word("none") : Say.join(sectors, ", "), space.work().waiting()));
         return 1;
     }
 
@@ -1128,6 +1156,7 @@ public final class SpaceCommands {
         problems.addAll(space.regions().problems());
         problems.addAll(space.structures().problems());
         problems.addAll(space.zoneProblems());
+        problems.addAll(space.sectors().problems());
         problems.addAll(space.effects().problems());
         if (problems.isEmpty()) {
             reply(context, Say.of("check.clean", "Space data: no problem found"));

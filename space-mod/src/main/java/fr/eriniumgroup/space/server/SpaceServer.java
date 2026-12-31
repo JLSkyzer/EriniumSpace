@@ -14,11 +14,14 @@ import fr.eriniumgroup.space.api.event.BodyRemoveEvent;
 import fr.eriniumgroup.space.api.event.UniverseChangedEvent;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RegionType;
+import fr.eriniumgroup.space.api.sectors.SectorFiller;
+import fr.eriniumgroup.space.api.sectors.SectorPriority;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.dimensions.DimensionRegistry;
+import fr.eriniumgroup.space.core.sectors.WorkBudget;
 import fr.eriniumgroup.space.core.simulation.LiveUniverse;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
 import fr.eriniumgroup.space.core.storage.RecordBackend;
@@ -118,6 +121,10 @@ public final class SpaceServer {
     private SpaceWeatherServiceImpl weather;
     private ZoneServiceImpl zones;
     private VolumeServiceImpl volumes;
+    private SectorServiceImpl sectors;
+    /** Le travail de l'espace qu'aucun monde ne porte : ce qui ne tient pas dans un tick attend le suivant. */
+    private final WorkBudget<SectorPriority> work = new WorkBudget<>(SectorPriority.class, System::nanoTime,
+            (rank, failure) -> EriniumSpace.LOGGER.error("Space: a work of rank {} failed and is dropped", rank, failure));
     private EnvironmentEffects effects;
     private final MeteorServiceImpl meteors;
     private long effectsNanos;
@@ -196,6 +203,7 @@ public final class SpaceServer {
         this.zones = new ZoneServiceImpl(this);
         this.volumes = new VolumeServiceImpl(this);
         this.effects = new EnvironmentEffects(this);
+        this.sectors = new SectorServiceImpl(this);
     }
 
     EnvironmentEffects effects() {
@@ -586,6 +594,37 @@ public final class SpaceServer {
         return zones.problems();
     }
 
+    WorkBudget<SectorPriority> work() {
+        return work;
+    }
+
+    SectorServiceImpl sectors() {
+        return sectors;
+    }
+
+    /** Comme un redémarrage pour les secteurs : relus de la sauvegarde, personne ne les réveille encore. */
+    public void restartSectors() {
+        sectors.stop();
+        sectors = new SectorServiceImpl(this);
+    }
+
+    /** Le même, avec la sauvegarde et les remplisseurs que donne un essai : aucun, comme dans un monde qui ne s'en sert pas. */
+    public void restartSectors(Records saved, java.util.Collection<SectorFiller> fillers) {
+        sectors.stop();
+        sectors = new SectorServiceImpl(this, saved, fillers);
+    }
+
+    /** Regarde quels secteurs reprendre sans attendre la prochaine minute, pour les essais. */
+    public void reclaimSectors() {
+        sectors.reclaimNow();
+    }
+
+    /** Combien de secteurs sont surveillés parce que quelqu'un s'y tient ; zéro sans moteur, pour les essais. */
+    public static int sectorsWatched() {
+        SpaceServer space = current;
+        return space == null ? 0 : space.sectors.watched();
+    }
+
     VolumeServiceImpl volumes() {
         return volumes;
     }
@@ -854,6 +893,11 @@ public final class SpaceServer {
         }
         // Après les événements, qui peuvent en lancer, et après les vols : les engins sont à leur place.
         guard("meteors", meteors::tick);
+        // Après tout ce qui bouge et tout ce qui peut demander du travail.
+        guard("sectors", sectors::tick);
+        guard("abstract work", () -> work.run(SpaceConfig.SECTOR_NANOS_PER_TICK.get(),
+                SpaceConfig.SECTOR_CLIMB_AFTER_TICKS.get()));
+        guard("sector states", sectors::tell);
         guard("client views", () -> visibility.tick(ticks));
         tickNanos += System.nanoTime() - start;
         ticks++;

@@ -11,9 +11,11 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.internal.Blob;
+import fr.eriniumgroup.space.core.internal.Wire;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.spatial.SectorKey;
 import fr.eriniumgroup.space.core.spatialindex.FrameIndex;
 import fr.eriniumgroup.space.core.spatialindex.LiveIndex;
 import fr.eriniumgroup.space.core.storage.Key;
@@ -259,5 +261,71 @@ class ObjectRegistryTest {
         assertEquals(Set.of(removed.id(), moved.id()), ids(near(registry, SpacePos.origin(SOL), 100)));
         assertEquals(Set.of(), ids(near(registry, SpacePos.origin(FAR), 100)));
         assertEquals(List.of(moved.id()), registry.due(100).stream().map(FreeObject::id).toList());
+    }
+
+    private static final FreeObject.Origin ORIGIN = new FreeObject.Origin(
+            new SectorKey(Ref.body(Id.parse("t:moon")), -4, 5, 6), Id.parse("t:rocks"));
+
+    private static FreeObject born(double x) {
+        FreeObject object = at(SOL, x);
+        return new FreeObject(object.id(), object.type(), object.anchor(), null, object.data(), object.expiresAt(), ORIGIN);
+    }
+
+    /** Un monde d'avant les secteurs : ses objets n'en ont pas, et se réécrivent sous la forme d'aujourd'hui. */
+    @Test
+    void anObjectOfFormatOneStillReads() throws IOException {
+        RecordStore store = RecordStore.open(dir);
+        UUID id = UUID.randomUUID();
+        Anchor anchor = new Anchor(Ref.system(SOL), Motion.fixed(1, 2, 3));
+        store.commit(new Transaction().put(new Key("objects", id.toString().substring(0, 1), id.toString()),
+                Wire.bytes(out -> {
+                    out.writeInt(1);
+                    Wire.id(out, ROCK);
+                    Wire.anchor(out, anchor, LAWS);
+                    Wire.owner(out, Owner.team("red"));
+                    Wire.data(out, new Blob(3, new byte[] {9}));
+                    out.writeDouble(77);
+                })));
+
+        ObjectRegistry registry = open();
+        assertEquals(List.of(), registry.problems());
+        FreeObject old = registry.get(id).orElseThrow();
+        assertEquals(Owner.team("red"), old.owner());
+        assertEquals(77, old.expiresAt());
+        assertTrue(old.originIfAny().isEmpty());
+        registry.update(old.expiring(78));
+        assertEquals(78, open().get(id).orElseThrow().expiresAt());
+    }
+
+    @Test
+    void anObjectRemembersTheSectorItWasMadeFor() throws IOException {
+        ObjectRegistry registry = open();
+        FreeObject first = registry.add(born(1));
+        FreeObject second = registry.add(born(2));
+        registry.add(at(SOL, 3));
+        registry.update(first.withAnchor(new Anchor(Ref.system(FAR), Motion.fixed(9, 9, 9))).withOwner(Owner.team("red")));
+        assertEquals(Set.of(first.id(), second.id()), ids(registry.madeIn(ORIGIN.sector())));
+
+        ObjectRegistry again = open();
+        assertEquals(Set.of(first.id(), second.id()), ids(again.madeIn(ORIGIN.sector())));
+        assertEquals(ORIGIN, again.get(first.id()).orElseThrow().origin());
+        again.remove(first.id());
+        assertEquals(Set.of(second.id()), ids(again.madeIn(ORIGIN.sector())));
+        again.remove(second.id());
+        assertEquals(List.of(), again.madeIn(ORIGIN.sector()));
+    }
+
+    @Test
+    void anAbandonedBatchLeavesTheContentOfASectorAsItWas() throws IOException {
+        fr.eriniumgroup.space.core.storage.CachedStore store = new fr.eriniumgroup.space.core.storage.CachedStore(
+                fr.eriniumgroup.space.core.storage.RecordBackend.open(dir), Runnable::run);
+        ObjectRegistry registry = new ObjectRegistry(store, LAWS);
+        FreeObject kept = registry.add(born(1));
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            registry.add(born(2));
+            registry.remove(kept.id());
+            throw new IllegalStateException("not paid");
+        }));
+        assertEquals(List.of(kept), registry.madeIn(ORIGIN.sector()));
     }
 }

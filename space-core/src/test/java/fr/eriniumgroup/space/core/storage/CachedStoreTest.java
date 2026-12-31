@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.core.storage;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -277,5 +278,24 @@ class CachedStoreTest {
         store.commit(new Transaction().put(A, bytes("1")));
         store.flush();
         assertEquals("1", read(reopen(), A));
+    }
+
+    @Test
+    void aWriteSaysWhenItHasReachedTheDisk() throws IOException {
+        Counting backend = new Counting(RecordBackend.open(dir));
+        CachedStore store = new CachedStore(backend, SAME_THREAD);
+        assertTrue(store.saved(store.written()), "nothing was written yet");
+        store.commit(new Transaction().put(A, bytes("1")));
+        long first = store.written();
+        assertFalse(store.saved(first), "it still waits");
+        backend.broken = true;
+        assertThrows(UncheckedIOException.class, store::flush);
+        assertFalse(store.saved(first), "the disk refused it");
+        backend.broken = false;
+        store.flush();
+        assertTrue(store.saved(first));
+        store.commit(new Transaction().remove(A));
+        assertFalse(store.saved(store.written()), "a later one");
+        assertTrue(store.saved(first));
     }
 }

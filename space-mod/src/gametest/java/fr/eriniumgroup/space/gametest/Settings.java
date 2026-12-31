@@ -56,7 +56,10 @@ public final class Settings {
             SpaceConfig.AXION_RADIAL_LEAD_TICKS,
             SpaceConfig.SOLAR_LAW, SpaceConfig.SOLAR_ACTIVITY, SpaceConfig.SOLAR_PERIOD, SpaceConfig.SOLAR_STARS,
             SpaceConfig.SOLAR_RADIATION_GAIN, SpaceConfig.SOLAR_TEMPERATURE, SpaceConfig.WEATHER_AXION,
-            SpaceConfig.SPATIAL_INDEX, SpaceConfig.SPATIAL_REFRESH_TICKS);
+            SpaceConfig.SPATIAL_INDEX, SpaceConfig.SPATIAL_REFRESH_TICKS,
+            SpaceConfig.OBJECT_SECTOR_SIZE, SpaceConfig.SECTOR_ACTIVE_RADIUS, SpaceConfig.SECTOR_IDLE_SECONDS,
+            SpaceConfig.SECTOR_NANOS_PER_TICK, SpaceConfig.SECTOR_CLIMB_AFTER_TICKS, SpaceConfig.SECTOR_FILL_PER_TICK,
+            SpaceConfig.SECTOR_RECLAIM_HOURS);
     private static final Map<Setting<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean detached;
 

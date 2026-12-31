@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.dimensions;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.spatial.SectorKey;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -41,6 +42,19 @@ public final class Seeds {
      */
     public static long derive(long universe, Id body, Id surface) {
         return derive(derive(universe, body), surface);
+    }
+
+    /**
+     * La graine de ce qu'un remplisseur met dans un secteur.
+     *
+     * @param universe la graine de l'univers
+     * @param sector   le secteur
+     * @param filler   le remplisseur
+     * @return une graine qui dépend des trois et d'eux seuls
+     */
+    public static long derive(long universe, SectorKey sector, Id filler) {
+        long seed = derive(mix(universe ^ hash(sector.frame().kind() + " " + sector.frame().key())), filler);
+        return mix(mix(mix(seed ^ sector.x()) ^ sector.y()) ^ sector.z());
     }
 
     /**
