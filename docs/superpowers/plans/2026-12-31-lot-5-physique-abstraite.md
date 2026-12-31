@@ -62,23 +62,23 @@ Notation : `server/` = `space-mod/src/main/java/fr/eriniumgroup/space/server/`, 
 
 | # | Choix fait | Autre possibilité |
 |---|---|---|
-| 70 | Pour trouver vite ce qui est proche, le moteur range les choses par ce autour de quoi elles tournent : une lune qui avance n'oblige à rien réécrire. Un mod peut fournir son propre rangement | une grille unique de taille fixe : simple, mais inefficace entre un caillou d'un mètre et une orbite d'un milliard de kilomètres |
-| 71 | Sur le disque, un objet reste rangé par son identifiant, pas par son secteur : changer de secteur ne peut donc ni le perdre ni le dédoubler | un fichier par secteur : un fichier par caillou quand l'espace est presque vide |
-| 72 | Rien n'entre en collision tant qu'un mod n'a pas dit que cette sorte de chose a une forme et ce qu'elle heurte | tout se heurte par défaut : les mods existants changeraient de comportement |
-| 73 | Deux véhicules présents au même endroit d'un monde se heurtent par la physique d'AxionEngine ; tout le reste est jugé par le moteur, jamais les deux à la fois | tout juger nous-mêmes : chaque choc compterait double |
-| 74 | Un choc sans règle de mod prévient les mods et ne change rien : les deux choses se traversent | un rebond par défaut, qu'il faudrait désactiver |
-| 75 | Un astre se heurte et cache toujours comme une boule parfaite | laisser un mod lui donner une autre forme |
-| 76 | Une chose sans masse déclarée ne reçoit pas de rebond calculé ; un astre et une construction comptent comme immobiles | supposer une masse d'après la taille |
-| 77 | Aucune chose n'a de points de vie tant qu'un mod n'en déclare pas. À zéro : un véhicule devient une épave, un objet disparaît, une construction reste debout et n'est que signalée | casser les blocs d'une station détruite |
-| 78 | Quand le véhicule est dans un monde et que le mod a relié ses points aux pièces d'AxionEngine, c'est la santé des pièces qui compte | garder deux santés séparées |
-| 79 | On passe à la version d'AxionEngine qui sait abîmer un véhicule pendant ce lot | rester à l'ancienne et n'avoir que nos points jusqu'au lot 9 |
-| 80 | Une météorite abîme le véhicule qu'elle touche selon son énergie : un point par mégajoule, réglable | ne donner qu'une poussée, comme aujourd'hui |
-| 81 | Les capteurs ne cachent rien d'eux-mêmes : un mod décide si ce qui n'est pas détecté disparaît de la carte des joueurs | cacher par défaut tout ce qui n'est pas détecté |
-| 82 | Une chose se détecte quatre fois moins bien deux fois plus loin, et un message voyage à la vitesse de la lumière ; les deux règles se remplacent | portée fixe et messages instantanés |
-| 83 | Un message en route survit à un redémarrage, un projectile en vol non | tout garder : un tir reprendrait des heures plus tard |
-| 84 | Un projectile file tout droit ; le mod peut lui donner une orbite ou un guidage | lui appliquer la pesanteur des astres par défaut |
-| 85 | Mourir dans l'espace fait réapparaître au lit, comme dans Minecraft, sauf si un mod choisit un vaisseau, une station ou un lieu | réapparaître d'office dans le dernier vaisseau |
-| 86 | Ce qu'un mod fait naître en approchant d'un coin d'espace n'est retiré que si le réglage l'autorise et que personne n'y a touché | tout retirer après un délai |
+| 71 | Pour trouver vite ce qui est proche, le moteur range les choses par ce autour de quoi elles tournent : une lune qui avance n'oblige à rien réécrire. Un mod peut fournir son propre rangement | une grille unique de taille fixe : simple, mais inefficace entre un caillou d'un mètre et une orbite d'un milliard de kilomètres |
+| 72 | Sur le disque, un objet reste rangé par son identifiant, pas par son secteur : changer de secteur ne peut donc ni le perdre ni le dédoubler | un fichier par secteur : un fichier par caillou quand l'espace est presque vide |
+| 73 | Rien n'entre en collision tant qu'un mod n'a pas dit que cette sorte de chose a une forme et ce qu'elle heurte | tout se heurte par défaut : les mods existants changeraient de comportement |
+| 74 | Deux véhicules présents au même endroit d'un monde se heurtent par la physique d'AxionEngine ; tout le reste est jugé par le moteur, jamais les deux à la fois | tout juger nous-mêmes : chaque choc compterait double |
+| 75 | Un choc sans règle de mod prévient les mods et ne change rien : les deux choses se traversent | un rebond par défaut, qu'il faudrait désactiver |
+| 76 | Un astre se heurte et cache toujours comme une boule parfaite | laisser un mod lui donner une autre forme |
+| 77 | Une chose sans masse déclarée ne reçoit pas de rebond calculé ; un astre et une construction comptent comme immobiles | supposer une masse d'après la taille |
+| 78 | Aucune chose n'a de points de vie tant qu'un mod n'en déclare pas. À zéro : un véhicule devient une épave, un objet disparaît, une construction reste debout et n'est que signalée | casser les blocs d'une station détruite |
+| 79 | Quand le véhicule est dans un monde et que le mod a relié ses points aux pièces d'AxionEngine, c'est la santé des pièces qui compte | garder deux santés séparées |
+| 80 | On passe à la version d'AxionEngine qui sait abîmer un véhicule pendant ce lot | rester à l'ancienne et n'avoir que nos points jusqu'au lot 9 |
+| 81 | Une météorite abîme le véhicule qu'elle touche selon son énergie : un point par mégajoule, réglable | ne donner qu'une poussée, comme aujourd'hui |
+| 82 | Les capteurs ne cachent rien d'eux-mêmes : un mod décide si ce qui n'est pas détecté disparaît de la carte des joueurs | cacher par défaut tout ce qui n'est pas détecté |
+| 83 | Une chose se détecte quatre fois moins bien deux fois plus loin, et un message voyage à la vitesse de la lumière ; les deux règles se remplacent | portée fixe et messages instantanés |
+| 84 | Un message en route survit à un redémarrage, un projectile en vol non | tout garder : un tir reprendrait des heures plus tard |
+| 85 | Un projectile file tout droit ; le mod peut lui donner une orbite ou un guidage | lui appliquer la pesanteur des astres par défaut |
+| 86 | Mourir dans l'espace fait réapparaître au lit, comme dans Minecraft, sauf si un mod choisit un vaisseau, une station ou un lieu | réapparaître d'office dans le dernier vaisseau |
+| 87 | Ce qu'un mod fait naître en approchant d'un coin d'espace n'est retiré que si le réglage l'autorise et que personne n'y a touché | tout retirer après un délai |
 
 ## Global Constraints
 
@@ -135,7 +135,7 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
   - M2 `Motions.at` contre la loi rendue par `Motions.compile`, pour `fixed`, `kepler` et `hyperbolic`.
   - M3 `ObjectService.within` (rayon de 10 km, puis tout le système) avec 1 000 et 10 000 objets, fixes puis en orbite autour de l'étoile ; `ZoneService.at(SpacePos)` avec 1 000 zones de l'espace.
 - [ ] **Step 2: sondes** :
-  - P1 `probeInfiniteRadius` (JUnit, **lancé seul**) : `ObjectRegistry.within` à rayon infini avec un objet fixe, sur un fil démon attendu 5 s ; dit s'il rend la main. La boucle ne s'interrompt pas : jamais sur le fil du serveur, ni dans le lancement des mesures.
+  - P1 : **fait** (31/12, `96bf91a`). Un rayon infini gelait `ObjectRegistry.within` ; corrigé, gardé par `anImmenseOrInfiniteRadiusReturnsTheWholeSystemAtOnce`. À retenir pour `SpatialService.within` et `raycast` (tâches 2 et 3) : le même essai, un rayon et une portée infinis rendent la main.
   - P2 `probeContactListener` : deux engins à 5 puis 50 m/s, puis un engin posé au repos : nombre d'événements par choc et par côté, fil, `impulse`, `approachSpeed`, bruit au repos en 200 ticks.
   - P3 `probeContactUnderDistanceScale` : le même choc à l'échelle 1 et 20 : `approachSpeed` en m/s réels ou en blocs par seconde ?
   - P4 `probeRaycastOnACraft` : `PhysicsService.raycast` rend-il la part, et à partir de combien de rayons par tick `approximate` devient-il vrai ?
@@ -508,7 +508,7 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 - [ ] **Step 1: exemple**, deux ou trois variantes par fonction : formes (boule, capsule, coque composée) ; réponses à un choc (rebond, arrêt du voyage, destruction en débris) ; intégrité (coque seule, coque et bouclier qui se recharge, station qui ne casse pas) ; capteurs (radar à cône, infrarouge tout autour, vaisseau furtif) ; messages (direct retardé, par relais derrière une lune, balise) ; tirs (rayon, obus avec visée, missile guidé) ; réapparition (station, vaisseau). Un essai par variante.
 - [ ] **Step 2: mesures** (`-Pmeasure=1`, `-Sensible`, seules sur la machine), chacune avec le nombre de fois où le travail a eu lieu, la médiane et le 99ᵉ centile : M1 à M3 refaites ; requête de 10 km et rayon de 1e12 m avec 1 000, 10 000 et 50 000 choses ; tick complet avec 1 000 choses à forme dont 100 paires proches ; 100 guets ; 1 000 tirs ; 10 000 messages en route ; octets par seconde et par joueur ; démarrage et taille sur le disque avec 50 000 objets et 10 000 enregistrements d'intégrité. Corriger les défauts des réglages d'après ces chiffres et le dire. **Ce qui dépasse 2 ms par tick** : corrigé ici, ou consigné avec son chiffre pour le lot 7.
 - [ ] **Step 3: passes complètes**, dans cet ordre, une à la fois : `build listTemporary --rerun-tasks` ; moteur ; moteur `-PaxionOff` ; `-Palone` ; exemple ; exemple `-PaxionOff`. Lire chaque `All N required tests passed`. Un essai hors périmètre qui tombe se rejoue seul (`-Prepeat=10`) sur la base avant d'être imputé au lot.
-- [ ] **Step 4: documentation** : `MODDING.md` (une section par service, en anglais, et « Limits »), `CONFIGURATION.md` relu contre `SpaceConfig`, choix 70 à 86 recopiés, lignes L09, L64, M08, M09, M10, M23 et M28 de l'audit mises à jour, compte des `@Temporary` (`listTemporary`) dans `todo.md`.
+- [ ] **Step 4: documentation** : `MODDING.md` (une section par service, en anglais, et « Limits »), `CONFIGURATION.md` relu contre `SpaceConfig`, choix 71 à 87 recopiés, lignes L09, L64, M08, M09, M10, M23 et M28 de l'audit mises à jour, compte des `@Temporary` (`listTemporary`) dans `todo.md`.
 - [ ] **Step 5: film** `Lot 5 - Physique abstraite.mp4` (scénario `-PfilmScenario=physique`, passage seul) : chaque fonction avec ses 2 ou 3 variantes et la mention « il y en a d'autres ». La conduite du skiff avec les nouvelles entrées s'y vérifie sur un vrai client. Copié dans `C:\Users\killi\Videos\Erinium Space\` : le dossier a **déjà 10 vidéos** au 31/12, la plus ancienne part après vérification de la nouvelle. Images brutes, brouillons et plan de montage supprimés, place libérée dite.
 - [ ] **Step 6: commit** `feat(exemple): physique abstraite, mesures et documentation du lot 5` ; relecture indépendante de tout le lot.
 
