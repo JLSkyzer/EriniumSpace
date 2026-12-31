@@ -241,13 +241,14 @@ public final class TestDeclarations {
         event.systemGenerator(ProceduralGameTests.comets());
     }
 
-    /** Le contenu d'AxionEngine propre aux essais : une definition à deux sièges. */
+    /** Le contenu d'AxionEngine propre aux essais : une definition à deux sièges, et l'écouteur de chocs des sondes. */
     @SubscribeEvent
     public static void content(InterModEnqueueEvent event) {
         if (ModList.get().isLoaded("axion")) {
             InterModComms.sendTo(AxionContent.MOD_ID, AxionContent.REGISTER, () -> (ContentProvider) registrar -> {
                 registrar.register("two_seats", DefinitionDocument.of(resource("axiontest/definitions/two_seats.json")));
                 EriniumSpace.LOGGER.info("Test definition {}:two_seats registered", registrar.modId());
+                registrar.registerContactListener(SpatialProbeGameTests.contacts());
             });
         }
     }

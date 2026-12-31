@@ -130,11 +130,11 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 - Consumes: `Settings`, `TestPlayers`, `Chunks.Await`, `TestDeclarations`, la piste `sky.runway(id, blocs)` de `FlightGameTests`.
 - Produces: le tableau « Sondes de la tâche 1 », que lisent les tâches 3, 5, 7 et 10.
 
-- [ ] **Step 1: mesures de départ** (médiane de 200 appels après 2 000 appels de chauffe, nombre d'appels écrit dans le journal) :
+- [x] **Step 1: mesures de départ** (médiane de 200 appels après 2 000 appels de chauffe, nombre d'appels écrit dans le journal) :
   - M1 `dominantBodyAt` et `poseOf` d'une lune, avec 10, 100, 1 000 et 10 000 astres d'un même système, point au centre et point hors de toute influence.
   - M2 `Motions.at` contre la loi rendue par `Motions.compile`, pour `fixed`, `kepler` et `hyperbolic`.
   - M3 `ObjectService.within` (rayon de 10 km, puis tout le système) avec 1 000 et 10 000 objets, fixes puis en orbite autour de l'étoile ; `ZoneService.at(SpacePos)` avec 1 000 zones de l'espace.
-- [ ] **Step 2: sondes** :
+- [x] **Step 2: sondes** :
   - P1 : **fait** (31/12, `96bf91a`). Un rayon infini gelait `ObjectRegistry.within` ; corrigé, gardé par `anImmenseOrInfiniteRadiusReturnsTheWholeSystemAtOnce`. À retenir pour `SpatialService.within` et `raycast` (tâches 2 et 3) : le même essai, un rayon et une portée infinis rendent la main.
   - P2 `probeContactListener` : deux engins à 5 puis 50 m/s, puis un engin posé au repos : nombre d'événements par choc et par côté, fil, `impulse`, `approachSpeed`, bruit au repos en 200 ticks.
   - P3 `probeContactUnderDistanceScale` : le même choc à l'échelle 1 et 20 : `approachSpeed` en m/s réels ou en blocs par seconde ?
@@ -142,9 +142,9 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
   - P5 `probeFastCraftMeetsAMeteor` : un engin à 100 blocs par tick croise une météorite : choc publié ou non (défaut 2) ?
   - P6 `probeRespawnFromAFlightWorld` : mort dans un monde de vol : l'ordre `LivingDeathEvent`, `LivingDropsEvent`, `PlayerRespawnEvent`, et si une téléportation vers un autre monde dans le dernier tient.
   - P7 (sans jeu) : `javap` sur les derniers jars publiés, résolus dans une configuration Gradle jetable **hors du dépôt** : `AxionApi.damage()`, `DamageService`, `Assembly.touchingGround()`, `PhysicsService.sweep` présents ? Liste de ce que notre pont emploie et qui aurait disparu.
-- [ ] **Step 3: lancer** jeu `SpatialProbeGameTests,SpatialMeasureGameTests` avec `-Pmeasure=1` (`-Sensible` : une mesure passe seule), puis consigner chaque valeur. Une sonde qui contredit un choix : arrêter et corriger le plan avant la tâche 2.
-- [ ] **Step 4: décision L64**, écrite ici : si M1 à 1 000 astres dépasse 50 µs par appel (un millième de tick), la tâche 3 fait les deux corrections : astres triés **et** poses gardées par instant ; sinon le tri seul, qui ne garde aucun état.
-- [ ] **Step 5: commit** `test(spatial): sondes et mesures de départ du lot 5`.
+- [x] **Step 3: lancer** jeu `SpatialProbeGameTests,SpatialMeasureGameTests` avec `-Pmeasure=1` (`-Sensible` : une mesure passe seule), puis consigner chaque valeur. Une sonde qui contredit un choix : arrêter et corriger le plan avant la tâche 2.
+- [x] **Step 4: décision L64**, écrite ici : si M1 à 1 000 astres dépasse 50 µs par appel (un millième de tick), la tâche 3 fait les deux corrections : astres triés **et** poses gardées par instant ; sinon le tri seul, qui ne garde aucun état.
+- [x] **Step 5: commit** `test(spatial): sondes et mesures de départ du lot 5`.
 
 ---
 
@@ -542,4 +542,49 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 
 ## Écarts à l'exécution
 
-*(à remplir : sondes de la tâche 1, écarts au plan, valeurs mesurées)*
+### Sondes de la tâche 1
+
+Jouées le 31/12 sur le mini PC, seules (`-Sensible`), avec l'épingle actuelle (api `-263`, mod `-256`) : `SpatialProbeGameTests,SpatialMeasureGameTests -Pmeasure=1`, 11 essais, `All 11 required tests passed`. La dernière colonne propose ; rien du plan n'a été réécrit.
+
+| Sonde | Ce qui a été vu | Pour la suite |
+|---|---|---|
+| P1 | déjà réglée avant ce lot (`96bf91a`) : un rayon infini rend tous les objets sans geler | défaut 1 clos |
+| P2 | Deux caisses de 30 kg : 1 événement par côté, impulsion 72,4 N·s à 4,64 m/s et 781 N·s à 49,0 m/s. Deux voitures de 355 kg : 722 N·s à 4,65 m/s puis des contacts pendant 6 ticks de plus ; 9 077 N·s à 48,7 m/s, puis 8 ticks de plus, jusqu'à **4 événements par côté dans un même tick**. Fil du serveur, après le tick de l'espace. **Au repos** : 1 événement par tick sans fin (200 en 200 ticks), impulsion = masse × g ÷ 60 (4,9 N·s pour 30 kg, 55,6 N·s pour 340 kg), vitesse d'approche 0,0000 m/s ; aucun pour un engin sur roues | un seuil d'**impulsion** ne sépare pas un engin lourd posé (55,6) d'une caisse lancée à 5 m/s (72,4) : proposer un seuil de vitesse d'approche. Le choc du tick N se traite au tick N+1 |
+| P3 | `approachSpeed` est en **mètres réels par seconde** : à l'échelle 20, 231,94 pour un engin à 231,94 m/s qui ne parcourait que 0,58 bloc par tick deux ticks plus tôt. L'échelle retombe à 1 avant le contact, vu dans les trois chocs à l'échelle 20 et conforme aux sources de l'épingle ; avec les distances d'une zone de vol (2 000 et 4 000), le choc est identique à celui de l'échelle 1 | aucune conversion dans le pont ; D23 n'a plus lieu d'être |
+| P4 | Le rayon rend la pièce (`chassis`, `caisse`) et le node ; une definition sans pièces ne rend que le node. Réponse approchée après 23 à 100 rayons par tick sur la voiture (médiane 43), 181 à 544 sur la coque seule (332), 159 à 694 sur la caisse (310). Approchée, elle n'a ni pièce ni node et ne juge que la boîte : **un rayon qui manque la voiture en traversant sa boîte est dit touché, 200 ticks sur 200** | une réponse approchée ne vaut pas un coup au but ; le budget (1 ms par tick) est commun à tous les mods |
+| P5 | Défaut 2 confirmé : à 100 blocs par tick, 90 météorites à moins de 4 blocs du trajet, **9 chocs publiés**, ceux des places de fin de tick ; pareil pour un engin d'AxionEngine et pour un corps fourni par un mod | tâche 7 comme prévu |
+| P6 | Ordre : `LivingDeathEvent`, `LivingDropsEvent`, puis au clic `Clone`, `EntityJoinLevelEvent`, `PlayerRespawnEvent`. Une téléportation vers un autre monde dans le dernier tient (relu 1 et 60 ticks après), et l'on peut s'y asseoir dans un engin. Le client reçoit deux mondes de suite. Forge 47.4.23 n'a pas d'événement qui choisisse la place avant. Joueurs simulés : aucun vrai client | F1 confirmé. Notre `died` descend le mort de son véhicule **pendant** `LivingDeathEvent` : lire le véhicule avant |
+| P7 | api `-285` et mod `-277` : `AxionApi.damage()`, `DamageService`, `DamageListener`, `Assembly.touchingGround()`, `PhysicsService.{sweep, overlap}`, `InputProvider` et `registerInputProvider` présents. Rien de ce que nous employons n'a disparu (66 types, 245 membres) et aucune interface n'a reçu de méthode abstraite. Sans fournisseur, un siège reçoit toujours les touches de déplacement ; manquent les commandes 1 à 16, les vitesses, tangage, roulis, lacet, regard libre | la tâche 7 peut déplacer l'épingle ; l'exemple fournit tangage, roulis et lacet |
+
+### Mesures de départ
+
+Médianes en microsecondes, premier passage puis second (200 relevés chacun, après 2 000 appels de chauffe, ou 15 s de chauffe quand c'est plus long). Un tick dure 50 000 µs.
+
+| M1, astres d'un même système | 10 | 100 | 1 000 | 10 000 (chauffe de 237 à 265 appels) |
+|---|---|---|---|---|
+| `dominantBodyAt` au centre de l'étoile | 73,5 / 19,0 | 470 / 476 | **6 206 / 6 138** | 57 871 / 57 679 |
+| hors de toute influence | 40,1 / 40,2 | 472 / 469 | 6 394 / 6 181 | 57 871 / 58 183 |
+| sur une lune, même instant redemandé | 44,9 / 38,5 | 441 / 440 | 5 764 / 5 786 | 54 488 / 54 140 |
+| lois calculées par appel (centre) | 27 | 288 | 2 898 | 28 998 |
+| `poseOf` d'une lune (3 lois) | 4,46 / 4,54 | 4,87 / 4,84 | 5,20 / 5,25 | 5,28 / 5,15 |
+
+| M2 | `Motions.at` | loi rendue par `Motions.compile` |
+|---|---|---|
+| `fixed` | 4,60 / 4,32 | 0,47 / 0,67 |
+| `kepler` | 9,03 / 9,00 | 1,17 / 1,14 |
+| `hyperbolic` | 21,6 / 10,6 | 1,14 / 2,33 |
+
+| M3 | 1 000 | 10 000 |
+|---|---|---|
+| objets fixes, 10 km (10 puis 100 trouvés) | 165 / 99,8 | 1 053 / 1 053 |
+| objets fixes, tout le système | 7 898 / 7 962 | 83 925 / 83 810 |
+| objets en orbite, 10 km (10 puis 100 trouvés) | 13 102 / 13 116 | 136 164 / 136 624 |
+| objets en orbite, tout le système | 13 155 / 13 332 | 137 071 / 137 692 |
+| `ZoneService.at`, zones fixes, dedans puis dehors | 277 / 207 puis 215 / 214 | non demandé |
+| `ZoneService.at`, zones en orbite, dedans puis dehors | 1 099 / 1 240 puis 1 225 / 895 | non demandé |
+
+Chauffe plus courte que 2 000 appels, faute de temps : à 1 000 objets, environ 1 800 appels (fixes, tout le système) et 1 080 (en orbite) ; à 10 000 objets, 200 appels pour ces trois mêmes lignes.
+
+### Décision L64
+
+À 1 000 astres, `dominantBodyAt` coûte **6 206 µs** par appel pour un seuil de 50 µs : la tâche 3 fait **les deux** corrections, astres triés et poses gardées par instant. Le tri seul ne changerait rien au centre de l'étoile ni dehors : aucun astre plus proche ne contient le point, donc toutes les places sont calculées. Pour refaire M1, séparer la première question d'un instant (lignes « centre » et « hors de toute influence », où le temps avance) de la question reposée (ligne « sur une lune ») : les poses gardées n'accélèrent pleinement que la seconde. La première calculerait encore une loi par astre, 1 000 au lieu de 2 898 (déduit du code, à mesurer).
