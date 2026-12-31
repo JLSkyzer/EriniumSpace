@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.core.objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.eriniumgroup.space.core.Id;
@@ -18,6 +19,7 @@ import fr.eriniumgroup.space.core.storage.RecordStore;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +29,8 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ObjectRegistryTest {
     private static final Id SOL = Id.parse("t:sol");
@@ -118,6 +122,42 @@ class ObjectRegistryTest {
         assertTrue(registry.within(sol(0), 1000, ROCK::equals, ref -> Optional.of(Pose.at(sol(0))),
                 anchor -> Optional.of(Pose.at(sol(0)))).isEmpty());
         assertThrows(IllegalArgumentException.class, () -> near(registry, sol(0), -1));
+    }
+
+    /** Un rayon sans limite rend tout le système ; compté en secteurs, il dépasse ce qu'un {@code long} sait dire. */
+    @ParameterizedTest
+    @ValueSource(doubles = {1e9, 1e20, 5e20, 1e21, 1e100, Double.MAX_VALUE, Double.POSITIVE_INFINITY})
+    void anImmenseOrInfiniteRadiusReturnsTheWholeSystemAtOnce(double radius) throws IOException {
+        ObjectRegistry registry = open();
+        FreeObject here = registry.add(at(SOL, 10));
+        FreeObject there = registry.add(at(SOL, -5e8));
+        registry.add(at(FAR, 10));
+        Ref earth = Ref.body(Id.parse("t:earth"));
+        frames.put(earth, sol(1e7));
+        FreeObject around = registry.add(object(ROCK, new Anchor(earth, Motion.fixed(3, 0, 0)), Double.POSITIVE_INFINITY));
+        assertEquals(Set.of(here.id(), there.id(), around.id()), assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> ids(near(registry, sol(0), radius))));
+    }
+
+    /** Un objet immense élargit toutes les recherches de son système : elles rendent quand même la main. */
+    @Test
+    void anImmenseObjectDoesNotStopTheSearchesOfItsSystem() throws IOException {
+        ObjectRegistry registry = new ObjectRegistry(RecordStore.open(dir), 100, new ObjectRegistry.Rules() {
+            @Override
+            public int motionVersion(Id law) {
+                return 0;
+            }
+
+            @Override
+            public double radius(FreeObject object) {
+                return object.type().equals(PROBE) ? Double.POSITIVE_INFINITY : 0;
+            }
+        });
+        FreeObject immense = registry.add(object(PROBE, new Anchor(Ref.system(SOL), Motion.fixed(1e9, 0, 0)),
+                Double.POSITIVE_INFINITY));
+        registry.add(at(SOL, 1_000));
+        assertEquals(Set.of(immense.id()), assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> ids(near(registry, sol(0), 10))));
     }
 
     @Test

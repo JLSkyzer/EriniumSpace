@@ -196,7 +196,8 @@ public final class ObjectRegistry {
     private Collection<UUID> candidates(Grid grid, Vec3d local, double reach) {
         Cell low = cell(new Vec3d(local.x() - reach, local.y() - reach, local.z() - reach));
         Cell high = cell(new Vec3d(local.x() + reach, local.y() + reach, local.z() + reach));
-        double volume = (high.x() - low.x() + 1d) * (high.y() - low.y() + 1d) * (high.z() - low.z() + 1d);
+        // Compté en double : un rayon immense ou infini déborde un long, et paraîtrait ne couvrir aucun secteur.
+        double volume = span(low.x(), high.x()) * span(low.y(), high.y()) * span(low.z(), high.z());
         List<UUID> ids = new ArrayList<>();
         if (volume <= grid.cells.size()) {
             for (long x = low.x(); x <= high.x(); x++) {
@@ -215,6 +216,10 @@ public final class ObjectRegistry {
             });
         }
         return ids;
+    }
+
+    private static double span(long low, long high) {
+        return (double) high - low + 1;
     }
 
     private Cell cell(Vec3d local) {
