@@ -628,8 +628,8 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   (`AxionEnvironments.givenBack`, provisoire, demande D20). Mesure : cinq orbites, un passage avant, un après.
 - [x] Vitesse 350 à 2000 m/s, client à bord, skiff sans régulateur.
 - [x] Passes complètes (667, 667, 6, 43 ; build et `listTemporary` : 7).
-- [ ] Aucun essai ne provoque un arrêt de chunks à coup sûr : la reprise n'est vue que par la mesure longue
-  (`-Pmeasure=0,0.4583333,0.15`).
+- [ ] Aucun essai ne provoque à coup sûr l'arrêt d'un engin **sans bail** : sa reprise n'est vue que par la mesure longue
+  (`-Pmeasure=0,0.4583333,0.15,OFF`).
 
 # Film « Orbite » (30/12, `tools/film-orbite.cmd`)
 
@@ -639,3 +639,20 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   plat), essai `aFlatBatteryCutsTheSpeedGovernor` gardé.
 - [ ] Vu au tournage : en monde de vol, l'engin est éclairé depuis le haut du monde et non depuis l'étoile ; vu par
   dessous il est presque noir (demande D21 à AxionEngine).
+
+# Arrêts devant les chunks (30/12, `docs/MESURES-VOL-SPATIAL.md` § 3, demande D20)
+
+- [x] Mesuré tick par tick, sans et avec bail : sans, l'entité quitte le monde (aucune ligne au journal) ; avec, R-649 la
+  tient et rend sa vitesse. Sondes `HoldProbeGameTests` (`-Pmeasure=1`).
+- [x] Bail demandé pour les engins en vol sans conducteur : `flight.trajectoryLoading` (UNDRIVEN), `flight.trajectoryTicks`,
+  `TrajectoryLoadingRule`, `PilotableBody.loadAhead` ; choix 68.
+- [x] Arrêts à 1000 et 2000 m/s : notre recentrage n'attendait pas la course devant l'arrivée ; corrigé, choix 69. Vrai
+  client, 4 passages : plus d'arrêt en croisière.
+- [x] Un engin tenu disait une vitesse presque nulle, et son chunk n'était plus demandé (`Flights.course`).
+- [x] Passes complètes (31/12) : 681, 681 sans AxionEngine, 6 seul, 44 pour l'exemple ; build et `listTemporary` : 8
+  (D22 en plus).
+- [ ] `givenBack` reste provisoire : il sert encore aux engins sans bail (réglage coupé, `world.trajectory.allow_api` à
+  faux, choix d'un mod).
+- [ ] La marge de 0,1 s compte des mètres comme des blocs, comme la garde d'AxionEngine : à retirer avec D22.
+- [ ] Non mesuré : plusieurs engins sans conducteur en même temps, un serveur dédié, un monde plein. Un engin passé
+  d'un coup à 2000 m/s attend encore ses chunks (64 ticks dans un passage).

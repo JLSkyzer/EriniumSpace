@@ -133,7 +133,84 @@ conditions au centre de la zone, `environment.axion.localGravity` pour la pesant
 |---|---|---|---|
 | **D18** | Un engin qui glisse dans le vide garde sa vitesse, quel que soit son fichier — est-ce possible sans que le fichier change ? | au choix d'AxionEngine : `physics.linear_damping` sans effet là où la densité d'air est nulle ; ou lisible et réglable par assembly (un paramètre `damping.linear`) ; ou la réponse « c'est voulu, la definition déclare 0 » | l'amortissement s'applique sans air : la luge `axion:example/jet_sled` (`linear_damping` 0,02) passe de 45 m/s à moins en volant au-dessus de toute atmosphère, le buggy (0,05) aussi. `Parameters` n'a rien pour l'amortissement et `DefinitionDescription` ne le donne pas : un mod ne peut ni le lire ni le corriger |
 | **D19** | Viser juste une force qui dépend de la place (pesanteur d'un astre) | soit le champ radial de D11, intégré à chaque sous-pas ; soit, en attendant, lire `sim.fixed_dt` et `physics.velocity_iterations` par l'API | un mod donne sa force une fois par tick ; la physique avance en 3 sous-pas de 4 itérations. Visée de la place de l'engin, la force retarde : une orbite circulaire à 3 km d'altitude montait de 431 m par tour (pesanteur relue tous les 5 ticks) ; visée `(N − 1) / (2 N)` tick en avant (N = 12), elle tient. Ce N est supposé : rien dans l'API ne le dit |
-| **D20** | Un engin arrêté par un chunk pas prêt, reparti, garde la vitesse qu'il avait | la vitesse de reprise égale à celle lue pendant l'arrêt, et les forces données au tick de reprise appliquées | mesuré sur un engin sans conducteur : reparti, sa vitesse lue vaut celle de l'arrêt **moins la poussée d'un tick** (0,28 m/s pour une poussée de 0,28), qu'une force lui ait été donnée ou non au tick de la reprise ; chaque arrêt change son orbite (+1 700 m sur un tour d'une orbite de 28 à 46 km, serveur d'essais). Provisoire chez nous : la différence est rendue au premier tick reparti (`AxionEnvironments.givenBack`) ; calculée d’après la vitesse lue, elle s’annule d’elle-même si AxionEngine la rend entière. Ce qui, chez AxionEngine, arrête ces engins (R-649 ne les tient pas : aucun conducteur) est supposé |
+| **D20** | Un engin arrêté par un chunk pas prêt, reparti, garde la vitesse qu'il avait | la vitesse de reprise égale à celle lue pendant l'arrêt, et les forces données au tick de reprise appliquées | mesuré sur un engin sans conducteur : reparti, sa vitesse lue vaut celle de l'arrêt **moins la poussée d'un tick** (0,28 m/s pour une poussée de 0,28), qu'une force lui ait été donnée ou non au tick de la reprise ; chaque arrêt change son orbite (+1 700 m sur un tour d'une orbite de 28 à 46 km, serveur d'essais). Provisoire chez nous : la différence est rendue au premier tick reparti (`AxionEnvironments.givenBack`) ; calculée d’après la vitesse lue, elle s’annule d’elle-même si AxionEngine la rend entière. Cause mesurée depuis : voir « Réponses d'AxionEngine à D18, D19 et D20 » |
+
+**Réponses d'AxionEngine à D18, D19 et D20 (30/12)**
+
+- **D18.** Confirmé : l'amortissement de rapier s'applique même sans air. Aucune décision ne dit que c'est voulu.
+  Aujourd'hui, la definition d'un engin fait pour glisser déclare `0`. Les autres formes demandées sont notées pour
+  l'audit de M13, sans engagement.
+- **D19.** Confirmé. Un champ radial évalué à chaque sous-pas est noté comme exigence pour M13 (CAP-66) ; la lecture de
+  `sim.fixed_dt` et de `velocity_iterations` est notée pour M13. Le nombre de sous-pas n'est pas fixe : notre `N = 12`
+  reste une supposition.
+- **D20.** Non reproduit chez lui. Son explication : sans bail de trajectoire, un engin sans conducteur tombe sous R-648,
+  qui met sa vitesse à 0 par conception ; avec un bail (`Assembly.requestTrajectoryLoading`, CAP-97), R-649 le tient et
+  lui garde sa vitesse. Il demandait quelle ligne le journal du serveur écrit à l'arrêt, et la vitesse et la force tick
+  par tick autour d'un arrêt.
+
+**D20 : nos mesures (30/12, épingle `-263`/`-256`).** Engin sans conducteur (un passager, corps `rigid_object`), lancé à
+1500 m/s dans une dimension de vol vide (échelle 20), pesanteur coupée, poussée connue de 0,5 m/s par tick à angle droit
+de la course. Serveur d'essais qui enchaîne ses ticks (les chunks arrivent toujours en retard) ; essais
+`HoldProbeGameTests`, `-Pmeasure=1`.
+
+*Sans bail, 800 ticks : 33 arrêts, et **aucune** des deux lignes au journal** : ni R-649, ni ADR-212, `follow_hold_ticks` et
+`unready_stops` à 0. À chaque arrêt, l'entité quitte le monde (`EntityLeaveLevelEvent`, 33 fois) :
+
+| Tick | Avance (blocs) | Vitesse lue : course / côté (m/s) | Poussée donnée | Entité suivie | Chunk où il est |
+|---|---|---|---|---|---|
+| −3 | 3,7622 | 1500 / 121,497 | 0,5 | oui | tourne |
+| −2 | 3,7623 | 1500 / 121,997 | 0,5 | oui | tourne |
+| −1 | 3,7624 | 1500 / 122,497 | 0,5 | **non : quitte le monde** | complet, entités pas chargées |
+| 0 à +13 | 0 | 1500 / 122,497 (figée) | 0,5 au tick 0, puis impossible | non | complet, entités pas chargées |
+| +14 | 3,7624 | 1500 / **121,997** | — | oui | tourne |
+| +15 | 3,7624 | 1500 / 122,497 | 0,5 | oui | tourne |
+
+*Avec un bail de 100 ticks renouvelé, mêmes conditions* : l'entité ne quitte jamais le monde (0 fois) et R-649 la tient
+(`follow_hold_ticks` +614, `unready_stops` 0). Ligne du journal :
+`R-649 : l'assembly 4ceecf3a-… est tenue en (-27, 24) de eriniumspace:test_zone : le chunk devant elle ne suit pas encore d'entité ; elle allait à 271.2 m/s`
+
+| Tick | Avance (blocs) | Vitesse lue : course / côté (m/s) | Poussée donnée | Entité suivie | Chunk où il est |
+|---|---|---|---|---|---|
+| −2 | 3,7510 | 1500 / 35,447 | 0,5 | oui | tourne |
+| −1 | 3,7511 | 1500 / 35,946 | 0,5 | oui | tourne |
+| 0 à +15 | 0,0007 | 0 / 0,500 | 0,5 | oui | tourne |
+| +16 | 3,7511 | 1500 / **36,446** | 0,5 | oui | tourne |
+
+La vitesse de l'arrêt est rendue entière, poussée du tick de la reprise comprise ; celles données pendant l'arrêt sont
+perdues, ce qui nous va.
+
+*Cause, lue dans les sources à l'épingle et encore à `1c1da249` (la mesure lui correspond ; non prouvée par un essai chez
+AxionEngine)* : dans `AssemblyRuntime.applyStates`, `entity.setPos` passe avant `entity.updateNetState`. Quand ce pas fait
+entrer l'engin dans un chunk dont Minecraft ne suit pas encore les entités, l'entité quitte le monde pendant `setPos` :
+`onLeave` puis `releaseBody` gardent l'état du corps (`keepStateForNextBody`) avec la vitesse du tick **d'avant**, et la
+nouvelle, posée juste après, est perdue. R-648 ne voit rien : les sections d'une dimension de vol sont vides, pas pleines.
+**Ce que nous demandons encore** : que l'état gardé soit celui du tick en cours, ou que R-649 tienne aussi une assembly
+sans bail. Chez nous, le moteur demande désormais le bail pour les engins en vol dont rien ne charge la course
+(`flight.trajectoryLoading`) ; `givenBack` reste pour ceux qui n'en ont pas (réglage coupé, `world.trajectory.allow_api`
+à faux, choix d'un mod).
+
+**Engin piloté à 1000 et 2000 m/s : la cause des arrêts était chez nous.** Vrai client solo, skiff conduit, échelle 20.
+À l'arrêt, le journal écrit une ligne R-649, jamais ADR-212 (`unready_stops` 0) :
+`R-649 : l'assembly 2154b132-… est tenue en (0, -3) de eriniumspace_example:flight : le chunk devant elle ne suit pas encore d'entité ; elle allait à 1000.0 m/s`
+
+| Tick | Avance (blocs) | Vitesse lue (m/s) | Chunk où il est | Chunk 0,1 s devant | `follow_hold_ticks` |
+|---|---|---|---|---|---|
+| −3 | 2,5 | 1000 | tourne | tourne | 0 |
+| −2 | 2,5 | 1000 | tourne | tourne | 0 |
+| −1 | **1555** (retour au milieu de la case) | 1000 | tourne | **absent** | 1 |
+| 0 à +37 | 0 | 0 | tourne | tourne (ceux entre les deux n'ont pas été relevés) | 2 à 39 |
+
+Aucune force n'est donnée pendant ce relevé (contrôleur coupé, pas de pesanteur). Le moteur ramène un engin à plus de
+1500 blocs du milieu de sa case ; il attendait le chunk d'arrivée, pas ceux que la garde regarde ensuite. R-649 fait donc
+ce qu'il doit et rend la vitesse entière. Un bail n'y change rien (1 × 36 ticks à 1000 m/s, contre 1 × 37 sans) : un
+véhicule conduit est déjà chargé. Le moteur attend maintenant toute la course depuis l'arrivée ; mesures dans
+`MESURES-VOL-SPATIAL.md`, § 3. Rien à demander pour ce cas, sinon D22 qui ferait regarder 20 fois moins loin.
+
+**Demande née de ces mesures (30/12)**
+
+| n° | Besoin | Forme attendue | État constaté |
+|---|---|---|---|
+| **D22** | Juger le terrain devant un engin à l'échelle de sa dimension | `TerrainGuard.blocking` et `leavesFollowed` (R-648, R-649) et la course de `TrajectoryRuntime` (R-646) divisent la vitesse par `distanceScale()` avant de la compter en blocs par seconde | lu à l'épingle et encore à `1c1da249` : ni l'un ni l'autre ne lit l'échelle. Sous une échelle de 20, un engin à 1500 m/s fait 7,5 blocs en 0,1 s et la garde en regarde 151 : mesuré, il est tenu alors que son chunk tourne et que celui 151 blocs plus loin, lui, n'est pas prêt. La course prévue sur 10 s vise de même 20 fois trop loin et prend tout le plafond de chunks de l'engin (64 tenus à 270 m/s, pour 135 blocs de vol en 10 s) |
 
 **Demande née du film des orbites (30/12)**
 

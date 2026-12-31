@@ -48,6 +48,7 @@ Essai qui le prouve : `anOrbitWithoutThrustKeepsItsShape`, ces deux orbites, un 
 
 ### Ce qui reste : les arrêts de chunks
 
+Mesuré avant le bail (§ 3), qui les remplace par des attentes ; le tableau qui suit reste celui d'un engin sans bail.
 Devant des chunks pas prêts, un engin s'arrête quelques ticks puis repart. Deux erreurs s'ajoutaient à chaque arrêt, et
 se compensaient en partie :
 
@@ -88,7 +89,7 @@ Le moteur ne le corrige pas : aucune API ne donne ni ne règle cette valeur (cho
 
 Skiff d'exemple, un joueur assis au pilotage, 30 s par palier, sans pesanteur ni frein, plafond de la dimension porté à
 3000 m/s. Son régulateur de vitesse est coupé pour la mesure (contrôleur désactivé par le gardien d'AxionEngine,
-`-Daxion.vehicle.controller_budget_ns=1000`), sinon il bride vers 650 à 1100 m/s. Un bloc vu par le client vaut 25 m.
+`-Daxion.vehicle.controller_budget_ns=1000`), sinon il bride vers 650 à 1100 m/s. Un bloc vaut 20 m (2,5 blocs par tick à 1000 m/s).
 
 3 passages ; « a / b / c » : une valeur par passage.
 
@@ -118,26 +119,113 @@ terrain à AxionEngine (`setDimensionTerrain(NONE)`) ne montre pas de différenc
 86 ticks à 1000, deux (117 ticks) à 2000, ticks et chunks du même ordre. Une première série, avant la correction du
 chemin perdu (§ 1), donnait le même tableau à la variation des arrêts près (de 17 à 124 ticks arrêtés à 1000 et 2000).
 
-En clair : jusqu'à 500 m/s tout tient ; à 1000 et 2000 m/s la vitesse reste bonne mais l'engin **s'arrête net** par
-moments (jusqu'à 4,6 s) pendant que les chunks devant lui n'ont pas leurs entités, puis repart à la même vitesse. Le
-client voit ces arrêts, et parfois des sauts et des retours en arrière, dont la cause n'a pas été cherchée. Aucune ligne
-« moved too quickly » ni « moved wrongly » au journal.
+En clair, avant la correction du § 3 : jusqu'à 500 m/s tout tenait ; à 1000 et 2000 m/s la vitesse restait bonne mais
+l'engin **s'arrêtait net** par moments (jusqu'à 4,6 s) pendant que les chunks devant lui n'avaient pas leurs entités,
+puis repartait à la même vitesse. Le client voit ces arrêts, et parfois des sauts et des retours en arrière, dont la
+cause n'a pas été cherchée. Aucune ligne « moved too quickly » ni « moved wrongly » au journal.
+
+## 3. Les arrêts : leurs causes, avant et après
+
+Deux arrêts différents se ressemblaient. Relevés tick par tick : `docs/BESOINS-AXIONENGINE.md`, D20.
+
+| Engin | Cause | Journal | Ce que le moteur fait maintenant |
+|---|---|---|---|
+| Piloté (véhicule conduit), 1000 et 2000 m/s | **à nous** : ramené au milieu de sa case (à 1500 blocs d'elle), il y arrivait devant des chunks absents, et AxionEngine le tenait. À 350 et 500 m/s, il n'atteignait pas 1500 blocs en 30 s | R-649 | il attend que toute la course devant l'arrivée soit prête, puis se déplace ; 100 ticks au plus, et un rayon de recentrage de plus au plus, pour qu'un engin très rapide ne sorte pas de sa case ; remonté ou redescendu sur place, il n'attend rien |
+| Sans conducteur | son entité quitte le monde en entrant dans un chunk dont les entités ne sont pas chargées, et perd la poussée de ce tick | aucune ligne, ni R-649 ni ADR-212 | il demande à AxionEngine de charger sa course (`flight.trajectoryLoading`) : l'engin attend au bord, R-649, et repart avec toute sa vitesse |
+
+Un troisième défaut, à nous, a été trouvé en chemin : tenu, un engin dit une vitesse presque nulle, et le moteur cessait
+de demander le chunk qu'il attendait. Il garde maintenant la course d'avant.
+
+### Engin piloté, vrai client
+
+Même skiff qu'au § 2, 30 s par palier. « Avant » : sans la marge ni l'attente de la course, 1 passage ; « après » : réglages
+du moteur, 4 passages (le premier avant que le moteur garde la course d'un engin tenu).
+
+| | Avant, 1000 | Avant, 2000 | Avant avec bail, 1000 | Avant avec bail, 2000 | Après, 1000 | Après, 2000 |
+|---|---|---|---|---|---|---|
+| Arrêts | 1 | 1 | 1 | 2 | 0 / 0 / 0 / 0 | 0 / 0 / 1 / 0 |
+| Ticks arrêtés sur 600 | 37 | 41 | 36 | 24 | 0 | 0 / 0 / 8 / 0 |
+| Vitesse minimale (m/s) | 0 | 0 | 0 | 0 | 1000 | 2000 / 2000 / 0 / 2000 |
+| Retours au milieu de la case | 1 | 1 | 1 | 1 | 1 | 1 / 2 / 1 / 1 |
+| Tick serveur p50 (ms) | 8,3 | 20,8 | 8,6 | 20,2 | 8,5 à 9,1 | 20 à 22 |
+| Tick serveur p95 (ms) | 40 | 48 | 40 | 48 | 40 à 42 | 47 à 49 |
+| Pas du client en arrière | 5 | 0 | 0 | 4 | 0 | 0 |
+
+Le seul arrêt « après » est la fin de la tenue du lancement : passé d'un coup à 2000 m/s, l'engin a attendu 64 ticks
+(3,2 s) des chunks que rien n'annonçait. Le bail ne change rien pour un engin conduit : AxionEngine charge déjà sa course. Mesuré avant les deux dernières
+retouches (la borne d'un rayon, l'exception de la hauteur), qui ne jouent pas sur ce trajet ; pas remesuré depuis.
+
+### Engin sans conducteur, avec et sans bail
+
+`HoldProbeGameTests`, `-Pmeasure=1`, 1 passage, engin occupé mais sans conducteur, échelle 20, poussé de côté de 0,5 m/s
+par tick (celui de 3 minutes finit donc vers 1 800 m/s, d'où ses chunks de plus en plus nombreux, avec ou sans bail).
+
+| Vol | Bail | Arrêts | Sorties du monde | Tick p50 / p95 (ms) | Chunks chargés, au plus |
+|---|---|---|---|---|---|
+| 1500 m/s, serveur sans pause, 800 ticks | non | 18 | 18 | 2,5 / 32 | 1 923 |
+| 1500 m/s, serveur sans pause, 800 ticks | oui | 24 | **0** | 1,6 / 3,4 | 2 251 |
+| 270 m/s à 20 ticks/s, 3 minutes | non | 0 | 0 | 4,5 / 31 | 1 244 à 2 179 en vol |
+| 270 m/s à 20 ticks/s, 3 minutes | oui | 0 | 0 | 4,5 / 31 | 2 160 à 2 487 en vol |
+| 2000 m/s à 20 ticks/s, 20 s | non | 0 | 0 | 10,4 / 31 | 2 577 à 2 636 en vol |
+| 2000 m/s à 20 ticks/s, 20 s | oui | 1 (9 ticks, au lancement) | 0 | 7,1 / 36 | 2 350 à 2 491 en vol |
+
+Une série antérieure, avant la marge de la garde, comptait 33 arrêts sans bail et 21 avec : c'est celle des relevés tick
+par tick de `BESOINS-AXIONENGINE.md`.
+
+Avec le bail, les arrêts ne disparaissent pas quand le monde ne suit pas : ils deviennent des attentes, à vitesse gardée.
+À 20 ticks/s, il n'y a plus d'arrêt en croisière avec ou sans bail.
+
+### Cinq orbites, avec et sans bail
+
+`-Pmeasure=0,0.4583333,0.15,OFF` ou `UNDRIVEN`, 1 passage de chaque, les cinq engins en même temps, de 0,18 à 0,9 tour.
+Montée : ce que gagne le demi-grand axe depuis le lancement.
+
+| Orbite | Montée sans → avec bail | Excentricité sans → avec bail (attendue) | Ticks tenus avec bail |
+|---|---|---|---|
+| Ronde 13 km | +7,9 → −1,4 m | 0,0069 → 0,0007 (0) | 47 |
+| Ronde 19 km | +1,1 → −0,2 m | 0,0008 → 0,0008 (0) | 23 |
+| Ronde 25 km | +2,4 → +0,2 m | 0,0051 → 0,0007 (0) | 23 |
+| Allongée 28 à 46 km | +32,7 → +0,4 m | 0,2449 → 0,2433 (0,2432) | 4 |
+| Ronde 56 km | +1,5 → +0,7 m | 0,0007 → 0,0002 (0) | 10 |
+
+Les deux passages ne sont pas tout à fait pareils : avec bail, l'essai laisse 50 ms au chargement des chunks à chaque
+tick tenu, comme un vrai serveur ; sans bail il ne le fait pas, et compte bien plus de ticks arrêtés (5 651 pour la
+première). Sans cette pause, un premier passage avec bail est mort par manque de mémoire (84 800 chunks, 8 Go) : le
+serveur d'essais, toujours en retard, ne charge ni ne décharge presque plus rien. Avec elle, de 12 600 à 14 300 chunks
+pour les cinq engins, stables.
+
+L'essai `anOrbitWithoutThrustKeepsItsShape`, un tour entier, passe avec le réglage d'origine : −0,5 m (ronde 13 km,
+excentricité 0,00007) et −0,8 m (17 à 21 km, 0,105255 pour 0,105263 attendue).
+
+**Ce que coûte le bail.** Au plus 64 chunks tenus par engin par AxionEngine, et leurs voisins : de 300 à 900 chunks
+chargés de plus pour un engin avec un passager, sans différence de durée de tick mesurable. Un engin **vide** qui vole
+seul (`flight.holdUnmanned` coupé) coûte bien plus : il reste simulé loin de tout joueur, 961 chunks → 2 600, tick p50
+2,0 → 7,0 ms, p95 3,2 → 25 ms. Par défaut, le moteur retient un engin sans personne et ne demande rien pour lui.
 
 ## Limites de ces mesures
 
+- Coût du bail : un seul engin à la fois ; plusieurs engins sans conducteur en vol en même temps n'ont pas été chronométrés.
 - Une seule machine, un seul joueur, un seul engin, serveur et client dans le même processus : rien sur le réseau, la
   latence ou plusieurs joueurs.
 - Vitesse : 3 passages de 30 s par palier ; rien au-delà de 2000 m/s, rien sur un long trajet ni dans un monde déjà
   généré (les chunks de la dimension de vol sont vides).
 - Orbite : serveur d'essais qui ne tient pas 20 ticks/s mais tourne au plus vite, ce qui crée plus d'arrêts de chunks
   qu'en jeu ; aucun vrai client ; rayons de 13 à 56 km, pas plus loin.
-- Les arrêts ne se provoquent pas à la demande : aucun essai ne rejoue à coup sûr la reprise, seule la mesure longue
-  (`-Pmeasure`) les montre. Un passage avant, un après.
+- Un arrêt sans bail ne se provoque pas à la demande : aucun essai ne rejoue à coup sûr la reprise que corrige
+  `givenBack`, seule la mesure longue (`-Pmeasure`) la montre. Avec bail, `TrajectoryLoadingGameTests` le fait.
 - L'avance de visée (11/24 de tick) suppose 3 sous-pas de 4 itérations : avec d'autres `sim.fixed_dt` ou
   `velocity_iterations`, il faut la régler (`environment.axion.radialLeadTicks`) ; non essayé.
 - Les arrêts sont mesurés à la distance parcourue (moins de 5 % de la visée), pas à ce qu'AxionEngine déclare.
 
 ## À transmettre à AxionEngine
+
+> **Suite du 30/12 au soir, D20.** Les réponses demandées (ligne du journal, vitesse et force tick par tick) sont dans
+> `docs/BESOINS-AXIONENGINE.md`, section « Réponses d'AxionEngine à D18, D19 et D20 ». En bref : sans bail, ni R-649 ni
+> ADR-212, l'entité quitte le monde et garde la vitesse du tick d'avant ; avec bail, R-649, vitesse rendue entière. Les
+> retenues à 1000 et 2000 m/s ci-dessous venaient de notre recentrage, corrigé. Demande nouvelle : D22, la garde et la
+> course prévue comptent des mètres comme des blocs.
+
+Message envoyé avant cette suite :
 
 > Erinium Space, mesures du 30/12 (mod `-256`, API `-263`, réglages par défaut, Ryzen 7 PRO 6850U, 29 Go, serveur
 > intégré et un client, Java 17, `-Xmx3G`, vue 8, simulation 12, skiff à un joueur dans une dimension vide, sans
