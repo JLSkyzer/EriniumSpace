@@ -276,10 +276,8 @@ public final class Motions {
             return context -> context.poseOf(anchor.around()).map(around -> {
                 Vec3d turned = around.orientation().rotate(offset);
                 Vec3d spin = around.angularVelocity();
-                Vec3d swept = new Vec3d(spin.y() * turned.z() - spin.z() * turned.y(),
-                        spin.z() * turned.x() - spin.x() * turned.z(), spin.x() * turned.y() - spin.y() * turned.x());
-                return new Pose(around.position().plus(turned), around.orientation(), around.velocity().plus(swept),
-                        spin);
+                return new Pose(around.position().plus(turned), around.orientation(),
+                        around.velocity().plus(spin.cross(turned)), spin);
             }).orElse(null);
         }
     }
@@ -362,8 +360,8 @@ public final class Motions {
                     BuiltIn.number(object, "argument_of_periapsis", 0.0),
                     BuiltIn.number(object, "mean_anomaly_at_epoch", 0.0),
                     BuiltIn.number(object, "mean_motion", null));
-            if (!(e.axis > 0 && e.axis <= OrbitElements.MAX)) {
-                throw new IllegalArgumentException("semi_major_axis must be between 0 and 1e15");
+            if (!(e.axis > 0)) {
+                throw new IllegalArgumentException("semi_major_axis must be positive");
             }
             if (!(e.eccentricity > 1)) {
                 throw new IllegalArgumentException("eccentricity of an open path must be above 1");
@@ -401,39 +399,44 @@ public final class Motions {
             double flattening = Math.sqrt(e.eccentricity * e.eccentricity - 1);
             return context -> context.poseOf(anchor.around()).map(around -> {
                 double h = eccentricAnomaly(e, context.time());
-                double rate = e.motion / (e.eccentricity * Math.cosh(h) - 1);
-                Vec3d offset = Orbits.fromPlane(e.axis * (e.eccentricity - Math.cosh(h)),
-                        e.axis * flattening * Math.sinh(h), e.inclination, e.node, e.periapsis);
-                Vec3d velocity = Orbits.fromPlane(-e.axis * Math.sinh(h) * rate,
-                        e.axis * flattening * Math.cosh(h) * rate, e.inclination, e.node, e.periapsis);
+                double sinh = Math.sinh(h);
+                double cosh = Math.cosh(h);
+                double rate = e.motion / (e.eccentricity * cosh - 1);
+                Vec3d offset = Orbits.fromPlane(e.axis * (e.eccentricity - cosh), e.axis * flattening * sinh,
+                        e.inclination, e.node, e.periapsis);
+                Vec3d velocity = Orbits.fromPlane(-e.axis * sinh * rate, e.axis * flattening * cosh * rate,
+                        e.inclination, e.node, e.periapsis);
                 return orbiting(around, offset, velocity);
             }).orElse(null);
         }
 
-        /** Résout M = e sinh H - H : Newton dans un encadrement connu, avec repli sur la bissection. */
+        /**
+         * Résout M = e sinh H - H : Newton dans un encadrement connu. Comme sinh H dépasse H + H³/6, la racine est sous
+         * la racine cubique de 6 M / e ; parti d'aussi près, il finit en moins de huit tours.
+         */
         private static double eccentricAnomaly(Elements e, double time) {
             double mean = e.anomaly + e.motion * time;
             double size = Math.abs(mean);
             double low = asinh(size / e.eccentricity);
-            double high = asinh(size / (e.eccentricity - 1));
-            double h = low;
+            double high = Math.min(asinh(size / (e.eccentricity - 1)), Math.cbrt(6 * (size / e.eccentricity)));
+            double h = Math.min(high, asinh((size + low) / e.eccentricity));
             for (int i = 0; i < 200; i++) {
-                double error = e.eccentricity * Math.sinh(h) - h - size;
-                if (error == 0) {
-                    break;
-                }
+                double grown = e.eccentricity * Math.sinh(h);
+                double error = grown - h - size;
                 if (error > 0) {
-                    high = h;
+                    high = Math.min(high, h);
                 } else {
-                    low = h;
+                    low = Math.max(low, h);
                 }
                 double next = h - error / (e.eccentricity * Math.cosh(h) - 1);
-                next = next > low && next < high ? next : (low + high) / 2;
-                // Jusqu'au dernier chiffre : près d'une parabole, une erreur infime de l'équation déplace beaucoup.
-                if (next == h) {
+                // Un nombre qui a débordé ne dit plus où aller : le milieu.
+                next = Double.isNaN(next) ? (low + high) / 2 : Math.max(low, Math.min(high, next));
+                // Jusqu'à l'arrondi, pas moins : près d'une parabole, une erreur infime de l'équation déplace beaucoup.
+                boolean done = Math.abs(next - h) <= 2 * Math.ulp(h) || Math.abs(error) <= 4 * Math.ulp(grown);
+                h = next;
+                if (done) {
                     break;
                 }
-                h = next;
             }
             return Math.copySign(h, mean);
         }
@@ -488,9 +491,7 @@ public final class Motions {
             if (largest > 0) {
                 // Ramenée près de un : le carré d'une vitesse infime se perdrait.
                 Vec3d way = new Vec3d(v.x() / largest, v.y() / largest, v.z() / largest);
-                least = new Vec3d(offset.y() * way.z() - offset.z() * way.y(),
-                        offset.z() * way.x() - offset.x() * way.z(),
-                        offset.x() * way.y() - offset.y() * way.x()).length() / way.length();
+                least = offset.cross(way).length() / way.length();
             }
             return BuiltIn.range(least, Double.POSITIVE_INFINITY, scale);
         }

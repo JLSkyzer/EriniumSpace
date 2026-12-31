@@ -92,8 +92,7 @@ final class Search {
 
         private boolean touches(Vec3d centre, double reach, double rounding) {
             Vec3d to = centre.minus(origin);
-            double ahead = Math.max(0, Math.min(length,
-                    to.x() * way.x() + to.y() * way.y() + to.z() * way.z()));
+            double ahead = Math.max(0, Math.min(length, to.dot(way)));
             double distance = to.minus(way.scale(ahead)).length();
             double slack = rounding * (1 + away + centre.length() + ahead + reach + radius);
             // Écrit à l'envers pour garder ce qu'un débordement rend infini ou indéfini, plutôt que de l'oublier.

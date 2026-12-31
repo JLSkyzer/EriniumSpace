@@ -38,6 +38,17 @@ class ValuesTest {
     }
 
     @Test
+    void vectorsMultiply() {
+        Vec3d a = new Vec3d(1, 2, 3);
+        Vec3d b = new Vec3d(-4, 5, 7);
+        assertEquals(27, a.dot(b));
+        assertEquals(27, b.dot(a));
+        assertEquals(new Vec3d(-1, -19, 13), a.cross(b));
+        assertEquals(new Vec3d(1, 19, -13), b.cross(a));
+        assertEquals(new Vec3d(0, 0, 1), new Vec3d(1, 0, 0).cross(new Vec3d(0, 1, 0)), "right-handed");
+    }
+
+    @Test
     void quaternionsRotateAndCompose() {
         Quat quarter = Quat.axisAngle(new Vec3d(0, 1, 0), Math.PI / 2);
         assertVec(new Vec3d(0, 0, -1), quarter.rotate(new Vec3d(1, 0, 0)));

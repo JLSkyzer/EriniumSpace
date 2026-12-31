@@ -9,14 +9,6 @@ final class Vectors {
     private Vectors() {
     }
 
-    static double dot(Vec3d a, Vec3d b) {
-        return a.x() * b.x() + a.y() * b.y() + a.z() * b.z();
-    }
-
-    static Vec3d cross(Vec3d a, Vec3d b) {
-        return new Vec3d(a.y() * b.z() - a.z() * b.y(), a.z() * b.x() - a.x() * b.z(), a.x() * b.y() - a.y() * b.x());
-    }
-
     /** La plus grande coordonnée en valeur absolue ; NaN si l'une d'elles l'est. */
     static double largest(Vec3d v) {
         return Math.max(Math.abs(v.x()), Math.max(Math.abs(v.y()), Math.abs(v.z())));

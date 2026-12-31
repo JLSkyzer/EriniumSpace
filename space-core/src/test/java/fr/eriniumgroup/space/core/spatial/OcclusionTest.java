@@ -56,7 +56,7 @@ class OcclusionTest {
             double radius = Math.pow(10, 1 + 8 * random.nextDouble());
             Vec3d up = Vectors.direction(
                     new Vec3d(random.nextGaussian(), random.nextGaussian(), random.nextGaussian()));
-            Vec3d aside = Vectors.direction(Vectors.cross(up, new Vec3d(0.3, 0.8, -0.5)));
+            Vec3d aside = Vectors.direction(up.cross(new Vec3d(0.3, 0.8, -0.5)));
             double range = radius * Math.pow(10, 6 * random.nextDouble());
             SpacePos antenna = CENTRE.plus(up.scale(radius));
             SpacePos zenith = antenna.plus(up.scale(range));

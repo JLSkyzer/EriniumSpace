@@ -38,6 +38,24 @@ public record Vec3d(double x, double y, double z) {
         return new Vec3d(x * factor, y * factor, z * factor);
     }
 
+    /**
+     * {@return le produit scalaire}
+     *
+     * @param o l'autre vecteur
+     */
+    public double dot(Vec3d o) {
+        return x * o.x + y * o.y + z * o.z;
+    }
+
+    /**
+     * {@return le produit vectoriel de ce vecteur par l'autre}
+     *
+     * @param o l'autre vecteur
+     */
+    public Vec3d cross(Vec3d o) {
+        return new Vec3d(y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x);
+    }
+
     /** {@return sa longueur} */
     public double length() {
         return Math.sqrt(x * x + y * y + z * z);

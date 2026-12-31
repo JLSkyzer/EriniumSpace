@@ -107,7 +107,7 @@ public final class SpaceShapes {
                 Vec3d way = new Vec3d(axis == 0 ? side : 0, axis == 1 ? side : 0, axis == 2 ? side : 0);
                 Vec3d local = Vectors.require(part.convex().support(part.turn().conjugate().rotate(way)),
                         "a support point");
-                double far = Vectors.dot(part.turn().rotate(local).plus(part.offset()), way);
+                double far = part.turn().rotate(local).plus(part.offset()).dot(way);
                 corner[axis] = Math.max(corner[axis], far);
             }
         }
@@ -144,9 +144,9 @@ public final class SpaceShapes {
         @Override
         public Vec3d support(Vec3d direction) {
             Vec3d best = points.get(0);
-            double furthest = Vectors.dot(best, direction);
+            double furthest = best.dot(direction);
             for (int i = 1; i < points.size(); i++) {
-                double far = Vectors.dot(points.get(i), direction);
+                double far = points.get(i).dot(direction);
                 if (far > furthest) {
                     furthest = far;
                     best = points.get(i);

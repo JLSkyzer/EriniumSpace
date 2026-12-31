@@ -77,12 +77,12 @@ final class Gjk {
         kept[0] = fresh;
         count = 1;
         Vec3d nearest = fresh.point();
-        double near = Vectors.dot(nearest, guess);
+        double near = nearest.dot(guess);
         double far = nearest.length();
         for (int round = 1; round < ROUNDS && !settled(near, far, accuracy); round++) {
             Vec3d way = Vectors.direction(nearest);
             fresh = furthest(way);
-            double plane = Vectors.dot(fresh.point(), way);
+            double plane = fresh.point().dot(way);
             if (plane > near) {
                 near = plane;
                 normal = way;
@@ -131,33 +131,22 @@ final class Gjk {
      * @return le point le plus proche, ou {@code null} s'il ne l'est pas plus que {@code far}
      */
     private Vec3d add(Vertex fresh, double far) {
-        Vec3d f = fresh.point();
-        Vec3d toOrigin = new Vec3d(-f.x(), -f.y(), -f.z());
         Vertex[] others = new Vertex[3];
         Vec3d[] edges = new Vec3d[3];
         int old = Math.min(count, 3);
         for (int i = 0; i < old; i++) {
             others[i] = kept[i];
-            edges[i] = kept[i].point().minus(f);
+            edges[i] = kept[i].point().minus(fresh.point());
         }
         double[] best = null;
         Vec3d nearest = null;
         double least = far;
         // Chaque bit dit si l'ancien sommet de ce rang est pris avec le nouveau.
         for (int taken = 0; taken < 1 << old; taken++) {
-            double[] shares = shares(toOrigin, edges, taken);
-            if (shares == null) {
-                continue;
-            }
-            Vec3d point = f;
-            for (int i = 0; i < old; i++) {
-                if (shares[i] > 0) {
-                    point = Vectors.along(point, edges[i], shares[i]);
-                }
-            }
-            double length = point.length();
-            if (length < least) {
-                least = length;
+            double[] shares = new double[3];
+            Vec3d point = nearest(fresh.point(), edges, taken, shares);
+            if (point != null && point.length() < least) {
+                least = point.length();
                 nearest = point;
                 best = shares;
             }
@@ -177,48 +166,74 @@ final class Gjk {
     }
 
     /**
-     * Le poids de chaque ancien sommet pris, quand le point le plus proche tombe à l'intérieur de ce qu'ils forment
-     * avec le nouveau ; {@code null} s'il est ailleurs, donc sur une face plus petite.
+     * Le point le plus proche de l'origine sur ce que le nouveau sommet forme avec les anciens pris ; {@code null} s'il
+     * tombe à côté, donc sur une face plus petite.
+     *
+     * <p>Il est cherché le long d'axes rendus perpendiculaires, ce qui compte étant projeté deux fois. Des produits
+     * vectoriels seraient plus courts à écrire, mais leur erreur se multiplie par la longueur de la forme sur sa
+     * largeur ; ici elle reste celle des sommets, et la direction rendue est bien perpendiculaire à la face.
+     *
+     * @param shares reçoit le poids de chaque ancien sommet
      */
-    private static double[] shares(Vec3d toOrigin, Vec3d[] edges, int taken) {
-        double[] shares = new double[3];
+    private static Vec3d nearest(Vec3d fresh, Vec3d[] edges, int taken, double[] shares) {
         int first = Integer.numberOfTrailingZeros(taken);
         switch (Integer.bitCount(taken)) {
             case 0:
-                return shares;
+                return fresh;
             case 1: {
-                Vec3d edge = edges[first];
-                shares[first] = Vectors.dot(toOrigin, edge) / Vectors.dot(edge, edge);
-                break;
+                Vec3d x = edges[first];
+                double xx = x.dot(x);
+                shares[first] = -fresh.dot(x) / xx;
+                return inside(shares, taken) ? off(off(fresh, x, xx), x, xx) : null;
             }
             case 2: {
                 int second = 31 - Integer.numberOfLeadingZeros(taken);
-                Vec3d normal = Vectors.cross(edges[first], edges[second]);
-                double square = Vectors.dot(normal, normal);
-                shares[first] = Vectors.dot(Vectors.cross(toOrigin, edges[second]), normal) / square;
-                shares[second] = Vectors.dot(Vectors.cross(edges[first], toOrigin), normal) / square;
-                break;
-            }
-            default: {
-                Vec3d side = Vectors.cross(edges[1], edges[2]);
-                double volume = Vectors.dot(edges[0], side);
-                shares[0] = Vectors.dot(toOrigin, side) / volume;
-                shares[1] = Vectors.dot(toOrigin, Vectors.cross(edges[2], edges[0])) / volume;
-                shares[2] = Vectors.dot(toOrigin, Vectors.cross(edges[0], edges[1])) / volume;
-                break;
-            }
-        }
-        double sum = 0;
-        for (int i = 0; i < 3; i++) {
-            if ((taken & 1 << i) != 0) {
-                // Écrit pour refuser aussi NaN et l'infini, ce que rend un simplexe plat.
-                if (!(shares[i] > 0)) {
+                Vec3d x = edges[first];
+                double xx = x.dot(x);
+                Vec3d y = off(edges[second], x, xx);
+                double yy = y.dot(y);
+                Vec3d point = off(fresh, x, xx);
+                shares[second] = -point.dot(y) / yy;
+                shares[first] = -(fresh.dot(x) + shares[second] * edges[second].dot(x)) / xx;
+                if (!inside(shares, taken)) {
                     return null;
                 }
-                sum += shares[i];
+                y = off(y, x, xx);
+                yy = y.dot(y);
+                return off(off(off(point, y, yy), x, xx), y, yy);
+            }
+            default: {
+                Vec3d x = edges[0];
+                double xx = x.dot(x);
+                Vec3d y = off(off(edges[1], x, xx), x, xx);
+                double yy = y.dot(y);
+                Vec3d z = off(off(off(off(edges[2], x, xx), y, yy), x, xx), y, yy);
+                double zz = z.dot(z);
+                Vec3d point = off(off(fresh, x, xx), y, yy);
+                shares[2] = -point.dot(z) / zz;
+                shares[1] = -(fresh.dot(y) + shares[2] * edges[2].dot(y)) / yy;
+                shares[0] = -(fresh.dot(x) + shares[1] * edges[1].dot(x) + shares[2] * edges[2].dot(x)) / xx;
+                // L'origine est dans le solide : le point trouvé est elle-même, à l'arrondi près.
+                return inside(shares, taken) ? off(off(off(off(point, z, zz), x, xx), y, yy), z, zz) : null;
             }
         }
-        return sum < 1 ? shares : null;
+    }
+
+    /** Vrai si chaque sommet pris porte une part, et le nouveau aussi ; faux pour NaN, ce que rend un simplexe plat. */
+    private static boolean inside(double[] shares, int taken) {
+        double sum = 0;
+        for (int i = 0; i < 3; i++) {
+            if ((taken & 1 << i) != 0 && !(shares[i] > 0)) {
+                return false;
+            }
+            sum += shares[i];
+        }
+        return sum < 1;
+    }
+
+    /** Ce vecteur sans sa part le long de cet axe, dont on donne le carré de la longueur. */
+    private static Vec3d off(Vec3d v, Vec3d axis, double square) {
+        return Vectors.along(v, axis, -v.dot(axis) / square);
     }
 
     /** Le point le plus proche dans la différence, ou celui de {@code b} qui lui répond. */

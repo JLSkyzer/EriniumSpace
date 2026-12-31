@@ -14,6 +14,7 @@ import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.spatial.Sweep.Contact;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
@@ -377,6 +378,116 @@ class SweepTest {
                 hits + " hits, " + misses + " misses, " + grazes + " grazes: the drawing proves little");
     }
 
+    /** De la plus fine à la plus large qu'un mod demande, « à portée d'arrimage » compris. */
+    private static final double[] TOLERANCES = {1e-6, 0.1, 1, 10, 100};
+
+    @Test
+    void aThingAheadIsToldAtTheTolerance() {
+        SpaceShape cube = SpaceShapes.box(new Vec3d(1, 1, 1));
+        Pose still = at(0, 0, 0);
+        for (double tolerance : TOLERANCES) {
+            String name = "within " + tolerance + " m";
+            Contact ahead = hit(Sweep.first(cube, at(-1_000, 0, 0), at(1_000, 0, 0), cube, still, still, tolerance));
+            assertTrue(ahead.converged(), name);
+            assertEquals(tolerance, 998 - 2_000 * ahead.fraction(), tolerance * 1.01e-3 + 1e-9, name + ", ahead");
+            assertNear(new Vec3d(-1, 0, 0), ahead.normal(), 1e-6);
+            // À côté, à six dixièmes de la tolérance : elle est atteinte huit dixièmes avant d'être en face.
+            double aside = 2 + 0.6 * tolerance;
+            Contact beside = hit(Sweep.first(cube, at(-1_000, aside, 0), at(1_000, aside, 0), cube, still, still,
+                    tolerance));
+            assertTrue(beside.converged(), name);
+            assertEquals(0.8 * tolerance, 998 - 2_000 * beside.fraction(), tolerance * 2e-3 + 1e-9, name + ", beside");
+            for (double close : new double[] {0, 0.5, 0.9, 0.998}) {
+                double y = 2 + close * tolerance;
+                assertTrue(Sweep.first(cube, at(-1_000, y, 0), at(1_000, y, 0), cube, still, still, tolerance)
+                        .isPresent(), name + ", passing at " + close + " of it");
+            }
+            double wide = 2 + 1.001 * tolerance + 1e-9;
+            assertTrue(Sweep.first(cube, at(-1_000, wide, 0), at(1_000, wide, 0), cube, still, still, tolerance)
+                    .isEmpty(), name + ", passing further");
+        }
+    }
+
+    @Test
+    void aStepThatEndsWithinTheToleranceTouches() {
+        SpaceShape cube = SpaceShapes.box(new Vec3d(1, 1, 1));
+        SpaceShape pair = SpaceShapes.compound(List.of(
+                new SpaceShape.Part(new Vec3d(0, 300, 0), Quat.IDENTITY, cube.parts().get(0).convex()),
+                new SpaceShape.Part(Vec3d.ZERO, Quat.IDENTITY, cube.parts().get(0).convex())));
+        Pose still = at(0, 0, 0);
+        for (double tolerance : TOLERANCES) {
+            for (double share : new double[] {0.1, 0.5, 0.998, 0.9995}) {
+                String name = share + " of " + tolerance + " m";
+                Pose end = at(-2 - share * tolerance, 0, 0);
+                for (SpaceShape other : List.of(cube, pair)) {
+                    Contact contact = hit(Sweep.first(cube, at(-500, 0, 0), end, other, still, still, tolerance));
+                    double left = 498 - (498 - share * tolerance) * contact.fraction();
+                    assertTrue(contact.converged(), name);
+                    assertEquals(tolerance, left, tolerance * 1.01e-3 + 1e-9, name);
+                }
+                assertEquals(0, hit(Sweep.first(cube, end, at(-500, 0, 0), cube, still, still, tolerance)).fraction(),
+                        name + ", already there");
+            }
+            Pose before = at(-2 - 1.001 * tolerance - 1e-9, 0, 0);
+            assertTrue(Sweep.first(cube, at(-500, 0, 0), before, cube, still, still, tolerance).isEmpty(),
+                    "stops just before " + tolerance + " m");
+        }
+    }
+
+    /** Aucun passage plus près que la tolérance n'échappe, au millième près que la javadoc annonce. */
+    @Test
+    void noPassageWithinTheToleranceIsMissed() {
+        Random random = new Random(29);
+        Pose still = at(0, 0, 0);
+        for (double tolerance : TOLERANCES) {
+            int hits = 0;
+            int misses = 0;
+            for (int i = 0; i < 1_000; i++) {
+                Known a = simple(random);
+                Known b = simple(random);
+                Quat turnA = turn(random);
+                Quat turnB = turn(random);
+                Vec3d way = Vectors.direction(point(random, 1));
+                Vec3d across = point(random, 1);
+                Vec3d aside = Vectors.direction(across.minus(way.scale(Reference.dot(across, way))));
+                double miss = random.nextDouble() * (tolerance * 1.2 + 6);
+                Vec3d from = way.scale(-between(random, 400, 600)).plus(aside.scale(miss));
+                Vec3d to = from.plus(way.scale(1_000));
+                Optional<Contact> found = Sweep.first(a.shape(), turned(at(from.x(), from.y(), from.z()), turnA),
+                        turned(at(to.x(), to.y(), to.z()), turnA), b.shape(), turned(still, turnB),
+                        turned(still, turnB), tolerance);
+                Blob near = a.blobs().get(0).moved(turnA, Vec3d.ZERO);
+                Blob other = b.blobs().get(0).moved(turnB, Vec3d.ZERO);
+                Reference sure = new Reference(new Blob(near.points(), near.margin() + tolerance * 0.999), other);
+                Reference loose = new Reference(new Blob(near.points(), near.margin() + tolerance), other);
+                // Les places où elles peuvent être à portée : autour du point du trajet le plus proche du centre.
+                double middle = -Reference.dot(from, way);
+                double half = 14 + tolerance;
+                double sampled = Double.NaN;
+                for (int step = 0; step <= 400 && Double.isNaN(sampled); step++) {
+                    double ahead = middle + half * (step / 200.0 - 1);
+                    if (sure.touching(from.plus(way.scale(ahead)))) {
+                        sampled = ahead;
+                    }
+                }
+                String name = "way " + i + " within " + tolerance + " m";
+                if (found.isEmpty()) {
+                    assertTrue(Double.isNaN(sampled), name + ": missed, sampled at " + sampled);
+                    misses++;
+                    continue;
+                }
+                hits++;
+                Contact contact = found.get();
+                assertTrue(contact.converged(), name + " did not converge");
+                double ahead = contact.fraction() * 1_000;
+                assertTrue(Double.isNaN(sampled) || ahead <= sampled + 1e-6, name + ": told late, " + contact);
+                assertTrue(loose.meets(from.plus(way.scale(ahead)), contact.normal(), tolerance * 1.01e-3 + 1e-6),
+                        name + ": not at the tolerance, " + contact);
+            }
+            assertTrue(hits > 300 && misses > 50, hits + " hits, " + misses + " misses: the drawing proves little");
+        }
+    }
+
     @Test
     void distanceIsFromSurfaceToSurface() {
         SpaceShape cube = SpaceShapes.box(new Vec3d(1, 1, 1));
@@ -394,6 +505,36 @@ class SweepTest {
         Pose west = Pose.at(new SpacePos(SYSTEM, Long.MIN_VALUE, 0, 0));
         Pose east = Pose.at(new SpacePos(SYSTEM, Long.MAX_VALUE, 0, 0));
         assertEquals(0x1p64, Sweep.distance(BALL, west, BALL, east), 1e5);
+    }
+
+    /** Une poutre de deux mètres de large, jusqu'à deux millions de kilomètres de long. */
+    @Test
+    void aVeryLongShapeIsAlmostAsFine() {
+        Random random = new Random(41);
+        for (double[] told : new double[][] {{1e4, 2e-6}, {1e6, 2e-5}, {1e9, 5e-4}}) {
+            double half = told[0];
+            double most = told[1];
+            SpaceShape beam = SpaceShapes.box(new Vec3d(half, 1, 1));
+            SpaceShape ball = SpaceShapes.sphere(0.5);
+            for (int i = 0; i < 2_000; i++) {
+                Quat turn = turn(random);
+                Pose still = turned(at(0, 0, 0), turn);
+                double gap = i % 2 == 0 ? between(random, most, 3 * most) : -between(random, most, 1);
+                Vec3d middle = new Vec3d(between(random, -0.9, 0.9) * half, 1.5 + gap, between(random, -0.9, 0.9));
+                Vec3d way = turn.rotate(Vectors.direction(new Vec3d(point(random, 1).x(), 0, point(random, 1).z())))
+                        .scale(100);
+                Vec3d there = turn.rotate(middle);
+                Vec3d from = there.minus(way);
+                Vec3d to = there.plus(way);
+                String name = half + " m, way " + i + ", " + gap + " m aside";
+                Optional<Contact> found = Sweep.first(ball, at(from.x(), from.y(), from.z()),
+                        at(to.x(), to.y(), to.z()), beam, still, still, TOLERANCE);
+                assertEquals(gap < 0, found.isPresent(), name);
+                assertTrue(half > 1e4 || gap > 0 || found.get().converged(), name);
+                assertEquals(Math.max(0, gap), Sweep.distance(ball, at(there.x(), there.y(), there.z()), beam, still),
+                        gap > 0 ? most : 0, name);
+            }
+        }
     }
 
     @Test
@@ -425,6 +566,31 @@ class SweepTest {
                     turned(at(below.x(), below.y(), below.z()), any), star, at(0, 0, 0), at(0, 0, 0), 0));
             assertTrue(fine.converged(), "from " + side + ": " + fine);
             assertNear(side, fine.normal(), 1e-6);
+        }
+    }
+
+    /** En rasant une planète là où une coordonnée passe une puissance de deux, l'arrondi double d'un pas à l'autre. */
+    @Test
+    void aGrazeWhereTheNumbersGetCoarserStillConverges() {
+        Random random = new Random(31);
+        double high = 0x1p22;
+        double radius = high * 1.1;
+        SpaceShape planet = SpaceShapes.sphere(radius);
+        SpaceShape point = SpaceShapes.sphere(0);
+        double along = Math.sqrt(radius * radius - high * high);
+        for (int i = 0; i < 20_000; i++) {
+            double tolerance = i % 3 == 0 ? 0 : Math.pow(10, between(random, -9, -6));
+            // Un point de la surface tout près de cette hauteur, et une descente presque à plat vers lui, en montant.
+            double off = between(random, -3, 3);
+            Vec3d touched = Vectors.direction(new Vec3d(-along + off, high + off, 0)).scale(radius);
+            Vec3d up = Vectors.direction(touched);
+            double slope = Math.pow(10, between(random, -6, -1));
+            Vec3d way = Vectors.direction(new Vec3d(up.y(), -up.x(), 0).minus(up.scale(slope))).scale(1e3);
+            Vec3d from = touched.minus(way);
+            Vec3d to = touched.plus(way);
+            Contact contact = hit(Sweep.first(point, at(from.x(), from.y(), 0), at(to.x(), to.y(), 0), planet,
+                    at(0, 0, 0), at(0, 0, 0), tolerance));
+            assertTrue(contact.converged(), "way " + i + ", slope " + slope + ", within " + tolerance + " m");
         }
     }
 
@@ -510,6 +676,8 @@ class SweepTest {
         Pose here = at(0, 0, 0);
         refused("a shape of a mod without parts", () -> Sweep.distance(custom(1, List.of()), here, BALL, here));
         refused("a shape of a mod without a radius", () -> Sweep.distance(custom(nan, BALL.parts()), here, BALL, here));
+        refused("a shape of a mod with a part missing", () -> Sweep.distance(
+                custom(1, Arrays.asList(BALL.parts().get(0), null)), here, BALL, here));
         refused("no support", () -> Sweep.distance(custom(1, 0, d -> null), here, BALL, at(9, 0, 0)));
         refused("undefined support", () -> Sweep.distance(custom(1, 0, d -> new Vec3d(nan, 0, 0)), here, BALL, here));
         refused("undefined margin of a mod", () -> Sweep.distance(custom(1, nan, d -> d), here, BALL, here));

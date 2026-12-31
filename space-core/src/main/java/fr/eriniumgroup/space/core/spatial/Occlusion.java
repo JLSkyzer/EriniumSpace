@@ -16,6 +16,10 @@ public final class Occlusion {
      * millionths of a metre for a body the size of a star. For something that sees through an atmosphere or over
      * mountains, give another radius.
      *
+     * <p>A place along the line is known to about one part in 1e15 of its length, what a {@code double} can hold: a
+     * body smaller than that (a metre between two places 1e15 metres apart, ten at 1e16) may be told aside of a line
+     * that goes through it.
+     *
      * <p>Nothing blocks a line between two systems, nor does a body of another system.
      *
      * @param from   one end of the line
@@ -43,8 +47,8 @@ public final class Occlusion {
             far = swapped;
         }
         Vec3d way = far.minus(near);
-        double square = Vectors.dot(way, way);
-        double closest = square > 0 ? Math.max(0, Math.min(1, -Vectors.dot(near, way) / square)) : 0;
+        double square = way.dot(way);
+        double closest = square > 0 ? Math.max(0, Math.min(1, -near.dot(way) / square)) : 0;
         double height = Vectors.along(near, way, closest).length();
         return height < radius - 8 * Math.ulp(near.length() + radius);
     }

@@ -15,8 +15,16 @@ import java.util.OptionalDouble;
  * whole way is searched, not only its two ends.
  *
  * <p>Everything is computed on differences of positions, so the answer is as fine at the far end of a system as at its
- * origin. It is never finer than what a {@code double} can hold: for shapes or distances of a million kilometres, a gap
- * below about ten micrometres is no gap.
+ * origin. It is never finer than what a {@code double} can hold:
+ * <ul>
+ * <li>for shapes or distances of a million kilometres, a gap below about ten micrometres is no gap, and below half a
+ * millimetre when one of the shapes is that long and only a few metres wide;</li>
+ * <li>a moment is a fraction of the way, known to about one part in 1e16: over a way of 1e16 metres it advances by one
+ * metre at a time, and a thing smaller than that may be jumped. Shorter steps have no such limit.</li>
+ * </ul>
+ *
+ * <p>A search that cannot be finished, because a shape of a mod contradicts itself or, very rarely, because of that
+ * rounding, counts as a contact where it stopped, never as nothing.
  *
  * <p>These methods keep nothing and may be called from any thread. They always end, whatever the lengths, infinite ones
  * included, and whatever the shape of a mod answers.
@@ -24,6 +32,12 @@ import java.util.OptionalDouble;
 public final class Sweep {
     /** How many times {@link #first(SpaceShape, Pose, Pose, SpaceShape, Pose, Pose, double)} moves forward at most. */
     public static final int STEPS = 32;
+
+    /**
+     * La part de la tolérance dans laquelle un contact est annoncé : assez petite pour ne pas se voir, assez grande
+     * pour qu'un effleurement ne demande que quelques avancées de plus.
+     */
+    private static final double FINE = 1e-3;
 
     /** Une droite plus longue que celle-ci, en mètres sur un axe, est raccourcie avant que ses carrés ne débordent. */
     private static final double LONGEST = 1e100;
@@ -40,9 +54,9 @@ public final class Sweep {
      *                  inside each other it is no longer that of a surface, but goes from the inside of {@code b} to
      *                  that of {@code a}
      * @param converged true when the gap at {@code fraction} is within the tolerance. False when the search ended
-     *                  before that, by the number of steps or because a shape of a mod contradicts itself: nothing
-     *                  touches before {@code fraction}, the real contact is there or later, and it may even not be.
-     *                  Moving the things up to {@code fraction} is safe in both cases
+     *                  before that, by the number of steps or because it cannot be finished (see {@link Sweep}):
+     *                  nothing comes within the tolerance before {@code fraction}, the real contact is there or later,
+     *                  and it may even not be. Moving the things up to {@code fraction} is safe in both cases
      */
     public record Contact(double fraction, SpacePos point, Vec3d normal, boolean converged) {
 
@@ -84,6 +98,13 @@ public final class Sweep {
      * shape that turns fast is swept in shorter steps. Shapes that already touch at the start have a contact at
      * fraction 0, even if they are moving apart.
      *
+     * <p>They touch as soon as the gap between them is the tolerance or less, and that is told to one thousandth of it.
+     * A contact after the start is at a moment when the gap is between 99.9 % of the tolerance and the tolerance, and
+     * never was smaller before. A step during which the gap goes down to 99.9 % of the tolerance or less, be it only at
+     * its very end, always has a contact. Only when the smallest gap of the whole step is between the two may it be
+     * told either way. Where the numbers are coarser than that thousandth (see {@link Sweep}), what they can tell takes
+     * its place.
+     *
      * <p>Nothing is found when the four poses are not all in the same system.
      *
      * @param a         the first shape
@@ -123,7 +144,8 @@ public final class Sweep {
 
     /**
      * {@return the distance between the surfaces of two shapes, in metres} Zero when they touch or are inside each
-     * other, infinite when they are not in the same system.
+     * other, infinite when they are not in the same system. It is as fine as the numbers allow (see {@link Sweep}): two
+     * shapes that cross by less than that may be told a gap of that size instead of zero.
      *
      * @param a  the first shape
      * @param pa its pose
@@ -151,7 +173,8 @@ public final class Sweep {
 
     /**
      * {@return where a ray meets a shape, as a fraction of its length; empty if it does not} Zero when it starts
-     * inside. A ray that grazes the surface, closer than the numbers can tell, may be said to touch it.
+     * inside. A ray that grazes the surface, closer than the numbers can tell, may be said to touch it, and a search
+     * that cannot be finished counts as a hit where it stopped (see {@link Sweep}): nothing touches before.
      *
      * <p>Two places of a system are never more than 3.2e19 metres apart: a ray longer than that has no end in practice.
      *
@@ -217,6 +240,9 @@ public final class Sweep {
             }
             List<Gjk.Core> cores = new ArrayList<>(parts.size());
             for (SpaceShape.Part part : parts) {
+                if (part == null) {
+                    throw new IllegalArgumentException("a part of a shape is missing: " + shape);
+                }
                 cores.add(Gjk.Core.of(part, orientation));
             }
             return new Solid(radius, cores);
@@ -265,10 +291,10 @@ public final class Sweep {
             return Double.POSITIVE_INFINITY;
         }
         Vec3d way = new Vec3d(motion.x() / scale, motion.y() / scale, motion.z() / scale);
-        double square = Vectors.dot(way, way);
+        double square = way.dot(way);
         // Le point du trajet le plus proche, puis encore une fois depuis lui : le premier calcul n'est pas assez fin.
-        double closest = -Vectors.dot(start, way) / square;
-        closest -= Vectors.dot(Vectors.along(start, way, closest), way) / square;
+        double closest = -start.dot(way) / square;
+        closest -= Vectors.along(start, way, closest).dot(way) / square;
         double miss = Vectors.along(start, way, closest).length();
         if (!(closest > 0) || miss > reach) {
             return Double.POSITIVE_INFINITY;
@@ -278,11 +304,13 @@ public final class Sweep {
     }
 
     /**
-     * La rencontre de deux noyaux grossis de leur marge. À chaque pas, un plan les sépare : rien ne se touche avant que
-     * la vitesse le long de sa normale n'ait mangé l'écart. L'écart est une fonction convexe du temps, et c'est la
-     * méthode de Newton : le produit de l'écart et de la vitesse d'approche est au moins divisé par quatre à chaque
-     * pas. Quand il ne l'est même plus par deux, l'arrondi ou une forme qui se contredit empêche d'avancer, et on
-     * s'arrête.
+     * La rencontre de deux noyaux grossis de leur marge. À chaque pas, un plan les sépare : l'écart ne descend pas au
+     * but avant que la vitesse le long de sa normale n'ait mangé ce qui dépasse. Le but est un peu sous l'écart où l'on
+     * dit que cela touche, pour y arriver en un nombre fini de pas : seul un passage entre les deux peut échapper.
+     *
+     * <p>L'écart est une fonction convexe du temps, et c'est la méthode de Newton : le produit de ce qui reste et de la
+     * vitesse d'approche est au moins divisé par quatre à chaque pas, un peu moins avec l'imprécision de l'écart. Quand
+     * il ne l'est même plus par deux, l'arrondi ou une forme qui se contredit empêche d'avancer, et on s'arrête.
      *
      * @param limit l'instant au-delà duquel une rencontre n'intéresse plus
      */
@@ -293,26 +321,27 @@ public final class Sweep {
         double fraction = 0;
         double last = Double.POSITIVE_INFINITY;
         for (int step = 0;; step++) {
-            Gjk.Gap gap = Gjk.gap(a, b, Vectors.along(base, motion, fraction), tolerance / 8, normal);
+            Gjk.Gap gap = Gjk.gap(a, b, Vectors.along(base, motion, fraction), tolerance * FINE / 8, normal);
             normal = gap.normal();
-            double near = gap.near() - margins;
-            double far = gap.far() - margins;
-            if (far <= touching(tolerance, gap)) {
+            double touching = touching(tolerance, gap);
+            if (gap.far() - margins <= touching) {
                 return meeting(fraction, gap, b, true);
             }
-            double closing = -Vectors.dot(motion, normal);
-            if (near > 0 && !(closing > 0)) {
+            double goal = touching - Math.max(tolerance * FINE, touching(0, gap));
+            double near = gap.near() - margins;
+            double closing = -motion.dot(normal);
+            // Plus rien ne rapproche, ou pas assez d'ici la fin.
+            if (near > goal && !(closing > 0 && fraction < limit)
+                    || near - Math.max(0, closing) * (limit - fraction) > touching) {
                 return null;
             }
-            double left = near * closing;
-            if (!(near > 0) || !(left < last / 2) || steps > 0 && step == steps) {
+            double left = (near - goal) * closing;
+            if (!(near > goal) || !(left < last / 2) || steps > 0 && step == steps) {
                 return meeting(fraction, gap, b, false);
             }
             last = left;
-            fraction += near / closing;
-            if (fraction > limit) {
-                return null;
-            }
+            // Le but peut être plus loin que la fin alors que cela y touche déjà : on regarde la fin elle-même.
+            fraction = Math.min(limit, fraction + (near - goal) / closing);
         }
     }
 
