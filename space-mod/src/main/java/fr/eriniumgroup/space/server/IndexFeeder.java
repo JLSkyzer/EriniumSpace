@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
@@ -100,6 +101,17 @@ final class IndexFeeder implements LiveIndex.Source {
             foreign.remove(ref);
         }
         index.changed(ref);
+        Collisions collisions = space.collisions();
+        if (collisions != null) {
+            collisions.changed(ref, gone);
+        }
+    }
+
+    /** Un mod a placé lui-même cette chose, sans rien en dire. */
+    void moved(Ref ref) {
+        if (index.filled()) {
+            index.mayHaveMoved(ref);
+        }
     }
 
     /** Le profil de cette chose est à redemander, sans qu'elle ait changé. */
@@ -161,12 +173,19 @@ final class IndexFeeder implements LiveIndex.Source {
 
     /** Tout est à redemander : univers rétabli, data packs relus. */
     void forget() {
+        Collisions collisions = space.collisions();
+        if (collisions != null) {
+            collisions.catchUp();
+        }
         profiles.forget(this::exists);
         own.clear();
         steady.clear();
         foreign.clear();
         laws.clear();
         index.forget();
+        if (collisions != null) {
+            collisions.forget();
+        }
     }
 
     // L'index
@@ -214,15 +233,23 @@ final class IndexFeeder implements LiveIndex.Source {
         return space.simulation().clock().time();
     }
 
-    /** Combien de secondes d'univers vaut une place rangée : un tick de plus que l'entretien n'en met à y revenir. */
+    /**
+     * Combien de secondes d'univers vaut une place rangée : un tick de plus que l'entretien n'en met à y revenir, ou ce
+     * dont ceux qui guettent les chocs ont à regarder en arrière.
+     */
     private double window() {
         int ticks = SpaceConfig.SPATIAL_REFRESH_TICKS.get();
-        return ticks == 0 ? 0 : (ticks + 1.0) * TICK * space.simulation().clock().rate();
+        double kept = ticks == 0 ? 0 : (ticks + 1.0) * TICK * space.simulation().clock().rate();
+        Collisions collisions = space.collisions();
+        return collisions == null ? kept : Math.max(kept, collisions.window());
     }
 
     /** Un tick du serveur est passé : ce qui a échoué il y a une minute est repris, et l'index entretenu. */
     void tick() {
-        profiles.retry(index::changed);
+        profiles.retry(ref -> {
+            index.changed(ref);
+            space.collisions().changed(ref, false);
+        });
         asking(() -> {
             index.tick(now(), window(), SpaceConfig.SPATIAL_REFRESH_TICKS.get());
             return null;
@@ -241,11 +268,30 @@ final class IndexFeeder implements LiveIndex.Source {
         return asking(() -> index.along(from, motion, radius, now(), window(), frames));
     }
 
-    private SpatialIndex.Frames frames() {
+    /**
+     * Ce qui a pu toucher une boule depuis que le plus en retard de ceux qui guettent a regardé.
+     *
+     * @param context où sont les repères maintenant
+     * @param asked   reçoit chaque repère que l'index regarde
+     */
+    List<Ref> near(SpacePos centre, double radius, MotionContext context, Consumer<Ref> asked) {
+        allowed();
+        return asking(() -> index.near(centre, radius, now(), window(), frame -> {
+            work++;
+            asked.accept(frame);
+            return context.poseOf(frame);
+        }));
+    }
+
+    private void allowed() {
         if (busy()) {
             throw new IllegalStateException("space cannot be searched from here: the engine is asking where things are "
                     + "and what they are made of");
         }
+    }
+
+    private SpatialIndex.Frames frames() {
+        allowed();
         if (index.filled()) {
             space.vessels().selfPlaced(index::mayHaveMoved);
         }
@@ -278,7 +324,25 @@ final class IndexFeeder implements LiveIndex.Source {
     public Optional<LiveIndex.Place> place(Ref ref) {
         work++;
         Profiles.Known thing = known(ref);
-        return thing == null ? Optional.empty() : place(ref, thing.reach());
+        return thing == null ? Optional.empty() : place(ref, thing.reach()).map(place -> trailing(ref, place));
+    }
+
+    /**
+     * La même place, élargie du chemin que cette chose vient de faire si rien ne dit à quelle vitesse : qui guette les
+     * chocs cherche ce qui était là il y a un moment.
+     */
+    private LiveIndex.Place trailing(Ref ref, LiveIndex.Place place) {
+        boolean told = place.speed() < Double.POSITIVE_INFINITY && !(ref.kind().equals(Ref.VESSEL)
+                && Places.uuid(ref).flatMap(id -> space.vessels().record(id)).map(FleetVessel::state)
+                        .filter(state -> state instanceof VesselState.Flying || state instanceof VesselState.Driven)
+                        .isPresent());
+        Collisions collisions = space.collisions();
+        if (told || place.frame() == null || collisions == null) {
+            return place;
+        }
+        double trail = collisions.trail(ref, place.frame(), place.local());
+        return trail == 0 ? place
+                : new LiveIndex.Place(place.frame(), place.local(), place.radius() + trail, place.speed());
     }
 
     private Optional<LiveIndex.Place> place(Ref ref, double radius) {
@@ -345,8 +409,9 @@ final class IndexFeeder implements LiveIndex.Source {
                         : new LiveIndex.Place(anchor.around(), span.local(), radius + span.reach(), span.speed()));
     }
 
+    /** {@return l'ancrage d'un astre, d'un objet, d'une région ou d'une zone, {@code null} s'il n'en a pas} */
     @Nullable
-    private Anchor anchorOf(Ref ref) {
+    Anchor anchorOf(Ref ref) {
         if (ref.kind().equals(Ref.BODY)) {
             return own.computeIfAbsent(ref, same -> Places.id(ref).flatMap(space.universe().universe()::body)
                     .map(body -> new Anchor(body.parent().map(Ref::body).orElseGet(() -> Ref.system(body.system())),

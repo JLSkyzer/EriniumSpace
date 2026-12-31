@@ -137,6 +137,21 @@ public final class SpaceConfig {
     public static final Setting<Integer> SECTOR_FILL_PER_TICK;
     /** 0 : jamais. */
     public static final Setting<Double> SECTOR_RECLAIM_HOURS;
+    /** Le moteur regarde-t-il ce qui se heurte. */
+    public static final Setting<Boolean> COLLISIONS_ENABLED;
+    /** Ticks entre deux regards d'une chose que personne ne voit. */
+    public static final Setting<Integer> COLLISIONS_IDLE_TICKS;
+    /** Secondes d'univers pendant lesquelles une chose va en ligne droite. */
+    public static final Setting<Double> COLLISIONS_MAX_STEP_SECONDS;
+    public static final Setting<Integer> COLLISIONS_MAX_PIECES;
+    public static final Setting<Integer> COLLISIONS_MAX_PAIRS;
+    /** Réponses de suite qui font repartir une même chose du passé. */
+    public static final Setting<Integer> COLLISIONS_MAX_BOUNCES;
+    public static final Setting<Double> COLLISIONS_AXION_MIN_SPEED;
+    public static final Setting<Double> COLLISIONS_AXION_MIN_IMPULSE;
+    public static final Setting<Integer> COLLISIONS_AXION_REARM_TICKS;
+    /** La part du rayon à dépasser pour qu'une approche soit finie. */
+    public static final Setting<Double> PROXIMITY_EXIT_MARGIN;
     public static final Setting<Integer> SYNC_INTERVAL_TICKS;
     public static final Setting<Integer> REQUESTS_PER_SECOND;
     public static final Setting<Integer> DESTINATION_LISTS_PER_SECOND;
@@ -358,11 +373,13 @@ public final class SpaceConfig {
         SECTOR_IDLE_SECONDS = global(builder.comment("Seconds a sector stays active after everyone has left. 0: none.")
                 .defineInRange("idleSeconds", 30, 0, Integer.MAX_VALUE));
         SECTOR_NANOS_PER_TICK = global(builder.comment("Nanoseconds of each server tick for the work of space that no world "
-                + "holds: for now, filling sectors and taking them back. What does not fit waits for the next tick; at least "
-                + "one work is done per tick. 0: no limit. Not measured: a starting value (2 ms).")
+                + "holds: for now, filling sectors, taking them back, and looking for what meets what. What does not "
+                + "fit waits for the next tick; at least one work is done per tick. 0: no limit. Not measured: a starting value (2 ms).")
                 .defineInRange("nanosPerTick", 2_000_000, 0, Integer.MAX_VALUE));
         SECTOR_CLIMB_AFTER_TICKS = global(builder.comment("Ticks after which a waiting work goes up one rank (players, "
-                + "interactions, events, physics, background), so that nothing waits for ever. 0: it never does.")
+                + "interactions, events, physics, background), so that nothing waits for ever. Behind an endless "
+                + "work for players, the meetings of things (physics) thus wait up to three times this: none is lost, and "
+                + "each is told with the moment it really took place. 0: it never does.")
                 .defineInRange("climbAfterTicks", 20, 0, Integer.MAX_VALUE));
         SECTOR_FILL_PER_TICK = global(builder.comment("Sectors filled per tick, at most. 0: no limit but nanosPerTick.")
                 .defineInRange("fillPerTick", 2, 0, Integer.MAX_VALUE));
@@ -370,6 +387,46 @@ public final class SpaceConfig {
                 + "sector is taken back, if nobody touched any of it, if nothing holds on to it and if the mod agrees. It is "
                 + "made again the next time someone comes. 0: never.")
                 .defineInRange("reclaimUntouchedHours", 0.0, 0, Double.MAX_VALUE));
+        builder.pop();
+
+        builder.comment("Meetings of the things of space. Nothing is looked at until a mod says that its things meet or "
+                + "watch for others.").push("collisions");
+        COLLISIONS_ENABLED = global(builder.comment("Tell the mods when two things meet. false: nothing meets anything; the "
+                + "approaches (proximity) are still told.").define("enabled", true));
+        COLLISIONS_IDLE_TICKS = global(builder.comment("Ticks between two looks of a thing that nobody can see: each look "
+                + "covers all the time since the last, so nothing is missed, only told later. A thing in an active sector and "
+                + "a craft with a body look at every tick. 0 or 1: all do.")
+                .defineInRange("idleTicks", 20, 0, Integer.MAX_VALUE));
+        COLLISIONS_MAX_STEP_SECONDS = global(builder.comment("Seconds of the universe a look takes at once, at most: during "
+                + "them a thing goes in a straight line. A longer look is cut in pieces. 0: never cut.")
+                .defineInRange("maxStepSeconds", 60.0, 0, Double.MAX_VALUE));
+        COLLISIONS_MAX_PIECES = global(builder.comment("Pieces of a look, at most: beyond, they are longer than maxStepSeconds "
+                + "and what they find is told as coarse. 0: no limit.")
+                .defineInRange("maxPieces", 64, 0, Integer.MAX_VALUE));
+        COLLISIONS_MAX_PAIRS = global(builder.comment("Pairs of things judged per tick, at most, besides the time the work of "
+                + "space may take (sectors.nanosPerTick). The others wait for the next tick, and lose nothing. 0: no limit.")
+                .defineInRange("maxPairsPerTick", 4096, 0, Integer.MAX_VALUE));
+        COLLISIONS_MAX_BOUNCES = global(builder.comment("Times in a row one thing goes back to the moment of a meeting before it "
+                + "catches up with the present, at most: one that bounces more often than that in a single look goes on from where "
+                + "it touched last, but from now. 0: no limit; two things that never stop bouncing on each other then take all "
+                + "the time of sectors.nanosPerTick, and the server if that is 0 too.")
+                .defineInRange("maxBounces", 20, 0, Integer.MAX_VALUE));
+        builder.comment("Two craft with a body at the same place of the same world: AxionEngine sees them meet.")
+                .push("axion");
+        COLLISIONS_AXION_MIN_SPEED = global(builder.comment("Speed of approach, in metres per second, under which their touch "
+                + "is not told. 0: all are told.").defineInRange("minSpeed", 0.5, 0, Double.MAX_VALUE));
+        COLLISIONS_AXION_MIN_IMPULSE = global(builder.comment("Impulse, in newton seconds, under which their touch is not "
+                + "told. 0: all are told.").defineInRange("minImpulse", 0.0, 0, Double.MAX_VALUE));
+        COLLISIONS_AXION_REARM_TICKS = global(builder.comment("Ticks two craft must spend without touching before they can meet "
+                + "again. 0: each tick of touch is a new meeting.")
+                .defineInRange("rearmTicks", 10, 0, Integer.MAX_VALUE));
+        builder.pop();
+        builder.pop();
+
+        builder.push("proximity");
+        PROXIMITY_EXIT_MARGIN = global(builder.comment("Part of the distance asked for that a thing must go beyond it to have "
+                + "left, so that it does not come and go at the edge. 0: none.")
+                .defineInRange("exitMargin", 0.05, 0, 1000));
         builder.pop();
 
         builder.push("clients");

@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.server;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.spatial.Hit;
 import fr.eriniumgroup.space.api.spatial.PhysicalProfile;
+import fr.eriniumgroup.space.api.spatial.ProximityWatch;
 import fr.eriniumgroup.space.api.spatial.SpatialQuery;
 import fr.eriniumgroup.space.api.spatial.SpatialService;
 import fr.eriniumgroup.space.core.Id;
@@ -169,6 +170,22 @@ final class SpatialServiceImpl implements SpatialService {
     public void refresh(Ref ref) {
         onServerThread();
         feeder.refresh(Objects.requireNonNull(ref, "ref"));
+    }
+
+    @Override
+    public boolean setVelocity(Ref ref, Vec3d velocity) {
+        onServerThread();
+        Objects.requireNonNull(ref, "ref");
+        if (!velocity.isFinite()) {
+            throw new IllegalArgumentException("a velocity must be finite: " + velocity);
+        }
+        return space.collisions().setVelocity(ref, velocity);
+    }
+
+    @Override
+    public ProximityWatch watch(Ref around, double radius, Set<Id> kinds) {
+        onServerThread();
+        return space.collisions().watch(around, radius, kinds);
     }
 
     // Les réponses

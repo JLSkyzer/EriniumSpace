@@ -23,6 +23,7 @@ import fr.eriniumgroup.space.api.spaceevents.EventCondition;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.sectors.SectorFiller;
+import fr.eriniumgroup.space.api.spatial.CollisionRule;
 import fr.eriniumgroup.space.api.spatial.PhysicalProfileRule;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.api.storage.TableMigration;
@@ -325,6 +326,14 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param rule the rule
      */
     public abstract void physicalProfile(PhysicalProfileRule rule);
+
+    /**
+     * Declares what happens when two things of space meet: see {@link CollisionRule}. Things only meet when a
+     * {@code PhysicalProfile} says so.
+     *
+     * @param rule the rule
+     */
+    public abstract void collisionRule(CollisionRule rule);
 
     /**
      * Declares a way of sorting space for searches. It serves when the setting {@code spatial.index} names it. If it

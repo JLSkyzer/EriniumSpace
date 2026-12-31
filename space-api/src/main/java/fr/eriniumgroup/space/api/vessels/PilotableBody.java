@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.UUID;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -42,6 +43,15 @@ public interface PilotableBody extends VesselBody {
     /** {@return sa vitesse de rotation dans son monde : axe multiplié par les radians par seconde ; nulle par défaut} */
     default Vec3d angularVelocity() {
         return Vec3d.ZERO;
+    }
+
+    /**
+     * {@return sa masse en kilogrammes, ce qu'il porte compris ; vide si elle n'est pas connue, et par défaut} Sert aux
+     * rebonds et à l'énergie des chocs quand le profil du véhicule ne donne pas de masse. Un corps d'AxionEngine ne la
+     * connaît que pendant qu'il est simulé.
+     */
+    default OptionalDouble mass() {
+        return OptionalDouble.empty();
     }
 
     /** {@return les mètres d'espace parcourus par bloc de monde au dernier tick ; 1 sans échelle, et par défaut} */

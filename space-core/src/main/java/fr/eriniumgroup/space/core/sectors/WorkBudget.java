@@ -22,7 +22,12 @@ public final class WorkBudget<P extends Enum<P>> {
         /** Il lui en reste : il repasse derrière ceux de son rang. */
         MORE,
         /** Il ne peut rien faire dans ce tick : il garde sa place pour le prochain. */
-        LATER
+        LATER,
+        /**
+         * Il a fait ce qu'il avait à faire dans ce tick et en aura d'autre au prochain : un travail qui dure toujours. Il
+         * reprend sa place derrière ceux de son rang, comme s'il venait d'arriver.
+         */
+        NEXT
     }
 
     /** Un travail en plusieurs étapes, courtes : le temps du tick n'est regardé qu'entre deux. */
@@ -47,7 +52,7 @@ public final class WorkBudget<P extends Enum<P>> {
     private final LongSupplier nanos;
     private final BiConsumer<P, RuntimeException> onFailure;
     private final List<Deque<Entry>> queues = new ArrayList<>();
-    /** Demandé pendant un tour : pour le suivant, sinon un travail qui en demande un autre retiendrait le tick. */
+    /** Pour le tour suivant : ce qui est demandé pendant celui-ci, qui retiendrait le tick sans fin, et ce qui dure. */
     private final List<Entry> arriving = new ArrayList<>();
     private long round;
     private boolean running;
@@ -118,6 +123,9 @@ public final class WorkBudget<P extends Enum<P>> {
                 if (step == Step.MORE) {
                     entry.entered = round;
                     queues.get(entry.rank.ordinal()).add(entry);
+                } else if (step == Step.NEXT) {
+                    entry.entered = round;
+                    arriving.add(entry);
                 }
             }
         } finally {

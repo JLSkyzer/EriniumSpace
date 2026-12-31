@@ -1645,6 +1645,84 @@ it is worth working. `/space sector info` describes the sector you are in, `/spa
 `sectors.*` ones in `CONFIGURATION.md`. Nothing is watched and nothing is written until a mod declares a filler, takes a hold
 or asks which sectors are active.
 
+## What meets what: collisions and approaches (Java)
+
+Nothing meets anything until a mod says so. The type of a thing says what it is made of (`physics`), or any mod does for it
+with a `PhysicalProfileRule`: a **shape**, a mass, and the **layers** it meets.
+
+```java
+/** In your VesselType. The hull meets planets, other vessels, and whatever a mod calls a rock. */
+@Override
+public PhysicalProfile physics(Vessel vessel) {
+    return PhysicalProfile.builder().shape(SpaceShapes.box(new Vec3d(5, 3, 20))).mass(80_000)
+            .hits(Ref.BODY, Ref.VESSEL, new Id("mymod", "rock")).build();
+}
+```
+
+```java
+/** What a meeting does. Without any rule, a CollisionEvent is sent and the two things go through each other. */
+public final class Hulls implements CollisionRule {
+    public Id id() { return new Id("mymod", "hulls"); }
+
+    public int priority() { return 0; }
+
+    public Optional<CollisionResponse> respond(CollisionEvent hit) {
+        if (hit.speed() < 200) {
+            return Optional.of(CollisionResponse.bounce(0.3));
+        }
+        return Optional.of(CollisionResponse.builder().interrupt(hit.first()).interrupt(hit.second()).bounce(0).build());
+    }
+}
+```
+
+```java
+event.collisionRule(new Hulls());   // RegisterSpaceEvent
+```
+
+- **Who meets whom.** One of the two is enough: it has a shape, and meets a layer of the other. The kind of a thing
+  (`Ref.BODY`, `Ref.VESSEL`, `Ref.OBJECT`, `Ref.REGION`, `Ref.ZONE`) is always one of its layers; the others are yours
+  (`layers(...)`). A thing without a shape is the ball its type gives, or a point. A body is always a ball.
+- **Nothing is missed.** The whole way is looked at, not only where things are at each tick: one that crosses 50 km in a tick
+  meets the 20 m on its way. Time sped up included. A look that must wait (`collisions.*` and `sectors.nanosPerTick`) covers
+  what it missed: `CollisionEvent.time()` is always the real moment.
+- **Nothing is invented.** A jump is not a way: time that is set, a vessel released or an object moved by a mod, a batch of
+  writes that is given up. What is made or put against something has not met it.
+- **Once each.** The same two meet again after they have been apart. Two craft that have a body at the same place of the same
+  world are left to AxionEngine (`Source.AXION`), all the others are seen by the engine (`Source.ENGINE`), never both.
+- **Never with what holds it.** Things attached to each other (parked, landed, docked, an object anchored to a vessel) do not
+  meet, nor does a vessel on a trip meet what it leaves and where it goes.
+- **The answer counts from the moment of the meeting**, even when it is told later: a thing that bounces has already gone back,
+  and what it meets on its new way is told next. `bounce` shares the push according to the two masses; when the mass of a thing
+  that can move is unknown nothing bounces, so give a mass or the velocities. A body, a region and a zone do not move.
+- **The first rule that answers is obeyed**, from the greatest priority; `CollisionResponse.pass()` is an answer. Cancelling
+  `CollisionEvent` asks none. A listener or a rule may do anything, remove one of the two included.
+- `space.spatial().setVelocity(ref, velocity)` gives a velocity to a vessel that is free or in flight, or to an object.
+
+**What comes near.** `proximity(radius, kinds)` in the profile, or a watch for a mod that did not make the thing:
+
+```java
+ProximityWatch watch = space.spatial().watch(Ref.region(station), 5_000, Set.of(Ref.VESSEL));
+// a ProximityEvent each time one comes within 5 km of its surface, and each time one leaves
+watch.close();
+```
+
+It lives in memory: ask again when the server starts. What is already there comes in at once. The settings are
+`proximity.exitMargin` and the `collisions.*` ones in `CONFIGURATION.md`. As long as nobody gives a layer to meet, a proximity
+or a watch, nothing is searched and AxionEngine is not listened to.
+
+**What it does not see, or not for you.**
+- During a step (a tick, or `collisions.maxStepSeconds` when time is sped up) a thing goes in a straight line, and is turned the
+  way it is at the end of the step.
+- Two things of different systems never meet: no distance exists between them.
+- A thing you move yourself has a way only if you say how it moves: `ObjectService.move` at each tick is a row of jumps. Give it
+  a law of motion (`linear`, `kepler`, yours) or `setVelocity`. The body or the driver of a vessel that a mod provides has a way
+  when the velocity of its pose explains where it went, and jumps otherwise.
+- One that bounces more than `collisions.maxBounces` times in a single look (20) goes on from the last one, from now: it loses the
+  time it was late, never its place.
+- What must stay at rest on another after a meeting is for the rule to attach (`attach`): a bounce at zero only stops the
+  approach, and the pull of a body starts it again.
+- A craft embodied in a world is not stopped by such a meeting, only pushed: see AxionEngine in "Limits".
+
 ## A procedural universe
 
 The galaxy is cut into **cells** (cubes of `procedural.cellLightYears`). A `SystemGenerator` that your mod declares
@@ -1784,6 +1862,9 @@ Only what Minecraft or AxionEngine do not allow. Everything else the engine leav
   `InteractionListener`.
 - Another mod that sets AxionEngine's environment of a world replaces what was there, the engine's gravity included,
   until the next pass (D15).
+- A craft does not stop on a shape a mod declares and that has no block nor body (an object, a station seen from space, a
+  body): AxionEngine has no such shape yet (S8). It goes on for a tick, then `CollisionResponse` gives it its bounce. Two
+  craft in the same place of a world stop each other for real.
 - Walking around inside a large craft in motion is AxionEngine's M13. What stands on a craft is carried.
 
 ## What the engine leaves to a mod

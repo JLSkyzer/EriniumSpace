@@ -29,6 +29,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -181,6 +182,14 @@ final class AxionBody implements PilotableBody {
     @Override
     public Vec3d angularVelocity() {
         return vec(assembly.angularVelocity());
+    }
+
+    @Override
+    public OptionalDouble mass() {
+        if (!AxionBridge.masses() || !assembly.isValid()) {
+            return OptionalDouble.empty();
+        }
+        return assembly.massProperties().map(found -> OptionalDouble.of(found.mass())).orElse(OptionalDouble.empty());
     }
 
     @Override

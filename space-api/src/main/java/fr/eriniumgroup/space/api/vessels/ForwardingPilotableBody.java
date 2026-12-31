@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.UUID;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -88,6 +89,11 @@ public class ForwardingPilotableBody implements PilotableBody {
     @Override
     public Vec3d angularVelocity() {
         return delegate.angularVelocity();
+    }
+
+    @Override
+    public OptionalDouble mass() {
+        return delegate.mass();
     }
 
     @Override

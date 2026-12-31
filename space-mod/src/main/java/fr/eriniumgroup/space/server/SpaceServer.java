@@ -36,6 +36,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
@@ -124,7 +125,8 @@ public final class SpaceServer {
     private SectorServiceImpl sectors;
     /** Le travail de l'espace qu'aucun monde ne porte : ce qui ne tient pas dans un tick attend le suivant. */
     private final WorkBudget<SectorPriority> work = new WorkBudget<>(SectorPriority.class, System::nanoTime,
-            (rank, failure) -> EriniumSpace.LOGGER.error("Space: a work of rank {} failed and is dropped", rank, failure));
+            SpaceServer::workFailed);
+    private final Collisions collisions;
     private EnvironmentEffects effects;
     private final MeteorServiceImpl meteors;
     private long effectsNanos;
@@ -204,6 +206,15 @@ public final class SpaceServer {
         this.volumes = new VolumeServiceImpl(this);
         this.effects = new EnvironmentEffects(this);
         this.sectors = new SectorServiceImpl(this);
+        // En dernier : elles regardent tout ce qui a une place.
+        this.collisions = new Collisions(this);
+    }
+
+    /** Un travail déposé à chaque tick lève à chaque tick : le journal le dit une fois par minute et par rang. */
+    private static void workFailed(SectorPriority rank, RuntimeException failure) {
+        if (EriniumSpace.registrations().failures.toSay("a work of rank " + rank)) {
+            EriniumSpace.LOGGER.error("Space: a work of rank {} failed and is dropped (said once a minute)", rank, failure);
+        }
     }
 
     EnvironmentEffects effects() {
@@ -555,6 +566,7 @@ public final class SpaceServer {
     public void restartSpatial(LongSupplier millis) {
         feeder = new IndexFeeder(this, laws, millis);
         spatial = new SpatialServiceImpl(this, feeder);
+        collisions.forget();
     }
 
     /** Combien de choses sont rangées pour les recherches ; zéro tant que personne n'a cherché, ou sans moteur. */
@@ -596,6 +608,41 @@ public final class SpaceServer {
 
     WorkBudget<SectorPriority> work() {
         return work;
+    }
+
+    /** Dépose un travail comme le font les secteurs et les chocs, pour les essais. */
+    public void submitWork(SectorPriority rank, Runnable job) {
+        work.submit(rank, job);
+    }
+
+    /** {@return combien de travaux attendent, pour les essais} */
+    public int workWaiting() {
+        return work.waiting();
+    }
+
+    /** Ce qui se rencontre dans l'espace ; {@code null} tant que le serveur se construit. */
+    @Nullable
+    Collisions collisions() {
+        return collisions;
+    }
+
+    /**
+     * {@return combien de choses guettent, combien sont suivies, combien de paires sont gardées, combien de recherches ont
+     * été faites et de paires jugées depuis le démarrage, et combien de profils attendent d'être lus} Pour les essais.
+     */
+    public long[] collisionCounts() {
+        return collisions.counts();
+    }
+
+    /** {@return tout ce que les chocs ont demandé depuis le démarrage, voir {@link #collisionCounts}} Zéro sans moteur. */
+    public static long collisionWork() {
+        SpaceServer space = current;
+        return space == null ? 0 : Arrays.stream(space.collisions.counts()).sum();
+    }
+
+    /** Vrai si ces deux choses sont deux engins qu'AxionEngine tient au même endroit, pour les essais. */
+    public boolean collidePhysically(fr.eriniumgroup.space.core.motion.Ref one, fr.eriniumgroup.space.core.motion.Ref other) {
+        return collisions.physical(one, other);
     }
 
     SectorServiceImpl sectors() {
@@ -714,7 +761,11 @@ public final class SpaceServer {
     /** Pose l'heure : la sauvegarde, les clients et les événements la suivent. */
     void setTime(double time) {
         double before = simulation.clock().time();
+        // Ce qui n'était pas encore jugé l'est avec l'heure d'avant ; un lot abandonné la rend, et c'est un autre saut.
+        collisions.catchUp();
+        simulation.store().onRollback(() -> collisions.timeSet());
         simulation.setTime(time, System.currentTimeMillis());
+        collisions.timeSet();
         events.timeSet(time);
         SpaceNetwork.broadcastClock(simulation.clock().time(), simulation.clock().rate());
         MinecraftForge.EVENT_BUS.post(new fr.eriniumgroup.space.api.event.UniverseTimeSetEvent(before, time));
@@ -749,6 +800,11 @@ public final class SpaceServer {
         public void changed(fr.eriniumgroup.space.core.bodies.Universe snapshot, Universes.Changes changes) {
             publish(snapshot);
             // Le premier univers se lit avant que quoi que ce soit n'existe pour le chercher.
+            if (collisions != null) {
+                // Les routes d'avant se jugent avec les astres d'avant.
+                collisions.catchUp();
+                collisions.universeChanged(snapshot);
+            }
             if (feeder != null) {
                 feeder.universeChanged(changes);
             }
@@ -895,9 +951,12 @@ public final class SpaceServer {
         guard("meteors", meteors::tick);
         // Après tout ce qui bouge et tout ce qui peut demander du travail.
         guard("sectors", sectors::tick);
+        guard("collisions", () -> collisions.tick());
         guard("abstract work", () -> work.run(SpaceConfig.SECTOR_NANOS_PER_TICK.get(),
                 SpaceConfig.SECTOR_CLIMB_AFTER_TICKS.get()));
         guard("sector states", sectors::tell);
+        // Ce qu'il a trouvé sans avoir le temps de le dire : un choc connu ne s'apprend pas un tick plus tard.
+        guard("meetings", () -> collisions.tell());
         guard("client views", () -> visibility.tick(ticks));
         tickNanos += System.nanoTime() - start;
         ticks++;

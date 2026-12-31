@@ -38,6 +38,7 @@ import fr.eriniumgroup.space.api.spaceevents.EventCondition;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.sectors.SectorFiller;
+import fr.eriniumgroup.space.api.spatial.CollisionRule;
 import fr.eriniumgroup.space.api.spatial.PhysicalProfileRule;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.api.storage.TableMigration;
@@ -170,6 +171,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<PhysicalProfileRule> physicalProfiles = new Registry<>("physical profile rule");
     final Registry<SpatialIndexFactory> spatialIndexes = new Registry<>("spatial index");
     final Registry<SectorFiller> sectorFillers = new Registry<>("sector filler");
+    final Registry<CollisionRule> collisionRules = new Registry<>("collision rule");
 
     /** Ce que lève un code de mod interrogé sans cesse, dit une fois par minute. */
     final RepeatedFailures failures = new RepeatedFailures();
@@ -305,7 +307,7 @@ public final class Registrations extends RegisterSpaceEvent {
                 airtightRules, environmentRules, environmentProtections, hazards, exposedEntities, fallingEntities, breathableGases, breathRules, temperatureLaws, sunlightLaws,
                 starlightLaws, leakLaws, solarLaws, meteorTrajectories,
                 meteorCraters, radialGravityRules, atmosphereDragRules, trajectoryLoadingRules, flightZones, cellSpaces, flightArrangements, bodyDecorators,
-                dominanceRules, physicalProfiles, spatialIndexes, sectorFillers));
+                dominanceRules, physicalProfiles, spatialIndexes, sectorFillers, collisionRules));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -701,6 +703,11 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void physicalProfile(PhysicalProfileRule rule) {
         add(physicalProfiles, rule.id(), rule);
+    }
+
+    @Override
+    public void collisionRule(CollisionRule rule) {
+        add(collisionRules, rule.id(), rule);
     }
 
     @Override

@@ -59,7 +59,10 @@ public final class Settings {
             SpaceConfig.SPATIAL_INDEX, SpaceConfig.SPATIAL_REFRESH_TICKS,
             SpaceConfig.OBJECT_SECTOR_SIZE, SpaceConfig.SECTOR_ACTIVE_RADIUS, SpaceConfig.SECTOR_IDLE_SECONDS,
             SpaceConfig.SECTOR_NANOS_PER_TICK, SpaceConfig.SECTOR_CLIMB_AFTER_TICKS, SpaceConfig.SECTOR_FILL_PER_TICK,
-            SpaceConfig.SECTOR_RECLAIM_HOURS);
+            SpaceConfig.SECTOR_RECLAIM_HOURS, SpaceConfig.COLLISIONS_ENABLED, SpaceConfig.COLLISIONS_IDLE_TICKS,
+            SpaceConfig.COLLISIONS_MAX_STEP_SECONDS, SpaceConfig.COLLISIONS_MAX_PIECES, SpaceConfig.COLLISIONS_MAX_PAIRS,
+            SpaceConfig.COLLISIONS_MAX_BOUNCES, SpaceConfig.COLLISIONS_AXION_MIN_SPEED, SpaceConfig.COLLISIONS_AXION_MIN_IMPULSE,
+            SpaceConfig.COLLISIONS_AXION_REARM_TICKS, SpaceConfig.PROXIMITY_EXIT_MARGIN);
     private static final Map<Setting<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean detached;
 

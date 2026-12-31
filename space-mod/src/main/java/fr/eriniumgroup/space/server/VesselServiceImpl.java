@@ -894,6 +894,13 @@ final class VesselServiceImpl implements VesselService {
         return place(vessel, adrift(vessel, leg));
     }
 
+    /** Un choc arrête ce trajet : le véhicule est libre, sur cette route. */
+    void interrupt(UUID id, VesselState.Free there) {
+        FleetVessel vessel = require(id);
+        settled(id);
+        place(vessel, there);
+    }
+
     /** Libre là où il se trouve à cet instant du trajet. */
     private VesselState.Free adrift(FleetVessel vessel, VesselState.Travelling leg) {
         Pose at = pose(vessel, context(now())).orElse(leg.start());

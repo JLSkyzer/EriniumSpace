@@ -194,4 +194,35 @@ class WorkBudgetTest {
         budget.run(1, 0);
         assertFalse(done.subList(0, 2).contains("long"), done.toString());
     }
+
+    /** Un travail permanent, monté parce qu'il attendait, retrouve son rang une fois qu'il est passé. */
+    @Test
+    void aPermanentWorkGoesBackToItsRankOnceServed() {
+        budget.submitSteps(Rank.LAST, () -> {
+            work("permanent").run();
+            return Step.NEXT;
+        });
+        assertTrue(runsBefore("permanent", 1, 100) > 1);
+        done.clear();
+        budget.submit(Rank.SECOND, work("second"));
+        budget.submit(Rank.THIRD, work("third"));
+        budget.run(1, 0);
+        budget.run(1, 0);
+        budget.run(1, 0);
+        assertFalse(done.subList(0, 2).contains("permanent"), done.toString());
+        assertEquals(1, budget.waiting(), "it is still there");
+    }
+
+    /** Sans limite de temps non plus, un travail permanent ne passe qu'une fois par tick. */
+    @Test
+    void aPermanentWorkRunsOnceATick() {
+        budget.submitSteps(Rank.LAST, () -> {
+            work("permanent").run();
+            return done.size() % 2 == 0 ? Step.NEXT : Step.MORE;
+        });
+        budget.run(0, 0);
+        assertEquals(2, done.size());
+        budget.run(0, 0);
+        assertEquals(4, done.size());
+    }
 }

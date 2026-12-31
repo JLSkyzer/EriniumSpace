@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.api.spatial;
 
+import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.motion.Ref;
@@ -7,6 +8,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -109,4 +111,36 @@ public interface SpatialService {
      * @param ref the thing; one that does not exist is ignored
      */
     void refresh(Ref ref);
+
+    /**
+     * Gives a velocity to a thing, from where it is now. A vessel that is free and an object then follow what the pull of
+     * the body that dominates there makes of it ({@code OrbitFit}): an orbit, an open path, or a straight line. The body
+     * of a craft in flight takes it, in its world.
+     *
+     * <p>Nothing is done, and the answer is false, for what cannot move by itself: a body, a region, a zone; a vessel
+     * that is parked, landed, on a trip ({@code VesselService.abort} first), driven by a mod or in a state of a mod; a
+     * craft in flight whose body is not loaded, or while the time of the universe is stopped; and what does not exist or
+     * has no place now. The reason is in the debug log.
+     *
+     * @param ref      a vessel or an object
+     * @param velocity in metres per second of universe time, in the axes of the system: that of {@code poseOf}
+     * @return true if the thing has this velocity now
+     * @throws IllegalArgumentException if the velocity is not finite
+     */
+    boolean setVelocity(Ref ref, Vec3d velocity);
+
+    /**
+     * Watches what comes near a thing, and what leaves: a {@code ProximityEvent} each time, until the watch is closed.
+     * It does the same as {@link PhysicalProfile#proximityRadius} for a mod that did not make the thing, or only wants to
+     * know for a while. Several watches around the same thing are told apart by {@code ProximityEvent.watch}.
+     *
+     * <p>In memory only: ask again after a restart. Asked for in a batch of writes that is given up, it is closed.
+     *
+     * @param around the thing, of any kind that has a place in space
+     * @param radius from how far an approach counts, between the surfaces, in metres
+     * @param kinds  the kinds of things whose approach counts ({@code Ref.VESSEL}...), or layers of a mod
+     * @return what stops it
+     * @throws IllegalArgumentException if the thing does not exist, or if the distance is negative or not finite
+     */
+    ProximityWatch watch(Ref around, double radius, Set<Id> kinds);
 }

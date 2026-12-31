@@ -447,9 +447,9 @@ final class Flights {
             }
         }
         stopLoading();
-        for (Craft craft : crafts.values()) {
-            space.vessels().flightState(craft.id(), craft.state());
-        }
+        // Le seul endroit où une place écrite est un chemin parcouru : partout ailleurs, c'est un saut.
+        space.collisions().gliding(() -> crafts.values()
+                .forEach(craft -> space.vessels().flightState(craft.id(), craft.state())));
         int sync = SpaceConfig.FLIGHT_SYNC_TICKS.get();
         if (ticks % sync == 0) {
             crafts.values().stream().filter(craft -> craft.body != null).forEach(this::show);

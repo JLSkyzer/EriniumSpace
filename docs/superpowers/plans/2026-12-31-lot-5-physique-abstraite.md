@@ -298,6 +298,7 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 | `collisions.idleTicks` | 20 | dans un secteur inactif, un pas couvre ce nombre de ticks |
 | `collisions.maxStepSeconds` / `.maxPieces` | 60 / 64 | un pas plus long est coupé en morceaux, au plus ce nombre |
 | `collisions.maxPairsPerTick` | 4 096 | au-delà, le reste attend son tour |
+| `collisions.maxBounces` | 20 | réponses de suite qui font repartir une même chose du passé ; au-delà, elle repart de maintenant |
 | `collisions.axion.minSpeed` | 0,5 (m/s) | vitesse d'approche à partir de laquelle un choc d'AxionEngine est publié ; P2 : 0 au repos, 0,42 au plus après un choc à 5 m/s |
 | `collisions.axion.minImpulse` | 0 | impulsion en plus, donnée à `ContactListener.minimumImpulse()` ; aucune valeur ne sépare seule un engin posé d'un vrai choc (P2) |
 | `collisions.axion.rearmTicks` | 10 | ticks sans contact avant qu'une même paire d'engins puisse être annoncée de nouveau |
@@ -309,8 +310,8 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 
 **Impulsion d'un engin incarné contre une chose sans corps** (objet, station vue de l'espace, astre) : calculée d'après la réponse et donnée par `applyImpulse`, `@Temporary(until = "AxionEngine CAP-115 (forme de collision sans assembly)", reason = "un engin ne bute pas sur une forme déclarée par un mod")`.
 
-- [ ] **Step 1: essais rouges du cœur** : `aPairIsAnnouncedOnceUntilItSeparates`, `bornTouchingIsSilent`, `aHugeStepIsCutInPieces` (3 600 s → 60 morceaux ; 1e6 s → 64, `coarse` vrai), `exitNeedsTheMargin`.
-- [ ] **Step 2: essais rouges en jeu** :
+- [x] **Step 1: essais rouges du cœur** : `aPairIsAnnouncedOnceUntilItSeparates`, `bornTouchingIsSilent`, `aHugeStepIsCutInPieces` (3 600 s → 60 morceaux ; 1e6 s → 64, `coarse` vrai), `exitNeedsTheMargin`.
+- [x] **Step 2: essais rouges en jeu** :
   - `nothingDeclaredNothingWatched` : 200 objets superposés sans profil : 0 paire, 0 événement.
   - `aFastObjectHitsAStation` : 1e6 m/s contre une région de 20 m : un événement, `speed` à 1 % près.
   - `aCraftHitsAPlanetFromSpace`, `aTravellingVesselIsInterrupted` (le voyage finit à moins de 1 km du choc), `aCancelledCollisionPassesThrough`, `bounceKeepsMomentum` (deux masses connues, restitution 1 : quantité de mouvement à 1e-6 près), `aThingWithoutMassDoesNotBounce`.
@@ -319,8 +320,8 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
   - `aPairChangingHandsHitsOnce` : deux engins qui se touchent pendant que leurs cases se réunissent : un seul événement.
   - `twoCraftInOneCellAreLeftToAxionEngine` : `source() == AXION`, un seul événement par choc.
   - `dockedAndParkedNeverCollide`, `proximityEntersAndLeavesOnce`, `aRolledBackMoveIsNotAPath`.
-- [ ] **Step 3: voir échouer, implémenter, vert** : cœur `collisions` ; jeu `CollisionGameTests,SpatialGameTests,FlightGameTests,OrbitGameTests`, puis `CollisionGameTests` avec `-PaxionOff`.
-- [ ] **Step 4: commit** `feat(collisions): proximité et chocs abstraits, réponse au mod`.
+- [x] **Step 3: voir échouer, implémenter, vert** : cœur `collisions` ; jeu `CollisionGameTests,SpatialGameTests,FlightGameTests,OrbitGameTests`, puis `CollisionGameTests` avec `-PaxionOff`.
+- [x] **Step 4: commit** `feat(collisions): proximité et chocs abstraits, réponse au mod`.
 
 ---
 
@@ -706,3 +707,27 @@ Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
   absent garde le secteur : dans le doute, rien n'est retiré.
 - **Les relais** n'existent pas encore : la tâche 9 les ajoute à `SectorReclaim.hanging`.
 - **À savoir** : un objet autour d'un astre procédural le garde matérialisé, une prise seule non.
+
+### Tâche 5
+
+Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
+
+- **Ajouts publics** : `CollisionEvent.{involves, other, coarse}`, `ProximityEvent.{time, distance, radius, watch}`,
+  `ProximityWatch.{around, radius, kinds, isOpen}`. Les couches d'un mod valent aussi pour une proximité, pas seulement les genres.
+- **Fichiers en plus** : `core/collisions/{Course, Rebound}` (la route d'une chose, écrits et chemins ; le rebond), et côté serveur
+  `Paths` (où était chacun depuis le dernier regard), `CollisionAnswers` (dire, puis obéir, dans l'ordre des heures) et `Launches`
+  (donner une vitesse). `bridge/axion/AxionContacts` et non `bridge/AxionContacts`, avec les autres.
+- **Une route plutôt que deux places** : le moteur garde les places de chacun depuis le dernier regard, et sait lesquelles sont
+  un saut (écrit d'un mod, heure posée, lot abandonné) et lesquelles un chemin (loi, vol, pose dont la vitesse explique le
+  déplacement). C'est ce qui permet de remettre un regard sans rien perdre, et de ne rien inventer sur un trajet sauté.
+- **Une réponse vaut depuis l'instant du choc** : la chose repart de là où elle a touché, et sa nouvelle route est regardée dans le
+  même tick. Sans cela, un rebond appris un tick plus tard serait compté de l'autre côté du mur. Réglage en plus :
+  `collisions.maxBounces` (20, 0 = sans limite), les réponses de suite avant qu'une chose reparte de maintenant.
+- **`setVelocity` d'un engin en vol pose la vitesse** (`setMotion`) au lieu d'une impulsion : exacte, et sans masse à connaître. Le
+  rebond, lui, passe bien par `applyImpulse` (provisoire, CAP-115).
+- **Choix 91** : un véhicule en voyage ne heurte ni ce qu'il quitte ni ce où il va. **Choix 92** : `collisions.idleTicks`.
+- **`WorkBudget`** (relecture de la tâche 4) : un travail qui lève est dit une fois par minute et par rang ; un travail permanent
+  rend `NEXT` (une fois par tick) et retrouve son rang une fois servi ; les chocs n'ont qu'un seul travail, jamais redéposé.
+- **À savoir** : une chose dont la forme change repart de cet instant ; ce qui se pose après un rebond est à accrocher par le mod ;
+  avant un saut du temps, ce qui attendait est jugé d'un coup, hors budget ; un véhicule garé ou posé n'est pas déplacé par un
+  choc ; dès qu'un mod déclare une règle de profil, le profil de chaque chose est lu une fois.

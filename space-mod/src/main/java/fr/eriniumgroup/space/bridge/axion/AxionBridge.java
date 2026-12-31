@@ -10,6 +10,7 @@ import dev.axion.api.attach.AttachmentListener;
 import dev.axion.api.content.AxionContent;
 import dev.axion.api.content.ContentProvider;
 import dev.axion.api.content.ContentQuery;
+import dev.axion.api.content.ContentRegistrar;
 import dev.axion.api.physics.PhysicsService;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.vessels.ForwardingPilotableBody;
@@ -26,6 +27,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import java.util.function.DoubleSupplier;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
 import javax.annotation.Nullable;
@@ -39,6 +41,8 @@ public final class AxionBridge {
     private static Boolean impulses;
     private static Boolean parameters;
     private static Boolean leases;
+    private static Boolean masses;
+    private static Boolean contacts;
     private static boolean listingRefused;
     private static Boolean environmentCompatible;
     private static volatile boolean withoutEnvironment;
@@ -65,8 +69,61 @@ public final class AxionBridge {
                         registrar.registerSeatListener(AxionSeats.INSTANCE);
                         registrar.registerAttachmentListener(AxionLinks.INSTANCE);
                         registrar.registerInteractionListener(AxionLinks.INSTANCE);
+                        listenToContacts(registrar);
                     });
         }
+    }
+
+    /** Sans suivi des chocs dans cet AxionEngine, le moteur juge lui-même ceux des engins, d'après leurs formes. */
+    private static void listenToContacts(ContentRegistrar registrar) {
+        try {
+            if (contacts()) {
+                registrar.registerContactListener(AxionContacts.INSTANCE);
+                AxionContacts.INSTANCE.registered();
+                return;
+            }
+        } catch (UnsupportedOperationException e) {
+            EriniumSpace.LOGGER.debug("no contact listener", e);
+        }
+        EriniumSpace.LOGGER.warn("The installed AxionEngine does not tell the contacts of its craft: Erinium Space looks "
+                + "for them itself, from the shapes mods declare");
+    }
+
+    /**
+     * Deux véhicules qui se touchent, vus par AxionEngine : le plus fort de leurs contacts d'un tick.
+     *
+     * @param vessel  celui qui le dit
+     * @param other   l'autre
+     * @param time    l'heure de l'univers à la fin de ce tick
+     * @param arm     de la place du premier au point de contact, en mètres d'espace, dans les axes du monde
+     * @param normal  de longueur un, du premier vers l'autre
+     * @param speed   la vitesse d'approche le long de la normale, en mètres par seconde réelle
+     * @param impulse en N·s
+     */
+    public record Touch(UUID vessel, UUID other, double time, Vec3d arm, Vec3d normal, double speed, double impulse) {
+    }
+
+    /**
+     * Demande, ou ne demande plus, les contacts entre véhicules.
+     *
+     * @param least l'impulsion au-dessous de laquelle ils n'intéressent pas, lue à chaque tick
+     * @param clock l'heure de l'univers
+     */
+    public static void listenToTouches(boolean wanted, DoubleSupplier least, DoubleSupplier clock) {
+        if (contacts()) {
+            AxionContacts.INSTANCE.arm(wanted, least, clock);
+        }
+    }
+
+    /** {@return les contacts entre véhicules notés depuis le dernier appel, un par paire et par tick} */
+    public static List<Touch> touches() {
+        return contacts() ? AxionContacts.INSTANCE.take() : List.of();
+    }
+
+    /** {@return vrai si AxionEngine tient ce corps et dit ce qu'il touche} */
+    public static boolean touching(PilotableBody body) {
+        return contacts() && AxionContacts.INSTANCE.listens() && bare(body) instanceof AxionBody axion
+                && axion.assembly().isValid();
     }
 
     /**
@@ -86,6 +143,7 @@ public final class AxionBridge {
             AxionLifecycle.INSTANCE.follow(false);
             AxionLinks.INSTANCE.follow(false);
             AxionLinks.INSTANCE.rules(null);
+            listenToTouches(false, () -> 0, () -> 0);
             AxionSeats.INSTANCE.rules = null;
         }
     }
@@ -438,6 +496,30 @@ public final class AxionBridge {
             }
         }
         return impulses;
+    }
+
+    /** Vrai si l'AxionEngine chargé dit les contacts de ses engins. */
+    private static synchronized boolean contacts() {
+        if (contacts == null) {
+            try {
+                contacts = compatible() && has(ContentRegistrar.class, "registerContactListener");
+            } catch (LinkageError e) {
+                contacts = false;
+            }
+        }
+        return contacts;
+    }
+
+    /** Vrai si une assembly du moteur chargé dit sa masse. */
+    static synchronized boolean masses() {
+        if (masses == null) {
+            try {
+                masses = compatible() && has(Assembly.class, "massProperties");
+            } catch (LinkageError e) {
+                masses = false;
+            }
+        }
+        return masses;
     }
 
     /** Vrai si une assembly du moteur chargé fait charger sa trajectoire à la demande (CAP-97). */

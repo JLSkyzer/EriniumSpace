@@ -3,7 +3,8 @@
  * ({@link fr.eriniumgroup.space.api.spatial.PhysicalProfile}). The entry point is
  * {@link fr.eriniumgroup.space.api.spatial.SpatialService}.
  *
- * <p>Meetings are not published yet: {@code api.event.ProximityEvent} and {@code CollisionEvent} are declared, and
- * nothing sends them.
+ * <p>And meetings, without any world loaded: a thing whose profile says what it {@code hits} sends a
+ * {@code CollisionEvent} when it meets it, a {@link fr.eriniumgroup.space.api.spatial.CollisionRule} says what follows,
+ * and a profile or a {@link fr.eriniumgroup.space.api.spatial.ProximityWatch} tells what comes near.
  */
 package fr.eriniumgroup.space.api.spatial;

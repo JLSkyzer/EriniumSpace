@@ -228,6 +228,7 @@ public final class TestDeclarations {
         ZoneGameTests.declare(event);
         SpatialGameTests.declare(event);
         SectorGameTests.declare(event);
+        CollisionGameTests.declare(event);
         VolumeGameTests.declare(event);
         EnvironmentApplyGameTests.declare(event);
         SkyGameTests.declare(event);

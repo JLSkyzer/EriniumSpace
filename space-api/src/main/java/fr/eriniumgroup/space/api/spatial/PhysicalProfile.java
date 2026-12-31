@@ -17,8 +17,9 @@ import java.util.Set;
  * <p>All is optional: {@link #NONE} says nothing. A profile never changes; {@link #toBuilder} makes another from it,
  * which is how a rule changes one thing and keeps the rest, what later versions add included.
  *
- * <p>The shape is used by every search of {@link SpatialService}. The mass, the layers and the proximity are for
- * meetings, which the engine does not watch yet: they are kept, and mods can already read them.
+ * <p>The shape is used by every search of {@link SpatialService}. The layers, what it {@code hits} and the proximity make
+ * the engine watch the way of this thing: see {@code CollisionEvent} and {@code ProximityEvent}. A thing that says none of
+ * them is watched by nobody, and costs nothing.
  */
 public final class PhysicalProfile {
     /** Says nothing: no shape, no mass, meets nothing. */
@@ -85,7 +86,7 @@ public final class PhysicalProfile {
         return proximityRadius;
     }
 
-    /** {@return the kinds of things whose approach counts} */
+    /** {@return the kinds of things, or the layers of a mod, whose approach counts} */
     public Set<Id> proximityKinds() {
         return proximityKinds;
     }
@@ -140,8 +141,9 @@ public final class PhysicalProfile {
         }
 
         /**
-         * Says what the thing meets. Two things meet when at least one of them has a shape and meets a layer of the
-         * other.
+         * Says what the thing meets: each meeting sends a {@code CollisionEvent}. Two things meet when at least one of them
+         * has a shape and meets a layer of the other; the other may have none, and is then the ball its type gives, or a
+         * point.
          *
          * @param layers kinds ({@code Ref.BODY}, {@code Ref.VESSEL}...) or layers of a mod; they replace the previous
          *               ones
@@ -153,10 +155,10 @@ public final class PhysicalProfile {
         }
 
         /**
-         * Says from how far an approach counts.
+         * Says from how far an approach counts, between the surfaces: each sends a {@code ProximityEvent}.
          *
          * @param radius the distance in metres, finite, zero for never
-         * @param kinds  the kinds of things whose approach counts
+         * @param kinds  the kinds of things whose approach counts ({@code Ref.VESSEL}...), or layers of a mod
          * @return this builder
          * @throws IllegalArgumentException if the distance is negative or not finite
          */
