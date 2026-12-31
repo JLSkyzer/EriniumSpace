@@ -6,16 +6,24 @@ import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
 import fr.eriniumgroup.space.api.event.ObjectRemoveEvent;
+import fr.eriniumgroup.space.api.event.ObjectRemovedEvent;
 import fr.eriniumgroup.space.api.objects.SpaceObject;
 import fr.eriniumgroup.space.api.sectors.SectorContext;
 import fr.eriniumgroup.space.api.sectors.SectorFiller;
 import fr.eriniumgroup.space.api.sectors.SectorHold;
 import fr.eriniumgroup.space.api.sectors.SectorPriority;
+import fr.eriniumgroup.space.api.sectors.SectorReclaimEvent;
 import fr.eriniumgroup.space.api.sectors.SectorService;
 import fr.eriniumgroup.space.api.sectors.SectorState;
 import fr.eriniumgroup.space.api.sectors.SectorStateEvent;
 import fr.eriniumgroup.space.api.sectors.SectorView;
+import fr.eriniumgroup.space.api.spaceevents.EndReason;
+import fr.eriniumgroup.space.api.spaceevents.EventChain;
+import fr.eriniumgroup.space.api.spaceevents.EventContext;
+import fr.eriniumgroup.space.api.spaceevents.Scenario;
+import fr.eriniumgroup.space.api.spaceevents.ScenarioStart;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEvent;
+import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.storage.Durability;
 import fr.eriniumgroup.space.api.zones.ZoneShapes;
 import fr.eriniumgroup.space.config.SpaceConfig;
@@ -24,12 +32,19 @@ import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
+import fr.eriniumgroup.space.core.motion.MotionContext;
+import fr.eriniumgroup.space.core.motion.MotionType;
 import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.objects.FreeObject;
+import fr.eriniumgroup.space.core.objects.ObjectRegistry;
 import fr.eriniumgroup.space.core.spatial.SectorKey;
+import fr.eriniumgroup.space.core.storage.CachedStore;
+import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.Transaction;
 import fr.eriniumgroup.space.core.time.UniverseClock;
@@ -40,12 +55,16 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.LongFunction;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.LongStream;
+import javax.annotation.Nullable;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.gametest.framework.GameTest;
@@ -73,6 +92,16 @@ public final class SectorGameTests {
     private static final Id ROCKS = new Id(EriniumSpace.ID, "test_rocks");
     private static final Id WRECKS = new Id(EriniumSpace.ID, "test_wrecks");
     private static final int EDGE = 1024;
+    /** Une loi de mod qui met sa chose sur son repère, tournée comme l'essai le dit, après ce qu'il lui fait faire ou lever. */
+    private static final Id LED = new Id(EriniumSpace.ID, "test_sector_led");
+    /** Un événement de mod, à la place que dit l'essai. */
+    private static final Id HALT = new Id(EriniumSpace.ID, "test_sector_halt");
+    /** Deux scénarios : l'un attend longtemps sa seule étape, l'autre la seconde, à la place de la première. */
+    private static final Id LATER = new Id(EriniumSpace.ID, "test_sector_later");
+    private static final Id TOUR = new Id(EriniumSpace.ID, "test_sector_tour");
+    private static final long YEARS = 1_000_000_000L;
+    /** Ce que met en attente la fin d'un événement : un peu plus que ce que dure un premier passage de reprise. */
+    private static final long THREE_HOURS = 10_800;
 
     /** Ce qu'un remplisseur d'essai fait dans un repère ; celui qui n'en a pas n'y met rien. */
     private static final class Rule {
@@ -87,6 +116,13 @@ public final class SectorGameTests {
 
     private static final Map<Id, Map<Ref, Rule>> RULES = Map.of(ROCKS, new HashMap<>(), WRECKS, new HashMap<>());
     private static int fields;
+    private static volatile Runnable led = () -> {
+    };
+    @Nullable
+    private static Anchor halt;
+    private static volatile Quat turned = Quat.IDENTITY;
+    /** Vrai si la fin de cet événement en entraîne un autre au même endroit, plus tard. */
+    private static boolean entails;
 
     private SectorGameTests() {
     }
@@ -94,6 +130,50 @@ public final class SectorGameTests {
     static void declare(RegisterSpaceEvent event) {
         event.sectorFiller(filler(ROCKS));
         event.sectorFiller(filler(WRECKS));
+        event.motionType(new MotionType() {
+            @Override
+            public Id id() {
+                return LED;
+            }
+
+            @Override
+            public Function<MotionContext, Pose> read(Anchor anchor) {
+                return context -> {
+                    led.run();
+                    return context.poseOf(anchor.around())
+                            .map(pose -> new Pose(pose.position(), turned, Vec3d.ZERO, Vec3d.ZERO)).orElse(null);
+                };
+            }
+        });
+        event.eventType(new SpaceEventType() {
+            @Override
+            public Id id() {
+                return HALT;
+            }
+
+            @Override
+            public double interval() {
+                return 0;
+            }
+
+            @Override
+            public double duration() {
+                return 1;
+            }
+
+            @Override
+            public Optional<Anchor> place(EventContext context) {
+                return Optional.ofNullable(halt);
+            }
+
+            @Override
+            public List<EventChain> onEnd(EventContext context, SpaceEvent ended, EndReason reason) {
+                return entails ? List.of(new EventChain(HALT, THREE_HOURS).at(ended.anchor().orElseThrow())) : List.of();
+            }
+        });
+        event.scenario(new Scenario(LATER, List.of(new Scenario.Step(HALT, YEARS))));
+        event.scenario(new Scenario(TOUR, List.of(new Scenario.Step(HALT, 0),
+                new Scenario.Step(HALT, YEARS).keepingPlace())));
     }
 
     private static SectorFiller filler(Id id) {
@@ -253,6 +333,44 @@ public final class SectorGameTests {
             same(Set.of(), sectors().view(key(x)).filledBy(), "who filled sector " + x);
         }
 
+        /** Ceux de ces secteurs qui ont été repris. */
+        List<Long> taken(long... among) {
+            return LongStream.of(among).filter(x -> sectors().view(key(x)).filledBy().isEmpty()).boxed().toList();
+        }
+
+        /**
+         * Ces enregistrements de la sauvegarde deviennent ceux d'un moteur plus récent.
+         *
+         * @param restart relit cette table, comme un redémarrage
+         * @return ce qui les remet comme ils étaient et les relit ; fait de toute façon à la fin
+         */
+        Runnable unreadable(String table, Predicate<String> which, Runnable restart) {
+            CachedStore store = SpaceServer.get().simulation().store();
+            Transaction before = new Transaction();
+            Transaction newer = new Transaction();
+            for (String shard : store.shards(table)) {
+                store.readShard(table, shard).forEach((id, bytes) -> {
+                    if (which.test(id)) {
+                        before.put(new Key(table, shard, id), bytes);
+                        newer.put(new Key(table, shard, id), new byte[] {0, 0, 0, 99});
+                    }
+                });
+            }
+            check(!before.isEmpty(), "no such record in " + table);
+            store.commit(newer);
+            boolean[] done = {false};
+            Runnable back = () -> {
+                if (!done[0]) {
+                    done[0] = true;
+                    store.commit(before);
+                    restart.run();
+                }
+            };
+            left.add(back);
+            restart.run();
+            return back;
+        }
+
         void check(boolean right, String wrong) {
             helper.assertTrue(right, wrong);
         }
@@ -278,6 +396,11 @@ public final class SectorGameTests {
                 return;
             }
             closed = true;
+            led = () -> {
+            };
+            halt = null;
+            turned = Quat.IDENTITY;
+            entails = false;
             for (int i = left.size() - 1; i >= 0; i--) {
                 SpaceServer.guard("cleaning a sector test", left.get(i));
             }
@@ -498,6 +621,103 @@ public final class SectorGameTests {
                     field.same(SectorState.ACTIVE, field.sectors().view(first).state(), "a filled sector of a passing moon");
                     field.same(SectorState.ABSENT, field.sectors().view(second).state(), "an empty one");
                     field.same(List.of(first), wrecks.asked, "filled around a moon that only passes by");
+                }))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** La loi d'un mod peut fermer la prise qu'on est en train d'installer : personne n'est guetté pour elle ensuite. */
+    @GameTest(template = "empty", batch = "sectorLawCloses", timeoutTicks = 300)
+    public static void aLawThatClosesTheHoldLeavesNothing(GameTestHelper helper) {
+        Field field = new Field(helper, "law_closes");
+        Settings.hold(SpaceConfig.SECTOR_ACTIVE_RADIUS, 0.0);
+        Id moon = new Id(EriniumSpace.ID, field.system.path() + "_moon");
+        Rule around = new Rule();
+        around.fill = context -> field.rock(context, 0);
+        SectorHold[] hold = new SectorHold[1];
+        int[] before = new int[1];
+        // Le moteur demande aussi les places pour d'autres raisons : la prise ne se ferme qu'ici, au milieu du travail.
+        Runnable closing = () -> {
+            if (StackWalker.getInstance().walk(calls -> calls.anyMatch(call -> call.getClassName()
+                    .endsWith("SectorServiceImpl")))) {
+                hold[0].close();
+            }
+        };
+        helper.startSequence()
+                .thenExecute(field.step(() -> {
+                    field.space.bodies().put(List.of(Body.builder(moon).system(field.system).radius(10)
+                            .sphereOfInfluence(400).motion(new Motion(LED, "{}")).build()));
+                    field.left.add(() -> field.space.bodies().remove(moon, RemovalPolicy.REFUSE));
+                    field.emptied(Ref.body(moon));
+                    field.rule(ROCKS, Ref.body(moon), around);
+                    hold[0] = field.hold(Ref.body(moon), 0);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(1, around.asked.size(), "sectors filled around the moon");
+                    hold[0].close();
+                    before[0] = SpaceServer.sectorsWatched();
+                    // Autour d'une chose que la loi place.
+                    hold[0] = field.hold(Ref.object(field.probe(new Anchor(field.frame, new Motion(LED, "{}")))), 0);
+                    field.same(before[0] + 1, SpaceServer.sectorsWatched(), "places watched for the hold");
+                    led = closing;
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.check(!hold[0].isOpen(), "the law did not close it");
+                    field.same(before[0], SpaceServer.sectorsWatched(), "places watched once it is closed");
+                    led = () -> {
+                    };
+                    // À portée d'une lune que la loi place : elle n'est demandée qu'au passage des autres repères.
+                    hold[0] = field.hold(field.frame, 1024);
+                    field.same(before[0] + 2, SpaceServer.sectorsWatched(), "places watched for the hold and the moon");
+                    led = closing;
+                }))
+                .thenIdle(12)
+                .thenExecute(field.step(() -> {
+                    field.check(!hold[0].isOpen(), "the law of the moon did not close it");
+                    field.same(before[0], SpaceServer.sectorsWatched(), "places watched once it is closed");
+                    led = () -> {
+                    };
+                    hold[0] = field.hold(field.frame, 1024);
+                    field.same(SectorState.ACTIVE, field.sectors().view(new SectorKey(Ref.body(moon), 0, 0, 0)).state(),
+                            "the sector of the moon");
+                }))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** Au bord d'un astre, deux grilles couvrent la même place : une seule est chez elle. */
+    @GameTest(template = "empty", batch = "sectorDominates", timeoutTicks = 100)
+    public static void aFrameDominatesTheMiddleOfItsSectors(GameTestHelper helper) {
+        Field field = new Field(helper, "dominates");
+        Id moon = new Id(EriniumSpace.ID, field.system.path() + "_moon");
+        Ref around = Ref.body(moon);
+        helper.startSequence()
+                .thenExecute(field.step(() -> {
+                    field.space.bodies().put(List.of(Body.builder(moon).system(field.system).radius(10)
+                            .sphereOfInfluence(2000).motion(Motion.fixed(512, 512, 512)).build()));
+                    field.left.add(() -> field.space.bodies().remove(moon, RemovalPolicy.REFUSE));
+                    SectorService sectors = field.sectors();
+                    field.check(sectors.dominates(new SectorKey(around, 0, 0, 0)), "the moon next to itself");
+                    field.check(sectors.dominates(new SectorKey(around, -1, -1, -1)), "the moon on its other side");
+                    field.check(!sectors.dominates(new SectorKey(around, 2, 0, 0)), "the moon out of its reach");
+                    field.check(!sectors.dominates(field.key(0)), "the system where the moon is");
+                    field.check(!sectors.dominates(field.key(1)), "the system within the reach of the moon");
+                    field.check(sectors.dominates(field.key(3)), "the system further away");
+                    field.check(!sectors.dominates(new SectorKey(Ref.body(new Id(EriniumSpace.ID, "nowhere")), 0, 0, 0)),
+                            "a body that does not exist");
+                    field.check(!sectors.dominates(new SectorKey(Ref.system(new Id(EriniumSpace.ID, "nowhere")), 0, 0, 0)),
+                            "a system that does not exist");
+                    // Une lune qui tourne emporte sa grille : une autre, plus petite, est devant l'un de ses secteurs.
+                    turned = Quat.axisAngle(new Vec3d(0, 0, 1), Math.PI);
+                    Id small = new Id(EriniumSpace.ID, field.system.path() + "_small");
+                    field.space.bodies().put(List.of(
+                            Body.builder(moon).system(field.system).radius(10).sphereOfInfluence(2000)
+                                    .motion(new Motion(LED, "{}")).build(),
+                            Body.builder(small).system(field.system).radius(10).sphereOfInfluence(400)
+                                    .motion(Motion.fixed(-512, -512, 512)).build()));
+                    field.left.add(() -> field.space.bodies().remove(small, RemovalPolicy.REFUSE));
+                    field.check(!sectors.dominates(new SectorKey(around, 0, 0, 0)), "the moon where the small one is");
+                    field.check(sectors.dominates(new SectorKey(around, -1, -1, 0)), "the moon on the other side");
                 }))
                 .thenExecute(field::close).thenSucceed();
     }
@@ -735,6 +955,28 @@ public final class SectorGameTests {
                 .thenExecute(field::close).thenSucceed();
     }
 
+    /** Un mod lent à dire ce qu'il veut ne prend pas tout le tick : l'heure est regardée entre deux questions. */
+    @GameTest(template = "empty", batch = "sectorSlowQuestion", timeoutTicks = 200)
+    public static void theTimeIsLookedAtBetweenTwoQuestions(GameTestHelper helper) {
+        Field field = new Field(helper, "slow_question");
+        Settings.hold(SpaceConfig.SECTOR_FILL_PER_TICK, 0);
+        Settings.hold(SpaceConfig.SECTOR_NANOS_PER_TICK, 1);
+        MinecraftServer server = helper.getLevel().getServer();
+        Map<Integer, Integer> questions = new HashMap<>();
+        field.rocks.wanted = key -> {
+            questions.merge(server.getTickCount(), 1, Integer::sum);
+            return false;
+        };
+        helper.startSequence()
+                .thenExecute(field.step(() -> field.hold(field.frame, 3 * EDGE)))
+                .thenIdle(20)
+                .thenExecute(field.step(() -> {
+                    field.check(questions.size() > 5, "ticks with a question: " + questions);
+                    field.same(Set.of(1), Set.copyOf(questions.values()), "questions in a tick");
+                }))
+                .thenExecute(field::close).thenSucceed();
+    }
+
     /** Une prise de fond, derrière une autre qui a toujours à faire, finit par passer ; jamais si le réglage vaut 0. */
     @GameTest(template = "empty", batch = "sectorClimbs", timeoutTicks = 300)
     public static void aLowPriorityHoldIsServedInTheEnd(GameTestHelper helper) {
@@ -864,15 +1106,17 @@ public final class SectorGameTests {
     }
 
     /** Ce qui tient à un objet du secteur, un secteur chacun ; puis tout s'en va, et ils sont repris. */
-    @GameTest(template = "empty", batch = "sectorAnchored", timeoutTicks = 300)
+    @GameTest(template = "empty", batch = "sectorAnchored", timeoutTicks = 400)
     public static void somethingAnchoredPreventsReclaim(GameTestHelper helper) {
         Field field = new Field(helper, "anchored");
         List<Runnable> release = new ArrayList<>();
-        filled(field, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+        long[] all = LongStream.rangeClosed(0, 13).toArray();
+        filled(field, all)
                 .thenExecute(field.step(() -> {
+                    field.left.add(() -> release.forEach(Runnable::run));
                     SpaceService space = field.space;
                     LongFunction<Anchor> on =
-                            x -> new Anchor(Ref.object(field.only(x)), Motion.fixed(5000, 0, 0));
+                            x -> new Anchor(Ref.object(field.only(x)), Motion.fixed(0, 5000, 0));
                     UUID object = field.probe(on.apply(1));
                     release.add(() -> space.objects().remove(object));
                     UUID adrift = space.vessels().request(TestDeclarations.SHIP).free(on.apply(2)).create().id();
@@ -899,27 +1143,425 @@ public final class SectorGameTests {
                     release.add(() -> field.look(player, 500));
                     SectorHold hold = field.hold(field.frame, 0);
                     release.add(hold::close);
-                    field.left.add(() -> release.forEach(Runnable::run));
+                    // Un déroulement qui attend sa première étape, à la place qu’on lui a donnée.
+                    space.events().startScenario(LATER, ScenarioStart.named("rock").at(on.apply(9)));
+                    release.add(() -> space.events().stopScenario(LATER, "rock"));
+                    // La suite d’un événement fini : elle part dans trois heures, et rien ne peut l’en empêcher.
+                    entails = true;
+                    space.events().end(space.events().request(HALT).anchor(on.apply(10)).ignoreConditions().start().id());
+                    entails = false;
+                    // Un autre qui a fini sa première étape, et garde sa place pour la seconde.
+                    halt = on.apply(11);
+                    space.events().startScenario(TOUR);
+                    release.add(() -> space.events().stopScenario(TOUR));
+                    release.add(space.spatial().watch(Ref.object(field.only(12)), 10, Set.of())::close);
                 }))
-                .thenIdle(2)
-                .thenExecute(field.step(() -> field.later(2)))
+                .thenIdle(65)
+                .thenExecute(field.step(() -> {
+                    halt = null;
+                    field.check(SpaceServer.get().pendingEventChains() > 0, "nothing follows the event");
+                    field.check(field.space.events().scenarios().stream().anyMatch(run -> run.scenario().equals(TOUR)
+                            && run.step() == 1), "the second step does not wait: " + field.space.events().scenarios());
+                    field.check(field.space.events().active().stream().noneMatch(event -> event.type().equals(HALT)),
+                            "an event is still there");
+                    field.later(2);
+                }))
                 .thenIdle(3)
                 .thenExecute(field.step(() -> {
-                    for (int x = 0; x <= 8; x++) {
-                        field.only(x);
-                    }
-                    field.gone(9);
-                    field.left.remove(field.left.size() - 1);
+                    field.same(List.of(13L), field.taken(all), "sectors taken back");
                     release.forEach(Runnable::run);
+                    release.clear();
                 }))
                 .thenIdle(3)
                 .thenExecute(field.step(() -> field.later(2)))
+                // Ce qui suivait l’événement est parti, et fini.
+                .thenIdle(65)
+                .thenExecute(field.step(() -> field.later(1)))
                 .thenIdle(3)
                 .thenExecute(field.step(() -> {
-                    for (int x = 0; x <= 8; x++) {
+                    field.same(LongStream.of(all).boxed().toList(), field.taken(all), "sectors taken back in the end");
+                    for (long x : all) {
                         field.gone(x);
                     }
                 }))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** Un événement dont la loi est en panne se passe on ne sait où dans son système : rien n'y est repris. */
+    @GameTest(template = "empty", batch = "sectorLostEvent", timeoutTicks = 300)
+    public static void anEventLostInItsSystemKeepsItsSectors(GameTestHelper helper) {
+        Field field = new Field(helper, "lost_event");
+        Id other = new Id(EriniumSpace.ID, field.system.path() + "_other");
+        SectorKey elsewhere = new SectorKey(Ref.system(other), 0, 0, 0);
+        field.space.bodies().putSystems(List.of(StarSystem.builder(other).build()));
+        field.left.add(() -> field.space.bodies().removeSystem(other));
+        field.emptied(elsewhere.frame());
+        Rule rule = new Rule();
+        rule.fill = context -> field.rock(context, 0);
+        field.rule(ROCKS, elsewhere.frame(), rule);
+        SectorHold[] hold = new SectorHold[1];
+        filled(field, 0, 1)
+                .thenExecute(field.step(() -> hold[0] = field.hold(elsewhere.frame(), 0)))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> hold[0].close()))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    led = () -> {
+                        throw new IllegalStateException("this led law is broken on purpose");
+                    };
+                    for (Anchor at : List.of(new Anchor(field.frame, new Motion(LED, "{}")),
+                            // Celui d’un monde n’est nulle part dans l’espace : il ne retient rien.
+                            new Anchor(Ref.level(new Id("minecraft", "overworld")), Motion.fixed(0, 64, 0)))) {
+                        UUID event = field.space.events().request(EventGameTests.STORM).anchor(at)
+                                .duration(Double.POSITIVE_INFINITY).ignoreConditions().start().id();
+                        field.left.add(() -> field.space.events().end(event));
+                    }
+                    field.later(2);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(List.of(), field.taken(0, 1), "taken back in the system of a lost event");
+                    field.same(Set.of(), field.sectors().view(elsewhere).filledBy(), "who filled the other system");
+                    led = () -> {
+                    };
+                    SpaceServer.get().reclaimSectors();
+                }))
+                .thenIdle(3)
+                // On sait de nouveau où il est : à l’origine, dans le premier secteur.
+                .thenExecute(field.step(() -> field.same(List.of(1L), field.taken(0, 1), "taken back once it is known")))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** Ce qui tient peut-être à un objet ne se lit pas : rien n'est repris, nulle part, et le moteur le dit. */
+    @GameTest(template = "empty", batch = "sectorUnreadable", timeoutTicks = 300)
+    public static void nothingIsTakenBackWhileARecordCannotBeRead(GameTestHelper helper) {
+        Field field = new Field(helper, "unreadable");
+        SpaceServer.get().restartSpatial();
+        Logs logs = new Logs();
+        field.left.add(logs::close);
+        ServerPlayer[] player = new ServerPlayer[1];
+        Runnable[] readable = new Runnable[1];
+        filled(field, 0, 1)
+                .thenExecute(field.step(() -> {
+                    player[0] = field.visitor(500);
+                    UUID zone = field.space.zones().create(ZoneGameTests.COUNTING, new Anchor(Ref.object(field.only(0)),
+                            Motion.fixed(5000, 0, 0)), ZoneShapes.sphere(1), new CompoundTag()).id();
+                    field.left.add(() -> field.space.zones().remove(zone));
+                    readable[0] = field.unreadable("zones", zone.toString()::equals, SpaceServer.get()::restartZones);
+                    field.check(field.space.zones().get(zone).isEmpty(), "this zone is still read");
+                    field.later(2);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(SpaceServer.get()::reclaimSectors))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(List.of(), field.taken(0, 1), "taken back without knowing what holds them");
+                    String said = ask(field, player[0], "space sector info");
+                    field.check(said.contains("cannot be read") && said.contains("zones 1"), "not told: " + said);
+                    field.same(1, logs.said("cannot be read"), "times the log said it");
+                    readable[0].run();
+                    SpaceServer.get().reclaimSectors();
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(List.of(1L), field.taken(0, 1), "taken back once everything is read");
+                    String said = ask(field, player[0], "space sector info");
+                    field.check(!said.contains("cannot be read"), "still told: " + said);
+                }))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** Son contenu ne se lit pas : ce secteur n'est pas vide, et le remplir de nouveau le mettrait en double. */
+    @GameTest(template = "empty", batch = "sectorUnreadableContent", timeoutTicks = 300)
+    public static void aSectorWhoseObjectsCannotBeReadIsNotMadeTwice(GameTestHelper helper) {
+        Field field = new Field(helper, "unreadable_content");
+        field.rocks.fill = context -> {
+            for (int i = 0; i < 3; i++) {
+                field.rock(context, i);
+            }
+        };
+        Runnable[] readable = new Runnable[1];
+        filled(field, 0)
+                .thenExecute(field.step(() -> {
+                    Set<String> made = field.sectors().view(field.key(0)).objects().stream().map(UUID::toString)
+                            .collect(Collectors.toSet());
+                    readable[0] = field.unreadable("objects", made::contains, SpaceServer.get()::restartObjects);
+                    field.same(List.of(), field.sectors().view(field.key(0)).objects(), "objects it can read");
+                    field.later(2);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> field.hold(field.frame, 0)))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    readable[0].run();
+                    field.same(3, field.sectors().view(field.key(0)).objects().size(), "rocks once they are read again");
+                    field.same(1, field.rocks.asked.size(), "times it was filled");
+                }))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** La marque « touché » ne peut pas s'écrire : c'est l'objet qui cesse d'être de ce secteur. */
+    @GameTest(template = "empty", batch = "sectorUnreadableMark", timeoutTicks = 300)
+    public static void anObjectTouchedInAnUnreadableSectorIsKept(GameTestHelper helper) {
+        Field field = new Field(helper, "unreadable_mark");
+        field.rocks.fill = context -> {
+            field.rock(context, 0);
+            field.rock(context, 1);
+        };
+        UUID[] moved = new UUID[1];
+        filled(field, 0)
+                .thenExecute(field.step(() -> {
+                    Runnable readable = field.unreadable("sectors", id -> id.startsWith("0 0 0 ")
+                            && id.endsWith(" " + field.frame.key()), SpaceServer.get()::restartSectors);
+                    SectorView lost = field.sectors().view(field.key(0));
+                    field.same(Set.of(), lost.filledBy(), "who filled a sector it cannot read");
+                    moved[0] = lost.objects().get(0);
+                    field.space.objects().move(moved[0], field.still(3));
+                    field.check(!field.sectors().view(field.key(0)).objects().contains(moved[0]),
+                            "what someone moved still belongs to the sector");
+                    field.same(1, field.sectors().view(field.key(0)).objects().size(), "the others");
+                    readable.run();
+                    field.later(2);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.gone(0);
+                    field.check(field.space.objects().get(moved[0]).isPresent(), "what someone moved is gone");
+                }))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** Des secteurs dont plus aucun ne se lit : leur arête ne se sait plus, mais elle ne change pas pour autant. */
+    @GameTest(template = "empty", batch = "sectorUnreadableEdge", timeoutTicks = 300)
+    public static void theEdgeStaysWhileASectorCannotBeRead(GameTestHelper helper) {
+        Field field = new Field(helper, "unreadable_edge");
+        filled(field, 0)
+                .thenExecute(field.step(() -> {
+                    field.unreadable("sectors", id -> true, SpaceServer.get()::restartSectors);
+                    field.same(EDGE, field.sectors().size(), "the edge after a restart");
+                    Settings.hold(SpaceConfig.OBJECT_SECTOR_SIZE, 512);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> field.same(EDGE, field.sectors().size(), "the edge of what is there")))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** Le mod d'un remplisseur peut poser l'objet d'un autre mod, retiré depuis : personne ne peut dire oui pour lui. */
+    @GameTest(template = "empty", batch = "sectorMissingType", timeoutTicks = 300)
+    public static void anObjectOfAMissingModPreventsReclaim(GameTestHelper helper) {
+        Field field = new Field(helper, "missing_type");
+        filled(field, 0, 1)
+                .thenExecute(field.step(() -> {
+                    ObjectRegistry saved = new ObjectRegistry(SpaceServer.get().simulation().store(), law -> 0);
+                    FreeObject rock = saved.get(field.only(0)).orElseThrow();
+                    saved.update(new FreeObject(rock.id(), new Id("gone", "rock"), rock.anchor(), rock.owner(), rock.data(),
+                            rock.expiresAt(), rock.origin()));
+                    SpaceServer.get().restartObjects();
+                    field.later(2);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> field.same(List.of(1L), field.taken(0, 1), "taken back")))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** Changer tous les objets d'un secteur dans un même lot n'en recopie aucun, au remplissage comme après. */
+    @GameTest(template = "empty", batch = "sectorBatch", timeoutTicks = 200)
+    public static void aBatchOfChangesCopiesNothing(GameTestHelper helper) {
+        Field field = new Field(helper, "batch");
+        CachedStore store = SpaceServer.get().simulation().store();
+        List<Long> copied = new ArrayList<>();
+        Consumer<Runnable> count = work -> {
+            long before = store.copied();
+            work.run();
+            copied.add(store.copied() - before);
+        };
+        field.rocks.fill = context -> count.accept(() -> {
+            for (int i = 0; i < 200; i++) {
+                field.space.objects().transfer(field.rock(context, i).id(), Owner.team("red"));
+            }
+        });
+        filled(field, 0)
+                .thenExecute(field.step(() -> {
+                    List<UUID> rocks = field.sectors().view(field.key(0)).objects();
+                    field.check(!field.sectors().view(field.key(0)).touched(), "touched by its own filler");
+                    for (int pass = 0; pass < 2; pass++) {
+                        double x = pass;
+                        count.accept(() -> field.space.storage().batch(Durability.DEFERRED, batch -> rocks.forEach(id ->
+                                field.space.objects().move(id, new Anchor(field.frame, Motion.fixed(x, 0, 0))))));
+                        field.check(field.sectors().view(field.key(0)).touched(), "nobody touched it");
+                    }
+                    count.accept(() -> field.space.storage().batch(Durability.DEFERRED, batch -> rocks.forEach(
+                            field.space.objects()::remove)));
+                    field.same(List.of(0L, 0L, 0L, 0L), copied, "writes copied by the fill, each change and the removal");
+                }))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** Ce qui retient les secteurs est relevé une fois, pas une fois par secteur : quarante refus coûtent un regard. */
+    @GameTest(template = "empty", batch = "sectorSurvey", timeoutTicks = 200)
+    public static void manyHeldSectorsCostOneLook(GameTestHelper helper) {
+        Field field = new Field(helper, "survey");
+        long[] all = LongStream.range(0, 40).toArray();
+        long[] before = new long[1];
+        filled(field, all)
+                .thenExecute(field.step(() -> {
+                    for (long x : all) {
+                        UUID ship = field.space.vessels().request(TestDeclarations.SHIP)
+                                .free(new Anchor(Ref.object(field.only(x)), Motion.still())).create().id();
+                        field.left.add(() -> field.space.vessels().remove(ship));
+                    }
+                    before[0] = SpaceServer.get().reclaimLooked();
+                    field.later(2);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(List.of(), field.taken(all), "taken back although a vessel is there");
+                    long looked = SpaceServer.get().reclaimLooked() - before[0];
+                    long things = field.space.objects().all().size() + field.space.vessels().all().size()
+                            + field.space.regions().all().size() + field.space.zones().all().size()
+                            + field.space.events().active().size();
+                    field.check(looked >= all.length, "not even one look at each: " + looked);
+                    field.check(looked <= 3 * things, looked + " things looked at, when there are " + things);
+                }))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** Sans limite de temps, un tick a quand même une fin : la suite passe au suivant, et tout y passe. */
+    @GameTest(template = "empty", batch = "sectorGuard", timeoutTicks = 300)
+    public static void aTickEndsEvenWithoutATimeLimit(GameTestHelper helper) {
+        Field field = new Field(helper, "guard");
+        long[] all = LongStream.range(0, 7).toArray();
+        field.left.add(() -> SpaceServer.get().restartSectors());
+        SpaceServer.get().restartSectors(3);
+        int[] taken = new int[1];
+        helper.startSequence()
+                .thenExecute(field.step(() -> {
+                    Settings.hold(SpaceConfig.SECTOR_RECLAIM_HOURS, 1.0);
+                    Settings.hold(SpaceConfig.SECTOR_FILL_PER_TICK, 0);
+                    Settings.hold(SpaceConfig.SECTOR_NANOS_PER_TICK, 0);
+                    List<SectorHold> holds = LongStream.of(all).mapToObj(x ->
+                            field.hold(Ref.object(field.probe(field.still(x))), 0)).toList();
+                    field.left.add(() -> holds.forEach(SectorHold::close));
+                }))
+                .thenIdle(12)
+                .thenExecute(field.step(() -> {
+                    field.same(all.length, field.rocks.asked.size(), "sectors filled");
+                    field.check(Set.copyOf(field.rocks.ticks).size() > 1, "all in one tick");
+                    field.left.remove(field.left.size() - 1).run();
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> field.later(2)))
+                .thenIdle(1)
+                .thenExecute(field.step(() -> {
+                    taken[0] = field.taken(all).size();
+                    field.check(taken[0] < all.length, "all taken back in one tick");
+                }))
+                .thenIdle(100)
+                .thenExecute(field.step(() -> field.same(all.length, field.taken(all).size(), "taken back in the end")))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** À zéro, un secteur est repris dès que son heure est venue, sans attendre la prochaine recherche. */
+    @GameTest(template = "empty", batch = "sectorAtOnce", timeoutTicks = 200)
+    public static void zeroSearchesAtEveryTick(GameTestHelper helper) {
+        Field field = new Field(helper, "at_once");
+        filled(field, 0, 1)
+                .thenExecute(field.step(() -> {
+                    Settings.hold(SpaceConfig.SECTOR_RECLAIM_CHECK_SECONDS, 0);
+                    UniverseClock clock = SpaceServer.get().simulation().clock();
+                    clock.advance(2 * 3600 / clock.rate());
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> field.same(List.of(0L, 1L), field.taken(0, 1), "taken back")))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /**
+     * Un mod perd ses données si on lui annonce un retrait qui n'a pas lieu : une seule question pour tout le secteur,
+     * puis chaque objet parti est dit, une fois, quand il l'est vraiment.
+     */
+    @GameTest(template = "empty", batch = "sectorOneQuestion", timeoutTicks = 300)
+    public static void oneQuestionThenEachObjectIsTold(GameTestHelper helper) {
+        Field field = new Field(helper, "one_question");
+        field.rocks.fill = context -> {
+            for (int i = 0; i < 10; i++) {
+                field.rock(context, i);
+            }
+        };
+        List<Long> asked = new ArrayList<>();
+        List<UUID> before = new ArrayList<>();
+        Map<UUID, ObjectRemovedEvent.Cause> after = new HashMap<>();
+        List<String> wrong = new ArrayList<>();
+        Map<Long, List<UUID>> made = new HashMap<>();
+        UUID[] extra = new UUID[2];
+        field.listen(ObjectRemoveEvent.class, event -> before.add(event.object().id()));
+        field.listen(SectorReclaimEvent.class, event -> {
+            SectorKey sector = event.sector().key();
+            if (!sector.frame().equals(field.frame) || field.closed) {
+                return;
+            }
+            asked.add(sector.x());
+            if (!event.objects().stream().map(SpaceObject::id).toList().equals(made.get(sector.x()))
+                    || !event.sector().objects().equals(made.get(sector.x()))) {
+                wrong.add("asked about " + event.objects());
+            }
+            event.setCanceled(sector.x() == 0);
+        });
+        field.listen(ObjectRemovedEvent.class, event -> {
+            UUID id = event.object().id();
+            if (field.closed || !event.object().anchor().around().equals(field.frame)) {
+                return;
+            }
+            if (after.put(id, event.cause()) != null) {
+                wrong.add("told twice: " + id);
+            }
+            if (field.space.objects().get(id).isPresent()) {
+                wrong.add("told before it is gone: " + id);
+            }
+            if (event.cause() == ObjectRemovedEvent.Cause.RECLAIMED) {
+                SectorView sector = field.sectors().view(field.key(1));
+                if (!sector.objects().isEmpty() || !sector.filledBy().isEmpty()
+                        || sector.state() != SectorState.TO_COMPACT) {
+                    wrong.add("told in the middle: " + sector);
+                }
+                if (extra[0] != null) {
+                    // Un auditeur retire et crée à son tour.
+                    UUID gone = extra[0];
+                    extra[0] = null;
+                    field.space.objects().remove(gone);
+                    extra[1] = field.probe(field.still(200));
+                }
+            }
+        });
+        filled(field, 0, 1)
+                .thenExecute(field.step(() -> {
+                    made.put(0L, field.sectors().view(field.key(0)).objects());
+                    made.put(1L, field.sectors().view(field.key(1)).objects());
+                    extra[0] = field.probe(field.still(100));
+                    before.clear();
+                    after.clear();
+                    field.later(2);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(List.of(0L, 1L), asked, "sectors asked about");
+                    field.same(List.of(), wrong, "what went wrong");
+                    field.same(made.get(0L), field.sectors().view(field.key(0)).objects(), "what the mod keeps");
+                    field.gone(1);
+                    field.same(11, after.size(), "objects told");
+                    for (UUID id : made.get(1L)) {
+                        field.same(ObjectRemovedEvent.Cause.RECLAIMED, after.get(id), "why it is gone");
+                    }
+                    field.same(1, before.size(), "removals announced: only the one the listener asked for");
+                    field.check(extra[1] != null && field.space.objects().get(extra[1]).isPresent(), "what it made");
+                }))
+                .thenIdle(5)
+                .thenExecute(field.step(() -> {
+                    field.same(List.of(0L, 1L), asked, "sectors asked about before the next search");
+                    SpaceServer.get().reclaimSectors();
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> field.same(List.of(0L, 1L, 0L), asked, "asked again at the next search")))
                 .thenExecute(field::close).thenSucceed();
     }
 
@@ -929,8 +1571,9 @@ public final class SectorGameTests {
         boolean[] agreed = {false};
         List<SectorState> seen = new ArrayList<>();
         UUID[] third = new UUID[1];
+        List<Long> questions = new ArrayList<>();
         field.rocks.reclaim = sector -> {
-            if (agreed[0] || sector.key().x() == 3 || sector.key().x() == 4) {
+            if (agreed[0] || sector.key().x() >= 3) {
                 return true;
             }
             seen.add(sector.state());
@@ -944,12 +1587,17 @@ public final class SectorGameTests {
             }
             return false;
         };
-        field.listen(ObjectRemoveEvent.class, removed -> {
-            if (!agreed[0] && !field.closed && removed.object().id().equals(third[0])) {
-                removed.setCanceled(true);
+        field.listen(SectorReclaimEvent.class, asked -> {
+            if (asked.sector().key().frame().equals(field.frame) && !agreed[0] && !field.closed) {
+                questions.add(asked.sector().key().x());
+                asked.setCanceled(asked.objects().stream().anyMatch(object -> object.id().equals(third[0])));
+                if (asked.sector().key().x() == 5) {
+                    // Un mod qui ne dit pas non, mais accroche quelque chose à ce qu'on allait retirer.
+                    field.probe(new Anchor(Ref.object(field.only(5)), Motion.fixed(0, 5000, 0)));
+                }
             }
         });
-        filled(field, 0, 1, 2, 3, 4)
+        filled(field, 0, 1, 2, 3, 4, 5)
                 .thenExecute(field.step(() -> {
                     third[0] = field.only(3);
                     field.later(2);
@@ -960,8 +1608,10 @@ public final class SectorGameTests {
                         field.only(x);
                     }
                     field.gone(4);
+                    field.only(5);
                     field.same(List.of(SectorState.REMOVABLE, SectorState.REMOVABLE, SectorState.REMOVABLE), seen,
                             "what the mod was shown");
+                    field.same(List.of(3L, 4L, 5L), questions, "sectors every mod was asked about");
                     field.check(field.sectors().view(field.key(2)).touched(), "the mod touched it");
                     field.state(SectorState.REMOVABLE, 0);
                     agreed[0] = true;
@@ -973,6 +1623,7 @@ public final class SectorGameTests {
                     field.gone(1);
                     field.only(2);
                     field.gone(3);
+                    field.only(5);
                 }))
                 .thenExecute(field::close).thenSucceed();
     }

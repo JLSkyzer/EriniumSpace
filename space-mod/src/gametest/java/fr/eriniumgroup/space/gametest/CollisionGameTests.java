@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
 import fr.eriniumgroup.space.api.event.CollisionEvent;
+import fr.eriniumgroup.space.api.event.ObjectRemovedEvent;
 import fr.eriniumgroup.space.api.event.ProximityEvent;
 import fr.eriniumgroup.space.api.sectors.SectorPriority;
 import fr.eriniumgroup.space.api.spatial.CollisionResponse;
@@ -715,6 +716,9 @@ public final class CollisionGameTests {
             return CollisionResponse.bounce(1);
         });
         FIRST.put(nearer[2], hit -> CollisionResponse.builder().remove(nearer[2]).build());
+        // Qui a disparu, par la règle ou par sa réponse : dit une fois, d'où que vienne le retrait.
+        List<Ref> gone = new ArrayList<>();
+        stage.listen(ObjectRemovedEvent.class, event -> gone.add(event.object().ref()));
         List<Ref> after = new ArrayList<>();
         LAST.put(nearer[0], hit -> {
             after.add(nearer[0]);
@@ -737,6 +741,9 @@ public final class CollisionGameTests {
                     stage.check(stage.space.poseOf(shots[1]).isEmpty(), "not removed by the second rule");
                     stage.check(stage.space.poseOf(nearer[2]).isEmpty(), "not removed by the answer");
                     stage.same(List.of(), after, "rules asked about what is gone");
+                    gone.retainAll(stage.mine);
+                    stage.same(Set.of(nearer[0], shots[1], nearer[2]), Set.copyOf(gone), "what is told gone");
+                    stage.same(3, gone.size(), "times it was told");
                     stage.near(new Vec3d(0, 1000, 0), stage.at(nearer[1]), 1e-9, "what the vanished one met");
                 }))
                 .thenExecute(stage::close).thenSucceed();

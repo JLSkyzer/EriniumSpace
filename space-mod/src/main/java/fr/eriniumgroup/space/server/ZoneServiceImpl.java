@@ -458,6 +458,11 @@ final class ZoneServiceImpl implements ZoneService {
         return tracker.occupants(zone.id());
     }
 
+    /** Combien de zones ne se lisent pas : on ne sait pas à quoi elles tiennent. */
+    int unreadable() {
+        return registry.unreadable();
+    }
+
     /** Les zones qui ont une place dans l'univers : toutes, sauf celles d'un monde. */
     List<UUID> anchored() {
         return records().stream().filter(zone -> !zone.anchor().around().kind().equals(Ref.LEVEL)).map(ZoneRecord::id)

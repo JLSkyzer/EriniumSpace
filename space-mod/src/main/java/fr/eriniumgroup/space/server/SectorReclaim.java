@@ -1,74 +1,76 @@
 package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
-import fr.eriniumgroup.space.api.SpaceRefusedException;
-import fr.eriniumgroup.space.api.event.ObjectRemoveEvent;
+import fr.eriniumgroup.space.api.objects.SpaceObject;
 import fr.eriniumgroup.space.api.sectors.SectorFiller;
 import fr.eriniumgroup.space.api.sectors.SectorPriority;
+import fr.eriniumgroup.space.api.sectors.SectorReclaimEvent;
 import fr.eriniumgroup.space.api.sectors.SectorView;
-import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
-import fr.eriniumgroup.space.core.coordinates.Pose;
-import fr.eriniumgroup.space.core.events.SpaceEventImpl;
-import fr.eriniumgroup.space.core.motion.MotionContext;
-import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.objects.FreeObject;
 import fr.eriniumgroup.space.core.sectors.SectorRecord;
 import fr.eriniumgroup.space.core.sectors.WorkBudget.Step;
 import fr.eriniumgroup.space.core.spatial.SectorKey;
-import fr.eriniumgroup.space.core.vessels.Destination;
-import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
+import java.util.function.BiConsumer;
+import javax.annotation.Nullable;
+import net.minecraftforge.common.MinecraftForge;
 
 /**
  * Reprend ce que les mods ont mis dans les secteurs où personne n'est revenu, si le réglage le demande
  * ({@code sectors.reclaimUntouchedHours}). Un secteur n'est repris que tout entier, et seulement si rien n'a été touché,
  * si rien ne tient à ce qu'il contient, et si les mods sont d'accord : un seul « non », et rien n'est retiré.
+ *
+ * <p>Ce à quoi les choses tiennent est relevé une fois par vague ({@link SectorSurvey}) pour écarter vite ce qui reste,
+ * puis de nouveau, pour un seul secteur, juste avant de le retirer : entre les deux, le code d'un mod a pu tout changer.
  */
 final class SectorReclaim {
-    /** Tous les combien de ticks les secteurs à reprendre sont cherchés. */
-    private static final int EVERY = 1200;
-
     private final SpaceServer space;
     private final SectorServiceImpl sectors;
     private final Registrations types = EriniumSpace.registrations();
-    private int next = EVERY;
+    /** Les choses regardées en un tick, même sans limite de temps. */
+    private final int perTick;
+    private int last;
+    /** Vrai tant qu'une vague n'est pas finie : la suivante l'attend. */
     private boolean running;
+    private int lookedNow;
+    private long looked;
 
-    SectorReclaim(SpaceServer space, SectorServiceImpl sectors) {
+    SectorReclaim(SpaceServer space, SectorServiceImpl sectors, int perTick) {
         this.space = space;
         this.sectors = sectors;
+        this.perTick = perTick;
     }
 
     void tick(int ticks) {
-        if (ticks >= next) {
+        lookedNow = 0;
+        if (ticks - last >= 20L * SpaceConfig.SECTOR_RECLAIM_CHECK_SECONDS.get()) {
             start(ticks);
         }
     }
 
     /** Cherche les secteurs à reprendre ; ils sont examinés un par un, quand il n'y a rien de plus pressé. */
     void start(int ticks) {
-        next = ticks + EVERY;
+        last = ticks;
         sectors.keep(limit());
         if (running) {
             return;
         }
         Iterator<SectorKey> left = sectors.untouchedSince(limit()).iterator();
-        if (left.hasNext()) {
+        if (left.hasNext() && allReadable()) {
             running = true;
-            space.work().submitSteps(SectorPriority.BACKGROUND, () -> {
-                if (!sectors.stopped() && left.hasNext()) {
-                    SectorKey sector = left.next();
-                    SpaceServer.guard("taking back " + sector, () -> consider(sector));
-                }
-                running = !sectors.stopped() && left.hasNext();
-                return running ? Step.MORE : Step.DONE;
-            });
+            space.work().submitSteps(SectorPriority.BACKGROUND, new Wave(left)::step);
         }
+    }
+
+    /** Combien de choses ont été regardées depuis le démarrage. */
+    long looked() {
+        return looked;
     }
 
     /** L'heure avant laquelle il faut l'avoir quitté ; aucune ne convient si le réglage vient d'être coupé. */
@@ -77,28 +79,131 @@ final class SectorReclaim {
         return hours > 0 ? space.simulation().clock().time() - hours * 3600 : Double.NEGATIVE_INFINITY;
     }
 
-    private void consider(SectorKey sector) {
+    // Ce qui ne se lit pas
+
+    /**
+     * Combien d'enregistrements ne se lisent pas, par table : l'un d'eux tient peut-être à un objet, est peut-être l'objet
+     * lui-même, et on ne le saura qu'une fois qu'il se lira.
+     */
+    Map<String, Integer> unreadable() {
+        Map<String, Integer> found = new LinkedHashMap<>();
+        BiConsumer<String, Integer> told = (table, records) -> {
+            if (records > 0) {
+                found.put(table, records);
+            }
+        };
+        told.accept("fleet", space.vessels().unreadable());
+        told.accept("regions", space.regions().unreadable());
+        told.accept("zones", space.zones().unreadable());
+        space.events().unreadable(told);
+        told.accept("objects", space.objects().unreadable());
+        told.accept("sectors", sectors.unreadable());
+        return found;
+    }
+
+    /** {@return ces comptes, en clair : « zones 1, objects 3 »} */
+    static String said(Map<String, Integer> unreadable) {
+        return String.join(", ", unreadable.entrySet().stream().map(table -> table.getKey() + " " + table.getValue())
+                .toList());
+    }
+
+    private boolean allReadable() {
+        Map<String, Integer> unreadable = unreadable();
+        if (!unreadable.isEmpty()) {
+            warn("no sector is taken back while records of these tables cannot be read: " + said(unreadable));
+        }
+        return unreadable.isEmpty();
+    }
+
+    /** Dit une fois par minute au plus : la recherche recommence sans cesse. */
+    private static void warn(String what) {
+        if (EriniumSpace.registrations().failures.toSay("sectors taken back")) {
+            EriniumSpace.LOGGER.warn("Space: {} (said once a minute)", what);
+        }
+    }
+
+    // Une vague
+
+    private final class Wave {
+        final Iterator<SectorKey> left;
+        @Nullable
+        SectorSurvey survey;
+
+        Wave(Iterator<SectorKey> left) {
+            this.left = left;
+        }
+
+        Step step() {
+            if (sectors.stopped()) {
+                return end();
+            }
+            if (lookedNow >= perTick) {
+                return Step.NEXT;
+            }
+            if (survey == null) {
+                survey = survey();
+                if (survey != null && survey.anywhere() != null) {
+                    warn("no sector is taken back while nobody knows the place of " + survey.anywhere());
+                    survey = null;
+                }
+                return survey == null ? end() : Step.MORE;
+            }
+            SectorKey sector = left.next();
+            SpaceServer.guard("taking back " + sector, () -> consider(sector, survey));
+            return left.hasNext() ? Step.MORE : end();
+        }
+
+        private Step end() {
+            running = false;
+            return Step.DONE;
+        }
+    }
+
+    /** {@return le relevé pour tous les secteurs, {@code null} s'il a échoué} */
+    @Nullable
+    private SectorSurvey survey() {
+        SectorSurvey survey = ModCalls.askOften("what hangs on the sectors", null,
+                () -> new SectorSurvey(space, sectors, sectors::framesIn));
+        count(survey == null ? 0 : survey.looked());
+        return survey;
+    }
+
+    private void count(int more) {
+        looked += more;
+        lookedNow += more;
+    }
+
+    private boolean held(SectorSurvey survey, SectorKey sector, List<FreeObject> made) {
+        int before = survey.looked();
+        boolean held = survey.holds(sector, made);
+        count(survey.looked() - before);
+        return held;
+    }
+
+    private void consider(SectorKey sector, SectorSurvey survey) {
         if (!sectors.quietSince(sector, limit())) {
             return;
         }
         sectors.removable(sector);
+        List<FreeObject> made = space.objects().madeIn(sector);
         // Ce qu'on voit soi-même d'abord : les mods ne sont interrogés que s'il ne reste que leur avis.
-        if (held(sector) || !agreed(sector)) {
+        if (held(survey, sector, made) || !agreed(sector, made)) {
             return;
         }
-        List<FreeObject> made = space.objects().madeIn(sector);
-        for (FreeObject object : made) {
-            if (!accepted(object)) {
-                return;
-            }
-        }
-        // En répondant, un mod a pu tout changer : on regarde de nouveau, et rien ne l'appelle plus ensuite.
-        if (!held(sector) && sectors.quietSince(sector, limit()) && space.objects().madeIn(sector).equals(made)) {
+        SectorSurvey now = new SectorSurvey(space, sectors, system -> List.of(sector.frame()));
+        count(now.looked());
+        if (!held(now, sector, made) && unchanged(sector, made)) {
             sectors.take(sector, made);
         }
     }
 
-    private boolean agreed(SectorKey sector) {
+    /** Vrai si rien n'y a bougé pendant que des mods répondaient. */
+    private boolean unchanged(SectorKey sector, List<FreeObject> made) {
+        return sectors.quietSince(sector, limit()) && space.objects().madeIn(sector).equals(made);
+    }
+
+    /** Ceux qui l'ont rempli, puis une seule question à tous les mods, pour tout le secteur. */
+    private boolean agreed(SectorKey sector, List<FreeObject> made) {
         SectorView view = sectors.view(sector);
         for (Id id : sectors.record(sector).map(SectorRecord::filledBy).orElse(Set.of())) {
             SectorFiller filler = types.sectorFillers.get(id).orElse(null);
@@ -108,85 +213,11 @@ final class SectorReclaim {
                 return false;
             }
         }
-        return true;
-    }
-
-    private static boolean accepted(FreeObject object) {
-        try {
-            return ModCalls.accepted(new ObjectRemoveEvent(new ObjectView(object), false));
-        } catch (SpaceRefusedException e) {
+        if (!unchanged(sector, made)) {
             return false;
         }
-    }
-
-    // Ce qui retient un secteur
-
-    private boolean held(SectorKey sector) {
-        List<FreeObject> made = space.objects().madeIn(sector);
-        Set<Ref> things = made.stream().map(object -> Ref.object(object.id())).collect(Collectors.toSet());
-        MotionContext context = space.places().context(space.simulation().clock().time()).remembering();
-        return hanging(things, context) || happening(sector, context) || inSight(things, context);
-    }
-
-    /** Vrai si quelque chose d'autre que le contenu du secteur est accroché à ce contenu. */
-    private boolean hanging(Set<Ref> things, MotionContext context) {
-        if (things.isEmpty()) {
-            return false;
-        }
-        return space.objects().records().stream().anyMatch(object -> things.contains(object.anchor().around())
-                        && !things.contains(Ref.object(object.id())))
-                || space.vessels().records().stream().anyMatch(vessel -> hanging(things, vessel.state(), context))
-                || space.regions().records().stream().anyMatch(region -> region.anchorIfAny()
-                        .filter(anchor -> things.contains(anchor.around())).isPresent())
-                || space.zones().anchored().stream().anyMatch(zone -> space.zones().anchor(zone)
-                        .filter(anchor -> things.contains(anchor.around())).isPresent())
-                || space.events().ahead().stream().anyMatch(event -> event.anchor() != null
-                        && things.contains(event.anchor().around()))
-                || sectors.holding(things) || space.viewpoints().following(things);
-    }
-
-    private boolean hanging(Set<Ref> things, VesselState state, MotionContext context) {
-        if (state instanceof VesselState.Free free) {
-            return things.contains(free.anchor().around());
-        }
-        if (state instanceof VesselState.Custom custom) {
-            return things.contains(custom.anchor().around());
-        }
-        if (state instanceof VesselState.Flying flying) {
-            return things.contains(flying.around());
-        }
-        if (state instanceof VesselState.Parked parked) {
-            return leadsTo(things, parked.at(), context);
-        }
-        return state instanceof VesselState.Travelling leg && (leadsTo(things, leg.to(), context)
-                || leg.from().filter(from -> leadsTo(things, from, context)).isPresent());
-    }
-
-    /** Vrai si ce lieu est accroché à l'une de ces choses, ou si on ne peut pas le savoir. */
-    private boolean leadsTo(Set<Ref> things, Destination place, MotionContext context) {
-        if (place.type().equals(Destination.OBJECT)) {
-            return things.contains(new Ref(Ref.OBJECT, place.key()));
-        }
-        DestinationType type = types.destinationTypes.get(place.type()).orElse(null);
-        return type == null || ModCalls.askOften("destination " + place.type(), true, () -> type
-                .anchor(place.key(), context).filter(anchor -> things.contains(anchor.around())).isPresent());
-    }
-
-    /** Vrai si un événement se passe en ce moment dans ce secteur. */
-    private boolean happening(SectorKey sector, MotionContext context) {
-        for (SpaceEventImpl event : space.events().running()) {
-            Pose pose = event.anchor() == null ? null : ModCalls.askOften("law of a space event", null,
-                    () -> types.motions().at(event.anchor(), context));
-            if (pose != null && sector.equals(sectors.grid(sector.frame(), pose.position(), context))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Vrai si l'un de ces objets, parti de son secteur, est maintenant près de quelqu'un : il ne disparaît pas sous ses yeux. */
-    private boolean inSight(Set<Ref> things, MotionContext context) {
-        return things.stream().anyMatch(thing -> context.poseOf(thing)
-                .filter(pose -> sectors.inSight(pose.position(), context)).isPresent());
+        List<SpaceObject> leaving = made.stream().<SpaceObject>map(ObjectView::new).toList();
+        return ModCalls.askOften("a listener of SectorReclaimEvent", false,
+                () -> !MinecraftForge.EVENT_BUS.post(new SectorReclaimEvent(sectors.view(sector), leaving)));
     }
 }

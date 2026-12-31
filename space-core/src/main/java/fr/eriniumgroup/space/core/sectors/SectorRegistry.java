@@ -11,6 +11,7 @@ import fr.eriniumgroup.space.core.storage.Transaction;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -75,6 +76,8 @@ public final class SectorRegistry {
     private final NavigableMap<Double, Set<SectorKey>> resting = new TreeMap<>();
     private final Set<SectorKey> unreadable = new HashSet<>();
     private final List<Notice> problems = new ArrayList<>();
+    /** L'arête que dit un enregistrement d'un moteur plus récent ; 0 si aucun ne l'a dite. */
+    private int newerSize;
 
     /** @param now l'heure de l'univers, à laquelle s'endort un secteur que l'arrêt du serveur a trouvé éveillé */
     public SectorRegistry(Records store, double now) {
@@ -94,6 +97,7 @@ public final class SectorRegistry {
                 } catch (IOException | RuntimeException e) {
                     if (key != null) {
                         unreadable.add(key);
+                        newerSize = Math.max(newerSize, newerSize(bytes));
                     }
                     problems.add(Notice.of("data.sector", "sector %1$s is unreadable and ignored: %2$s", id,
                             e.getMessage()));
@@ -101,6 +105,11 @@ public final class SectorRegistry {
             });
         }
         awake.forEach(sector -> write(sector.at(now)));
+    }
+
+    /** {@return combien d'enregistrements restent sur le disque sans qu'on sache les lire : ce qu'ils disent manque ici} */
+    public int unreadable() {
+        return problems.size();
     }
 
     public List<Notice> problems() {
@@ -111,9 +120,13 @@ public final class SectorRegistry {
         return sectors.isEmpty() && unreadable.isEmpty();
     }
 
-    /** {@return l'arête des secteurs de ce monde, en mètres, vide tant qu'aucun n'est rempli} */
+    /**
+     * {@return l'arête des secteurs de ce monde, en mètres} Vide tant qu'aucun n'est rempli, ou si aucun de ceux qui le
+     * sont ne la dit.
+     */
     public OptionalInt size() {
-        return sectors.isEmpty() ? OptionalInt.empty() : OptionalInt.of(sectors.values().iterator().next().size());
+        int size = sectors.isEmpty() ? newerSize : sectors.values().iterator().next().size();
+        return size > 0 ? OptionalInt.of(size) : OptionalInt.empty();
     }
 
     public Optional<SectorRecord> get(SectorKey key) {
@@ -289,6 +302,7 @@ public final class SectorRegistry {
                 Long.parseLong(parts[2]));
     }
 
+    /** Le format puis l'arête : ces deux nombres gardent leur place dans tout format à venir (voir {@code newerSize}). */
     private static void encode(DataOutputStream out, SectorRecord sector) throws IOException {
         out.writeInt(FORMAT);
         out.writeInt(sector.size());
@@ -312,5 +326,11 @@ public final class SectorRegistry {
             fillers.add(Wire.id(in));
         }
         return new SectorRecord(key, size, fillers, in.readDouble(), in.readBoolean());
+    }
+
+    /** {@return l'arête que dit cet enregistrement s'il est d'un format plus récent, 0 s'il est abîmé} */
+    private static int newerSize(byte[] bytes) {
+        ByteBuffer start = ByteBuffer.wrap(bytes);
+        return bytes.length >= 2 * Integer.BYTES && start.getInt() > FORMAT ? Math.max(0, start.getInt()) : 0;
     }
 }

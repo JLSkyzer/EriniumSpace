@@ -18,7 +18,7 @@ public enum SectorState {
     TO_COMPACT,
     /**
      * Idle and untouched for {@code sectors.reclaimUntouchedHours}: its content will be taken back if nothing holds on to
-     * it and if its fillers agree.
+     * it and if every mod agrees ({@link SectorReclaimEvent}).
      */
     REMOVABLE
 }

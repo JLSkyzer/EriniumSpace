@@ -79,6 +79,7 @@ class ZoneRegistryTest {
         ZoneRegistry back = open(RecordStore.open(dir));
         assertEquals(Optional.of(gone), back.get(gone.id()));
         assertEquals(1, back.problems().size(), back.problems().toString());
+        assertEquals(0, back.unreadable(), "its type is unknown, not its record");
         assertTrue(back.problems().get(0).text().contains("gone:type"), back.problems().get(0).text());
     }
 
@@ -91,6 +92,7 @@ class ZoneRegistryTest {
         RecordStore store = RecordStore.open(dir);
         ZoneRegistry registry = open(store);
         assertEquals(1, registry.problems().size(), registry.problems().toString());
+        assertEquals(1, registry.unreadable());
         assertTrue(registry.all().isEmpty());
         registry.add(zone(BELT, null), -1, -1);
         assertArrayEquals(newer, RecordStore.open(dir).get(key).orElseThrow(), "what a newer engine wrote was touched");

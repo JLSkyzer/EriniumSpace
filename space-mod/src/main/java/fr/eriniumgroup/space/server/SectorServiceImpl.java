@@ -44,6 +44,8 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
@@ -61,10 +63,11 @@ import net.minecraftforge.common.MinecraftForge;
  * question.
  */
 final class SectorServiceImpl implements SectorService {
-    /** Les secteurs demandés aux mods en une étape, après laquelle le temps du tick est regardé. */
-    private static final int ASKED_PER_STEP = 256;
-    /** Ceux demandés en un tick, même sans limite de temps : une prise sans fin ne doit pas arrêter le serveur. */
-    private static final int ASKED_PER_TICK = 65_536;
+    /**
+     * Ce que les secteurs font au plus en un tick, même sans limite de temps : autant de secteurs demandés aux mods, et de
+     * choses regardées pour en reprendre. Une prise sans fin ne doit pas arrêter le serveur ; la suite passe au tick suivant.
+     */
+    private static final int PER_TICK = 65_536;
     /** Les places regardées au plus pour trouver un secteur de plus. */
     private static final int EFFORT = 64;
     /** Tous les combien de ticks un guetteur cherche les secteurs des astres qui passent. */
@@ -82,6 +85,8 @@ final class SectorServiceImpl implements SectorService {
         final SectorWalk walk;
         /** Ceux qu'elle tient éveillés : les secteurs remplis à sa portée. */
         final Set<SectorKey> awake = new HashSet<>();
+        /** Ceux où un remplisseur a levé, dont elle garde le souvenir tant qu'elle est là. */
+        final Set<SectorKey> failed = new HashSet<>();
         int watchers;
         boolean closed;
 
@@ -120,6 +125,7 @@ final class SectorServiceImpl implements SectorService {
     private final SectorRegistry registry;
     private final List<SectorFiller> fillers;
     private final SectorReclaim reclaim;
+    private final int perTick;
     private int size;
     private int ticks;
     private int turns;
@@ -138,7 +144,7 @@ final class SectorServiceImpl implements SectorService {
     private final Map<SectorKey, Integer> leaving = new LinkedHashMap<>();
     /** Où en sont les secteurs remplis qui ont changé d'état depuis le démarrage : actif, au repos ou à reprendre. */
     private final Map<SectorKey, SectorState> said = new HashMap<>();
-    /** Les remplisseurs qui ont levé dans un secteur : ils n'y sont rappelés qu'à la prochaine approche. */
+    /** Les remplisseurs qui ont levé dans un secteur, tant qu'une veille le couvre : ils y sont rappelés à la prochaine. */
     private final Map<SectorKey, Set<Id>> failed = new HashMap<>();
     /** Les secteurs repris que le disque tient encore, avec l'écriture qui les efface. */
     private final Map<SectorKey, Long> compacting = new LinkedHashMap<>();
@@ -153,15 +159,25 @@ final class SectorServiceImpl implements SectorService {
     private boolean asking;
 
     SectorServiceImpl(SpaceServer space) {
-        this(space, space.simulation().store(), EriniumSpace.registrations().sectorFillers.all());
+        this(space, PER_TICK);
+    }
+
+    /** @param perTick ce que les secteurs font au plus en un tick ({@link #PER_TICK}) */
+    SectorServiceImpl(SpaceServer space, int perTick) {
+        this(space, space.simulation().store(), EriniumSpace.registrations().sectorFillers.all(), perTick);
     }
 
     SectorServiceImpl(SpaceServer space, Records records, Collection<SectorFiller> fillers) {
+        this(space, records, fillers, PER_TICK);
+    }
+
+    private SectorServiceImpl(SpaceServer space, Records records, Collection<SectorFiller> fillers, int perTick) {
         this.space = space;
         this.store = space.simulation().store();
         this.registry = new SectorRegistry(records, now());
         this.fillers = List.copyOf(fillers);
-        this.reclaim = new SectorReclaim(space, this);
+        this.perTick = perTick;
+        this.reclaim = new SectorReclaim(space, this, perTick);
         this.size = wantedSize();
         registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
         if (size != SpaceConfig.OBJECT_SECTOR_SIZE.get()) {
@@ -169,8 +185,13 @@ final class SectorServiceImpl implements SectorService {
         }
     }
 
+    /**
+     * L'arête de ce monde, sinon celle du réglage. Tant qu'un secteur ne se lit pas, celle qu'on avait ne change plus : le
+     * sien est peut-être de celle-là.
+     */
     private int wantedSize() {
-        return registry.size().orElseGet(SpaceConfig.OBJECT_SECTOR_SIZE::get);
+        return registry.size().orElseGet(() -> size > 0 && registry.unreadable() > 0 ? size
+                : SpaceConfig.OBJECT_SECTOR_SIZE.get());
     }
 
     private void onServerThread() {
@@ -260,6 +281,24 @@ final class SectorServiceImpl implements SectorService {
         reclaim.start(ticks);
     }
 
+    long reclaimLooked() {
+        return reclaim.looked();
+    }
+
+    /** Ce qui ne se lit pas et empêche toute reprise, par table ; vide si le réglage ne reprend rien. */
+    Map<String, Integer> unreadableRecords() {
+        return SpaceConfig.SECTOR_RECLAIM_HOURS.get() > 0 ? reclaim.unreadable() : Map.of();
+    }
+
+    /** Combien de secteurs ne se lisent pas. */
+    int unreadable() {
+        return registry.unreadable();
+    }
+
+    boolean unreadable(SectorKey sector) {
+        return registry.unreadable(sector);
+    }
+
     // Qui se tient où
 
     private void settle() {
@@ -270,11 +309,10 @@ final class SectorServiceImpl implements SectorService {
             for (ServerPlayer player : List.copyOf(space.server().getPlayerList().getPlayers())) {
                 UUID id = player.getUUID();
                 present.add(id);
-                look(watcher(id), () -> space.viewpoints().now(player).map(pose -> stand(pose.position(), context)), radius,
-                        SectorPriority.PLAYERS, context);
+                look(id, () -> space.viewpoints().now(player).map(pose -> stand(pose.position(), context)), radius, context);
                 Ref craft = space.vessels().vesselOf(id).map(vessel -> Ref.vessel(vessel.id())).orElse(null);
                 if (craft != null && present.add(craft)) {
-                    look(watcher(craft), () -> stand(craft, context), radius, SectorPriority.PLAYERS, context);
+                    look(craft, () -> stand(craft, context), radius, context);
                 }
             }
         }
@@ -290,8 +328,10 @@ final class SectorServiceImpl implements SectorService {
         });
     }
 
-    private Watcher watcher(Object who) {
-        return watchers.computeIfAbsent(who, same -> new Watcher(turns++ % PASSING_TICKS));
+    /** Un joueur ou un engin : il guette tant qu'il est parmi les guetteurs. */
+    private void look(Object who, Supplier<Optional<Stand>> where, double radius, MotionContext context) {
+        Watcher watcher = watchers.computeIfAbsent(who, same -> new Watcher(turns++ % PASSING_TICKS));
+        look(watcher, () -> watchers.get(who) == watcher, where, radius, SectorPriority.PLAYERS, context);
     }
 
     private Stand stand(SpacePos at, MotionContext context) {
@@ -305,54 +345,59 @@ final class SectorServiceImpl implements SectorService {
                         ? new Stand(at, new SectorKey(around, 0, 0, 0)) : stand(at, context));
     }
 
-    /** Ce guetteur est maintenant là, ou nulle part. La place peut dépendre de la loi d'un mod, qui peut lever. */
-    private void look(Watcher watcher, Supplier<Optional<Stand>> where, double radius, SectorPriority rank,
-            MotionContext context) {
+    /**
+     * Ce guetteur est maintenant là, ou nulle part. Une place peut dépendre de la loi d'un mod, qui peut lever, ou renvoyer
+     * ce guetteur : tout est demandé d'abord, puis tout est changé d'un trait.
+     *
+     * @param watching s'il guette encore
+     */
+    private void look(Watcher watcher, BooleanSupplier watching, Supplier<Optional<Stand>> where, double radius,
+            SectorPriority rank, MotionContext context) {
         ModCalls.askOften("sectors around someone", false, () -> {
             Stand stand = where.get().orElse(null);
+            if (!watching.getAsBoolean()) {
+                return false;
+            }
             if (stand == null) {
                 leave(watcher);
                 return false;
             }
-            Watch before = watcher.main;
-            Spot spot = new Spot(stand.sector(), radius, rank, true);
-            boolean moved = before == null || !before.spot.equals(spot);
-            if (moved) {
-                watcher.main = open(spot);
+            Spot here = watcher.main == null ? null : watcher.main.spot;
+            boolean search = here == null || here.radius() != radius || ticks % PASSING_TICKS == watcher.turn
+                    || !here.centre().frame().equals(stand.sector().frame());
+            List<Spot> passing = search ? passing(stand, radius, context) : List.of();
+            if (!watching.getAsBoolean()) {
+                return false;
             }
-            try {
-                // Avant de quitter l'ancien repère : ses secteurs restent éveillés s'ils sont encore à portée.
-                if (before == null || before.spot.radius() != radius || ticks % PASSING_TICKS == watcher.turn
-                        || !before.spot.centre().frame().equals(spot.centre().frame())) {
-                    pass(watcher, stand, radius, context);
-                }
-            } finally {
-                if (moved && before != null) {
-                    close(before);
-                }
+            // Le nouveau d'abord : un secteur encore à portée ne s'endort pas entre les deux.
+            Watch before = watcher.main;
+            watcher.main = open(new Spot(stand.sector(), radius, rank, true));
+            if (search) {
+                List<Watch> passed = watcher.passing;
+                watcher.passing = passing.stream().map(this::open).toList();
+                passed.forEach(this::close);
+            }
+            if (before != null) {
+                close(before);
             }
             return true;
         });
     }
 
-    /** Les secteurs remplis des autres repères : une lune qui passe apporte les siens. */
-    private void pass(Watcher watcher, Stand stand, double radius, MotionContext context) {
-        List<Watch> now = new ArrayList<>();
-        List<Watch> before = watcher.passing;
-        try {
-            for (Ref frame : framesIn(stand.at().system())) {
-                SectorKey centre = frame.equals(stand.sector().frame()) ? null : grid(frame, stand.at(), context);
-                if (centre != null && !registry.near(centre, radius).isEmpty()) {
-                    now.add(open(new Spot(centre, radius, SectorPriority.BACKGROUND, false)));
-                }
+    /** Les autres repères où des secteurs sont remplis à portée : une lune qui passe apporte les siens. */
+    private List<Spot> passing(Stand stand, double radius, MotionContext context) {
+        List<Spot> passing = new ArrayList<>();
+        for (Ref frame : framesIn(stand.at().system())) {
+            SectorKey centre = frame.equals(stand.sector().frame()) ? null : grid(frame, stand.at(), context);
+            if (centre != null && !registry.near(centre, radius).isEmpty()) {
+                passing.add(new Spot(centre, radius, SectorPriority.BACKGROUND, false));
             }
-        } finally {
-            watcher.passing = now;
-            before.forEach(this::close);
         }
+        return passing;
     }
 
-    private List<Ref> framesIn(Id system) {
+    /** Les repères de ce système où un secteur est rempli. */
+    List<Ref> framesIn(Id system) {
         if (ticks >= framesUntil) {
             Map<Id, List<Ref>> found = new HashMap<>();
             for (Ref frame : registry.frames()) {
@@ -404,8 +449,14 @@ final class SectorServiceImpl implements SectorService {
                 leaving.put(sector, ticks);
             }
         }
-        if (watch.spot.fills() && !failed.isEmpty()) {
-            failed.keySet().removeIf(sector -> !covered(sector));
+        // Ceux où un remplisseur a levé restent connus tant qu'une autre veille les couvre.
+        for (SectorKey sector : watch.failed) {
+            Watch other = watching(sector);
+            if (other != null) {
+                other.failed.add(sector);
+            } else {
+                failed.remove(sector);
+            }
         }
     }
 
@@ -431,14 +482,21 @@ final class SectorServiceImpl implements SectorService {
         }
     }
 
-    /** Vrai si un guetteur a ce secteur autour de lui, dans le repère où il se tient. */
-    private boolean covered(SectorKey sector) {
-        return watches.values().stream().anyMatch(watch -> watch.spot.fills() && watch.covers(sector));
+    /** La veille d'un guetteur qui a ce secteur autour de lui, dans le repère où il se tient ; {@code null} sans personne. */
+    @Nullable
+    private Watch watching(SectorKey sector) {
+        for (Watch watch : watches.values()) {
+            if (watch.spot.fills() && watch.covers(sector)) {
+                return watch;
+            }
+        }
+        return null;
     }
 
     /** Vrai si cette place est à portée d'un guetteur, dans quelque repère que ce soit. */
     boolean inSight(SpacePos at, MotionContext context) {
-        for (Watch watch : watches.values()) {
+        // Une copie : la loi d'un astre est le code d'un mod, qui peut prendre ou fermer une prise.
+        for (Watch watch : List.copyOf(watches.values())) {
             SectorKey sector = grid(watch.spot.centre().frame(), at, context);
             if (sector != null && watch.covers(sector)) {
                 return true;
@@ -449,25 +507,22 @@ final class SectorServiceImpl implements SectorService {
 
     // Le remplissage
 
-    /** Une étape de la veille d'un endroit : quelques secteurs demandés aux mods, un seul rempli. */
+    /** Une étape de la veille d'un endroit, un secteur au plus demandé aux mods : l'heure est regardée entre deux. */
     private Step advance(Watch watch) {
-        for (int i = 0; i < ASKED_PER_STEP; i++) {
-            if (watch.closed) {
-                return Step.DONE;
-            }
-            int most = SpaceConfig.SECTOR_FILL_PER_TICK.get();
-            if (askedNow >= ASKED_PER_TICK || most > 0 && filledNow >= most) {
-                return Step.LATER;
-            }
-            askedNow++;
-            SectorWalk.Move move = watch.walk.next(EFFORT);
-            if (move == SectorWalk.Move.DONE) {
-                return Step.DONE;
-            }
-            if (move == SectorWalk.Move.FOUND && fill(watch, watch.walk.sector())) {
-                filledNow++;
-                return Step.MORE;
-            }
+        if (watch.closed) {
+            return Step.DONE;
+        }
+        int most = SpaceConfig.SECTOR_FILL_PER_TICK.get();
+        if (askedNow >= perTick || most > 0 && filledNow >= most) {
+            return Step.LATER;
+        }
+        askedNow++;
+        SectorWalk.Move move = watch.walk.next(EFFORT);
+        if (move == SectorWalk.Move.DONE) {
+            return Step.DONE;
+        }
+        if (move == SectorWalk.Move.FOUND && fill(watch, watch.walk.sector())) {
+            filledNow++;
         }
         return Step.MORE;
     }
@@ -503,7 +558,12 @@ final class SectorServiceImpl implements SectorService {
     }
 
     private void failure(SectorFiller filler, SectorKey sector, RuntimeException e) {
-        failed.computeIfAbsent(sector, same -> new HashSet<>()).add(filler.id());
+        // Celui qui a levé a pu renvoyer tout le monde : la prochaine approche le rappellera de toute façon.
+        Watch watch = watching(sector);
+        if (watch != null) {
+            watch.failed.add(sector);
+            failed.computeIfAbsent(sector, same -> new HashSet<>()).add(filler.id());
+        }
         String what = "sector filler " + filler.id();
         if (EriniumSpace.registrations().failures.toSay(what)) {
             EriniumSpace.LOGGER.error("{} failed in {}, which stays as it was until someone comes back (said once a minute)",
@@ -583,13 +643,19 @@ final class SectorServiceImpl implements SectorService {
         }
     }
 
-    /** Quelqu'un change cet objet, dans le lot en cours : si un remplisseur l'avait mis là, son secteur est touché. */
-    void touched(FreeObject object) {
+    /** Vrai si le changement de cet objet est à noter : un remplisseur l'avait mis là, et personne n'y avait touché. */
+    boolean touches(FreeObject object) {
         FreeObject.Origin origin = object.origin();
-        if (origin != null && !origin.equals(filling) && registry.touch(origin.sector())) {
+        return origin != null && !origin.equals(filling)
+                && registry.get(origin.sector()).filter(known -> !known.touched()).isPresent();
+    }
+
+    /** Quelqu'un a changé ce que contient ce secteur, dans le lot en cours. */
+    void touched(SectorKey sector) {
+        if (registry.touch(sector)) {
             store.afterCommit(() -> {
-                if (said.get(origin.sector()) == SectorState.REMOVABLE) {
-                    say(origin.sector(), SectorState.IDLE);
+                if (said.get(sector) == SectorState.REMOVABLE) {
+                    say(sector, SectorState.IDLE);
                 }
             });
         }
@@ -612,9 +678,9 @@ final class SectorServiceImpl implements SectorService {
                 .filter(known -> !known.touched() && known.lastActivity() <= time).isPresent();
     }
 
-    /** Vrai si une prise suit l'une de ces choses. */
-    boolean holding(Set<Ref> things) {
-        return holds.stream().anyMatch(hold -> things.contains(hold.around));
+    /** Les choses qu'une prise suit. */
+    void holding(Consumer<Ref> sink) {
+        holds.forEach(hold -> sink.accept(hold.around));
     }
 
     void removable(SectorKey sector) {
@@ -631,12 +697,15 @@ final class SectorServiceImpl implements SectorService {
     /** Reprend ce secteur et tout ce qu'il contient, d'un seul coup. */
     void take(SectorKey sector, List<FreeObject> made) {
         store.batch(false, () -> {
+            // Avant les retraits : ceux à qui l'on dit ensuite chaque objet parti voient un secteur déjà repris.
+            store.afterCommit(() -> {
+                said.remove(sector);
+                compacting.put(sector, store.written());
+                changes.add(new Change(sector, SectorState.REMOVABLE, SectorState.TO_COMPACT));
+            });
             made.forEach(object -> space.objects().takeBack(object.id()));
             registry.remove(sector);
         });
-        said.remove(sector);
-        compacting.put(sector, store.written());
-        changes.add(new Change(sector, SectorState.REMOVABLE, SectorState.TO_COMPACT));
     }
 
     private void compacted() {
@@ -704,7 +773,7 @@ final class SectorServiceImpl implements SectorService {
         if (known != null) {
             return shown(sector);
         }
-        if (covered(sector)) {
+        if (watching(sector) != null) {
             return failed.containsKey(sector) || asking || fillers.stream().anyMatch(filler -> wants(filler, sector))
                     ? SectorState.KNOWN : SectorState.ACTIVE;
         }
@@ -726,6 +795,15 @@ final class SectorServiceImpl implements SectorService {
     public SectorKey at(SpacePos at) {
         onServerThread();
         return sector(Objects.requireNonNull(at, "at"), context());
+    }
+
+    @Override
+    public boolean dominates(SectorKey sector) {
+        onServerThread();
+        MotionContext context = context();
+        return exists(Objects.requireNonNull(sector, "sector").frame()) && context.poseOf(sector.frame())
+                .map(frame -> frame.position().plus(frame.orientation().rotate(sector.centre(size))))
+                .filter(middle -> sector(middle, context).frame().equals(sector.frame())).isPresent();
     }
 
     private SectorKey sector(SpacePos at, MotionContext context) {
@@ -812,7 +890,7 @@ final class SectorServiceImpl implements SectorService {
         void settle(MotionContext context) {
             // Le code d'un mod a pu la fermer pendant qu'on installait les autres.
             if (open) {
-                look(watcher, () -> stand(around, context), radius, priority, context);
+                look(watcher, () -> open, () -> stand(around, context), radius, priority, context);
             }
         }
 

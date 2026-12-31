@@ -95,6 +95,7 @@ public final class EventRegistry {
     private final Rows<Double> lastEnds;
     private final Map<UUID, SpaceEventImpl> events = new LinkedHashMap<>();
     private final List<Notice> problems = new ArrayList<>();
+    private int unreadable;
 
     /**
      * @param historyKept combien d'événements terminés on garde
@@ -133,11 +134,17 @@ public final class EventRegistry {
                     SpaceEventImpl event = Wire.read(bytes, in -> decode(UUID.fromString(id), in));
                     events.put(event.id(), event);
                 } catch (IOException | RuntimeException e) {
+                    unreadable++;
                     problems.add(Notice.of("data.event", "event %1$s is unreadable and ignored: %2$s", id,
                             e.getMessage()));
                 }
             });
         }
+    }
+
+    /** {@return combien d'enregistrements restent sur le disque sans qu'on sache les lire : ce qu'ils disent manque ici} */
+    public int unreadable() {
+        return unreadable;
     }
 
     public List<Notice> problems() {

@@ -28,7 +28,6 @@ import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.MotionType;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -38,6 +37,7 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Random;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 import java.util.stream.Stream;
@@ -338,11 +338,23 @@ final class EventServiceImpl implements EventService, EventRegistry.Listener {
         return registry.active();
     }
 
-    /** Les événements en cours et ceux qui attendent leur heure, tels qu'ils sont gardés. */
-    List<SpaceEventImpl> ahead() {
-        List<SpaceEventImpl> ahead = new ArrayList<>(registry.active());
-        ahead.addAll(registry.scheduled());
-        return ahead;
+    /**
+     * À quoi tiennent les événements qui restent à venir ou à finir, enchaînements en attente et scénarios compris : la
+     * place d'un départ et celle que le suivant reprendra. Ce qui est fini n'en tient plus.
+     */
+    Stream<Anchor> anchors() {
+        return Stream.of(registry.active().stream().map(SpaceEventImpl::anchor),
+                registry.scheduled().stream().map(SpaceEventImpl::anchor),
+                chains.all().stream().map(link -> link.given().anchor()),
+                runs.all().stream().flatMap(run -> Stream.of(run.given(), run.last())).map(Carried::anchor))
+                .flatMap(all -> all).filter(Objects::nonNull);
+    }
+
+    /** Combien d'enregistrements ne se lisent pas, par table. */
+    void unreadable(BiConsumer<String, Integer> told) {
+        told.accept("events", registry.unreadable());
+        told.accept("event_chains", chains.unreadable());
+        told.accept("event_scenarios", runs.unreadable());
     }
 
     int finished() {

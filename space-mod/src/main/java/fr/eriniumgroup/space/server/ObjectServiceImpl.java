@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.event.ObjectRemoveEvent;
+import fr.eriniumgroup.space.api.event.ObjectRemovedEvent;
 import fr.eriniumgroup.space.api.event.ObjectSpawnEvent;
 import fr.eriniumgroup.space.api.objects.ObjectService;
 import fr.eriniumgroup.space.api.objects.SpaceObject;
@@ -21,16 +22,19 @@ import fr.eriniumgroup.space.core.objects.FreeObject;
 import fr.eriniumgroup.space.core.objects.ObjectRegistry;
 import fr.eriniumgroup.space.core.spatial.SectorKey;
 import fr.eriniumgroup.space.core.spatial.Sweep;
+import fr.eriniumgroup.space.core.storage.CachedStore;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraftforge.common.MinecraftForge;
 
 /**
  * Les objets libres : ce que les mods demandent et les durées qui s'écoulent. Le rangement et la recherche sont ceux de
@@ -73,24 +77,48 @@ final class ObjectServiceImpl implements ObjectService {
         return registry.madeIn(sector);
     }
 
-    /** Retire ce que son secteur reprend : les mods ont déjà donné leur accord. */
-    void takeBack(UUID id) {
-        registry.remove(id);
+    /** Combien d'objets ne se lisent pas : on ne sait ni où ils sont, ni à quoi ils tiennent, ni d'où ils viennent. */
+    int unreadable() {
+        return registry.unreadable();
     }
 
-    /** Écrit cet objet changé par un mod et, dans le même lot, que son secteur n'est plus tel qu'on l'a rempli. */
+    /** Les objets accrochés à cet objet. */
+    Set<UUID> carriedBy(Ref object) {
+        return registry.carriedBy(object);
+    }
+
+    /** Retire ce que son secteur reprend : les mods ont déjà donné leur accord. */
+    void takeBack(UUID id) {
+        registry.get(id).ifPresent(object -> gone(object, ObjectRemovedEvent.Cause.RECLAIMED));
+    }
+
+    /** Tout objet qui s'en va s'en va ici. Il est dit parti une seule fois, et quand son retrait est acquis. */
+    private void gone(FreeObject object, ObjectRemovedEvent.Cause cause) {
+        registry.remove(object.id());
+        space.simulation().store().afterCommit(() -> ModCalls.askOften("a listener of ObjectRemovedEvent", false,
+                () -> MinecraftForge.EVENT_BUS.post(new ObjectRemovedEvent(view(object), cause))));
+    }
+
+    /** Écrit cet objet changé par un mod et, avec lui, que son secteur n'est plus tel qu'on l'a rempli. */
     private SpaceObject change(FreeObject object) {
-        return view(touching(object, () -> registry.update(object)));
+        // Là où cette marque ne peut pas s'écrire, c'est l'objet qui cesse d'être de son secteur.
+        FreeObject kept = object.origin() != null && space.sectors().unreadable(object.origin().sector())
+                ? object.withoutOrigin() : object;
+        return view(touching(kept, () -> registry.update(kept)));
     }
 
     private <T> T touching(FreeObject object, Supplier<T> change) {
-        if (object.origin() == null) {
+        if (object.origin() == null || !space.sectors().touches(object)) {
             return change.get();
         }
-        return space.simulation().store().batch(false, () -> {
-            space.sectors().touched(object);
-            return change.get();
-        });
+        Supplier<T> both = () -> {
+            T done = change.get();
+            space.sectors().touched(object.origin().sector());
+            return done;
+        };
+        // Un lot dans un lot recopie tout ce que le premier a déjà écrit : changer n objets en coûterait n fois n.
+        CachedStore store = space.simulation().store();
+        return store.inBatch() ? both.get() : store.batch(false, both);
     }
 
     /** Au chargement : les données écrites par une version plus ancienne du mod sont converties. */
@@ -234,14 +262,16 @@ final class ObjectServiceImpl implements ObjectService {
     @Override
     public void remove(UUID id) {
         onServerThread();
-        FreeObject object = registry.get(id).orElse(null);
-        if (object != null) {
-            ModCalls.publish(new ObjectRemoveEvent(view(object), false));
-            touching(object, () -> {
-                registry.remove(id);
-                return id;
-            });
+        FreeObject asked = registry.get(id).orElse(null);
+        if (asked == null) {
+            return;
         }
+        ModCalls.publish(new ObjectRemoveEvent(view(asked), false));
+        // En donnant son accord, un mod a pu le changer, ou le retirer lui-même.
+        registry.get(id).ifPresent(object -> touching(object, () -> {
+            gone(object, ObjectRemovedEvent.Cause.REMOVED);
+            return id;
+        }));
     }
 
     /** La pose d'un objet, pour tout ce qui s'y réfère. */
@@ -273,7 +303,8 @@ final class ObjectServiceImpl implements ObjectService {
             SpaceObject view = view(object);
             ModCalls.accepted(new ObjectRemoveEvent(view, true));
             ModCalls.tell("expiry of " + object.type(), () -> type.expired(space.server(), view));
-            registry.remove(object.id());
+            // Ces rappels ont pu le retirer eux-mêmes.
+            registry.get(object.id()).ifPresent(last -> gone(last, ObjectRemovedEvent.Cause.EXPIRED));
         }
     }
 }

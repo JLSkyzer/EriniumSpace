@@ -298,4 +298,30 @@ class CachedStoreTest {
         assertFalse(store.saved(store.written()), "a later one");
         assertTrue(store.saved(first));
     }
+
+    @Test
+    void aBatchInABatchCopiesWhatWaitsAndSaysSo() throws Exception {
+        CachedStore store = new CachedStore(RecordBackend.open(dir), SAME_THREAD);
+        assertFalse(store.inBatch());
+        store.batch(false, () -> {
+            assertTrue(store.inBatch());
+            boolean[] elsewhere = {true};
+            Thread other = new Thread(() -> elsewhere[0] = store.inBatch());
+            other.start();
+            try {
+                other.join();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+            assertFalse(elsewhere[0], "the batch of another thread");
+            store.commit(new Transaction().put(A, bytes("1")));
+            assertEquals(0, store.copied());
+            store.batch(false, () -> {
+            });
+            assertEquals(1, store.copied());
+        });
+        assertFalse(store.inBatch());
+        store.batch(false, () -> store.commit(new Transaction().put(A, bytes("2"))));
+        assertEquals(1, store.copied(), "a batch on its own copies nothing");
+    }
 }

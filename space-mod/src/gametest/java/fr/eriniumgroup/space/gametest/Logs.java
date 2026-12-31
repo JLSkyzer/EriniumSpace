@@ -12,7 +12,7 @@ import org.apache.logging.log4j.core.config.LoggerConfig;
 import org.apache.logging.log4j.core.config.Property;
 
 /**
- * Les erreurs que le moteur écrit dans le journal pendant un essai.
+ * Les erreurs et les avertissements que le moteur écrit dans le journal pendant un essai.
  *
  * <p>Écoute la configuration dont dépend déjà ce journal. {@code Logger.addAppender} lui en ferait une à lui, qui ne
  * remonte pas à celle de Forge et qui reste : plus rien du moteur ne s'écrirait jusqu'à la fin de la passe.
@@ -21,19 +21,31 @@ final class Logs extends AbstractAppender implements AutoCloseable {
     private static final String NAME = EriniumSpace.LOGGER.getName();
     private final LoggerConfig journal = ((Logger) LogManager.getLogger(NAME)).get();
     private final List<String> causes = new ArrayList<>();
+    private final List<String> messages = new ArrayList<>();
 
     Logs() {
         super("eriniumspace_test", null, null, true, Property.EMPTY_ARRAY);
         start();
-        journal.addAppender(this, Level.ERROR, null);
+        journal.addAppender(this, Level.WARN, null);
     }
 
     @Override
     public void append(LogEvent event) {
-        if (event.getLoggerName().equals(NAME) && event.getThrown() != null) {
-            synchronized (causes) {
+        if (!event.getLoggerName().equals(NAME)) {
+            return;
+        }
+        synchronized (causes) {
+            messages.add(event.getMessage().getFormattedMessage());
+            if (event.getThrown() != null && event.getLevel().isMoreSpecificThan(Level.ERROR)) {
                 causes.add(String.valueOf(event.getThrown().getMessage()));
             }
+        }
+    }
+
+    /** Combien de messages, erreurs ou avertissements, contiennent ces mots. */
+    int said(String words) {
+        synchronized (causes) {
+            return (int) messages.stream().filter(message -> message.contains(words)).count();
         }
     }
 

@@ -9,6 +9,9 @@ import java.util.Set;
  * {@link SpatialService#watch}, on the server thread only.
  *
  * <p>It is never saved: ask again after a restart. It closes by itself when its thing no longer exists.
+ *
+ * <p>While it is open around a free object that a {@code SectorFiller} made, the sector of that object is never taken back
+ * ({@code sectors.reclaimUntouchedHours}), as with a {@code SectorHold}.
  */
 public interface ProximityWatch extends AutoCloseable {
 

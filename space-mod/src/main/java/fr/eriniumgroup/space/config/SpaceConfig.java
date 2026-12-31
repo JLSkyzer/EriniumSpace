@@ -137,6 +137,8 @@ public final class SpaceConfig {
     public static final Setting<Integer> SECTOR_FILL_PER_TICK;
     /** 0 : jamais. */
     public static final Setting<Double> SECTOR_RECLAIM_HOURS;
+    /** 0 : à chaque tick. */
+    public static final Setting<Integer> SECTOR_RECLAIM_CHECK_SECONDS;
     /** Le moteur regarde-t-il ce qui se heurte. */
     public static final Setting<Boolean> COLLISIONS_ENABLED;
     /** Ticks entre deux regards d'une chose que personne ne voit. */
@@ -374,7 +376,9 @@ public final class SpaceConfig {
                 .defineInRange("idleSeconds", 30, 0, Integer.MAX_VALUE));
         SECTOR_NANOS_PER_TICK = global(builder.comment("Nanoseconds of each server tick for the work of space that no world "
                 + "holds: for now, filling sectors, taking them back, and looking for what meets what. What does not "
-                + "fit waits for the next tick; at least one work is done per tick. 0: no limit. Not measured: a starting value (2 ms).")
+                + "fit waits for the next tick; at least one work is done per tick. 0: no limit of time; a tick still ends, after "
+                + "about 65,536 sectors asked about and as many things looked at to take sectors back. Not measured: a "
+                + "starting value (2 ms).")
                 .defineInRange("nanosPerTick", 2_000_000, 0, Integer.MAX_VALUE));
         SECTOR_CLIMB_AFTER_TICKS = global(builder.comment("Ticks after which a waiting work goes up one rank (players, "
                 + "interactions, events, physics, background), so that nothing waits for ever. Behind an endless "
@@ -387,6 +391,10 @@ public final class SpaceConfig {
                 + "sector is taken back, if nobody touched any of it, if nothing holds on to it and if the mod agrees. It is "
                 + "made again the next time someone comes. 0: never.")
                 .defineInRange("reclaimUntouchedHours", 0.0, 0, Double.MAX_VALUE));
+        SECTOR_RECLAIM_CHECK_SECONDS = global(builder.comment("Seconds between two searches of the sectors to take back, when "
+                + "reclaimUntouchedHours is on. One that a mod or anything else keeps is looked at again at the next search. "
+                + "0: at every tick.")
+                .defineInRange("reclaimCheckSeconds", 60, 0, Integer.MAX_VALUE));
         builder.pop();
 
         builder.comment("Meetings of the things of space. Nothing is looked at until a mod says that its things meet or "

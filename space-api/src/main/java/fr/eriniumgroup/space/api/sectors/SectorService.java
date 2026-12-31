@@ -12,8 +12,8 @@ import java.util.Collection;
  * <p><b>Who wakes a sector.</b> Each player, and each craft with a player aboard, up to {@code sectors.activeRadius}
  * metres; and the holds of mods ({@link #hold}). Someone stands in one sector, that of {@link #at}: around it, the sectors
  * of the same frame in range are active. Sectors of another frame are too, once known (filled, or held): those of a moon passing
- * by wake up, but nothing new is made there before the moon dominates. In range is measured from the centre of one sector to
- * the centre of another.
+ * by wake up, looked for every 10 ticks, but nothing new is made there before the moon dominates. In range is measured from the
+ * centre of one sector to the centre of another.
  *
  * <p><b>What it changes.</b> A sector is filled by the {@link SectorFiller}s of mods the first time it wakes. What is in a
  * sector exists whether it is active or not, and leaving never removes anything. A mod that only wants to work near people
@@ -35,6 +35,15 @@ public interface SectorService {
      * @param at the place
      */
     SectorKey at(SpacePos at);
+
+    /**
+     * {@return whether the frame of this sector dominates at its middle} Where the reach of a body ends, a sector of its grid
+     * and one of the system's may cover the same place. A {@link SectorFiller} that only wants those whose frame dominates
+     * does not make a place twice, but for the cubes that cross that edge.
+     *
+     * @param sector the sector; false if its frame has no place now
+     */
+    boolean dominates(SectorKey sector);
 
     /**
      * {@return what is known of a sector now}

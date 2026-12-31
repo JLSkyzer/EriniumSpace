@@ -66,6 +66,8 @@ public final class Fleet {
     private final Map<UUID, Passage> passages = new HashMap<>();
     private final Map<UUID, Convoy> convoys = new HashMap<>();
     private final List<Notice> problems = new ArrayList<>();
+    /** Les véhicules et les passages qui ne se lisent pas : un convoi ou un corps écarté ne place rien dans l'espace. */
+    private int unreadable;
     private Consumer<UUID> onChange = id -> {
     };
 
@@ -77,6 +79,7 @@ public final class Fleet {
                 try {
                     index(Wire.read(bytes, in -> decode(UUID.fromString(id), in)));
                 } catch (IOException | RuntimeException e) {
+                    unreadable++;
                     problems.add(Notice.of("data.vessel", "vessel %1$s is unreadable and ignored: %2$s", id,
                             e.getMessage()));
                 }
@@ -89,6 +92,7 @@ public final class Fleet {
                 try {
                     passages.put(UUID.fromString(id), Wire.read(bytes, in -> passage(UUID.fromString(id), in)));
                 } catch (IOException | RuntimeException e) {
+                    unreadable++;
                     problems.add(Notice.of("data.passage", "passage of vessel %1$s is unreadable and ignored: %2$s", id,
                             e.getMessage()));
                 }
@@ -261,6 +265,11 @@ public final class Fleet {
      */
     public void onChange(Consumer<UUID> listener) {
         onChange = Objects.requireNonNull(listener, "listener");
+    }
+
+    /** {@return combien d'enregistrements restent sur le disque sans qu'on sache les lire : ce qu'ils disent manque ici} */
+    public int unreadable() {
+        return unreadable;
     }
 
     public List<Notice> problems() {

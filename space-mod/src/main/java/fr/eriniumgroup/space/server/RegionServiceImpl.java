@@ -172,6 +172,11 @@ final class RegionServiceImpl implements RegionService {
         return registry.get(id);
     }
 
+    /** Combien de régions ne se lisent pas : on ne sait pas à quoi elles tiennent. */
+    int unreadable() {
+        return registry.unreadable();
+    }
+
     Collection<RegionImpl> records() {
         return registry.all();
     }

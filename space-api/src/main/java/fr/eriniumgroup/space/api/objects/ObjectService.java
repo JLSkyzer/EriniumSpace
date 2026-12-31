@@ -81,7 +81,8 @@ public interface ObjectService {
     SpaceObject setLifetime(UUID id, double lifetime);
 
     /**
-     * Retire un objet. Sans effet s'il n'existe pas.
+     * Retire un objet. Sans effet s'il n'existe pas. {@link fr.eriniumgroup.space.api.event.ObjectRemoveEvent} demande avant,
+     * {@link fr.eriniumgroup.space.api.event.ObjectRemovedEvent} dit après, une fois le lot en cours acquis.
      *
      * @param id l'objet
      * @throws fr.eriniumgroup.space.api.SpaceRefusedException si un mod annule

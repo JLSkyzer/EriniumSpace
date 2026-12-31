@@ -1217,6 +1217,11 @@ final class VesselServiceImpl implements VesselService {
         return fleet.get(id);
     }
 
+    /** Combien de véhicules et de passages ne se lisent pas : on ne sait pas à quoi ils tiennent. */
+    int unreadable() {
+        return fleet.unreadable();
+    }
+
     Collection<FleetVessel> records() {
         return fleet.all();
     }

@@ -237,6 +237,7 @@ class ObjectRegistryTest {
         assertEquals(kept.withAnchor(new Anchor(Ref.system(SOL),
                 new Motion(Motion.FIXED, kept.anchor().motion().params(), 0))), back);
         assertEquals(1, reopened.problems().size());
+        assertEquals(1, reopened.unreadable());
         assertTrue(again.get(broken).isPresent());
     }
 
@@ -327,5 +328,34 @@ class ObjectRegistryTest {
             throw new IllegalStateException("not paid");
         }));
         assertEquals(List.of(kept), registry.madeIn(ORIGIN.sector()));
+    }
+
+    @Test
+    void anObjectKnowsWhatIsAttachedToIt() throws IOException {
+        fr.eriniumgroup.space.core.storage.CachedStore store = new fr.eriniumgroup.space.core.storage.CachedStore(
+                fr.eriniumgroup.space.core.storage.RecordBackend.open(dir), Runnable::run);
+        ObjectRegistry registry = new ObjectRegistry(store, LAWS);
+        FreeObject base = registry.add(at(SOL, 1));
+        FreeObject other = registry.add(at(SOL, 2));
+        Ref on = Ref.object(base.id());
+        FreeObject held = registry.add(object(PROBE, new Anchor(on, Motion.fixed(1, 0, 0)), 50));
+        assertEquals(Set.of(held.id()), registry.carriedBy(on));
+        assertEquals(Set.of(), registry.carriedBy(Ref.object(other.id())));
+        assertEquals(Set.of(), registry.carriedBy(Ref.system(SOL)));
+        store.flush();
+        assertEquals(Set.of(held.id()), open().carriedBy(on));
+
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            registry.update(held.withAnchor(new Anchor(Ref.object(other.id()), Motion.fixed(1, 0, 0))));
+            assertEquals(Set.of(), registry.carriedBy(on));
+            assertEquals(Set.of(held.id()), registry.carriedBy(Ref.object(other.id())));
+            registry.remove(held.id());
+            assertEquals(Set.of(), registry.carriedBy(Ref.object(other.id())));
+            throw new IllegalStateException("not paid");
+        }));
+        assertEquals(Set.of(held.id()), registry.carriedBy(on));
+        assertEquals(Set.of(), registry.carriedBy(Ref.object(other.id())));
+        registry.remove(held.id());
+        assertEquals(Set.of(), registry.carriedBy(on));
     }
 }

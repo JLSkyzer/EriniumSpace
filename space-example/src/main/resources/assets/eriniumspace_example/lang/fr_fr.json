@@ -224,6 +224,7 @@
   "eriniumspace.command.sector.content": "rempli par %1$s ; il en reste %2$s objet(s) ; %3$s",
   "eriniumspace.command.sector.touched": "modifié depuis, jamais repris",
   "eriniumspace.command.sector.untouched": "personne n'y a touché",
+  "eriniumspace.command.sector.unreadable": "rien n'est repris tant que ces enregistrements ne se lisent pas : %1$s",
   "eriniumspace.command.stats.sectors": "secteurs remplis : %1$s ; travaux en attente : %2$s",
   "eriniumspace.command.word.none": "aucun",
   "eriniumspace.command.word.absent": "absent",

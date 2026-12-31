@@ -702,10 +702,16 @@ Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
   `view` ou `active` fait guetter pendant une minute, pour que la réponse soit juste.
 - **Les événements** (`SectorStateEvent`) ne parlent que des secteurs remplis, à la fin du tick.
 - **« Touché »** compte aussi la durée changée par un mod et un déplacement sur place ; pas la fin de la durée prévue.
-- **Reprise** : ce qui retient compte aussi les événements prévus, les points de vue choisis et un objet parti près de quelqu'un.
-  Des objets du même secteur accrochés entre eux ne se retiennent pas. Un remplisseur ou un type de destination dont le mod est
-  absent garde le secteur : dans le doute, rien n'est retiré.
-- **Les relais** n'existent pas encore : la tâche 9 les ajoute à `SectorReclaim.hanging`.
+- **Reprise** : ce qui retient compte aussi les événements prévus, les enchaînements et les scénarios en attente, les passages
+  interrompus, les points de vue choisis, les surveillances d'approche (`ProximityWatch`) et un objet parti près de quelqu'un.
+  Des objets du même secteur accrochés entre eux ne se retiennent pas. Dans le doute, rien n'est retiré : remplisseur, type
+  d'objet ou de destination dont le mod est absent, chose ou événement sans place connue ; et tant qu'un enregistrement de la
+  sauvegarde ne se lit pas, aucun secteur n'est repris.
+- **Une seule question par secteur** (`SectorReclaimEvent`), après `mayReclaim`, puis `ObjectRemovedEvent` par objet, une fois
+  le lot acquis. `ObjectRemovedEvent` part pour tout retrait d'objet libre, d'un seul endroit (`ObjectServiceImpl.gone`).
+- **`SectorService.dominates`** et `sectors.reclaimCheckSeconds` viennent de la relecture.
+- **Les relais** n'existent pas encore : la tâche 9 ajoute à `SectorSurvey` ce à quoi ils tiennent, et leur table à
+  `SectorReclaim.unreadable`.
 - **À savoir** : un objet autour d'un astre procédural le garde matérialisé, une prise seule non.
 
 ### Tâche 5

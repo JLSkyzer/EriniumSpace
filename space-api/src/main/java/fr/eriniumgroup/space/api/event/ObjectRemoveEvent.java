@@ -4,10 +4,12 @@ import fr.eriniumgroup.space.api.objects.SpaceObject;
 import net.minecraftforge.eventbus.api.Cancelable;
 
 /**
- * Un objet libre va être retiré. Arrivé au bout de sa durée, l'annuler est sans effet.
+ * Un objet libre va être retiré, si personne ne l'annule. Arrivé au bout de sa durée, l'annuler est sans effet.
  *
- * <p>Quand le moteur reprend un secteur ({@code sectors.reclaimUntouchedHours}), il l'annonce pour chacun de ses objets
- * avant de retirer le premier : une seule annulation les garde tous.
+ * <p>Il n'est pas encore parti, et un autre mod peut le garder : pour effacer ce qu'on sait de lui, écouter plutôt
+ * {@link ObjectRemovedEvent}, qui vient après et dit tous les retraits. Un secteur que le moteur reprend n'est pas annoncé
+ * ici, objet par objet, mais par une seule question pour tout le secteur :
+ * {@link fr.eriniumgroup.space.api.sectors.SectorReclaimEvent}.
  */
 @Cancelable
 public class ObjectRemoveEvent extends ObjectEvent {

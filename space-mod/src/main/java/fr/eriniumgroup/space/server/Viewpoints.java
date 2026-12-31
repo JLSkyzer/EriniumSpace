@@ -14,8 +14,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -107,10 +107,12 @@ final class Viewpoints implements ViewpointService {
         return current(player).flatMap(this::pose);
     }
 
-    /** Vrai si la place choisie pour un joueur, même absent, tient à l'une de ces choses. */
-    boolean following(Set<Ref> things) {
-        return chosen.values().stream().anyMatch(view -> view.follows().filter(things::contains).isPresent()
-                || view.anchor().filter(anchor -> things.contains(anchor.around())).isPresent());
+    /** Les choses auxquelles tiennent les places choisies pour les joueurs, même absents. */
+    void chosen(Consumer<Ref> sink) {
+        chosen.values().forEach(view -> {
+            view.follows().ifPresent(sink);
+            view.anchor().map(Anchor::around).ifPresent(sink);
+        });
     }
 
     /**

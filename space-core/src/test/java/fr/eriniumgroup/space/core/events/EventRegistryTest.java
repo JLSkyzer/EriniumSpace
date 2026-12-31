@@ -282,6 +282,7 @@ class EventRegistryTest {
         store.commit(new Transaction().put(key, new byte[] {1, 2, 3, 4, 5}));
         EventRegistry events = new EventRegistry(store, 7, 200, 20, law -> 0);
         assertEquals(1, events.problems().size());
+        assertEquals(1, events.unreadable());
         events.advance(List.of(storms), 100, 100, heard);
         assertTrue(store.get(key).isPresent());
     }
@@ -479,6 +480,9 @@ class EventRegistryTest {
         store.commit(new Transaction().put(key, newer));
         ScenarioRuns runs = new ScenarioRuns(store);
         assertEquals(1, runs.problems().size());
+        assertEquals(1, runs.unreadable());
+        store.commit(new Transaction().put(new Key("event_chains", "all", UUID.randomUUID().toString()), newer));
+        assertEquals(1, new ChainQueue(store).unreadable());
         assertFalse(runs.put(new ScenarioRuns.Run(Id.parse("test:tale"), 0, 0, null)));
         org.junit.jupiter.api.Assertions.assertArrayEquals(newer, store.get(key).orElseThrow());
     }

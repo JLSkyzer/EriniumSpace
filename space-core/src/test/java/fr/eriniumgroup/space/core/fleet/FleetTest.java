@@ -163,6 +163,11 @@ class FleetTest {
         fleet.add(ship(ALICE, parked()), -1);
         reopened.flush();
         assertArrayEquals(future, store().get(key).orElseThrow());
+        // Un passage illisible promettait peut-être un lieu : il compte ; un corps écarté, non.
+        reopened.commit(new Transaction().put(new Key("fleet_passages", "0", new UUID(0, 7).toString()), future));
+        reopened.commit(new Transaction().put(new Key("fleet_convoys", "0", new UUID(0, 7).toString()), future));
+        assertEquals(1, fleet.unreadable());
+        assertEquals(2, new Fleet(reopened, rules(0)).unreadable());
     }
 
     @Test

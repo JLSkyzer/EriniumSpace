@@ -178,6 +178,41 @@ class SectorRegistryTest {
         assertArrayEquals(newer, store().get(at).orElseThrow());
     }
 
+    /** L'arête est le deuxième nombre de tout enregistrement, d'aujourd'hui ou de plus tard : elle se lit toujours. */
+    @Test
+    void whatItCannotReadStillTellsTheEdge() throws IOException {
+        CachedStore store = store();
+        new SectorRegistry(store, 0).fill(HERE, ROCKS, 512);
+        Key at = store.shards("sectors").stream().flatMap(shard -> store.readShard("sectors", shard).keySet().stream()
+                .map(id -> new Key("sectors", shard, id))).findFirst().orElseThrow();
+        store.commit(new Transaction().put(at, Wire.bytes(out -> {
+            out.writeInt(99);
+            out.writeInt(512);
+            out.writeUTF("something new");
+        })));
+        SectorRegistry newer = reopened(store, 0);
+        assertEquals(1, newer.unreadable());
+        assertEquals(OptionalInt.of(512), newer.size());
+        // Coupé court, abîmé, ou d'une arête impossible : personne ne sait.
+        for (byte[] lost : new byte[][] {{0, 0, 0, 99}, {0, 0, 0, 1, 0, 0}, {0, 0, 0, 99, -1, 0, 0, 0},
+                {0, 0, 0, 1, 0, 0, 2, 0}}) {
+            store.commit(new Transaction().put(at, lost));
+            SectorRegistry broken = reopened(store, 0);
+            assertEquals(1, broken.unreadable());
+            assertEquals(OptionalInt.empty(), broken.size());
+            assertEquals(Set.of(), broken.near(HERE, 5000));
+        }
+        store.commit(new Transaction().put(at, Wire.bytes(out -> {
+            out.writeInt(99);
+            out.writeInt(512);
+        })));
+        SectorRegistry mixed = reopened(store, 0);
+        mixed.fill(THERE, ROCKS, 512);
+        assertEquals(Set.of(THERE), mixed.near(THERE, 0));
+        mixed.remove(THERE);
+        assertEquals(OptionalInt.of(512), mixed.size());
+    }
+
     @Test
     void aRolledBackFillLeavesNoMark() throws IOException {
         CachedStore store = store();

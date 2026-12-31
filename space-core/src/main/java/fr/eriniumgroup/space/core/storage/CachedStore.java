@@ -42,6 +42,8 @@ public final class CachedStore implements Records {
     /** Le numéro de la dernière écriture, et de la dernière que le support a reçue. */
     private long written;
     private long saved;
+    /** Combien d'écritures en attente les lots ouverts dans un lot ont recopiées. */
+    private long copied;
     /** Un seul vidage à la fois, pour que les lots atteignent le support dans l'ordre. */
     private final Object writing = new Object();
     private volatile Consumer<RuntimeException> onFailure = failure -> {
@@ -182,6 +184,7 @@ public final class CachedStore implements Records {
     }
 
     private <T> T nested(Batch outer, boolean immediate, Supplier<T> work) {
+        copied += outer.writes.size();
         LinkedHashMap<Key, byte[]> saved = new LinkedHashMap<>(outer.writes);
         int rollbacks = outer.rollbacks.size();
         int after = outer.after.size();
@@ -304,6 +307,19 @@ public final class CachedStore implements Records {
                 }
             });
         }
+    }
+
+    /**
+     * {@return si ce fil est dans un lot} En ouvrir un autre dedans recopie tout ce que le premier a écrit : ce qui se
+     * répète, comme un changement par objet, s'en passe quand il n'a rien à défaire seul.
+     */
+    public boolean inBatch() {
+        return mine() != null;
+    }
+
+    /** {@return combien d'écritures les lots ouverts dans un lot ont recopiées depuis l'ouverture, pour les essais} */
+    public long copied() {
+        return copied;
     }
 
     private Batch mine() {

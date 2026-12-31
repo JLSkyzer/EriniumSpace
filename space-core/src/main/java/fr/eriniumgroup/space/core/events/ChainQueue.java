@@ -59,6 +59,11 @@ public final class ChainQueue {
         });
     }
 
+    /** {@return combien d'enregistrements restent sur le disque sans qu'on sache les lire : ce qu'ils disent manque ici} */
+    public int unreadable() {
+        return rows.unreadable();
+    }
+
     public List<Notice> problems() {
         return rows.problems();
     }

@@ -81,6 +81,11 @@ public final class RegionRegistry {
         onChange = Objects.requireNonNull(listener, "listener");
     }
 
+    /** {@return combien d'enregistrements restent sur le disque sans qu'on sache les lire : ce qu'ils disent manque ici} */
+    public int unreadable() {
+        return problems.size();
+    }
+
     public List<Notice> problems() {
         return List.copyOf(problems);
     }

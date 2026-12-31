@@ -275,6 +275,11 @@ final class Collisions {
         return watch;
     }
 
+    /** Les choses qu'un mod surveille lui-même ; ce que le profil d'un type guette n'en est pas. */
+    Set<Ref> watched() {
+        return Set.copyOf(watches.keySet());
+    }
+
     private void onServerThread() {
         if (!space.server().isSameThread()) {
             throw new IllegalStateException("Erinium Space services are for the server thread only");

@@ -107,6 +107,11 @@ public final class ZoneRegistry {
         onChange = Objects.requireNonNull(listener, "listener");
     }
 
+    /** {@return combien d'enregistrements restent sur le disque sans qu'on sache les lire : ce qu'ils disent manque ici} */
+    public int unreadable() {
+        return unreadable.size();
+    }
+
     public List<Notice> problems() {
         List<Notice> problems = new ArrayList<>(unreadable);
         for (ZoneRecord zone : zones.values()) {

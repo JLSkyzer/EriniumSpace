@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -44,6 +45,8 @@ public final class ObjectRegistry {
     private final NavigableMap<Double, Set<UUID>> expiries = new TreeMap<>();
     /** Par secteur, ceux qu'un remplisseur y a mis, où qu'ils soient allés depuis. */
     private final Map<SectorKey, Set<UUID>> bySector = new HashMap<>();
+    /** Par objet, ceux qui sont accrochés à lui. */
+    private final Map<Ref, Set<UUID>> carried = new HashMap<>();
     private final List<Notice> problems = new ArrayList<>();
     private Consumer<UUID> onChange = id -> {
     };
@@ -62,6 +65,11 @@ public final class ObjectRegistry {
                 }
             });
         }
+    }
+
+    /** {@return combien d'enregistrements restent sur le disque sans qu'on sache les lire : ce qu'ils disent manque ici} */
+    public int unreadable() {
+        return problems.size();
     }
 
     public List<Notice> problems() {
@@ -91,6 +99,11 @@ public final class ObjectRegistry {
     /** Ce qu'un remplisseur a mis dans ce secteur et qui existe encore, où que ce soit maintenant. */
     public List<FreeObject> madeIn(SectorKey sector) {
         return bySector.getOrDefault(sector, Set.of()).stream().map(objects::get).toList();
+    }
+
+    /** {@return les objets accrochés à cet objet, une copie} */
+    public Set<UUID> carriedBy(Ref object) {
+        return Set.copyOf(carried.getOrDefault(object, Set.of()));
     }
 
     public FreeObject add(FreeObject object) {
@@ -162,6 +175,10 @@ public final class ObjectRegistry {
         if (object.origin() != null) {
             bySector.computeIfAbsent(object.origin().sector(), ignored -> new LinkedHashSet<>()).add(object.id());
         }
+        Ref around = object.anchor().around();
+        if (around.kind().equals(Ref.OBJECT)) {
+            carried.computeIfAbsent(around, ignored -> new HashSet<>()).add(object.id());
+        }
     }
 
     private void unindex(FreeObject object) {
@@ -177,6 +194,13 @@ public final class ObjectRegistry {
             made.remove(object.id());
             if (made.isEmpty()) {
                 bySector.remove(object.origin().sector());
+            }
+        }
+        Set<UUID> hanging = carried.get(object.anchor().around());
+        if (hanging != null) {
+            hanging.remove(object.id());
+            if (hanging.isEmpty()) {
+                carried.remove(object.anchor().around());
             }
         }
     }

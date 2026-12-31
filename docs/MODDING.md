@@ -1599,7 +1599,8 @@ public final class Rocks implements SectorFiller {
 
     /** Asked for every sector around everyone who moves: answer fast. */
     public boolean fills(SectorKey sector, MinecraftServer server) {
-        return sector.frame().equals(Ref.body(new Id("mymod", "ringed"))) && Math.abs(sector.y()) <= 1;
+        return sector.frame().equals(Ref.body(new Id("mymod", "ringed"))) && Math.abs(sector.y()) <= 1
+                && SpaceApi.require(server).sectors().dominates(sector);
     }
 
     public void fill(SectorContext context) {
@@ -1624,14 +1625,38 @@ event.sectorFiller(new Rocks());   // RegisterSpaceEvent
 - **Same seed, same content.** `context.seed()` depends on the seed of the universe, the sector and the filler only.
 - **Whose grid.** Someone fills the sectors around them in the grid of the body that dominates where they are, or of the system
   if none does: `space.sectors().at(position)` says which one a place is in. At the edge of the reach of a body, a sector of its
-  grid and one of the system's may cover the same place: `fills` chooses. A moon passing by wakes the sectors it already has,
-  without making new ones.
-- What was made stays for good. With `sectors.reclaimUntouchedHours`, a sector nobody came back to is taken back whole, but
-  never if one of its objects was changed or removed by anything but the filler, if something is anchored to one of them
-  (object, vessel, region, zone, event, viewpoint, hold), if an event is going on there, if a mod cancels `ObjectRemoveEvent`,
-  or if `SectorFiller.mayReclaim` says no. It is then filled again the next time someone comes.
-- What you make in `fill` other than with `context.spawn` (a vessel, a zone) is undone with the rest if it throws, but does
-  not belong to the sector: taking it back is up to you.
+  grid and one of the system's may cover the same place. `dominates(sector)` says whether the frame of a sector dominates at its
+  middle: a filler that asks it, as above, does not make a place twice, but for the cubes that cross that edge. A moon passing by
+  wakes the sectors it already has, without making new ones; they are looked for every 10 ticks.
+- **What `fill` makes without `context.spawn`** (a vessel, a zone) is undone with the rest if it throws, but does not belong to
+  the sector: it stays when the sector is taken back, and the next `fill` makes a second one. Give it a name you can look for,
+  or answer `false` in `mayReclaim`.
+
+**Taking it back.** What was made stays for good, unless `sectors.reclaimUntouchedHours` is on. A sector nobody came back to is
+then taken back whole, and filled again the next time someone comes. The engine keeps it by itself:
+
+- if one of its objects was changed or removed by anything but the filler, or is near someone now;
+- if something is anchored to one of them: an object, a vessel (where it is, goes or comes from), a region, a zone, an event that
+  is on, planned, or that a chain or a scenario will start there, the viewpoint of a player, a hold, a `ProximityWatch`;
+- if an event is going on there, or somewhere in its system that nobody can tell because its law fails;
+- if the mod of a filler, or of one of the objects, is missing;
+- and no sector at all is taken back while a record of the save cannot be read. `/space sector info` tells which.
+
+It cannot know what your own tables say, nor what a motion law of yours looks at. For these, any mod may answer the one question
+asked for the whole sector, after `SectorFiller.mayReclaim`:
+
+```java
+@SubscribeEvent
+public static void keep(SectorReclaimEvent event) {
+    if (event.objects().stream().anyMatch(object -> claims.contains(object.id()))) {
+        event.setCanceled(true);   // everything stays; asked again at the next search
+    }
+}
+```
+
+**Forgetting an object.** Drop what you keep about a free object in `ObjectRemovedEvent`: it comes once for each object, whatever
+took it away (`cause()`: a mod, its lifetime, its sector), once it is really gone. `ObjectRemoveEvent` comes before, may still
+be cancelled by another mod, and is not sent for a sector taken back.
 
 **Keeping a place active with nobody there.** A hold follows a thing, whatever the radius:
 

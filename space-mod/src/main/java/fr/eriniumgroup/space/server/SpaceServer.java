@@ -95,7 +95,7 @@ public final class SpaceServer {
     private final LiveUniverse universe;
     private final ApiImpl api;
     private final OwnershipImpl ownership;
-    private final ObjectServiceImpl objects;
+    private ObjectServiceImpl objects;
     private final Places places;
     private final MotionCache laws;
     private IndexFeeder feeder;
@@ -382,6 +382,12 @@ public final class SpaceServer {
         return objects;
     }
 
+    /** Comme un redémarrage pour les objets libres : relus de la sauvegarde. */
+    public void restartObjects() {
+        objects = new ObjectServiceImpl(this);
+        feeder.forget();
+    }
+
     Places places() {
         return places;
     }
@@ -661,7 +667,22 @@ public final class SpaceServer {
         sectors = new SectorServiceImpl(this, saved, fillers);
     }
 
-    /** Regarde quels secteurs reprendre sans attendre la prochaine minute, pour les essais. */
+    /**
+     * Le même, avec la sauvegarde du serveur et ce que les secteurs font au plus en un tick, pour les essais.
+     *
+     * @param perTick les secteurs demandés à un mod, et les choses regardées pour en reprendre
+     */
+    public void restartSectors(int perTick) {
+        sectors.stop();
+        sectors = new SectorServiceImpl(this, perTick);
+    }
+
+    /** Combien de choses la reprise des secteurs a regardées depuis leur démarrage, pour les essais. */
+    public long reclaimLooked() {
+        return sectors.reclaimLooked();
+    }
+
+    /** Cherche les secteurs à reprendre sans attendre la prochaine fois, pour les essais. */
     public void reclaimSectors() {
         sectors.reclaimNow();
     }

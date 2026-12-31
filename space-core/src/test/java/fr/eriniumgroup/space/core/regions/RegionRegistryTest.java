@@ -13,7 +13,9 @@ import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.RecordStore;
+import fr.eriniumgroup.space.core.storage.Transaction;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -99,6 +101,11 @@ class RegionRegistryTest {
         assertEquals(kept.withAnchor(new Anchor(kept.anchor().around(),
                 new Motion(Motion.FIXED, "{}", 0))), back);
         assertEquals(1, open(RecordStore.open(dir)).due(50).size());
+        RecordStore.open(dir).commit(new Transaction().put(new Key("regions", "0", new UUID(0, 1).toString()),
+                new byte[] {0, 0, 0, 99}));
+        RegionRegistry partly = open(RecordStore.open(dir));
+        assertEquals(1, partly.unreadable());
+        assertEquals(1, partly.all().size());
     }
 
     @Test

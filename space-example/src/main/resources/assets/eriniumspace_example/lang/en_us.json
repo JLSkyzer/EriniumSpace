@@ -224,6 +224,7 @@
   "eriniumspace.command.sector.content": "filled by %1$s; %2$s object(s) of it left; %3$s",
   "eriniumspace.command.sector.touched": "changed since, never taken back",
   "eriniumspace.command.sector.untouched": "nobody changed it",
+  "eriniumspace.command.sector.unreadable": "nothing is taken back while these records cannot be read: %1$s",
   "eriniumspace.command.stats.sectors": "filled sectors: %1$s; works waiting: %2$s",
   "eriniumspace.command.word.none": "none",
   "eriniumspace.command.word.absent": "absent",

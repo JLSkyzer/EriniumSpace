@@ -27,12 +27,12 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 | `api.clock` | The rule for universe time when a server resumes | `ShapeCheck` (compile check only) |
 | `api.dimensions` | The day, the weather and the seed of each world, and worlds created during play (create, unload, load, remove, at the end of the tick): `LevelClock`, `LevelWeather`, `DimensionService` | `ShapeCheck` |
 | `api.environment` | Gravity, air, temperature, radiation at any block or point (`EnvironmentService`, `EnvironmentProvider`, the data of a body `BodyEnvironment`), sealed volumes and their own values (`VolumeService`, `AirtightRule`, `VolumeEvent`) | gametests (`EnvironmentGameTests`, `VolumeGameTests`) |
-| `api.event` | Forge events of the engine, cancelable before anything changes | `server.Shuttles`, `server.Areas`, `server.Events` |
+| `api.event` | Forge events of the engine, cancelable before anything changes; `ObjectRemovedEvent` tells afterwards | `server.Shuttles`, `server.Areas`, `server.Events` |
 | `api.objects` | Free objects in space: debris, probes | `server.Commands` (probes) |
 | `api.ownership` | Who owns vehicles, objects and regions, and what each may do | `server.Areas`, `server.Shuttles` |
 | `api.regions` | Protected boxes with rules and, for some, a place in space | `server.Stations`, `server.Sites`, `server.Areas` |
 | `api.scheduling` | Saved tasks at universe time. Declared, not provided yet (lot 6) | `ShapeCheck` |
-| `api.sectors` | The cubes space is cut into around every body: which are active near someone (`SectorService`, `SectorHold`, `SectorStateEvent`), and what a mod puts in them the first time someone comes (`SectorFiller`) | gametests (`SectorGameTests`) |
+| `api.sectors` | The cubes space is cut into around every body: which are active near someone (`SectorService`, `SectorHold`, `SectorStateEvent`), what a mod puts in them the first time someone comes (`SectorFiller`), and the question asked before it is taken back (`SectorReclaimEvent`) | gametests (`SectorGameTests`) |
 | `api.spaceevents` | What happens in the universe: comet, storm, wreck | `server.Events`, `server.Sites` |
 | `api.spatial` | Searching space: everything in a ball, a box or along a line, the nearest thing, what blocks a line (`SpatialService`, `SpatialQuery`); what a thing is made of (`PhysicalProfile`, given by its type or changed by a `PhysicalProfileRule`); what meets what and what comes near (`CollisionRule`, `CollisionResponse`, `ProximityWatch`), and giving a velocity | gametests (`SpatialGameTests`, `CollisionGameTests`) |
 | `api.storage` | Tables for a mod's data, saved with the engine's guarantees | gametests (`ApiGameTests`), `ShapeCheck` |

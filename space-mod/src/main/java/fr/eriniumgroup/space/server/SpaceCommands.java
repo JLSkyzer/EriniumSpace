@@ -50,6 +50,7 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -417,6 +418,11 @@ public final class SpaceCommands {
             reply(context, Say.of("sector.content", "filled by %1$s; %2$s object(s) of it left; %3$s", sector.filledBy(),
                     sector.objects().size(), sector.touched() ? Say.of("sector.touched", "changed since, never taken back")
                             : Say.of("sector.untouched", "nobody changed it")));
+        }
+        Map<String, Integer> unreadable = space.sectors().unreadableRecords();
+        if (!unreadable.isEmpty()) {
+            reply(context, Say.of("sector.unreadable", "nothing is taken back while these records cannot be read: %1$s",
+                    SectorReclaim.said(unreadable)));
         }
         return 1;
     }
