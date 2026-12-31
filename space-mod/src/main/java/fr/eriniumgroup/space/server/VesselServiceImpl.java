@@ -77,6 +77,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import fr.eriniumgroup.space.core.fleet.Passage;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -308,8 +309,13 @@ final class VesselServiceImpl implements VesselService {
         return selfPlaced.contains(id);
     }
 
-    boolean anySelfPlaced() {
-        return !selfPlaced.isEmpty();
+    /** Ceux de ces véhicules qui peuvent bouger sans que rien ne l'écrive : en vol, c'est le moteur qui les place. */
+    void selfPlaced(Consumer<Ref> each) {
+        for (UUID id : selfPlaced) {
+            if (fleet.get(id).filter(vessel -> vessel.state() instanceof VesselState.Flying).isEmpty()) {
+                each.accept(Ref.vessel(id));
+            }
+        }
     }
 
     /** {@return les corps chargés et valides, par véhicule} */

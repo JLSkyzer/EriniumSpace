@@ -316,9 +316,31 @@ public final class AxionBridge {
         return under;
     }
 
-    /** {@return vrai si la place de ce corps est celle que le moteur calcule, sans rien demander à un mod} */
+    /**
+     * {@return vrai si la place de ce corps est celle que le moteur calcule, sans rien demander à un mod} L'habillage
+     * d'un mod n'y change rien, sauf s'il répond lui-même à {@code pose()}.
+     */
     public static boolean placedByEngine(VesselBody body) {
-        return body instanceof AxionBody;
+        if (!(body instanceof PilotableBody pilotable) || !(bare(pilotable) instanceof AxionBody)) {
+            return false;
+        }
+        PilotableBody under = pilotable;
+        while (under instanceof ForwardingPilotableBody dressed) {
+            if (!forwardsPose(dressed.getClass())) {
+                return false;
+            }
+            under = dressed.delegate();
+        }
+        return true;
+    }
+
+    private static boolean forwardsPose(Class<?> dress) {
+        try {
+            return dress.getMethod("pose").getDeclaringClass() == ForwardingPilotableBody.class;
+        } catch (NoSuchMethodException | LinkageError e) {
+            // Dans le doute, il est interrogé : cela ne coûte que du temps.
+            return false;
+        }
     }
 
     /** {@return vrai si ce corps est un engin d'AxionEngine dont la traînée se règle} */

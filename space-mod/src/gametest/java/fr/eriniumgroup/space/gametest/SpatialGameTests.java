@@ -13,12 +13,15 @@ import fr.eriniumgroup.space.api.spatial.PhysicalProfileRule;
 import fr.eriniumgroup.space.api.spatial.SpatialQuery;
 import fr.eriniumgroup.space.api.spatial.SpatialService;
 import fr.eriniumgroup.space.api.storage.Durability;
+import fr.eriniumgroup.space.api.vessels.ForwardingPilotableBody;
+import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
 import fr.eriniumgroup.space.api.vessels.VesselType;
 import fr.eriniumgroup.space.api.zones.Zone;
 import fr.eriniumgroup.space.api.zones.ZoneShapes;
+import fr.eriniumgroup.space.bridge.axion.AxionBridge;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
@@ -55,6 +58,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -75,9 +79,14 @@ public final class SpatialGameTests {
     private static final Id WANDERING = new Id(EriniumSpace.ID, "test_wandering");
     /** Une loi de mod dont la place change quand l'essai le veut, et qui ne dit sa vitesse que s'il le veut. */
     private static final Id JUMPING = new Id(EriniumSpace.ID, "test_jumping");
+    /** Une loi de mod qui tourne sa chose avec le repère, à cent mètres de lui. */
+    private static final Id BOLTED = new Id(EriniumSpace.ID, "test_bolted");
+    private static final Vec3d ARM = new Vec3d(100, 0, 0);
     private static final Id BRITTLE = new Id(EriniumSpace.ID, "test_brittle_index");
     private static final Id FIRST_RULE = new Id(EriniumSpace.ID, "test_first_profile");
     private static final Id LAST_RULE = new Id(EriniumSpace.ID, "test_last_profile");
+    /** Une règle qui ne sait dire ni sa place ni son nom quand l'essai le veut. */
+    private static final Id FAILING_RULE = new Id(EriniumSpace.ID, "test_failing_profile");
     private static final Id HOME = new Id(EriniumSpace.ID, "home");
     private static final Id CELLS = new Id(EriniumSpace.ID, "test");
 
@@ -90,7 +99,13 @@ public final class SpatialGameTests {
     private static double jump;
     private static Quat turn = Quat.IDENTITY;
     private static double speed = Double.POSITIVE_INFINITY;
-    private static boolean brittle;
+    /** Combien de fois cette loi a été calculée. */
+    private static int jumps;
+    /** Ce qui ne marche pas dans l'index et dans la règle d'essai ; vide : tout marche. */
+    private static String brittle = "";
+    private static String failing = "";
+    /** Où dit être l'engin dont l'habillage donne lui-même la place. */
+    private static SpacePos astray;
 
     private SpatialGameTests() {
     }
@@ -104,6 +119,9 @@ public final class SpatialGameTests {
 
             @Override
             public double radius(SpaceObject object) {
+                if (object.data().contains("Unsized")) {
+                    throw new IllegalStateException("this size is broken on purpose");
+                }
                 return object.data().getDouble("Radius");
             }
 
@@ -131,8 +149,11 @@ public final class SpatialGameTests {
 
             @Override
             public Function<MotionContext, Pose> read(Anchor anchor) {
-                return context -> context.poseOf(anchor.around()).map(around -> new Pose(around.position()
-                        .plus(new Vec3d(jump, 0, 0)), turn, Vec3d.ZERO, Vec3d.ZERO)).orElse(null);
+                return context -> {
+                    jumps++;
+                    return context.poseOf(anchor.around()).map(around -> new Pose(around.position()
+                            .plus(new Vec3d(jump, 0, 0)), turn, Vec3d.ZERO, Vec3d.ZERO)).orElse(null);
+                };
             }
 
             @Override
@@ -140,8 +161,70 @@ public final class SpatialGameTests {
                 return speed;
             }
         });
+        event.motionType(new MotionType() {
+            @Override
+            public Id id() {
+                return BOLTED;
+            }
+
+            @Override
+            public Function<MotionContext, Pose> read(Anchor anchor) {
+                return context -> context.poseOf(anchor.around()).map(around -> new Pose(around.position()
+                        .plus(around.orientation().rotate(ARM)), around.orientation(), Vec3d.ZERO, Vec3d.ZERO))
+                        .orElse(null);
+            }
+
+            @Override
+            public double maxSpeed(Motion motion) {
+                return 0;
+            }
+
+            @Override
+            public DistanceRange distance(Motion motion) {
+                return motion.params().contains("told") ? new DistanceRange(ARM.length(), ARM.length())
+                        : DistanceRange.ANY;
+            }
+        });
+        event.pilotableBodyDecorator(new Id(EriniumSpace.ID, "test_spatial_decorator"), (vessel, body) ->
+                vessel.data().contains("Dressed") ? new ForwardingPilotableBody(body) {
+                } : !vessel.data().contains("Astray") ? body : new ForwardingPilotableBody(body) {
+                    @Override
+                    public Pose pose() {
+                        return astray == null ? super.pose() : Pose.at(astray);
+                    }
+                });
         event.physicalProfile(rule(LAST_RULE, 10, LAST));
         event.physicalProfile(rule(FIRST_RULE, -10, FIRST));
+        event.physicalProfile(new PhysicalProfileRule() {
+            @Override
+            public Id id() {
+                check("id");
+                return FAILING_RULE;
+            }
+
+            @Override
+            public int priority() {
+                check("priority");
+                return 0;
+            }
+
+            @Override
+            public PhysicalProfile profile(Ref ref, PhysicalProfile current) {
+                return current;
+            }
+
+            @Override
+            public String toString() {
+                check("name");
+                return "the failing rule";
+            }
+
+            private void check(String what) {
+                if (failing.equals(what) || !failing.isEmpty() && what.equals("name")) {
+                    throw new IllegalStateException("this rule has no " + what + " on purpose");
+                }
+            }
+        });
         event.spatialIndex(new SpatialIndexFactory() {
             @Override
             public Id id() {
@@ -212,8 +295,8 @@ public final class SpatialGameTests {
     private static final class Brittle implements SpatialIndex {
         private final SpatialIndex real = FrameIndex.FACTORY.create();
 
-        private void check() {
-            if (brittle) {
+        private void check(String what) {
+            if (brittle.equals(what)) {
                 throw new IllegalStateException("this index is broken on purpose");
             }
         }
@@ -235,18 +318,22 @@ public final class SpatialGameTests {
 
         @Override
         public int size() {
+            check("size");
             return real.size();
         }
 
         @Override
         public void near(SpacePos centre, double radius, Frames frames, Consumer<Ref> found) {
-            check();
+            check("search");
             real.near(centre, radius, frames, found);
+            if (brittle.equals("nothing")) {
+                found.accept(null);
+            }
         }
 
         @Override
         public void along(SpacePos from, Vec3d motion, double radius, Frames frames, Consumer<Ref> found) {
-            check();
+            check("search");
             real.along(from, motion, radius, frames, found);
         }
     }
@@ -319,6 +406,15 @@ public final class SpatialGameTests {
         Ref track(Vessel ship) {
             left.add(() -> space.vessels().remove(ship.id()));
             return ship.ref();
+        }
+
+        /** Un véhicule qu'un corps de mod place où dit {@link #WHERE}. */
+        Ref wanderer() {
+            BlockPos here = helper.absolutePos(BlockPos.ZERO);
+            Ref ship = track(space.vessels().request(WANDERING).landed(HOME, Surface.MAIN, new WorldPos(
+                    new Id("minecraft", "overworld"), new Vec3d(here.getX(), 200, here.getZ()), Quat.IDENTITY)).create());
+            check(space.vessels().bodyOf(UUID.fromString(ship.key())).isPresent(), "no body in the world");
+            return ship;
         }
 
         Ref region(Anchor at) {
@@ -629,10 +725,7 @@ public final class SpatialGameTests {
     @GameTest(template = "empty", batch = "spatialWild")
     public static void whatMovesWithoutTellingIsFoundWhereItIs(GameTestHelper helper) {
         try (Sky sky = new Sky(helper, "wild")) {
-            Ref ship = sky.track(sky.space.vessels().request(WANDERING).landed(HOME, Surface.MAIN, new WorldPos(
-                    new Id("minecraft", "overworld"), new Vec3d(helper.absolutePos(net.minecraft.core.BlockPos.ZERO).getX(),
-                            200, helper.absolutePos(net.minecraft.core.BlockPos.ZERO).getZ()), Quat.IDENTITY)).create());
-            sky.check(sky.space.vessels().bodyOf(id(ship)).isPresent(), "no body in the world");
+            Ref ship = sky.wanderer();
             Ref towed = sky.object(TestDeclarations.PROBE, new Anchor(ship, Motion.fixed(0, 5, 0)), new CompoundTag());
             jump = 5e6;
             Ref jumper = sky.object(TestDeclarations.PROBE, new Anchor(Ref.system(sky.system), new Motion(JUMPING, "{}")),
@@ -645,6 +738,131 @@ public final class SpatialGameTests {
                 sky.same(List.of(jumper), sky.within(sky.at(5e6, 0, 0), 10), "the other one");
             }
             jump = 0;
+        }
+        helper.succeed();
+    }
+
+    /** Une loi ne dit qu'une place par instant ; seul un corps de mod peut bouger d'une recherche à l'autre. */
+    @GameTest(template = "empty", batch = "spatialWild")
+    public static void onlyACraftThatPlacesItselfIsAskedAtEachSearch(GameTestHelper helper) {
+        try (Sky sky = new Sky(helper, "asked_again")) {
+            Ref ship = sky.wanderer();
+            WHERE.put(id(ship), sky.origin);
+            jump = 5e6;
+            for (int i = 0; i < 20; i++) {
+                sky.object(TestDeclarations.PROBE, new Anchor(Ref.system(sky.system), new Motion(JUMPING, "{}")),
+                        new CompoundTag());
+            }
+            sky.same(List.of(ship), sky.within(sky.origin, 10), "at first");
+            int before = jumps;
+            long work = SpaceServer.get().spatialWork();
+            for (int i = 1; i <= 10; i++) {
+                SpacePos there = sky.at(0, i * 1e6, 0);
+                WHERE.put(id(ship), there);
+                sky.same(List.of(ship), sky.within(there, 10), "where its body says");
+            }
+            sky.same(before, jumps, "laws read by searches elsewhere in the same tick");
+            work = SpaceServer.get().spatialWork() - work;
+            sky.check(work <= 50, "ten searches of one ship asked " + work + " things");
+        } finally {
+            jump = 0;
+        }
+        helper.succeed();
+    }
+
+    /** En vol, le moteur sait où est un engin : son corps, même celui d'un mod, n'est pas redemandé à chaque recherche. */
+    @GameTest(template = "empty", batch = "spatialFlying", timeoutTicks = 800)
+    public static void aFlyingCraftIsNotAskedAgain(GameTestHelper helper) {
+        FlightGameTests.Sky zone = new FlightGameTests.Sky(helper, 22);
+        UUID id = zone.craft(TestDrone.TYPE);
+        helper.startSequence()
+                .thenExecute(() -> zone.fly(id, zone.offset(0)))
+                .thenWaitUntil(() -> {
+                    zone.force(id);
+                    helper.assertTrue(zone.vessels.bodyOf(id).isPresent(), "no drone yet");
+                })
+                .thenExecute(() -> {
+                    try (Sky sky = new Sky(helper, "flying")) {
+                        sky.point(0, 0, 0);
+                        sky.check(!AxionBridge.placedByEngine(zone.vessels.bodyOf(id).orElseThrow()), "not the body of a mod");
+                        SpacePos there = sky.space.poseOf(Ref.vessel(id)).orElseThrow().position();
+                        sky.check(sky.within(there, 1).contains(Ref.vessel(id)), "lost in flight");
+                        sky.within(sky.at(1e6, 0, 0), 10);
+                        long work = SpaceServer.get().spatialWork();
+                        sky.within(sky.at(1e6, 0, 0), 10);
+                        sky.same(1L, SpaceServer.get().spatialWork() - work, "asked by a search elsewhere: its system only");
+                    } finally {
+                        zone.close();
+                    }
+                })
+                .thenSucceed();
+    }
+
+    /** L'habillage d'un mod ne change rien à qui place un engin d'AxionEngine, sauf s'il donne lui-même sa place. */
+    @GameTest(template = "empty", batch = "spatialBodies", timeoutTicks = 800)
+    public static void aDressedCraftOfTheEngineIsPlacedByTheEngine(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        AxionBodyGameTests.Site site = new AxionBodyGameTests.Site(helper, 41);
+        List<Ref> ships = new ArrayList<>();
+        helper.startSequence()
+                .thenWaitUntil(site::loaded)
+                .thenExecute(() -> {
+                    site.floor();
+                    for (String dress : List.of("Dressed", "Astray")) {
+                        CompoundTag data = new CompoundTag();
+                        data.putBoolean(dress, true);
+                        Vessel ship = site.vessels.request(TestDeclarations.CRAFT).at(Destination.orbit(HOME)).data(data)
+                                .create();
+                        ships.add(ship.ref());
+                        site.vessels.land(ship.id(), HOME, Surface.MAIN, site.at(15 * (ships.size() - 1)));
+                    }
+                })
+                .thenWaitUntil(() -> ships.forEach(ship -> helper.assertTrue(site.vessels.bodyOf(id(ship))
+                        .filter(body -> body instanceof PilotableBody craft && !craft.seats().isEmpty()).isPresent(),
+                        "no craft yet")))
+                .thenExecute(() -> {
+                    try (Sky sky = new Sky(helper, "dressed")) {
+                        List<VesselBody> bodies = ships.stream().map(ship -> site.vessels.bodyOf(id(ship)).orElseThrow())
+                                .toList();
+                        sky.check(bodies.stream().allMatch(ForwardingPilotableBody.class::isInstance), "not dressed");
+                        sky.check(AxionBridge.placedByEngine(bodies.get(0)), "a plain dress places its craft");
+                        sky.check(!AxionBridge.placedByEngine(bodies.get(1)), "a dress that gives a place is not asked");
+                        SpacePos ground = sky.space.poseOf(ships.get(0)).orElseThrow().position();
+                        sky.check(sky.within(ground, 10).containsAll(ships), "where both landed");
+                        astray = sky.at(3, 0, 0);
+                        sky.same(List.of(ships.get(1)), sky.within(sky.origin, 10), "where its dress says");
+                        sky.check(!sky.within(ground, 10).contains(ships.get(1)), "found where it landed");
+                    } finally {
+                        astray = null;
+                        ships.forEach(ship -> site.vessels.remove(id(ship)));
+                        site.close();
+                    }
+                })
+                .thenSucceed();
+    }
+
+    /** Un vaisseau fait demi-tour : ce qu'une loi de mod boulonne à sa coque est de l'autre côté. */
+    @GameTest(template = "empty", batch = "spatial")
+    public static void whatALawBoltsToACraftTurnsWithIt(GameTestHelper helper) {
+        try (Sky sky = new Sky(helper, "bolted")) {
+            Ref ship = sky.track(sky.space.vessels().request(TestDeclarations.SHIP).free(sky.fixed(0, 0, 0)).create());
+            Ref silent = sky.object(TestDeclarations.PROBE, new Anchor(ship, new Motion(BOLTED, "{}")), new CompoundTag());
+            Ref telling = sky.object(TestDeclarations.PROBE, new Anchor(ship, new Motion(BOLTED, "{\"told\":1}")),
+                    new CompoundTag());
+            Ref next = sky.object(TestDeclarations.PROBE, new Anchor(silent, new Motion(BOLTED, "{\"told\":1}")),
+                    new CompoundTag());
+            Set<Ref> both = Set.of(silent, telling);
+            for (int i = 0; i < 4; i++) {
+                double side = i % 2 == 0 ? 1 : -1;
+                sky.space.vessels().drive(id(ship), new Pose(sky.origin, Quat.axisAngle(new Vec3d(0, 1, 0), i * Math.PI),
+                        Vec3d.ZERO, Vec3d.ZERO));
+                sky.near(side * 100, sky.space.poseOf(silent).orElseThrow().position().relativeTo(sky.origin).x(), "its law");
+                sky.same(both, Set.copyOf(sky.within(sky.at(side * 100, 0, 0), 1)), "after turn " + i);
+                sky.same(List.of(next), sky.within(sky.at(side * 200, 0, 0), 1), "what the first one carries, turn " + i);
+                sky.same(List.of(), sky.within(sky.at(side * -100, 0, 0), 1), "where they were, turn " + i);
+            }
         }
         helper.succeed();
     }
@@ -758,6 +976,49 @@ public final class SpatialGameTests {
             sky.same(List.of(ball), asked, "asked once, whatever the star becomes");
         }
         helper.succeed();
+    }
+
+    /** Des plus proches seulement : ce que le filtre rapproche en route passe devant, comme dans une recherche entière. */
+    @GameTest(template = "empty", batch = "spatial")
+    public static void whatAFilterBringsCloserComesFirst(GameTestHelper helper) {
+        try (Sky sky = new Sky(helper, "closer")) {
+            Ref first = sky.point(900, 0, 0);
+            Ref second = sky.point(5000, 0, 0);
+            List<Hit> hits = sky.spatial.find(SpatialQuery.sphere(sky.origin, 1e6).limit(2).filter(ref -> {
+                if (ref.equals(first)) {
+                    sky.space.objects().move(id(second), sky.fixed(100, 0, 0));
+                }
+                return true;
+            }));
+            sky.same(List.of(second, first), refs(hits), "from the nearest to the furthest");
+            sky.near(100, hits.get(0).distance(), "its new distance");
+        }
+        helper.succeed();
+    }
+
+    /** Un moteur qui sert à tout sauf à chercher ne range rien ; une zone ou deux n'y changent rien. */
+    @GameTest(template = "empty", batch = "spatialAwake", timeoutTicks = 200)
+    public static void anAwakeEngineSortsNothingUntilAsked(GameTestHelper helper) {
+        SpaceServer.get().restartSpatial();
+        Sky sky = new Sky(helper, "awake");
+        sky.star(100);
+        sky.point(500, 0, 0);
+        sky.ship(Destination.orbit(sky.id("star")));
+        helper.startSequence()
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    sky.check(!SpaceServer.dormant(), "the engine sleeps");
+                    sky.same(0, SpaceServer.spatialSize(), "things sorted while nobody asks");
+                    sky.zone(sky.fixed(0, 0, 0), 1e6);
+                })
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    sky.same(0, SpaceServer.spatialSize(), "things sorted for one zone");
+                    sky.space.spatial().within(sky.origin, 1, ref -> true);
+                    sky.check(SpaceServer.spatialSize() >= 4, "a search sorted " + SpaceServer.spatialSize() + " things");
+                    sky.close();
+                })
+                .thenSucceed();
     }
 
     // Les lots abandonnés
@@ -918,6 +1179,102 @@ public final class SpatialGameTests {
         helper.succeed();
     }
 
+    /** Une forme n'est lue qu'une fois par profil : son rayon qui lève ensuite ne fait pas oublier la chose. */
+    @GameTest(template = "empty", batch = "spatial")
+    public static void aShapeThatThrowsLaterDoesNotHideItsThing(GameTestHelper helper) {
+        try (Sky sky = new Sky(helper, "once")) {
+            Ref box = sky.box(sky.fixed(100, 0, 0), 10, 1, 1);
+            int[] asked = {0};
+            SpaceShape real = SpaceShapes.box(new Vec3d(10, 1, 1));
+            LAST.put(box, current -> current.toBuilder().shape(new SpaceShape() {
+                @Override
+                public double radius() {
+                    if (asked[0]++ > 0) {
+                        throw new IllegalStateException("this shape is broken on purpose");
+                    }
+                    return real.radius();
+                }
+
+                @Override
+                public List<Part> parts() {
+                    return real.parts();
+                }
+            }).build());
+            sky.spatial.refresh(box);
+            sky.same(List.of(box), sky.within(sky.at(100, 0, 0), 5), "at its place");
+        }
+        helper.succeed();
+    }
+
+    /** Une règle qui ne sait pas dire sa place ou son nom est écartée une fois ; le reste est rangé, les autres passent. */
+    @GameTest(template = "empty", batch = "spatialRules")
+    public static void aRuleWithoutAPlaceIsLeftAside(GameTestHelper helper) {
+        for (String what : List.of("priority", "id")) {
+            failing = what;
+            // Les règles sont mises en ordre au démarrage : c'est là que la fautive se fait dire.
+            try (Logs logs = new Logs()) {
+                SpaceServer.get().restartSpatial();
+                aRuleWithoutItsPlace(helper, what);
+                helper.assertTrue(logs.count("this rule has no " + what + " on purpose") == 1,
+                        "said " + logs.count("this rule has no " + what + " on purpose") + " times instead of once");
+            } finally {
+                failing = "";
+                SpaceServer.get().restartSpatial();
+            }
+        }
+        helper.succeed();
+    }
+
+    private static void aRuleWithoutItsPlace(GameTestHelper helper, String what) {
+        try (Sky sky = new Sky(helper, "no_" + what)) {
+            List<Ref> balls = new ArrayList<>();
+            for (int i = 1; i <= 20; i++) {
+                balls.add(sky.ball(sky.fixed(10 * i, 0, 0), 1));
+            }
+            FIRST.put(balls.get(0), current -> current.toBuilder().mass(7).build());
+            LAST.put(balls.get(0), current -> current.toBuilder().mass(current.mass() * 2).build());
+            sky.same(balls, sky.within(sky.origin, 1000), "without its " + what);
+            sky.near(14, sky.spatial.profile(balls.get(0)).mass(), "what the other rules say");
+        }
+    }
+
+    /** Un mod dont la règle, le profil, la taille ou la forme lève pour chacune de ses choses : c'est dit une fois. */
+    @GameTest(template = "empty", batch = "spatialRules")
+    public static void whatFailsForEachThingIsSaidOnce(GameTestHelper helper) {
+        SpaceServer.get().restartSpatial();
+        try (Logs logs = new Logs(); Sky sky = new Sky(helper, "said_once")) {
+            List<Ref> all = new ArrayList<>();
+            for (int i = 1; i <= 30; i++) {
+                CompoundTag data = new CompoundTag();
+                data.putBoolean("Unsized", true);
+                Ref ref = sky.object(SHAPED, sky.fixed(10 * i, 0, 0), data);
+                all.add(ref);
+                ASKED.put(id(ref), object -> {
+                    throw new IllegalStateException("this type is broken on purpose");
+                });
+                FIRST.put(ref, current -> {
+                    throw new IllegalStateException("this rule is broken on purpose");
+                });
+                LAST.put(ref, current -> current.toBuilder().shape(new SpaceShape() {
+                    @Override
+                    public double radius() {
+                        return 1;
+                    }
+
+                    @Override
+                    public List<Part> parts() {
+                        throw new IllegalStateException("this shape is broken on purpose");
+                    }
+                }).build());
+            }
+            sky.same(all, sky.within(sky.origin, 1000), "points, for want of better");
+            for (String broken : List.of("type", "rule", "shape", "size")) {
+                sky.same(1, logs.count("this " + broken + " is broken on purpose"), "times its " + broken + " was said");
+            }
+        }
+        helper.succeed();
+    }
+
     @GameTest(template = "empty", batch = "spatial")
     public static void aBodyStaysABall(GameTestHelper helper) {
         try (Sky sky = new Sky(helper, "round")) {
@@ -941,16 +1298,22 @@ public final class SpatialGameTests {
                 .thenWaitUntil(() -> helper.assertTrue(Settings.settled(), "settings"))
                 .thenIdle(2)
                 .thenExecute(() -> {
-                    SpaceServer.get().restartSpatial();
-                    try (Sky sky = new Sky(helper, "brittle")) {
-                        Ref point = sky.point(1, 0, 0);
-                        sky.same(List.of(point), sky.within(sky.origin, 10), "with the index of a mod");
-                        brittle = true;
-                        sky.same(List.of(point), sky.within(sky.origin, 10), "after it broke");
-                        Ref next = sky.point(2, 0, 0);
-                        sky.same(List.of(point, next), sky.within(sky.origin, 10), "from then on");
-                    } finally {
-                        brittle = false;
+                    for (String what : List.of("search", "size", "nothing")) {
+                        SpaceServer.get().restartSpatial();
+                        try (Sky sky = new Sky(helper, "brittle_" + what)) {
+                            Ref point = sky.point(1, 0, 0);
+                            sky.same(List.of(point), sky.within(sky.origin, 10), "with the index of a mod");
+                            brittle = what;
+                            sky.same(List.of(point), sky.within(sky.origin, 10), "after it broke: " + what);
+                            Ref next = sky.point(2, 0, 0);
+                            sky.same(List.of(point, next), sky.within(sky.origin, 10), "from then on: " + what);
+                            sky.same(List.of(point), sky.found(SpatialQuery.sphere(sky.origin, 10).limit(1)),
+                                    "the nearest: " + what);
+                        } catch (IllegalStateException | NullPointerException e) {
+                            helper.fail("the " + what + " of an index went through the engine: " + e);
+                        } finally {
+                            brittle = "";
+                        }
                     }
                     Settings.hold(SpaceConfig.SPATIAL_INDEX, "nothing:here");
                 })
@@ -1048,7 +1411,9 @@ public final class SpatialGameTests {
             Ref near = sky.point(0, 0, 0);
             Ref far = sky.point(9e17, -9e17, 9e17);
             Ref endless = sky.ball(sky.fixed(-9e17, 0, 0), Double.POSITIVE_INFINITY);
-            long start = System.nanoTime();
+            // Ce que coûte une recherche se compte : une durée dépend de ce que fait la machine à côté.
+            sky.within(sky.origin, 1);
+            long work = SpaceServer.get().spatialWork();
             for (double radius : new double[] {Double.POSITIVE_INFINITY, Double.MAX_VALUE, 1e100}) {
                 Set<UUID> all = Set.copyOf(sky.space.objects().within(sky.origin, radius, type -> true).stream()
                         .map(SpaceObject::id).toList());
@@ -1063,8 +1428,9 @@ public final class SpatialGameTests {
             sky.same(Set.of(near, endless), Set.copyOf(sky.found(SpatialQuery.box(Pose.at(sky.origin),
                     new Vec3d(1, 1, 1)))), "a box inside what fills space");
             sky.near(0, sky.spatial.distance(near, endless).orElseThrow(), "distance to what fills space");
-            double millis = (System.nanoTime() - start) / 1e6;
-            sky.check(millis < 1000, "it took " + millis + " ms");
+            sky.check(sky.spatial.nearest(sky.origin, Double.POSITIVE_INFINITY, ref -> false).isEmpty(), "the filter refused");
+            work = SpaceServer.get().spatialWork() - work;
+            sky.check(work <= 100, "twelve searches among three things asked " + work);
             sky.check(throwsA(IllegalArgumentException.class, () -> sky.space.objects().within(sky.origin, -1, type -> true))
                     && throwsA(IllegalArgumentException.class, () -> sky.space.objects().within(sky.origin, Double.NaN,
                     type -> true)), "a radius that is not one");
@@ -1100,6 +1466,77 @@ public final class SpatialGameTests {
             sky.same(List.of(), zones(sky, sky.at(0, 5100.1, 0)), "over the edge");
             sky.space.zones().setShape(id(still), ZoneShapes.sphere(200));
             sky.same(List.of(id(still)), zones(sky, sky.at(0, 5100.1, 0)), "after it grew");
+        }
+        helper.succeed();
+    }
+
+    /** Quelques zones sont regardées une à une, sans ranger tout l'univers pour elles ; au-delà, l'index sert. */
+    @GameTest(template = "empty", batch = "spatialFewZones")
+    public static void aFewZonesSortNothing(GameTestHelper helper) {
+        SpaceServer.get().restartSpatial();
+        try (Sky sky = new Sky(helper, "few_zones")) {
+            sky.star(100);
+            sky.point(500, 0, 0);
+            Ref zone = sky.zone(sky.fixed(0, 0, 0), 50);
+            sky.same(List.of(id(zone)), zones(sky, sky.at(0, 0, 49)), "inside");
+            sky.same(List.of(), zones(sky, sky.at(0, 0, 51)), "outside");
+            sky.same(0, SpaceServer.spatialSize(), "things sorted for one zone");
+            sky.space.storage().batch(Durability.IMMEDIATE, batch -> {
+                for (int i = 1; i <= 200; i++) {
+                    sky.zone(sky.fixed(1000 * i, 0, 0), 50);
+                }
+            });
+            sky.same(List.of(id(zone)), zones(sky, sky.at(0, 0, 49)), "inside, among many");
+            long examined = SpaceServer.get().zonesExamined();
+            sky.same(List.of(id(zone)), zones(sky, sky.at(0, 0, 49)), "inside, again");
+            examined = SpaceServer.get().zonesExamined() - examined;
+            sky.check(examined <= 3, examined + " of 201 zones looked at");
+        }
+        helper.succeed();
+    }
+
+    /** Les zones regardées une à une et celles que trouve l'index sont les mêmes, autour d'un repère qui tourne aussi. */
+    @GameTest(template = "empty", batch = "spatialZonePaths")
+    public static void zonesAreTheSameWithOrWithoutTheIndex(GameTestHelper helper) {
+        SpaceServer.get().restartSpatial();
+        try (Sky sky = new Sky(helper, "zone_paths")) {
+            Ref star = sky.star(100);
+            Ref ship = sky.track(sky.space.vessels().request(TestDeclarations.SHIP).free(sky.fixed(0, 5000, 0)).create());
+            Ref towed = sky.object(TestDeclarations.PROBE, new Anchor(ship, Motion.fixed(300, 0, 40)), new CompoundTag());
+            Motion orbit = Motion.kepler(new OrbitElements(2000, 0.1, 0.3, 0, 0, 1, 1e5));
+            List<Anchor> anchors = List.of(sky.fixed(0, 0, 0), sky.fixed(150, 0, 0), new Anchor(star, orbit),
+                    new Anchor(ship, Motion.fixed(200, 0, 0)), new Anchor(ship, Motion.fixed(0, 0, -260)),
+                    new Anchor(ship, orbit), new Anchor(ship, new Motion(BOLTED, "{}")),
+                    new Anchor(ship, new Motion(BOLTED, "{\"told\":1}")), new Anchor(towed, Motion.fixed(90, 0, 0)),
+                    new Anchor(towed, new Motion(BOLTED, "{}")));
+            List<Ref> all = new ArrayList<>();
+            for (int i = 0; i < anchors.size(); i++) {
+                all.add(sky.zone(anchors.get(i), 60 + 7 * i));
+            }
+            // Quelqu'un cherche : tout est rangé avant que le vaisseau ne tourne, et entretenu ensuite.
+            sky.space.spatial().within(sky.origin, 1, ref -> true);
+            for (int turn = 0; turn < 8; turn++) {
+                sky.space.vessels().drive(id(ship), new Pose(sky.at(0, 5000 + 10 * turn, 0),
+                        Quat.axisAngle(new Vec3d(0.6, 0.8, 0), turn * Math.PI / 4), Vec3d.ZERO, Vec3d.ZERO));
+                List<SpacePos> places = new ArrayList<>();
+                for (int i = 0; i < all.size(); i++) {
+                    SpacePos centre = sky.space.poseOf(all.get(i)).orElseThrow().position();
+                    for (double far : new double[] {0, 40, 59 + 7 * i, 61 + 7 * i}) {
+                        places.add(centre.plus(new Vec3d(far, 0, 0)));
+                        places.add(centre.plus(new Vec3d(0, 0, -far)));
+                    }
+                }
+                List<List<UUID>> sorted = places.stream().map(place -> zones(sky, place)).toList();
+                sky.check(SpaceServer.spatialSize() > 0, "the index sleeps");
+                for (int i = 0; i < all.size(); i++) {
+                    sky.check(sorted.get(8 * i).contains(id(all.get(i))), "zone " + i + " is lost, turn " + turn);
+                }
+                SpaceServer.get().restartSpatial();
+                List<List<UUID>> looked = places.stream().map(place -> zones(sky, place)).toList();
+                sky.same(0, SpaceServer.spatialSize(), "things sorted for ten zones");
+                sky.same(sorted, looked, "zones, turn " + turn);
+                sky.space.spatial().within(sky.origin, 1, ref -> true);
+            }
         }
         helper.succeed();
     }

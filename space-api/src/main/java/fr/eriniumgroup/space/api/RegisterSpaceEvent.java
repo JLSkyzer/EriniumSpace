@@ -327,7 +327,8 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
 
     /**
      * Declares a way of sorting space for searches. It serves when the setting {@code spatial.index} names it. If it
-     * throws while the server runs, the error is logged and the plainest index of the engine takes its place.
+     * throws while the server runs, or finds a thing that is {@code null}, the error is logged and the plainest index of
+     * the engine takes its place.
      *
      * @param factory what makes it
      */

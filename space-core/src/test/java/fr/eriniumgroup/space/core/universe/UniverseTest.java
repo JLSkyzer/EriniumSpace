@@ -500,4 +500,54 @@ class UniverseTest {
         }
         assertEquals(1, said.size(), said::toString);
     }
+
+    /** Où ranger une chose par rapport à son repère, selon que ce repère peut tourner et ce que dit la loi. */
+    @Test
+    void aSpanHoldsWhatATurningFrameCarries() {
+        double[] told = {0, 0};
+        Id bolted = Id.parse("t:bolted");
+        motions.register(new Counted(Motion.FIXED) {
+            @Override
+            public Id id() {
+                return bolted;
+            }
+
+            @Override
+            public double maxSpeed(Motion motion) {
+                return told[0];
+            }
+
+            @Override
+            public DistanceRange distance(Motion motion) {
+                return new DistanceRange(0, told[1]);
+            }
+        });
+        MotionContext context = Universes.context(build(sun).universe(), 0);
+        Anchor mod = new Anchor(Ref.body(SUN), new Motion(bolted, "{\"x\":30,\"y\":40}"));
+        Vec3d arm = new Vec3d(30, 40, 0);
+
+        told[0] = 7;
+        told[1] = 60;
+        assertEquals(new MotionCache.Span(arm, 0, 7), span(mod, true, context), "nothing turns it: its own speed");
+        assertEquals(new MotionCache.Span(Vec3d.ZERO, 60, 0), span(mod, false, context), "anywhere it says it may be");
+        told[1] = Double.POSITIVE_INFINITY;
+        assertEquals(new MotionCache.Span(arm, 0, 7), span(mod, true, context));
+        assertEquals(new MotionCache.Span(arm, 0, Double.POSITIVE_INFINITY), span(mod, false, context),
+                "it says nothing of its distance: its speed leaves out what the turning brings");
+
+        Anchor fixed = new Anchor(Ref.body(SUN), Motion.fixed(30, 40, 0));
+        assertEquals(new MotionCache.Span(arm, 0, 0), span(fixed, true, context));
+        MotionCache.Span ball = span(fixed, false, context);
+        assertEquals(Vec3d.ZERO, ball.local());
+        assertTrue(ball.reach() >= 50 && ball.reach() < 50 + 1e-6 && ball.speed() == 0, ball::toString);
+
+        // Une orbite n'est pas tournée par ce qu'elle entoure.
+        Anchor orbit = new Anchor(Ref.body(SUN), circle(100, 1_000));
+        assertEquals(span(orbit, true, context), span(orbit, false, context));
+        assertEquals(new Vec3d(100, 0, 0), span(orbit, false, context).local());
+    }
+
+    private MotionCache.Span span(Anchor anchor, boolean upright, MotionContext context) {
+        return new MotionCache(motions).span(Ref.object(new UUID(0, 1)), anchor, upright, context).orElseThrow();
+    }
 }

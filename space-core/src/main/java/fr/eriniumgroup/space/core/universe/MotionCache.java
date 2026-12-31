@@ -31,11 +31,12 @@ public final class MotionCache {
         this.motions = Objects.requireNonNull(motions, "motions");
     }
 
-    /** Une loi lue ; {@code speed} n'est demandée à son type que si quelqu'un veut la connaître. */
+    /** Une loi lue ; ses bornes ne sont demandées à son type que si quelqu'un veut les connaître. */
     private static final class Law {
         final Anchor anchor;
         final Function<MotionContext, Pose> pose;
         volatile double speed = Double.NaN;
+        volatile double farthest = Double.NaN;
 
         Law(Anchor anchor, Function<MotionContext, Pose> pose) {
             this.anchor = anchor;
@@ -100,8 +101,9 @@ public final class MotionCache {
      * Où ranger cette chose par rapport à son repère ; vide si sa loi ne peut pas servir, et ne servira pas tant que
      * l'ancrage reste le même.
      *
-     * @param upright vrai si ce repère ne tourne jamais : sinon, ce qui est accroché à lui peut être n'importe où sur la
-     *                boule de son décalage, puisqu'il tourne sans que rien ne le dise
+     * @param upright vrai si ce repère ne tourne jamais. Sinon rien ne dit quand il tourne, et la vitesse que donne une
+     *                loi de mod ne le compte pas : ce qu'il emmène en tournant est rangé dans la boule de sa plus grande
+     *                distance ou, sans elle, comme ce dont on ignore la vitesse
      * @param context l'univers maintenant
      */
     public Optional<Span> span(Ref ref, Anchor anchor, boolean upright, MotionContext context) {
@@ -110,16 +112,17 @@ public final class MotionCache {
             return Optional.empty();
         }
         Id type = anchor.motion().type();
-        boolean carried = motions.carried(type);
-        if (carried || motions.upright(type)) {
+        boolean turned = !upright && !motions.upright(type);
+        if (turned) {
+            double farthest = farthest(law);
+            if (farthest < Double.POSITIVE_INFINITY) {
+                return Optional.of(new Span(Vec3d.ZERO, farthest, 0));
+            }
+        } else if (motions.neverTurns(type)) {
             // Les lois du moteur ajoutent leur place à celle du repère : elle se lit sans demander où il est.
             Pose alone = at(law, new Alone(context.time()));
-            if (alone == null) {
-                return Optional.of(Span.NOWHERE);
-            }
-            Vec3d local = alone.position().relativeTo(ORIGIN);
-            return Optional.of(carried && !upright ? new Span(Vec3d.ZERO, local.length(), 0)
-                    : new Span(local, 0, carried ? 0 : speed(law)));
+            return Optional.of(alone == null ? Span.NOWHERE : new Span(alone.position().relativeTo(ORIGIN), 0,
+                    motions.carried(type) ? 0 : speed(law)));
         }
         Pose here = at(law, context);
         Pose around = context.poseOf(anchor.around()).orElse(null);
@@ -127,7 +130,8 @@ public final class MotionCache {
             return Optional.of(Span.NOWHERE);
         }
         try {
-            return Optional.of(new Span(here.position().relativeTo(around.position()), 0, speed(law)));
+            return Optional.of(new Span(here.position().relativeTo(around.position()), 0,
+                    turned ? Double.POSITIVE_INFINITY : speed(law)));
         } catch (ArithmeticException e) {
             return Optional.of(Span.NOWHERE);
         }
@@ -140,6 +144,16 @@ public final class MotionCache {
             law.speed = speed;
         }
         return speed;
+    }
+
+    /** Jusqu'où cette loi va de son repère. */
+    private double farthest(Law law) {
+        double farthest = law.farthest;
+        if (Double.isNaN(farthest)) {
+            farthest = motions.range(law.anchor.motion()).max();
+            law.farthest = farthest;
+        }
+        return farthest;
     }
 
     /** Oublie cette chose, qui n'existe plus. */

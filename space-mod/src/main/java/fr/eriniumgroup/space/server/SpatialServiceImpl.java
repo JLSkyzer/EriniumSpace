@@ -15,7 +15,7 @@ import fr.eriniumgroup.space.core.spatial.Occlusion;
 import fr.eriniumgroup.space.core.spatial.SpaceShape;
 import fr.eriniumgroup.space.core.spatial.SpaceShapes;
 import fr.eriniumgroup.space.core.spatial.Sweep;
-import fr.eriniumgroup.space.server.IndexFeeder.Known;
+import fr.eriniumgroup.space.server.Profiles.Known;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -152,7 +152,7 @@ final class SpatialServiceImpl implements SpatialService {
             try {
                 return Sweep.ray(from, way, 0, thing.shape, at).isPresent();
             } catch (RuntimeException e) {
-                feeder.distrust(ref, thing, e);
+                feeder.profiles().distrust(ref, thing, e);
             }
         }
         return Occlusion.blocked(from, to, at.position(), thing.ball);
@@ -227,7 +227,7 @@ final class SpatialServiceImpl implements SpatialService {
             }
         }
 
-        boolean full(List<Hit> hits) {
+        boolean full(List<Found> hits) {
             return limit > 0 && hits.size() >= limit;
         }
     }
@@ -251,6 +251,7 @@ final class SpatialServiceImpl implements SpatialService {
                 wanted.add(ref);
             }
         }
+        feeder.measuring(wanted.size());
         MotionContext context = context();
         List<Found> found = new ArrayList<>();
         for (Ref ref : wanted) {
@@ -266,7 +267,7 @@ final class SpatialServiceImpl implements SpatialService {
     }
 
     /** Ajoute ce que le filtre du mod accepte, jusqu'à la limite, puis ôte ce qu'il a retiré du jeu en chemin. */
-    private void keep(List<Found> found, Asked asked, List<Hit> hits) {
+    private void keep(List<Found> found, Asked asked, List<Found> hits) {
         for (Found one : found) {
             if (asked.full(hits)) {
                 break;
@@ -279,7 +280,7 @@ final class SpatialServiceImpl implements SpatialService {
     }
 
     private List<Hit> answer(List<Ref> candidates, Asked asked, Measure measure) {
-        List<Hit> hits = new ArrayList<>();
+        List<Found> hits = new ArrayList<>();
         keep(measured(candidates, asked, measure), asked, hits);
         return List.copyOf(hits);
     }
@@ -298,7 +299,7 @@ final class SpatialServiceImpl implements SpatialService {
             return answer(feeder.near(centre, radius), asked, measure);
         }
         // Des plus proches seulement : inutile de mesurer tout un système pour en rendre trois.
-        List<Hit> hits = new ArrayList<>();
+        List<Found> hits = new ArrayList<>();
         Set<Ref> shown = new HashSet<>();
         double look = FIRST_LOOK;
         while (true) {
@@ -311,6 +312,8 @@ final class SpatialServiceImpl implements SpatialService {
             found.forEach(one -> shown.add(one.ref()));
             keep(found, asked, hits);
             if (reach[0] == radius || asked.full(hits)) {
+                // Le filtre a pu rapprocher, entre deux regards, ce que le premier n'avait pas atteint.
+                hits.sort(NEAREST);
                 return List.copyOf(hits);
             }
         }
@@ -327,7 +330,7 @@ final class SpatialServiceImpl implements SpatialService {
             try {
                 apart = Sweep.distance(shape, box.pose(), thing.shape, at);
             } catch (RuntimeException e) {
-                feeder.distrust(ref, thing, e);
+                feeder.profiles().distrust(ref, thing, e);
                 apart = Sweep.distance(shape, box.pose(), thing.shape, at);
             }
             return apart > 0 ? null : new Found(ref, at.position(), gap(null, null, centre, ref, thing, at));
@@ -345,7 +348,7 @@ final class SpatialServiceImpl implements SpatialService {
             try {
                 met = met(from, way, length, radius, thing, at);
             } catch (RuntimeException e) {
-                feeder.distrust(ref, thing, e);
+                feeder.profiles().distrust(ref, thing, e);
                 met = met(from, way, length, radius, thing, at);
             }
             return met.isEmpty() ? null
@@ -359,7 +362,7 @@ final class SpatialServiceImpl implements SpatialService {
      * tout un système, une fraction de sa longueur ne dit la place qu'à des kilomètres près.
      */
     private static OptionalDouble met(SpacePos from, Vec3d way, double length, double radius, Known thing, Pose at) {
-        double behind = Sweep.between(from, at.position()).length() + thing.shape.radius() + radius + 1;
+        double behind = Sweep.between(from, at.position()).length() + thing.radius + radius + 1;
         double cut = Math.min(length, behind);
         OptionalDouble fraction = Sweep.ray(from, way.scale(cut), radius, thing.shape, at);
         return fraction.isEmpty() ? fraction : OptionalDouble.of(fraction.getAsDouble() * cut);
@@ -374,10 +377,10 @@ final class SpatialServiceImpl implements SpatialService {
             } catch (RuntimeException e) {
                 // On ne sait pas laquelle des deux : les deux redeviennent des boules.
                 if (first != null && Double.isNaN(first.ball)) {
-                    feeder.distrust(one, first, e);
+                    feeder.profiles().distrust(one, first, e);
                 }
                 if (Double.isNaN(second.ball)) {
-                    feeder.distrust(other, second, e);
+                    feeder.profiles().distrust(other, second, e);
                 }
                 mine = first == null ? 0 : first.ball;
             }

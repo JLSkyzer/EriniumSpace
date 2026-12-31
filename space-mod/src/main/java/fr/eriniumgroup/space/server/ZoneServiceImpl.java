@@ -61,6 +61,11 @@ import net.minecraft.server.level.ServerPlayer;
 final class ZoneServiceImpl implements ZoneService {
     /** Ce que l'arrondi peut ajouter au rayon d'une zone, en mètres. */
     private static final double EDGE = 1e-6;
+    /**
+     * Jusqu'à tant de zones dans l'espace, les regarder une à une coûte moins que de ranger tout l'univers pour elles.
+     * Choisi, non mesuré ; il ne change que ce coût, jamais une réponse.
+     */
+    private static final int FEW = 64;
 
     private final SpaceServer space;
     private final Registrations types = EriniumSpace.registrations();
@@ -461,10 +466,9 @@ final class ZoneServiceImpl implements ZoneService {
                 .filter(anchor -> !anchor.around().kind().equals(Ref.LEVEL));
     }
 
-    /** Le rayon de la boule qui la contient toute. */
+    /** Le rayon de la boule qui la contient toute, que dit sa forme : le code d'un mod, qui peut lever. */
     double radius(UUID id) {
-        return record(id).map(record -> ModCalls.ask("size of zone " + id, 0.0,
-                entry(record).shape()::boundingRadius)).orElse(0.0);
+        return record(id).map(record -> entry(record).shape().boundingRadius()).orElse(0.0);
     }
 
     /** Sa place dans l'univers, pour tout ce qui s'y réfère ; vide pour celle d'un monde. */
@@ -764,16 +768,17 @@ final class ZoneServiceImpl implements ZoneService {
         return found.stream().map(Located::zone).toList();
     }
 
-    /** Celles de l'espace qui peuvent contenir ce point ; sans aucune, l'index commun reste endormi. */
+    /**
+     * Celles de l'espace qui peuvent contenir ce point. Toutes, quand l'index commun ne peut pas répondre parce qu'il est
+     * en train de demander où sont les choses, ou qu'il dort et qu'elles sont trop peu pour le réveiller : la suite
+     * juge chacune à sa vraie place, la réponse est la même.
+     */
     private Collection<Indexed> near(Index index, SpacePos at) {
-        if (index.space().isEmpty()) {
-            return List.of();
-        }
-        if (space.feeder().busy()) {
-            // Demandé par ce qui dit où sont les choses, l'index ne peut pas répondre : toutes sont regardées.
+        IndexFeeder feeder = space.feeder();
+        if (feeder.busy() || !feeder.awake() && index.space().size() <= FEW) {
             return index.space().values();
         }
-        return space.feeder().near(at, EDGE).stream().map(index.space()::get).filter(java.util.Objects::nonNull)
+        return feeder.near(at, EDGE).stream().map(index.space()::get).filter(java.util.Objects::nonNull)
                 .toList();
     }
 

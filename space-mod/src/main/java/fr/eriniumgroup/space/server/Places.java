@@ -42,9 +42,19 @@ final class Places implements SpaceContext.Places {
         return Optional.empty();
     }
 
-    private static Optional<UUID> uuid(Ref ref) {
+    /** L'identifiant d'un véhicule, d'un objet, d'une région ou d'une zone ; vide si la clé n'en est pas un. */
+    static Optional<UUID> uuid(Ref ref) {
         try {
             return Optional.of(UUID.fromString(ref.key()));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** L'identifiant d'un astre ou d'un système ; vide si la clé n'en est pas un. */
+    static Optional<Id> id(Ref ref) {
+        try {
+            return Optional.of(Id.parse(ref.key()));
         } catch (IllegalArgumentException e) {
             return Optional.empty();
         }

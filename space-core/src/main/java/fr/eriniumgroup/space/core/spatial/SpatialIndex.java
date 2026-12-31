@@ -56,7 +56,7 @@ public interface SpatialIndex {
     /** Takes everything out. */
     void clear();
 
-    /** {@return how many things are here} */
+    /** {@return how many things are here} For whoever checks an index: the engine counts by itself. */
     int size();
 
     /**

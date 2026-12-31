@@ -51,11 +51,11 @@ final class ObjectServiceImpl implements ObjectService {
         registry.all().forEach(this::upgrade);
     }
 
-    /** Le rayon que donne le type de cet objet ; un point si son mod est absent. */
+    /** Le rayon que donne le type de cet objet, dont le code peut lever ; un point si son mod est absent. */
     double radius(UUID id) {
         FreeObject object = registry.get(id).orElse(null);
         SpaceObjectType type = object == null ? null : types.objectTypes.get(object.type()).orElse(null);
-        return type == null ? 0 : ModCalls.ask("radius of " + type.id(), 0.0, () -> type.radius(view(object)));
+        return type == null ? 0 : type.radius(view(object));
     }
 
     Optional<FreeObject> record(UUID id) {
@@ -162,7 +162,7 @@ final class ObjectServiceImpl implements ObjectService {
             if (object == null || !types.test(object.type())) {
                 continue;
             }
-            IndexFeeder.Known known = feeder.known(ref);
+            Profiles.Known known = feeder.known(ref);
             Pose pose = known == null ? null : context.poseOf(ref).orElse(null);
             if (pose != null && pose.position().system().equals(centre.system())
                     && Sweep.between(centre, pose.position()).length() <= radius + known.typeRadius) {

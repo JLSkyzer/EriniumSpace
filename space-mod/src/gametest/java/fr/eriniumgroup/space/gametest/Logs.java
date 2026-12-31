@@ -1,0 +1,52 @@
+package fr.eriniumgroup.space.gametest;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import java.util.ArrayList;
+import java.util.List;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.LoggerConfig;
+import org.apache.logging.log4j.core.config.Property;
+
+/**
+ * Les erreurs que le moteur écrit dans le journal pendant un essai.
+ *
+ * <p>Écoute la configuration dont dépend déjà ce journal. {@code Logger.addAppender} lui en ferait une à lui, qui ne
+ * remonte pas à celle de Forge et qui reste : plus rien du moteur ne s'écrirait jusqu'à la fin de la passe.
+ */
+final class Logs extends AbstractAppender implements AutoCloseable {
+    private static final String NAME = EriniumSpace.LOGGER.getName();
+    private final LoggerConfig journal = ((Logger) LogManager.getLogger(NAME)).get();
+    private final List<String> causes = new ArrayList<>();
+
+    Logs() {
+        super("eriniumspace_test", null, null, true, Property.EMPTY_ARRAY);
+        start();
+        journal.addAppender(this, Level.ERROR, null);
+    }
+
+    @Override
+    public void append(LogEvent event) {
+        if (event.getLoggerName().equals(NAME) && event.getThrown() != null) {
+            synchronized (causes) {
+                causes.add(String.valueOf(event.getThrown().getMessage()));
+            }
+        }
+    }
+
+    /** Combien d'erreurs ont été dites avec cette cause. */
+    int count(String cause) {
+        synchronized (causes) {
+            return (int) causes.stream().filter(cause::equals).count();
+        }
+    }
+
+    @Override
+    public void close() {
+        journal.removeAppender(getName());
+        stop();
+    }
+}

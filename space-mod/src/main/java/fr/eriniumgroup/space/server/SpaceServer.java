@@ -549,6 +549,11 @@ public final class SpaceServer {
         return space == null ? 0 : space.feeder.size();
     }
 
+    /** Ce que les recherches ont demandé depuis le démarrage : places, repères et mesures, pour les essais. */
+    public long spatialWork() {
+        return feeder.work();
+    }
+
     /** Ce qu'a coûté le dernier entretien de l'index, en nanosecondes. */
     public long spatialNanos() {
         return spatialNanos;

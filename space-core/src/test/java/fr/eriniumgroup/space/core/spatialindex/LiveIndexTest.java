@@ -7,10 +7,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.motion.Anchor;
+import fr.eriniumgroup.space.core.motion.Motion;
+import fr.eriniumgroup.space.core.motion.MotionContext;
+import fr.eriniumgroup.space.core.motion.MotionType;
+import fr.eriniumgroup.space.core.motion.MotionType.DistanceRange;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.spatial.SpatialIndex;
+import fr.eriniumgroup.space.core.universe.MotionCache;
+import fr.eriniumgroup.space.core.universe.Motions;
+import fr.eriniumgroup.space.core.vessels.Destination;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -23,6 +32,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 /** L'index qui sait quand ce qu'il a rangé ne vaut plus : ce qu'il redemande, et qu'il n'oublie personne. */
@@ -65,7 +75,7 @@ class LiveIndexTest {
     private double window = WINDOW;
     private LiveIndex index = new LiveIndex(new FrameIndex(), new Source());
 
-    private final class Source implements LiveIndex.Source {
+    private class Source implements LiveIndex.Source {
         @Override
         public Collection<Ref> all() {
             return List.copyOf(things.keySet());
@@ -256,6 +266,29 @@ class LiveIndexTest {
         assertEquals(Set.of(wild.ref), near(1_300, 1));
     }
 
+    /** Un corps de mod bouge au milieu d'un tick : lui seul est redemandé, pas tout ce dont on ignore la vitesse. */
+    @Test
+    void onlyWhatMayHaveMovedIsAskedAgain() {
+        Thing craft = thing(1, 0);
+        craft.said = Double.POSITIVE_INFINITY;
+        for (int i = 2; i < 100; i++) {
+            thing(i, 1e6).said = Double.POSITIVE_INFINITY;
+        }
+        thing(100, 1e6).frame = null;
+        near(0, 1);
+        asked.clear();
+        for (int i = 1; i <= 10; i++) {
+            craft.centre = new Vec3d(i * 1_000, 0, 0);
+            index.mayHaveMoved(craft.ref);
+            assertEquals(Set.of(craft.ref), near(i * 1_000, 1));
+            assertEquals(Set.of(), near((i - 1) * 1_000, 1));
+        }
+        assertEquals(java.util.Collections.nCopies(10, craft.ref), asked, "nothing else can have moved");
+        now += 1;
+        near(0, 1);
+        assertEquals(10 + 100, asked.size(), "at another instant, all of them may have");
+    }
+
     @Test
     void whatHasNoPlaceNowComesBack() {
         Thing lost = thing(1, 100);
@@ -280,6 +313,92 @@ class LiveIndexTest {
         whileAsked = ref -> {
         };
         assertEquals(Set.of(rock.ref), near(0, 100));
+        assertEquals(1, problems.size(), problems::toString);
+    }
+
+    /** Deux choses qui se déplacent l'une l'autre sans fin : rangées de travers, elles sont quand même trouvées. */
+    @Test
+    void whatKeepsChangingIsStillFound() {
+        Thing one = thing(1, 100);
+        Thing other = thing(2, 200);
+        Thing rock = thing(3, 300);
+        whileAsked = ref -> {
+            Thing moved = ref.equals(one.ref) ? other : one;
+            if (!ref.equals(rock.ref)) {
+                moved.centre = moved.centre.plus(new Vec3d(0, 1_000, 0));
+                index.changed(moved.ref);
+            }
+        };
+        near(300, 1);
+        for (Thing thing : List.of(one, other)) {
+            SpacePos there = pose(thing.ref).orElseThrow().position();
+            // Elles bougent encore pendant cette recherche-ci : c'est la place d'après qui compte.
+            Set<Ref> found = new HashSet<>(index.near(there, 0, now, window, this::pose));
+            assertTrue(found.containsAll(List.of(one.ref, other.ref)), "lost: " + found);
+        }
+        assertEquals(1, problems.size(), problems::toString);
+        assertEquals(Set.of(rock.ref, one.ref, other.ref), near(300, 1), "the sorted ones by their place");
+        whileAsked = ref -> {
+        };
+        assertEquals(Set.of(rock.ref), near(300, 1), "once they stop, nothing is given without reason");
+    }
+
+    /** Une question d'un mod fait tout oublier au milieu du rangement : ce qui change ensuite compte aussi. */
+    @Test
+    void whatIsForgottenWhileAskedIsAskedAgain() {
+        Thing early = thing(1, 100);
+        Thing asking = thing(2, 200);
+        near(0, 1);
+        index.changed(early.ref);
+        index.changed(asking.ref);
+        whileAsked = ref -> {
+            if (ref.equals(asking.ref)) {
+                whileAsked = same -> {
+                };
+                index.forget();
+                early.centre = new Vec3d(9_000, 0, 0);
+                index.changed(early.ref);
+            }
+        };
+        assertEquals(Set.of(early.ref), near(9_000, 1));
+        assertEquals(Set.of(), near(100, 1));
+        assertEquals(List.of(), problems);
+    }
+
+    /** Oublié à chaque question, l'index ne vaut rien : tout est proposé, la recherche finit, et le défaut est dit. */
+    @Test
+    void whatIsForgottenEachTimeDoesNotHangNorLie() {
+        Thing rock = thing(1, 100);
+        Thing far = thing(2, 1e9);
+        whileAsked = ref -> index.forget();
+        assertEquals(Set.of(rock.ref, far.ref), assertTimeoutPreemptively(Duration.ofSeconds(5), () -> near(0, 100)));
+        near(0, 100);
+        assertEquals(1, problems.size(), problems::toString);
+        assertTrue(asked.size() <= 40, "asked " + asked.size() + " times");
+        whileAsked = ref -> {
+        };
+        assertEquals(Set.of(rock.ref), near(0, 100));
+        assertEquals(1, problems.size(), problems::toString);
+    }
+
+    /** Une place qui lève n'est pas un oubli : la chose est redemandée, les autres sont rangées, et c'est dit une fois. */
+    @Test
+    void aPlaceThatThrowsIsAskedAgain() {
+        List<Ref> rocks = new ArrayList<>();
+        for (int i = 1; i <= 50; i++) {
+            rocks.add(thing(i, 100).ref);
+        }
+        whileAsked = ref -> {
+            if (!ref.equals(rocks.get(49))) {
+                throw new IllegalStateException("this place is broken on purpose");
+            }
+        };
+        assertEquals(Set.of(rocks.get(49)), near(0, 100));
+        assertEquals(1, problems.size(), problems::toString);
+        whileAsked = ref -> {
+        };
+        now += 1;
+        assertEquals(new HashSet<>(rocks), near(0, 100), "asked again at the next instant");
         assertEquals(1, problems.size(), problems::toString);
     }
 
@@ -320,7 +439,7 @@ class LiveIndexTest {
     /** Un rangement de mod qui lève, où que ce soit : remplacé par le plus simple, et la réponse est quand même juste. */
     @Test
     void anIndexThatThrowsIsReplaced() {
-        for (String broken : List.of("put", "remove", "near")) {
+        for (String broken : List.of("put", "remove", "near", "nothing")) {
             things.clear();
             problems.clear();
             LinearIndex real = new LinearIndex();
@@ -351,13 +470,16 @@ class LiveIndexTest {
 
                 @Override
                 public int size() {
-                    return real.size();
+                    throw new IllegalStateException("nobody needs to ask");
                 }
 
                 @Override
                 public void near(SpacePos centre, double radius, Frames frames, Consumer<Ref> found) {
                     may("near");
                     real.near(centre, radius, frames, found);
+                    if (broken.equals("nothing")) {
+                        found.accept(null);
+                    }
                 }
 
                 @Override
@@ -368,11 +490,174 @@ class LiveIndexTest {
             }, new Source());
             Thing rock = thing(1, 100);
             Thing gone = thing(2, 100);
-            near(0, 100);
+            assertEquals(Set.of(rock.ref, gone.ref), near(0, 100), broken);
+            assertEquals(2, index.size(), broken);
             things.remove(gone.ref);
             index.changed(gone.ref);
             assertEquals(Set.of(rock.ref), near(0, 100), broken);
+            assertEquals(1, index.size(), broken);
             assertEquals(1, problems.size(), broken + ": " + problems);
+        }
+    }
+
+    /** Un rangement de mod qui rend ce qu'on ne lui a pas confié, ou plus : rien de tel ne sort d'ici. */
+    @Test
+    void whatWasNeverSortedIsNotGiven() {
+        LinearIndex real = new LinearIndex();
+        Ref stranger = new Ref(Ref.OBJECT, "not an id");
+        index = new LiveIndex(new SpatialIndex() {
+            private final Set<Ref> ever = new HashSet<>(Set.of(stranger));
+
+            @Override
+            public void put(Entry entry) {
+                ever.add(entry.ref());
+                real.put(entry);
+            }
+
+            @Override
+            public boolean remove(Ref ref) {
+                return real.remove(ref);
+            }
+
+            @Override
+            public void clear() {
+                real.clear();
+            }
+
+            @Override
+            public int size() {
+                return ever.size();
+            }
+
+            @Override
+            public void near(SpacePos centre, double radius, Frames frames, Consumer<Ref> found) {
+                ever.forEach(found);
+            }
+
+            @Override
+            public void along(SpacePos from, Vec3d motion, double radius, Frames frames, Consumer<Ref> found) {
+                ever.forEach(found);
+            }
+        }, new Source());
+        Thing rock = thing(1, 100);
+        Thing gone = thing(2, 100);
+        assertEquals(Set.of(rock.ref, gone.ref), near(0, 100));
+        things.remove(gone.ref);
+        index.changed(gone.ref);
+        assertEquals(Set.of(rock.ref), near(0, 100));
+        assertEquals(1, index.size());
+        assertEquals(List.of(), problems);
+    }
+
+    /** Une orientation n'est unitaire qu'à 1e-12 près : ce qui tourne à bout de bras sort d'autant de sa boule. */
+    @Test
+    void aTurnThatStretchesDoesNotHideAThing() {
+        for (double arm = 1; arm < 1e13; arm *= 10) {
+            things.clear();
+            Thing held = thing(1, 0);
+            index = new LiveIndex(new FrameIndex(), new Source() {
+                @Override
+                public Optional<LiveIndex.Place> place(Ref ref) {
+                    return Optional.of(new LiveIndex.Place(SYSTEM, Vec3d.ZERO, held.radius, 0));
+                }
+            });
+            held.radius = arm;
+            Quat facing = new Quat(0, Math.sqrt(1 + 9e-13), 0, 0);
+            Vec3d there = facing.rotate(new Vec3d(arm, 0, 0));
+            assertEquals(List.of(held.ref),
+                    index.near(SpacePos.origin(SOL).plus(there), 0, now, WINDOW, this::pose), "at " + arm + " m");
+        }
+    }
+
+    /** La loi d'un mod qui tourne sa chose avec le repère, et ce qu'elle dit de sa distance. */
+    private record Bolted(Vec3d arm, DistanceRange told) implements MotionType {
+        static final Id ID = Id.parse("t:bolted");
+
+        @Override
+        public Id id() {
+            return ID;
+        }
+
+        @Override
+        public Function<MotionContext, Pose> read(Anchor anchor) {
+            return context -> context.poseOf(anchor.around()).map(around -> new Pose(around.position()
+                    .plus(around.orientation().rotate(arm)), around.orientation(), Vec3d.ZERO, Vec3d.ZERO)).orElse(null);
+        }
+
+        /** Comme la javadoc le demande : pour un repère qui ne tourne pas. */
+        @Override
+        public double maxSpeed(Motion motion) {
+            return 0;
+        }
+
+        @Override
+        public DistanceRange distance(Motion motion) {
+            return told;
+        }
+    }
+
+    /** Un vaisseau qui fait demi-tour emmène ce qui est boulonné à sa coque, par la loi du moteur ou celle d'un mod. */
+    @Test
+    void whatIsBoltedToATurningFrameIsFoundAfterItTurned() {
+        Ref ship = Ref.vessel(new UUID(0, 9));
+        Vec3d arm = new Vec3d(100, 0, 0);
+        for (DistanceRange told : List.of(DistanceRange.ANY, new DistanceRange(100, 100))) {
+            Motions motions = new Motions();
+            motions.register(new Bolted(arm, told));
+            MotionCache laws = new MotionCache(motions);
+            Quat[] facing = {Quat.IDENTITY};
+            Map<Ref, Anchor> hung = new LinkedHashMap<>();
+            Ref bolt = Ref.object(new UUID(0, 1));
+            Ref twin = Ref.object(new UUID(0, 2));
+            hung.put(bolt, new Anchor(ship, new Motion(Bolted.ID, "{}")));
+            hung.put(twin, new Anchor(ship, Motion.fixed(100, 0, 0)));
+            MotionContext context = new MotionContext() {
+                @Override
+                public double time() {
+                    return now;
+                }
+
+                @Override
+                public MotionContext at(double time) {
+                    return this;
+                }
+
+                @Override
+                public Optional<Pose> poseOf(Ref ref) {
+                    return ref.equals(SYSTEM) ? Optional.of(Pose.at(SpacePos.origin(SOL))) : ref.equals(ship)
+                            ? Optional.of(new Pose(SpacePos.origin(SOL), facing[0], Vec3d.ZERO, Vec3d.ZERO))
+                            : Optional.ofNullable(laws.at(ref, hung.get(ref), this));
+                }
+
+                @Override
+                public Optional<Pose> poseOf(Destination destination) {
+                    return Optional.empty();
+                }
+            };
+            asked.clear();
+            LiveIndex live = new LiveIndex(new FrameIndex(), new Source() {
+                @Override
+                public Collection<Ref> all() {
+                    return List.of(ship, bolt, twin);
+                }
+
+                @Override
+                public Optional<LiveIndex.Place> place(Ref ref) {
+                    asked.add(ref);
+                    return ref.equals(ship) ? Optional.of(new LiveIndex.Place(SYSTEM, Vec3d.ZERO, 0, 0))
+                            : laws.span(ref, hung.get(ref), false, context).map(span ->
+                                    new LiveIndex.Place(ship, span.local(), span.reach(), span.speed()));
+                }
+            });
+            assertTrue(live.near(at(100), 5, now, WINDOW, context::poseOf).containsAll(List.of(bolt, twin)), "at first");
+            facing[0] = Quat.axisAngle(new Vec3d(0, 1, 0), Math.PI);
+            live.changed(ship);
+            assertEquals(-100, context.poseOf(bolt).orElseThrow().position().relativeTo(SpacePos.origin(SOL)).x(), 1e-9);
+            List<Ref> found = live.near(at(-100), 5, now, WINDOW, context::poseOf);
+            assertTrue(found.containsAll(List.of(bolt, twin)), told + ": only " + found);
+            int times = told.max() < Double.POSITIVE_INFINITY ? 1 : 2;
+            assertEquals(times, asked.stream().filter(bolt::equals).count(), "how often the bolt was asked");
+            assertEquals(1, asked.stream().filter(twin::equals).count(), "how often the fixed one was asked");
         }
     }
 

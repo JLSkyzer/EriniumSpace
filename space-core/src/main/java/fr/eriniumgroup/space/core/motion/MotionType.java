@@ -57,7 +57,9 @@ public interface MotionType {
      * right but costs more. Too small an answer makes the thing be missed.
      *
      * <p>A law that turns its thing with the frame, as {@link Motion#FIXED} does, answers for a frame that does not
-     * turn: the engine adds what the turning brings.
+     * turn. Around one that may turn (a vessel, a thing on it), the engine does not use this speed: it keeps the thing
+     * as being anywhere within the greatest {@link #distance}, or asks for its place again at each tick when that
+     * distance is not known.
      *
      * @param motion the parameters, at the current version
      * @throws IllegalArgumentException if the parameters are invalid
@@ -70,7 +72,8 @@ public interface MotionType {
      * {@return the distances between which the thing always stays from what it is around, at any time, past or future;
      * {@link DistanceRange#ANY} when they are not known} The engine uses them to discard, without computing the motion,
      * what cannot be near a place. Too wide a range only costs time; too narrow a one makes the thing be forgotten, so
-     * it is widened by what rounding may add to the place the law gives.
+     * it is widened by what rounding may add to the place the law gives. Around a frame that may turn, a greatest distance
+     * also spares asking for the place at each tick: see {@link #maxSpeed}.
      *
      * @param motion the parameters, at the current version
      * @throws IllegalArgumentException if the parameters are invalid

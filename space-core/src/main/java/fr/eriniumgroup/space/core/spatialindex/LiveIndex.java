@@ -2,10 +2,12 @@ package fr.eriniumgroup.space.core.spatialindex;
 
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.internal.Throttle;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.spatial.SpatialIndex;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,14 +28,18 @@ import java.util.function.Consumer;
  * <li>ce qui bouge à une vitesse connue est rangé avec la marge de ce qu'il peut parcourir pendant une durée, la
  * <em>fenêtre</em>, et redemandé avant qu'elle ne passe, une part à chaque tick ;
  * <li>ce qui bouge sans qu'on sache à quelle vitesse est redemandé avant chaque recherche d'un nouvel instant, ou qui
- * suit une écriture : il dépend peut-être de ce qui vient d'être écrit.
+ * suit une écriture : il dépend peut-être de ce qui vient d'être écrit ;
+ * <li>ce qui bouge au milieu d'un instant sans rien écrire est à dire par {@link #mayHaveMoved}.
  * </ul>
  *
  * <p>Un saut du temps ou un changement de sa vitesse n'a pas à être dit : l'heure et la fenêtre données à chaque appel
  * suffisent à le voir. Un seul fil.
  */
 public final class LiveIndex {
-    /** Un code de mod qui récrit une chose pendant qu'on demande sa place la fait redemander, ce nombre de fois au plus. */
+    /**
+     * Un code de mod qui récrit une chose, ou fait tout oublier, pendant qu'on demande une place fait redemander, ce
+     * nombre de fois au plus. Au-delà, ce qui n'a pas pu être rangé est rendu sans que l'index en juge.
+     */
     private static final int ROUNDS = 8;
 
     /**
@@ -48,6 +54,12 @@ public final class LiveIndex {
     public record Place(Ref frame, Vec3d local, double radius, double speed) {
         /** Pas de place maintenant : redemandée comme ce dont on ignore la vitesse. */
         public static final Place NOWHERE = new Place(null, Vec3d.ZERO, 0, Double.POSITIVE_INFINITY);
+
+        public Place {
+            if (!local.isFinite() || !(radius >= 0) || !(speed >= 0)) {
+                throw new IllegalArgumentException("not a place: " + local + ", radius " + radius + ", speed " + speed);
+            }
+        }
     }
 
     /** Ce que l'index demande à qui connaît les choses. Il peut écrire ce qu'il veut, sauf chercher. */
@@ -55,15 +67,20 @@ public final class LiveIndex {
         /** Toutes les choses, au premier remplissage. */
         Collection<Ref> all();
 
-        /** Où est cette chose ; vide si elle n'existe plus, ou n'aura pas de place tant qu'elle ne change pas. */
+        /**
+         * Où est cette chose ; vide si elle n'existe plus, ou n'aura pas de place tant qu'elle ne change pas. Une
+         * question qui lève n'a pas de réponse pour l'instant : elle est reposée, comme pour {@link Place#NOWHERE}.
+         */
         Optional<Place> place(Ref ref);
 
-        /** Un défaut à dire : le rangement d'un mod qui lève, une chose qui se récrit sans fin. */
+        /** Un défaut à dire : le rangement d'un mod qui lève, une place qui lève, une chose qui se récrit sans fin. */
         void problem(String what, RuntimeException cause);
     }
 
     private final Source source;
     private SpatialIndex index;
+    /** Ce qui est rangé : l'index d'un mod n'est pas cru sur ce qu'il contient. */
+    private final Set<Ref> sorted = new HashSet<>();
     private boolean filled;
     private boolean busy;
     /** Les choses dont la place est à redemander avant la prochaine recherche. */
@@ -73,8 +90,9 @@ public final class LiveIndex {
     /** Ce dont on ignore la vitesse, ou qui n'a pas de place maintenant. */
     private final Set<Ref> wild = new LinkedHashSet<>();
     private boolean stirred;
-    /** Une chose qui se récrit sans fin a déjà été dite. */
-    private boolean restless;
+    /** Ces défauts reviennent à chaque recherche : le journal ne les dit pas chaque fois. */
+    private final Throttle failing = new Throttle(60_000);
+    private final Throttle restless = new Throttle(60_000);
     /** L'heure à laquelle ce qui bouge a été rangé pour la dernière fois, et celle où l'on a redemandé le reste. */
     private double time;
     private double asked;
@@ -101,9 +119,17 @@ public final class LiveIndex {
 
     /** Cette chose a été créée, changée ou retirée. Peut être appelé à tout moment, même pendant {@link Source#place}. */
     public void changed(Ref ref) {
+        mayHaveMoved(ref);
+        stir();
+    }
+
+    /**
+     * Cette chose a pu bouger sans que rien ne l'écrive : elle seule est à redemander. Ce qui en dépend autrement qu'en
+     * l'ayant pour repère attend le prochain instant.
+     */
+    public void mayHaveMoved(Ref ref) {
         if (filled) {
             written.add(ref);
-            stirred = true;
         }
     }
 
@@ -117,9 +143,14 @@ public final class LiveIndex {
         filled = false;
     }
 
+    /** Vrai si quelqu'un a cherché : faux, la prochaine recherche doit tout demander et tout ranger. */
+    public boolean filled() {
+        return filled;
+    }
+
     /** Combien de choses sont rangées ; zéro tant que personne n'a cherché. */
     public int size() {
-        return filled ? index.size() : 0;
+        return filled ? sorted.size() : 0;
     }
 
     /**
@@ -191,17 +222,33 @@ public final class LiveIndex {
         }
         busy = true;
         try {
-            while (true) {
+            for (int round = 0; round < ROUNDS; round++) {
                 try {
                     refresh(now, window);
                     // Un rangement de mod peut rendre deux fois la même chose.
                     Set<Ref> found = new LinkedHashSet<>();
-                    guarded(() -> question.accept(index, found::add));
-                    return List.copyOf(found);
+                    guarded(() -> {
+                        question.accept(index, found::add);
+                        if (found.contains(null)) {
+                            throw new NullPointerException("the index gave a thing that is null");
+                        }
+                    });
+                    // Sinon tout a été oublié en route, et ce qui a changé depuis n'a pas été noté : rien n'est sûr.
+                    if (filled) {
+                        found.retainAll(sorted);
+                        // Ce qu'on n'a pas réussi à ranger juste : à qui cherche de regarder où c'est.
+                        found.addAll(written);
+                        if (stirred) {
+                            found.addAll(wild);
+                        }
+                        return List.copyOf(found);
+                    }
                 } catch (Broken e) {
                     replace(e);
                 }
             }
+            restless("everything is to be sorted again each time a place is asked, searches do without an index");
+            return List.copyOf(source.all());
         } finally {
             busy = false;
         }
@@ -211,6 +258,7 @@ public final class LiveIndex {
     private void refresh(double now, double window) {
         if (!filled) {
             guarded(index::clear);
+            sorted.clear();
             written.clear();
             moving.clear();
             wild.clear();
@@ -232,10 +280,7 @@ public final class LiveIndex {
         this.window = window;
         for (int round = 0; stirred || !written.isEmpty(); round++) {
             if (round == ROUNDS) {
-                if (!restless) {
-                    restless = true;
-                    source.problem("these things change each time their place is asked: " + written, null);
-                }
+                restless(written.size() + " things change each time a place is asked: " + written.stream().limit(5).toList());
                 return;
             }
             if (stirred) {
@@ -244,19 +289,32 @@ public final class LiveIndex {
             }
             List<Ref> due = List.copyOf(written);
             written.clear();
-            due.forEach(this::place);
+            for (Ref ref : due) {
+                place(ref);
+                if (!filled) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private void restless(String what) {
+        if (restless.pass(System.currentTimeMillis())) {
+            source.problem(what, null);
         }
     }
 
     private void place(Ref ref) {
-        Place place = source.place(ref).orElse(null);
+        Place place = ask(ref);
         moving.remove(ref);
         wild.remove(ref);
         if (place == null || place.frame() == null) {
             if (place != null) {
                 wild.add(ref);
             }
-            guarded(() -> index.remove(ref));
+            if (sorted.remove(ref)) {
+                guarded(() -> index.remove(ref));
+            }
             return;
         }
         double margin = 0;
@@ -266,11 +324,25 @@ public final class LiveIndex {
             moving.put(ref, time + window);
             margin = place.speed() * window;
         }
-        // Une même loi, calculée à deux instants, arrondit deux fois ; une place s'arrondit aussi en s'ajoutant au repère.
-        double doubt = (place.local().length() + place.radius() + margin) * 0x1p-46 + 1e-6;
+        // Une même loi, calculée à deux instants, arrondit deux fois ; une place s'arrondit aussi en s'ajoutant au repère ;
+        // et tourner étire, une orientation n'étant unitaire qu'à 1e-12 près.
+        double doubt = (place.local().length() + place.radius() + margin) * 4e-12 + 1e-6;
         SpatialIndex.Entry entry = new SpatialIndex.Entry(ref, place.frame(), place.local(),
                 place.radius() + margin + doubt);
+        sorted.add(ref);
         guarded(() -> index.put(entry));
+    }
+
+    /** Sa place, {@code null} si elle n'en aura pas. Un défaut ne la fait pas oublier : elle sera redemandée. */
+    private Place ask(Ref ref) {
+        try {
+            return source.place(ref).orElse(null);
+        } catch (RuntimeException e) {
+            if (failing.pass(System.currentTimeMillis())) {
+                source.problem(ref + " cannot be sorted now", e);
+            }
+            return Place.NOWHERE;
+        }
     }
 
     private static void guarded(Runnable work) {
