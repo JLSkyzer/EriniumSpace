@@ -379,6 +379,18 @@ public final class SectorGameTests {
             return back;
         }
 
+        /** Ces enregistrements de la sauvegarde se perdent, comme avec un fichier abîmé. */
+        void lost(String table, Predicate<String> which) {
+            CachedStore store = SpaceServer.get().simulation().store();
+            Transaction gone = new Transaction();
+            for (String shard : store.shards(table)) {
+                store.readShard(table, shard).keySet().stream().filter(which)
+                        .forEach(id -> gone.remove(new Key(table, shard, id)));
+            }
+            check(!gone.isEmpty(), "no such record in " + table);
+            store.commit(gone);
+        }
+
         void check(boolean right, String wrong) {
             helper.assertTrue(right, wrong);
         }
@@ -1356,6 +1368,43 @@ public final class SectorGameTests {
                 .thenExecute(field::close).thenSucceed();
     }
 
+    /**
+     * L'enregistrement d'un secteur s'est perdu avec un fichier abîmé, pas ce qu'il contient : rien n'est refait par-dessus,
+     * et il n'est pas repris puisque plus personne ne sait si quelqu'un y avait touché.
+     */
+    @GameTest(template = "empty", batch = "sectorLost", timeoutTicks = 300)
+    public static void aLostSectorIsNotMadeAgainOverWhatIsLeft(GameTestHelper helper) {
+        Field field = new Field(helper, "lost");
+        List<UUID> rocks = new ArrayList<>();
+        SectorHold[] near = new SectorHold[1];
+        filled(field, 0, 1, 2)
+                .thenExecute(field.step(() -> {
+                    LongStream.rangeClosed(0, 2).forEach(x -> rocks.add(field.only(x)));
+                    field.space.objects().move(rocks.get(0), field.still(4));
+                    field.lost("sectors", id -> id.matches("[01] 0 0 .*") && id.endsWith(" " + field.frame.key()));
+                    SpaceServer.get().restartSectors();
+                    near[0] = field.hold(field.frame, 1024);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(rocks, LongStream.rangeClosed(0, 2).mapToObj(field::only).toList(), "what they hold");
+                    List<SectorView> seen = LongStream.rangeClosed(0, 2).mapToObj(x -> field.sectors()
+                            .view(field.key(x))).toList();
+                    field.same(List.of(true, true, false), seen.stream().map(SectorView::touched).toList(),
+                            "the sectors someone may have touched");
+                    field.same(Set.of(ROCKS), seen.get(0).filledBy(), "who filled the first");
+                    near[0].close();
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> field.later(2)))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(List.of(2L), field.taken(0, 1, 2), "taken back");
+                    field.same(rocks.subList(0, 2), List.of(field.only(0), field.only(1)), "what is left");
+                }))
+                .thenExecute(field::close).thenSucceed();
+    }
+
     /** La clé d'un lieu écrite par une version à venir de son mod, ou du moteur : personne ne sait où va ce véhicule. */
     private static void boundForANewerPlace(GameTestHelper helper, String name, Id type) {
         Field field = new Field(helper, name);
@@ -1515,6 +1564,30 @@ public final class SectorGameTests {
                     SpaceServer.get().reclaimSectors();
                 }))
                 .thenIdle(3)
+                .thenExecute(field.step(() -> field.same(List.of(0L, 1L), field.taken(0, 1), "taken back")))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** Le repère d'un événement n'est pas du moteur, ou sa clé ne se lit pas : on ne sait pas où il a lieu, donc tout reste. */
+    @GameTest(template = "empty", batch = "sectorUnreadableAnchor", timeoutTicks = 300)
+    public static void anEventAtAPlaceItCannotReadKeepsEverySector(GameTestHelper helper) {
+        Field field = new Field(helper, "unreadable_anchor");
+        UUID[] event = new UUID[1];
+        GameTestSequence sequence = filled(field, 0, 1);
+        for (Ref around : List.of(new Ref(new Id("other", "station"), UUID.randomUUID().toString()),
+                new Ref(Ref.OBJECT, "newer/7"), new Ref(Ref.BODY, "Newer 7"), new Ref(Ref.SYSTEM, "Newer 7"))) {
+            sequence.thenExecute(field.step(() -> {
+                UUID now = field.space.events().request(EventGameTests.STORM).anchor(new Anchor(around, Motion.still()))
+                        .duration(Double.POSITIVE_INFINITY).ignoreConditions().start().id();
+                event[0] = now;
+                field.left.add(() -> field.space.events().end(now));
+                field.later(2);
+            })).thenIdle(3).thenExecute(field.step(() -> {
+                field.same(List.of(), field.taken(0, 1), "taken back during an event around " + around);
+                field.space.events().end(event[0]);
+            })).thenIdle(1);
+        }
+        sequence.thenExecute(field.step(SpaceServer.get()::reclaimSectors)).thenIdle(3)
                 .thenExecute(field.step(() -> field.same(List.of(0L, 1L), field.taken(0, 1), "taken back")))
                 .thenExecute(field::close).thenSucceed();
     }

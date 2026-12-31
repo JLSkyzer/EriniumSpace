@@ -205,12 +205,16 @@ final class SectorSurvey {
 
     /**
      * Vrai si l'on sait que cette chose n'a pas de place dans l'espace : elle, ou ce à quoi elle tient de proche en
-     * proche, n'existe plus ou n'est que dans un monde. Faux si elle a une place que personne ne sait dire.
+     * proche, n'existe plus ou n'est que dans un monde. Faux si elle a une place que personne ne sait dire, ou si l'on ne sait
+     * pas lire de quoi il s'agit.
      */
     private boolean nowhere(Ref thing) {
         Set<Ref> seen = new HashSet<>();
         Ref next = thing;
         while (seen.add(next)) {
+            if (!legible(next)) {
+                return false;
+            }
             if (next.kind().equals(Ref.SYSTEM)) {
                 return Places.id(next).flatMap(space.universe().universe()::system).isEmpty();
             }
@@ -226,6 +230,16 @@ final class SectorSurvey {
             next = at.around();
         }
         return false;
+    }
+
+    /** Vrai si ce repère est d'un genre du moteur et que sa clé se lit ; sinon, on ne sait pas s'il existe encore. */
+    private static boolean legible(Ref thing) {
+        Id kind = thing.kind();
+        if (kind.equals(Ref.SYSTEM) || kind.equals(Ref.BODY) || kind.equals(Ref.LEVEL)) {
+            return Places.id(thing).isPresent();
+        }
+        return (kind.equals(Ref.VESSEL) || kind.equals(Ref.OBJECT) || kind.equals(Ref.REGION) || kind.equals(Ref.ZONE))
+                && Places.uuid(thing).isPresent();
     }
 
     /** {@return ce que suit ce véhicule, {@code null} s'il ne dérive pas} */

@@ -165,6 +165,7 @@ final class SectorServiceImpl implements SectorService {
     /** @param perTick ce que les secteurs font au plus en un tick ({@link #PER_TICK}) */
     SectorServiceImpl(SpaceServer space, int perTick) {
         this(space, space.simulation().store(), EriniumSpace.registrations().sectorFillers.all(), perTick);
+        adoptLost();
     }
 
     SectorServiceImpl(SpaceServer space, Records records, Collection<SectorFiller> fillers) {
@@ -183,6 +184,26 @@ final class SectorServiceImpl implements SectorService {
         if (size != SpaceConfig.OBJECT_SECTOR_SIZE.get()) {
             EriniumSpace.LOGGER.warn("Space: objects.sectorSize is ignored, this world already has sectors of {} m", size);
         }
+    }
+
+    /**
+     * L'enregistrement d'un secteur peut se perdre avec un fichier abîmé, et ses objets rester. Il reste alors rempli par ceux
+     * qui les y ont mis, qui les referaient par-dessus ; et il n'est plus à reprendre, on ne sait plus si on y a touché.
+     */
+    private void adoptLost() {
+        Map<SectorKey, Set<Id>> lost = new LinkedHashMap<>();
+        for (FreeObject object : space.objects().records()) {
+            FreeObject.Origin origin = object.origin();
+            if (origin != null && registry.get(origin.sector()).isEmpty() && !registry.unreadable(origin.sector())) {
+                lost.computeIfAbsent(origin.sector(), same -> new HashSet<>()).add(origin.filler());
+            }
+        }
+        if (lost.isEmpty()) {
+            return;
+        }
+        store.batch(false, () -> lost.forEach((sector, left) -> registry.adopt(sector, left, size, now())));
+        EriniumSpace.LOGGER.warn("Space: the records of {} sectors are lost, not what is in them: they stay filled, are taken "
+                + "as {} m wide and as changed by someone, and will not be taken back", lost.size(), size);
     }
 
     /**

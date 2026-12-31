@@ -488,4 +488,41 @@ class FleetTest {
         second.clearPassage(ship.id());
         assertTrue(second.passage(ship.id()).isEmpty());
     }
+
+    /** Un passage dont la note revient avec un lot abandonné emmène toujours les mêmes. */
+    @Test
+    void whatAPassageTakesAlongComesBackWithItsNote() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        WorldPos at = new WorldPos(Id.parse("t:zone"), Vec3d.ZERO, Quat.IDENTITY);
+        FleetVessel ship = fleet.add(ship(ALICE, parked()), -1);
+        FleetVessel first = fleet.add(ship(ALICE, parked()), -1);
+        FleetVessel second = fleet.add(ship(ALICE, parked()), -1);
+        Passage passage = new Passage(parked(), parked(), Id.parse("minecraft:overworld"), at, Map.of());
+        Convoy one = new Convoy(List.of(first.id()), Map.of(), List.of());
+        Convoy other = new Convoy(List.of(second.id()), Map.of(), List.of());
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            fleet.note(ship.id(), passage);
+            fleet.convoy(ship.id(), one);
+            throw new IllegalStateException("a batch that breaks");
+        }));
+        assertEquals(Map.of(), fleet.convoys(), "a convoy that never left");
+        fleet.note(ship.id(), passage);
+        fleet.convoy(ship.id(), one);
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            fleet.convoy(ship.id(), other);
+            throw new IllegalStateException("a batch that breaks");
+        }));
+        assertEquals(Map.of(ship.id(), one), fleet.convoys(), "a convoy that did not change");
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            fleet.clearPassage(ship.id());
+            throw new IllegalStateException("a batch that breaks");
+        }));
+        assertEquals(Map.of(ship.id(), passage), fleet.passages());
+        assertEquals(Map.of(ship.id(), one), fleet.convoys(), "a passage that did not end");
+        store.flush();
+        assertEquals(Map.of(ship.id(), one), new Fleet(store(), rules(0)).convoys(), "after a restart");
+        fleet.clearPassage(ship.id());
+        assertEquals(Map.of(), fleet.convoys());
+    }
 }

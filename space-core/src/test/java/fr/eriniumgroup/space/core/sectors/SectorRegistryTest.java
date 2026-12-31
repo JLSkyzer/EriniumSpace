@@ -238,6 +238,61 @@ class SectorRegistryTest {
         assertEquals(List.of("sectors"), store().tables(), "the note is gone");
     }
 
+    /**
+     * Son enregistrement s'est perdu et ce qu'il contient est resté : il est rempli par ceux dont il reste quelque chose, et
+     * touché puisque plus personne ne sait s'il l'était.
+     */
+    @Test
+    void aLostSectorIsFilledAndTouchedByWhatIsLeftOfIt() throws IOException {
+        CachedStore store = store();
+        SectorRegistry sectors = new SectorRegistry(store, 0);
+        sectors.fill(THERE, ROCKS, 512);
+        sectors.rest(THERE, 3);
+        assertFalse(sectors.adopt(THERE, Set.of(WRECKS), 1024, 40), "known");
+        assertEquals(new SectorRecord(THERE, 512, Set.of(ROCKS), 3, false), sectors.get(THERE).orElseThrow());
+
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            assertTrue(sectors.adopt(HERE, Set.of(ROCKS, WRECKS), 512, 40));
+            throw new IllegalStateException("a batch that breaks");
+        }));
+        assertTrue(sectors.get(HERE).isEmpty(), "after a rollback");
+        assertEquals(Set.of(DEEP), sectors.frames());
+
+        assertTrue(sectors.adopt(HERE, Set.of(ROCKS, WRECKS), 512, 40));
+        assertFalse(sectors.adopt(HERE, Set.of(ROCKS), 512, 50), "adopted once");
+        SectorRecord adopted = new SectorRecord(HERE, 512, Set.of(ROCKS, WRECKS), 40, true);
+        assertEquals(adopted, sectors.get(HERE).orElseThrow());
+        assertEquals(List.of(THERE), sectors.untouchedSince(1000));
+        assertEquals(adopted, reopened(store, 90).get(HERE).orElseThrow(), "after a restart");
+    }
+
+    /** Un enregistrement qu'on ne sait pas lire n'est pas perdu : il n'est pas remplacé. */
+    @Test
+    void aSectorItCannotReadIsNotAdopted() throws IOException {
+        CachedStore store = store();
+        new SectorRegistry(store, 0).fill(HERE, ROCKS, 512);
+        Key at = only(store);
+        byte[] newer = {0, 0, 0, 99};
+        store.commit(new Transaction().put(at, newer));
+        store.flush();
+        CachedStore second = store();
+        SectorRegistry sectors = new SectorRegistry(second, 0);
+        assertFalse(sectors.adopt(HERE, Set.of(ROCKS), 512, 40));
+        assertTrue(sectors.get(HERE).isEmpty());
+        assertArrayEquals(newer, second.readShard(at.table(), at.shard()).get(at.id()));
+    }
+
+    /** Ce qu'on y avait changé sans pouvoir l'écrire chez lui est rendu à l'enregistrement adopté. */
+    @Test
+    void whatWasNotedOfALostSectorGoesWithItsAdoption() throws IOException {
+        CachedStore store = store();
+        SectorRegistry sectors = new SectorRegistry(store, 0);
+        assertTrue(sectors.touch(HERE));
+        assertTrue(sectors.adopt(HERE, Set.of(ROCKS), 512, 40));
+        store.flush();
+        assertEquals(List.of("sectors"), store().tables(), "the note is gone");
+    }
+
     /** L'arête est le deuxième nombre de tout enregistrement, d'aujourd'hui ou de plus tard : elle se lit toujours. */
     @Test
     void whatItCannotReadStillTellsTheEdge() throws IOException {

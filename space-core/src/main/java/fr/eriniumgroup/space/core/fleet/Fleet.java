@@ -165,10 +165,11 @@ public final class Fleet {
         })));
     }
 
-    /** Si le lot en cours est abandonné, la note de ce véhicule redevient ce qu'elle est maintenant. */
+    /** Si le lot en cours est abandonné, la note de ce véhicule et ce qu'elle emmène redeviennent ce qu'ils sont maintenant. */
     private void rememberPassage(UUID id) {
         Passage before = passages.get(id);
         boolean unknown = vague.contains(id);
+        Convoy taken = convoys.get(id);
         store.onRollback(() -> {
             if (before == null) {
                 passages.remove(id);
@@ -179,6 +180,11 @@ public final class Fleet {
                 vague.add(id);
             } else {
                 vague.remove(id);
+            }
+            if (taken == null) {
+                convoys.remove(id);
+            } else {
+                convoys.put(id, taken);
             }
         });
     }
@@ -201,6 +207,7 @@ public final class Fleet {
 
     /** Note ce qu'un passage emmène ; s'efface avec la note de celui qui mène. */
     public void convoy(UUID leader, Convoy convoy) {
+        rememberPassage(leader);
         convoys.put(leader, convoy);
         store.commit(new Transaction().put(convoyKey(leader), Wire.bytes(out -> {
             out.writeInt(convoy.followers().size());

@@ -708,9 +708,12 @@ Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
   Des objets du même secteur accrochés entre eux ne se retiennent pas. Dans le doute, rien n'est retiré : remplisseur, type
   d'objet ou de destination dont le mod est absent, clé de destination illisible, chose ou événement sans place connue ; et tant
   qu'un enregistrement de la sauvegarde ne se lit pas, ou qu'un fichier abîmé mis de côté (`*.corrupt-*`) est encore là, aucun
-  secteur n'est repris. Un événement dont le repère n'existe plus ne retient rien.
+  secteur n'est repris. Un événement dont le repère n'existe plus ne retient rien ; un repère d'un genre inconnu ou dont la clé ne
+  se lit pas retient tout.
 - **Table `sectors_touched`** : un changement dans un secteur dont l'enregistrement ne se lit pas, ou s'est perdu, y est noté sous
   la même clé, puis rendu au secteur (« touché ») dès qu'il se relit ou qu'on le remplit de nouveau.
+- **Secteur perdu, objets restés** : au démarrage, un secteur sans enregistrement dont il reste des objets est noté rempli par ceux
+  qui les ont mis, et touché. Si tous les enregistrements sont perdus, l'arête est celle du réglage : rien d'autre ne la dit.
 - **Une seule question par secteur** (`SectorReclaimEvent`), après `mayReclaim`, puis `ObjectRemovedEvent` par objet, une fois
   le lot acquis. `ObjectRemovedEvent` part pour tout retrait d'objet libre, d'un seul endroit (`ObjectServiceImpl.gone`).
 - **`SectorService.dominates`** et `sectors.reclaimCheckSeconds` viennent de la relecture.

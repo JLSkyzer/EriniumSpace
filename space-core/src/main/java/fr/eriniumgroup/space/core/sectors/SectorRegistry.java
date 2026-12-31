@@ -217,6 +217,20 @@ public final class SectorRegistry {
                 .at(Double.POSITIVE_INFINITY));
     }
 
+    /**
+     * Note qu'un secteur dont l'enregistrement s'est perdu était rempli, par ceux dont il reste quelque chose. Plus personne ne
+     * sait si quelqu'un y avait touché : il passe pour touché.
+     *
+     * @return faux, sans rien changer, s'il est connu ou si un enregistrement illisible tient cette place
+     */
+    public boolean adopt(SectorKey key, Set<Id> fillers, int size, double now) {
+        if (sectors.containsKey(key) || unreadable.contains(key)) {
+            return false;
+        }
+        write(new SectorRecord(key, size, fillers, now, true));
+        return true;
+    }
+
     /** {@return vrai si personne d'autre qu'un remplisseur n'y a encore rien changé, pour autant qu'on le sache} */
     public boolean untouched(SectorKey key) {
         SectorRecord known = sectors.get(key);
