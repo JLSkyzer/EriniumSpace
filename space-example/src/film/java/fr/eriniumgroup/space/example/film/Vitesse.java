@@ -24,6 +24,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -41,9 +42,17 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
  * bord. Chaque palier écrit au journal des lignes
  * {@code [vitesse]} : vitesse tenue, retenues, chunks, attente des entités, durée de tick, sauts vus par le client.
  * {@code vitesse-vide-mesure} déclare en plus à AxionEngine que la dimension de vol n'a pas de terrain.
+ *
+ * <p>Les autres ne jouent que 1000 et 2000 m/s et écrivent les deux premiers arrêts d'un palier tick par tick, dix ticks
+ * avant et dix après : {@code vitesse-avance-mesure} avec les réglages du moteur, {@code vitesse-arret-mesure} en ne
+ * demandant d'avance que les chunks que la garde d'AxionEngine regarde déjà,
+ * {@code vitesse-bail-mesure} de même avec le chargement de trajectoire demandé à AxionEngine et renouvelé.
  */
 public final class Vitesse {
     private static final double[] SPEEDS = {350, 500, 1000, 2000};
+    private static final double[] FAST = {1000, 2000};
+    private static final int LEASE = 100;
+    private static final int AROUND = 10;
     private static final double SECONDS = 30;
     private static final String CAUSE = "eriniumspace_example:measure";
 
@@ -54,6 +63,7 @@ public final class Vitesse {
     private static volatile boolean running;
     private static volatile double target;
     private static volatile boolean clientRecording;
+    private static volatile boolean leased;
 
     // Serveur, pendant un palier.
     private final List<Double> held = new ArrayList<>();
@@ -74,6 +84,16 @@ public final class Vitesse {
     private long started;
     private long tickStart;
 
+    /** Un tick, après la physique : la place en blocs, la vitesse lue, ce que le monde dit du chunk et de celui devant. */
+    private record Tick(double millis, Vec3 at, Vec3 velocity, boolean followed, String here, String ahead, long held,
+            long stopped) {
+    }
+
+    private final List<Tick> trace = new ArrayList<>();
+    private long lastEnd;
+    /** Les mètres d'un bloc pour l'engin, au dernier tick. */
+    private double factor = 1;
+
     // Client, pendant un palier : la marche du joueur à bord, tick par tick.
     private final List<Vec3> seen = new ArrayList<>();
 
@@ -82,15 +102,23 @@ public final class Vitesse {
 
     static List<Shot> shots(String name) {
         boolean voidTerrain = name.startsWith("vitesse-vide");
+        boolean fast = !name.equals("vitesse-mesure") && !voidTerrain;
+        boolean late = fast && !name.startsWith("vitesse-avance");
+        leased = name.startsWith("vitesse-bail");
         List<Object> shots = new ArrayList<>(List.of(
                 Environnement.hidden("gamerule sendCommandFeedback false", 0.3),
                 Environnement.hidden("gamerule doMobSpawning false", 0.3),
                 Environnement.hidden("gamemode spectator", 0.5),
-                Environnement.onServer((server, player) -> start(server, player, voidTerrain), 8),
+                Environnement.onServer((server, player) -> {
+                    if (late) {
+                        SpaceApi.require(server).settings().set("flight.preloadSeconds", 0.001);
+                    }
+                    start(server, player, voidTerrain);
+                }, 8),
                 Environnement.onServer(Vitesse::sit, 4),
                 Environnement.await(() -> seated, 10),
                 Environnement.view(CameraType.THIRD_PERSON_BACK)));
-        for (double speed : SPEEDS) {
+        for (double speed : fast ? FAST : SPEEDS) {
             shots.add(Environnement.onServer((server, player) -> launch(server, speed), 3));
             shots.add(Environnement.onServer((server, player) -> MEASURE.begin(server), 0));
             shots.add(Environnement.film(0, SECONDS, null, "Mesure à " + (int) speed + " m/s"));
@@ -184,6 +212,8 @@ public final class Vitesse {
         stillRun = 0;
         lost = 0;
         tickStart = 0;
+        trace.clear();
+        lastEnd = 0;
         synchronized (seen) {
             seen.clear();
         }
@@ -222,6 +252,46 @@ public final class Vitesse {
         }
         log("%s m/s: AxionEngine counters over the window:%s", speed, said);
         client(speed);
+        stops(speed);
+    }
+
+    /** Les deux premiers arrêts, tick par tick ; le milieu d'un long arrêt est résumé. */
+    private void stops(String speed) {
+        int shown = 0;
+        for (int i = 1; i < trace.size() && shown < 2; i++) {
+            if (!still(i) || i > 1 && still(i - 1)) {
+                continue;
+            }
+            shown++;
+            int end = i;
+            while (end < trace.size() && still(end)) {
+                end++;
+            }
+            log("%s m/s: stop at tick %d, %d ticks long, %.1f metres a block", speed, i, end - i, factor);
+            for (int j = Math.max(1, i - AROUND); j < Math.min(trace.size(), end + AROUND); j++) {
+                if (j == i + 4 && end - i > 9) {
+                    log("  ... %d ticks", end - i - 8);
+                    j = end - 4;
+                }
+                Tick tick = trace.get(j);
+                log("  t%+4d %5.1f ms x %.3f z %.3f moved %.4f | v (%.3f, %.3f, %.3f) | %s here %s ahead %s | hold %d"
+                                + " stop %d", j - i, tick.millis(), tick.at().x, tick.at().z,
+                        tick.at().distanceTo(trace.get(j - 1).at()), tick.velocity().x, tick.velocity().y,
+                        tick.velocity().z, tick.followed() ? "followed" : "HIDDEN", tick.here(), tick.ahead(),
+                        tick.held(), tick.stopped());
+            }
+        }
+    }
+
+    private boolean still(int i) {
+        return trace.get(i).at().distanceTo(trace.get(i - 1).at()) < 0.05 * target * 0.05 / factor;
+    }
+
+    private static String chunk(ServerLevel level, Vec3 at) {
+        BlockPos place = BlockPos.containing(at);
+        return (level.getChunkSource().getChunkNow(place.getX() >> 4, place.getZ() >> 4) != null ? "F" : "-")
+                + (level.areEntitiesLoaded(ChunkPos.asLong(place)) ? "E" : "-")
+                + (level.isPositionEntityTicking(place) ? "T" : "-");
     }
 
     /** Les pas du joueur vus par le client : la distance d'un tick à l'autre, et ce qui en sort. */
@@ -273,6 +343,13 @@ public final class Vitesse {
         MinecraftServer server = event.getServer();
         if (event.phase == TickEvent.Phase.START) {
             tickStart = System.nanoTime();
+            if (leased && server.getTickCount() % (LEASE / 2) == 0) {
+                assembly(SpaceApi.require(server)).ifPresent(craft -> {
+                    if (!craft.requestTrajectoryLoading(LEASE)) {
+                        log("lease refused");
+                    }
+                });
+            }
             return;
         }
         // La durée d'un tick, du début à la fin, physique d'AxionEngine comprise : elle tourne à la fin du tick, et cet
@@ -308,7 +385,17 @@ public final class Vitesse {
         }
         lastPlace = place;
         lastBlock = block;
+        factor = craft.get().distanceFactor();
         ServerLevel flight = server.getLevel(Ids.level(craft.get().location().dimension()));
+        assembly(space).ifPresent(one -> {
+            long now = System.nanoTime();
+            Vec3 velocity = one.linearVelocity();
+            trace.add(new Tick(lastEnd == 0 ? 0 : (now - lastEnd) / 1e6, block, velocity,
+                    flight.getEntity(one.entity().getId()) == one.entity(), chunk(flight, block),
+                    chunk(flight, block.add(velocity.scale(0.1))),
+                    (long) metric(METRICS[0]).orElse(-1), (long) metric(METRICS[1]).orElse(-1)));
+            lastEnd = now;
+        });
         for (var one = waiting.entrySet().iterator(); one.hasNext();) {
             var entry = one.next();
             if (flight.areEntitiesLoaded(entry.getKey())) {
