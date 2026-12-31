@@ -18,6 +18,9 @@ import java.util.Optional;
  * the first one that answers is obeyed: {@link CollisionResponse#pass()} is an answer too. A rule may itself change the
  * world, remove one of the two things included: the others are then not asked. A rule that throws is logged once a minute
  * and gives no answer.
+ *
+ * <p>A meeting nobody could see is told some time after it took place. When something else has decided since where one of the
+ * two goes ({@code CollisionEvent.late()}), the answer does not undo it.
  */
 public interface CollisionRule {
 

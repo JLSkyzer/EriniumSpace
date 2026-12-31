@@ -240,6 +240,12 @@ final class Profiles {
 
     // Ce qu'on en sait
 
+    /** Ce qu'on savait de cette chose la dernière fois qu'on l'a demandé, {@code null} si on ne l'a pas fait. */
+    @Nullable
+    Known last(Ref ref) {
+        return known.get(ref);
+    }
+
     /** Cette chose et son profil, {@code null} si elle n'existe pas. */
     @Nullable
     Known known(Ref ref) {

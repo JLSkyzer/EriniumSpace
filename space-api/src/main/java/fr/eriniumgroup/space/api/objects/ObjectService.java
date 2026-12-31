@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.api.objects;
 
+import fr.eriniumgroup.space.api.spatial.Displacement;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
@@ -49,12 +50,24 @@ public interface ObjectService {
     Collection<SpaceObject> within(SpacePos centre, double radius, Predicate<Id> types);
 
     /**
-     * {@return l'objet déplacé}
+     * {@return l'objet déplacé} Il a sauté là : il n'a rien heurté en chemin.
      *
      * @param id l'objet
      * @param at sa nouvelle place
      */
     SpaceObject move(UUID id, Anchor at);
+
+    /**
+     * {@return l'objet déplacé} Un mod qui l'anime lui-même, place après place, dit ici que ce sont des trajets : il heurte
+     * alors ce qui se trouve sur sa route.
+     *
+     * @param id  l'objet
+     * @param at  sa nouvelle place
+     * @param how un trajet ou un saut
+     */
+    default SpaceObject move(UUID id, Anchor at, Displacement how) {
+        return move(id, at);
+    }
 
     /**
      * {@return l'objet avec ces données, à la version actuelle de son type}

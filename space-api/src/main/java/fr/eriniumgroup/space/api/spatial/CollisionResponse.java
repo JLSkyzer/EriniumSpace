@@ -17,6 +17,9 @@ import java.util.Set;
  * <p>It counts from the very moment of the meeting: a thing that bounces has already gone back when the answer comes, and
  * what it meets on its new way is told next. In this order: the trips that stop, the things attached, the velocities, the
  * bounce, the things removed. It may name other things than the two that met; those are changed now, where they are.
+ *
+ * <p>When one of the two has changed its way since they met ({@code CollisionEvent.late()}), the answer leaves its way alone:
+ * its trip, what it is attached to and its velocity stay as they are, and nothing bounces. The rest is done.
  */
 public final class CollisionResponse {
     private static final CollisionResponse PASS = builder().build();
@@ -94,9 +97,13 @@ public final class CollisionResponse {
 
         /**
          * Makes the two things bounce on each other, each according to its mass: what {@code PhysicalProfile} says, or
-         * the one AxionEngine gives for a craft. A body, a region and a zone do not move. When the mass of a thing that
-         * can move is not known, nothing bounces: give the velocities yourself. A vessel on a trip stops it. Ignored for
-         * a meeting seen by AxionEngine, which has already made the two craft bounce.
+         * the one AxionEngine gives for a craft. What cannot move sends everything back, whatever its mass: a body, a
+         * region, a zone, a vessel that is parked or landed, that its mod drives, or whose body is not loaded. When the mass
+         * of a thing that can move is not known, nothing bounces: give the velocities yourself. A vessel on a trip stops it,
+         * and an object that has a mass comes off what it is attached to: give no mass to one that must stay. Ignored for a
+         * meeting seen by AxionEngine, which has already made the two craft bounce.
+         *
+         * <p>If one of the two has changed its way since they met ({@code CollisionEvent.late()}), neither bounces.
          *
          * @param restitution what is left of the speed of approach, finite, zero or more
          * @return this builder

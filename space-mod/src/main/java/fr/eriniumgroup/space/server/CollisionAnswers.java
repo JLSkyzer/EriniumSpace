@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,6 +33,8 @@ import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.Event;
@@ -41,7 +44,8 @@ import net.minecraftforge.eventbus.api.Event;
  * mod peut alors tout changer, sans rien déranger de ce qu'on parcourt.
  *
  * <p>Un choc s'apprend à la fin d'un pas, mais a eu lieu au milieu : la réponse part de ce moment-là, et ce que la chose
- * aurait rencontré ensuite sur son ancienne route est oublié. Fil du serveur seulement.
+ * aurait rencontré ensuite sur son ancienne route est oublié. Si on l'a déjà mise ailleurs depuis, la réponse n'y touche
+ * plus : un choc appris tard ne défait pas ce qui l'a suivi. Fil du serveur seulement.
  */
 final class CollisionAnswers {
     /** Une approche que demande le profil d'une chose, et non un mod qui la guette. */
@@ -53,14 +57,44 @@ final class CollisionAnswers {
         }
     }
 
-    /** Un choc. */
+    /**
+     * Un choc.
+     *
+     * @param before vrai si les deux y venaient par la route d'avant cette heure, au cas où l'une y change de route
+     */
     record Contact(SpacePos point, Vec3d normal, Vec3d relative, double speed, OptionalDouble energy,
-            CollisionEvent.Source source, boolean coarse, Side first, Side second) {
+            CollisionEvent.Source source, boolean coarse, Side first, Side second, boolean before) {
     }
 
     /** Ce qui est à dire ; {@code contact} nul pour une approche. */
-    private record Found(double time, long era, long order, Pair<Ref> pair, @Nullable Contact contact, double radius,
-            boolean entering, double gap) {
+    private static final class Found {
+        final double time;
+        final long era;
+        final long order;
+        final Pair<Ref> pair;
+        @Nullable
+        final Contact contact;
+        final double radius;
+        final boolean entering;
+        final double gap;
+        /** Celles qui avaient déjà changé de route quand l'heure a sauté : ensuite, on ne sait plus le demander. */
+        final Set<Ref> strayed = new HashSet<>(0);
+
+        private Found(double time, long era, long order, Pair<Ref> pair, @Nullable Contact contact, double radius,
+                boolean entering, double gap) {
+            this.time = time;
+            this.era = era;
+            this.order = order;
+            this.pair = pair;
+            this.contact = contact;
+            this.radius = radius;
+            this.entering = entering;
+            this.gap = gap;
+        }
+
+        boolean involves(Set<Ref> things) {
+            return things.contains(pair.first()) || things.contains(pair.second());
+        }
     }
 
     /** Une règle, avec la place et le nom qu'elle a donnés une fois pour toutes. */
@@ -78,6 +112,8 @@ final class CollisionAnswers {
     private final Registrations types = EriniumSpace.registrations();
     private final List<Rule> rules;
     private List<Found> found = new ArrayList<>();
+    /** Ce qu'on est en train de dire, et ce qui y attend un regard qui n'a pas fini. */
+    private List<Found> telling = List.of();
     private long order;
     /** Pendant qu'on dit : depuis quand chacune n'est plus sur la route où l'on a trouvé la suite. */
     private final Map<Ref, Double> left = new HashMap<>();
@@ -85,12 +121,14 @@ final class CollisionAnswers {
     private final Map<Ref, Double> undone = new HashMap<>();
     /** La vitesse que chacune vient de prendre : elle peut toucher deux choses au même instant. */
     private final Map<Ref, Taken> taken = new HashMap<>();
+    /** L'heure du choc dont la réponse vient de la faire repartir : un autre au même instant n'est pas en retard. */
+    private final Map<Ref, Double> answered = new HashMap<>();
 
     CollisionAnswers(SpaceServer space, Collisions collisions, Paths paths) {
         this.space = space;
         this.collisions = collisions;
         this.paths = paths;
-        this.launches = new Launches(space);
+        this.launches = new Launches(space, paths);
         this.rules = ordered(types.collisionRules.all());
     }
 
@@ -134,23 +172,84 @@ final class CollisionAnswers {
         return !found.isEmpty();
     }
 
-    void tell() {
+    /** {@return l'heure de la plus ancienne chose à dire, l'infini s'il n'y en a pas} */
+    double oldest() {
+        return found.stream().filter(one -> one.era == collisions.era()).mapToDouble(one -> one.time).min()
+                .orElse(Double.POSITIVE_INFINITY);
+    }
+
+    /**
+     * Dit ce qui a été trouvé, dans l'ordre des heures. Une chose dont le regard n'est pas fini a pu rencontrer avant ce
+     * qu'on lui a déjà trouvé : cela attend, et ce qui en découle.
+     *
+     * @param busy   la chose dont le regard n'est pas fini, {@code null} s'il n'y en a pas
+     * @param since  l'heure depuis laquelle elle est regardée
+     * @param urgent celles qui vont finir : rien d'elles ne peut attendre
+     */
+    void tell(@Nullable Ref busy, double since, Set<Ref> urgent) {
         if (found.isEmpty()) {
             return;
         }
-        List<Found> now = found;
+        List<Found> all = found;
         found = new ArrayList<>();
-        now.sort(Comparator.comparingDouble(Found::time).thenComparingLong(Found::order));
+        all.sort(Comparator.comparingDouble((Found one) -> one.time).thenComparingLong(one -> one.order));
+        telling = all;
         left.clear();
         undone.clear();
         taken.clear();
-        for (Found one : now) {
-            if (one.contact == null) {
-                near(one);
-            } else {
-                met(one);
+        answered.clear();
+        Set<Ref> unsure = new HashSet<>();
+        if (busy != null) {
+            unsure.add(busy);
+        }
+        List<Found> waiting = new ArrayList<>();
+        try {
+            for (Found one : all) {
+                if (one.era == collisions.era() && one.time > since && one.involves(unsure) && !one.involves(urgent)) {
+                    waiting.add(one);
+                    if (one.contact != null) {
+                        // Un astre ne change pas de route parce qu'on le touche.
+                        Stream.of(one.pair.first(), one.pair.second()).filter(ref -> !ref.kind().equals(Ref.BODY))
+                                .forEach(unsure::add);
+                    }
+                } else if (one.contact == null) {
+                    near(one);
+                } else {
+                    met(one);
+                }
+            }
+        } finally {
+            telling = List.of();
+            // Ce qui les a fait repartir entre-temps les fait regarder de nouveau.
+            waiting.stream().filter(one -> onTheirWay(one, one.contact == null ? undone : left)).forEach(found::add);
+        }
+    }
+
+    /** L'heure va sauter : après, on ne saura plus qui avait changé de route depuis son choc. */
+    void remember() {
+        for (List<Found> all : List.of(found, telling)) {
+            for (Found one : all) {
+                if (one.contact != null) {
+                    one.strayed.addAll(latecomers(one));
+                }
             }
         }
+    }
+
+    private Set<Ref> latecomers(Found one) {
+        return Stream.of(one.pair.first(), one.pair.second()).filter(ref -> late(one, ref)).collect(Collectors.toSet());
+    }
+
+    /** Vrai si cette chose n'est plus sur la route où elle a eu ce choc : ce qui l'en a ôtée passe avant la réponse. */
+    private boolean late(Found one, Ref ref) {
+        if (one.strayed.contains(ref)) {
+            return true;
+        }
+        if (one.era != collisions.era()) {
+            return paths.strayed(ref, Double.NEGATIVE_INFINITY, false);
+        }
+        Double mine = answered.get(ref);
+        return (mine == null || mine != one.time) && paths.strayed(ref, one.time, one.contact.before);
     }
 
     /** Vrai si les deux étaient encore sur leur route ; ce qui arrive à l'instant même où elles la quittent en est. */
@@ -228,7 +327,8 @@ final class CollisionAnswers {
         long its = place(second);
         Contact contact = one.contact;
         CollisionEvent event = new CollisionEvent(first, second, one.time, contact.point, contact.normal,
-                contact.relative, contact.speed, contact.energy, contact.source, contact.coarse);
+                contact.relative, contact.speed, contact.energy, contact.source, contact.coarse,
+                !latecomers(one).isEmpty());
         boolean accepted = post(event);
         if (touched(one, mine, its) || !accepted) {
             return;
@@ -264,8 +364,14 @@ final class CollisionAnswers {
             return;
         }
         doing.removed.forEach(ref -> left.merge(ref, one.time, Math::min));
+        doing.pushed.forEach(ref -> left.merge(ref, one.time, Math::min));
         doing.moved.forEach((ref, since) -> {
-            left.merge(ref, one.time, Math::min);
+            boolean met = one.pair.first().equals(ref) || one.pair.second().equals(ref);
+            // Une chose tierce part de maintenant : ce qu'elle a touché avant est arrivé.
+            left.merge(ref, met ? one.time : since, Math::min);
+            if (met) {
+                answered.put(ref, one.time);
+            }
             // Écrite maintenant, sa route vaut depuis le choc : ce qu'elle y a déjà croisé est à regarder.
             if (since < now() && !doing.removed.contains(ref) && paths.redate(ref, since)) {
                 undone.merge(ref, since, Math::min);
@@ -284,11 +390,17 @@ final class CollisionAnswers {
         /** Les choses qui ont pris une autre route, et l'heure d'où elles l'ont prise. */
         private final Map<Ref, Double> moved = new LinkedHashMap<>();
         private final Set<Ref> removed = new LinkedHashSet<>();
+        /** Les engins que le choc a poussés dans leur monde. */
+        private final Set<Ref> pushed = new LinkedHashSet<>();
         /** Ce qui touche à un monde, et ne se défait pas : une fois le reste acquis. */
         private final List<Runnable> after = new ArrayList<>();
 
+        /** Celles qu'on a mises sur une autre route depuis le choc, la règle qui répond comprise. */
+        private final Set<Ref> late;
+
         private Answer(Found of) {
             this.of = of;
+            this.late = latecomers(of);
         }
 
         void apply(CollisionResponse answer) {
@@ -322,12 +434,22 @@ final class CollisionAnswers {
             }
             Track track = paths.track(ref);
             int most = SpaceConfig.COLLISIONS_MAX_BOUNCES.get();
-            boolean late = of.era != collisions.era() || track == null
+            boolean onward = of.era != collisions.era() || track == null
                     || most > 0 && track.answers >= most && of.time < track.answered;
-            if (late && track != null) {
+            if (onward && track != null) {
                 track.answers = 0;
             }
-            return new Launches.From(side.place, of.time, late ? now() : of.time);
+            return new Launches.From(side.place, of.time, onward ? now() : of.time);
+        }
+
+        /** Vrai si cette chose du choc a changé de route depuis : on la laisse là où on l'a mise. */
+        private boolean leftAlone(Ref ref) {
+            if (!late.contains(ref)) {
+                return false;
+            }
+            EriniumSpace.LOGGER.debug("{} has changed its way since it met something at {}: the answer leaves it there", ref,
+                    of.time);
+            return true;
         }
 
         /** Fait une action dans son propre lot : refusée, elle est sautée et ne laisse rien d'à moitié fait. */
@@ -341,7 +463,7 @@ final class CollisionAnswers {
         }
 
         private boolean route(Ref ref, Predicate<Launches.From> action) {
-            Launches.From from = from(ref);
+            Launches.From from = leftAlone(ref) ? null : from(ref);
             if (from == null || !attempt(() -> action.test(from))) {
                 return false;
             }
@@ -368,8 +490,12 @@ final class CollisionAnswers {
             }
             Ref first = of.pair.first();
             Ref second = of.pair.second();
-            double one = collisions.mass(first).orElse(0);
-            double two = collisions.mass(second).orElse(0);
+            if (leftAlone(first) || leftAlone(second)) {
+                return;
+            }
+            // Ce que rien ne fera bouger, quelle que soit sa masse, renvoie tout.
+            double one = launches.movable(first) ? collisions.mass(first).orElse(0) : Double.POSITIVE_INFINITY;
+            double two = launches.movable(second) ? collisions.mass(second).orElse(0) : Double.POSITIVE_INFINITY;
             if (!(one > 0) || !(two > 0) || one == Double.POSITIVE_INFINITY && two == Double.POSITIVE_INFINITY) {
                 EriniumSpace.LOGGER.debug("{} and {} do not bounce: a mass is not known, or neither can move", first,
                         second);
@@ -393,7 +519,10 @@ final class CollisionAnswers {
                     .filter(vessel -> vessel.state() instanceof VesselState.Flying).isPresent();
             if (flying) {
                 Vec3d arm = Sweep.between(side.place, of.contact.point);
-                attempt(() -> launches.push(ref, change, mass, arm, after::add));
+                if (attempt(() -> launches.push(ref, change, mass, arm, after::add))) {
+                    taken.put(ref, new Taken(of.time, side.velocity.plus(change)));
+                    pushed.add(ref);
+                }
             } else {
                 take(ref, side.velocity.plus(change), true);
             }

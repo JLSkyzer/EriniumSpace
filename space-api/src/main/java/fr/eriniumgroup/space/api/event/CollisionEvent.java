@@ -43,6 +43,7 @@ public class CollisionEvent extends Event {
     private final OptionalDouble energy;
     private final Source source;
     private final boolean coarse;
+    private final boolean late;
 
     /**
      * Made by the engine.
@@ -57,9 +58,10 @@ public class CollisionEvent extends Event {
      * @param energy           the energy of the meeting in joules, empty when a mass is not known
      * @param source           who saw it
      * @param coarse           true when it is only known roughly
+     * @param late             true when one of the two has changed its way since
      */
     public CollisionEvent(Ref first, Ref second, double time, SpacePos position, Vec3d normal, Vec3d relativeVelocity,
-            double speed, OptionalDouble energy, Source source, boolean coarse) {
+            double speed, OptionalDouble energy, Source source, boolean coarse, boolean late) {
         this.first = Objects.requireNonNull(first, "first");
         this.second = Objects.requireNonNull(second, "second");
         this.time = time;
@@ -70,6 +72,7 @@ public class CollisionEvent extends Event {
         this.energy = Objects.requireNonNull(energy, "energy");
         this.source = Objects.requireNonNull(source, "source");
         this.coarse = coarse;
+        this.late = late;
     }
 
     /** {@return one thing; which of the two is the first says nothing} */
@@ -159,9 +162,25 @@ public class CollisionEvent extends Event {
     /**
      * {@return true when the moment and the place are only known roughly} Too much time went by at once to be cut as
      * finely as {@code collisions.maxStepSeconds} asks, or the search for the exact contact did not end: they met then or
-     * later, and may have missed each other by little.
+     * later, and may have missed each other by little. Also true of the last meeting of two things that would touch more than
+     * sixteen times in one step: what follows in that step is not looked at.
      */
     public boolean coarse() {
         return coarse;
+    }
+
+    /**
+     * {@return true when one of the two, or what carries it, has changed its way since they met} Nobody could see them, and
+     * the engine looked later: in between a mod has moved one, given it a velocity or attached it, or another meeting has
+     * made it bounce. A vessel that flies, or that its mod drives along, is still on its way.
+     *
+     * <p>The answer of a {@code CollisionRule} then leaves its way alone, so as not to undo that; what it says of the other
+     * one is done, except a bounce, which needs both. Removing still happens. A listener or a rule remains free to act by
+     * itself, from where the things are now.
+     *
+     * <p>With {@code collisions.idleTicks} at 0 or 1, it only happens when the engine has too much to do.
+     */
+    public boolean late() {
+        return late;
     }
 }

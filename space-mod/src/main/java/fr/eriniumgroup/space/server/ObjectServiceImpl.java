@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.api.event.ObjectSpawnEvent;
 import fr.eriniumgroup.space.api.objects.ObjectService;
 import fr.eriniumgroup.space.api.objects.SpaceObject;
 import fr.eriniumgroup.space.api.objects.SpaceObjectType;
+import fr.eriniumgroup.space.api.spatial.Displacement;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Owner;
@@ -234,7 +235,17 @@ final class ObjectServiceImpl implements ObjectService {
 
     @Override
     public SpaceObject move(UUID id, Anchor at) {
-        return change(require(id).withAnchor(checked(at)));
+        return place(id, at, null);
+    }
+
+    @Override
+    public SpaceObject move(UUID id, Anchor at, Displacement how) {
+        return place(id, at, Objects.requireNonNull(how, "how"));
+    }
+
+    private SpaceObject place(UUID id, Anchor at, @Nullable Displacement how) {
+        FreeObject moved = require(id).withAnchor(checked(at));
+        return space.collisions().placing(Ref.object(id), how, () -> change(moved));
     }
 
     @Override
@@ -293,13 +304,20 @@ final class ObjectServiceImpl implements ObjectService {
 
     /** Retire ce dont la durée est écoulée, son type prévenu d'abord. */
     void tick() {
-        List<FreeObject> due = registry.due(now());
-        for (FreeObject object : due) {
-            SpaceObjectType type = types.objectTypes.get(object.type()).orElse(null);
-            // Retiré ou prolongé entre-temps par le rappel d'un autre.
-            if (type == null || !registry.get(object.id()).equals(Optional.of(object))) {
+        List<FreeObject> due = registry.due(now()).stream()
+                .filter(object -> types.objectTypes.get(object.type()).isPresent()).toList();
+        if (due.isEmpty()) {
+            return;
+        }
+        // Ce qu'elles ont touché jusque-là se dit tant qu'elles existent.
+        space.collisions().ending(due.stream().map(object -> Ref.object(object.id())).toList());
+        for (FreeObject ended : due) {
+            FreeObject object = registry.get(ended.id()).orElse(null);
+            // Retiré ou prolongé entre-temps, par une réponse à l'un de ces chocs ou par le rappel d'un autre.
+            if (object == null || object.expiresAt() > now()) {
                 continue;
             }
+            SpaceObjectType type = types.objectTypes.get(object.type()).orElseThrow();
             SpaceObject view = view(object);
             ModCalls.accepted(new ObjectRemoveEvent(view, true));
             ModCalls.tell("expiry of " + object.type(), () -> type.expired(space.server(), view));

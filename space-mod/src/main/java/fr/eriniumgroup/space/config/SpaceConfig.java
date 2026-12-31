@@ -149,6 +149,8 @@ public final class SpaceConfig {
     public static final Setting<Integer> COLLISIONS_MAX_PAIRS;
     /** Réponses de suite qui font repartir une même chose du passé. */
     public static final Setting<Integer> COLLISIONS_MAX_BOUNCES;
+    /** De combien un mod peut se tromper sur la vitesse de ce qu'il place, avant qu'un déplacement soit un saut. */
+    public static final Setting<Double> COLLISIONS_PATH_TOLERANCE;
     public static final Setting<Double> COLLISIONS_AXION_MIN_SPEED;
     public static final Setting<Double> COLLISIONS_AXION_MIN_IMPULSE;
     public static final Setting<Integer> COLLISIONS_AXION_REARM_TICKS;
@@ -419,6 +421,11 @@ public final class SpaceConfig {
                 + "it touched last, but from now. 0: no limit; two things that never stop bouncing on each other then take all "
                 + "the time of sectors.nanosPerTick, and the server if that is 0 too.")
                 .defineInRange("maxBounces", 20, 0, Integer.MAX_VALUE));
+        COLLISIONS_PATH_TOLERANCE = global(builder.comment("A vessel a mod drives itself, or whose body is a mod's own: how far "
+                + "it may be from where its speed was taking it, as a part of the way that speed makes seen from the body that "
+                + "dominates there, and still have gone there by a way, on which it meets things. Further, it has jumped. The "
+                + "mod may say it itself, and this is then not used. 0: all it does not say is a jump.")
+                .defineInRange("pathTolerance", 2.0, 0, Double.MAX_VALUE));
         builder.comment("Two craft with a body at the same place of the same world: AxionEngine sees them meet.")
                 .push("axion");
         COLLISIONS_AXION_MIN_SPEED = global(builder.comment("Speed of approach, in metres per second, under which their touch "

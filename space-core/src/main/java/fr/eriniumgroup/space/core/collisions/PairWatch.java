@@ -18,6 +18,11 @@ import java.util.function.Consumer;
  * @param <E> une chose
  */
 public final class PairWatch<E> {
+    /** Combien de fois deux choses peuvent se retrouver pendant un même morceau : au-delà, la suite n'est pas cherchée. */
+    public static final int MEETINGS = 16;
+    /** En mètres : le premier pas de qui cherche la sortie d'une forme creuse, et la finesse avec laquelle elle est dite. */
+    private static final double FIRST_STEP = 1e-3;
+    private static final double FINE = 1e-4;
 
     /**
      * Deux choses, et ce qui les regarde.
@@ -36,14 +41,17 @@ public final class PairWatch<E> {
         /** Vrai si elles restent sûrement plus loin que cela pendant tout le morceau : évite de mesurer. */
         boolean apart(double reach);
 
-        /** L'écart de leurs surfaces au début. */
-        double before();
+        /** Le chemin que fait l'une vue de l'autre, en mètres : leur écart ne change jamais de plus que cela. */
+        double length();
 
-        /** Le même à la fin. */
-        double after();
+        /** Vrai si, une fois éloignées, elles ne peuvent plus se rapprocher pendant ce morceau. */
+        boolean convex();
 
-        /** Quand il descend à cette valeur, s'il le fait. */
-        Optional<Sweep.Contact> first(double reach);
+        /** L'écart de leurs surfaces, à cette part du morceau : 0 au début, 1 à la fin. */
+        double gap(double part);
+
+        /** Quand il descend à cette valeur, à partir de cette part, s'il le fait ; compté depuis le début du morceau. */
+        Optional<Sweep.Contact> first(double after, double reach);
     }
 
     /**
@@ -52,8 +60,9 @@ public final class PairWatch<E> {
      * @param gap     l'écart à cet instant
      * @param contact comment elles se sont rencontrées ; {@code null} quand on les trouve ainsi, sans chemin pour y venir,
      *                et quand elles se séparent
+     * @param coarse  vrai si elles se touchent trop souvent dans ce morceau pour que la suite ait été cherchée
      */
-    public record Change(double time, boolean entering, double gap, Sweep.Contact contact) {
+    public record Change(double time, boolean entering, double gap, Sweep.Contact contact, boolean coarse) {
     }
 
     /** Une paire regardée. */
@@ -104,7 +113,8 @@ public final class PairWatch<E> {
         }
 
         /**
-         * Un morceau de pas de plus.
+         * Un morceau de pas de plus. Une forme creuse, ou en plusieurs parties, peut être quittée puis retrouvée dans le
+         * même morceau : chaque rencontre est dite, {@link #MEETINGS} au plus.
          *
          * @param now   le tick du serveur
          * @param enter l'écart où elles viennent à portée
@@ -115,40 +125,100 @@ public final class PairWatch<E> {
             if (way.apart(in ? leave : enter)) {
                 if (in) {
                     flip(from);
-                    sink.accept(new Change(from, false, way.before(), null));
+                    sink.accept(new Change(from, false, way.gap(0), null, false));
                 }
                 return;
             }
-            if (in) {
-                double gap = way.before();
-                if (gap > leave) {
-                    flip(from);
-                    sink.accept(new Change(from, false, gap, null));
+            double part = 0;
+            for (int meetings = 0;;) {
+                if (in) {
+                    double out = exit(way, part, leave);
+                    if (Double.isNaN(out)) {
+                        return;
+                    }
+                    boolean gone = out > part && way.convex();
+                    part = out;
+                    double time = from + (to - from) * part;
+                    flip(time);
+                    sink.accept(new Change(time, false, way.gap(part), null, false));
+                    if (gone) {
+                        return;
+                    }
                 }
-            }
-            if (!in) {
-                Sweep.Contact contact = way.first(enter).orElse(null);
+                Sweep.Contact contact = way.first(part, enter).orElse(null);
                 if (contact == null) {
                     return;
                 }
-                double gap = contact.fraction() == 0 ? way.before() : enter;
+                part = contact.fraction();
+                double gap = part == 0 ? way.gap(0) : enter;
                 // Déjà à portée au début : elles n'ont fait aucun chemin pour y venir.
-                boolean found = contact.fraction() == 0 && gap <= enter;
-                double time = from + (to - from) * contact.fraction();
+                boolean found = part == 0 && gap <= enter;
+                boolean last = ++meetings == MEETINGS;
+                double time = from + (to - from) * part;
                 flip(time);
-                sink.accept(new Change(time, true, gap, found ? null : contact));
+                sink.accept(new Change(time, true, gap, found ? null : contact, last));
+                if (last || !contact.converged()) {
+                    // La suite n'est pas cherchée : on ne retient que ce qu'il en est à la fin.
+                    double end = way.gap(1);
+                    if (end > leave) {
+                        flip(to);
+                        sink.accept(new Change(to, false, end, null, false));
+                    }
+                    return;
+                }
             }
-            double gap = way.after();
+        }
+
+        /**
+         * {@return la part du morceau, à partir de celle-ci, où elles sortent de portée ; pas un nombre si elles y restent}
+         * Dans une forme creuse, une sortie plus courte que le chemin déjà fait dedans peut passer inaperçue.
+         */
+        private static double exit(Way way, double after, double leave) {
+            double gap = way.gap(after);
             if (gap > leave) {
-                flip(to);
-                sink.accept(new Change(to, false, gap, null));
+                return after;
             }
+            double length = way.length();
+            double rest = 1 - after;
+            if (!(gap + length * rest > leave)) {
+                return Double.NaN;
+            }
+            double inside = after;
+            double outside = 1;
+            if (way.convex()) {
+                // L'écart ne fait plus que grandir une fois qu'il grandit : la fin suffit à savoir.
+                if (!(way.gap(1) > leave)) {
+                    return Double.NaN;
+                }
+            } else {
+                // Des pas de plus en plus longs : une paroi mince se quitte en quelques millimètres.
+                double step = Math.max((leave - gap) / length, Math.max(FIRST_STEP / length, rest * 1e-9));
+                for (outside = Math.min(1, after + step); !(way.gap(outside) > leave); outside = Math.min(1, outside + step)) {
+                    if (outside == 1) {
+                        return Double.NaN;
+                    }
+                    inside = outside;
+                    step = Math.min(2 * step, rest / 16);
+                }
+            }
+            while ((outside - inside) * length > FINE) {
+                double middle = (inside + outside) / 2;
+                if (middle == inside || middle == outside) {
+                    break;
+                }
+                if (way.gap(middle) > leave) {
+                    outside = middle;
+                } else {
+                    inside = middle;
+                }
+            }
+            return outside;
         }
 
         /** Un morceau de pas qu'un autre juge : on ne retient d'elles que leur séparation. */
         public void skip(long now, double to, double leave, Way way) {
             begin(now, to);
-            if (in && (way.apart(leave) || way.after() > leave)) {
+            if (in && (way.apart(leave) || way.gap(1) > leave)) {
                 flip(to);
             }
         }

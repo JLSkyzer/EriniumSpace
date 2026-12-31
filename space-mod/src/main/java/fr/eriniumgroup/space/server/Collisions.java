@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.api.objects.SpaceObjectType;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RegionType;
 import fr.eriniumgroup.space.api.sectors.SectorPriority;
+import fr.eriniumgroup.space.api.spatial.Displacement;
 import fr.eriniumgroup.space.api.spatial.PhysicalProfile;
 import fr.eriniumgroup.space.api.spatial.ProximityWatch;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
@@ -51,6 +52,7 @@ import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
 /**
@@ -73,7 +75,7 @@ import javax.annotation.Nullable;
 final class Collisions {
     /** En mètres : deux surfaces aussi proches se touchent. */
     static final double SKIN = 1e-3;
-    /** Et celles-ci se sont séparées : un autre contact est un autre choc. */
+    /** Et celles-ci se sont séparées : un autre contact est un autre choc. S'y ajoutent les arrondis, loin de l'origine. */
     static final double APART = 1e-2;
     private static final double TICK = 0.05;
     /** Des profils lus, des paires jugées, par étape : le temps du tick n'est regardé qu'entre deux. */
@@ -81,6 +83,10 @@ final class Collisions {
     private static final int JUDGED_PER_STEP = 16;
     /** Un index dont chaque repère en demande un autre ne fait pas chercher sans fin. */
     private static final int ROUNDS = 8;
+    /** Tant de guetteurs, ceux qui voient le plus loin, sont testés un par un au lieu d'élargir la recherche de tous. */
+    private static final int WIDEST = 64;
+    /** Une chose qui finit, et que des réponses font repartir, est regardée de nouveau autant de fois au plus. */
+    private static final int ENDINGS = 16;
     /** Les ticks après lesquels la fenêtre demandée à l'index peut rétrécir : il range alors tout de nouveau. */
     private static final int WINDOW_TICKS = 1200;
     /** Le service des secteurs oublie qu'on a besoin de lui au bout de 1 200 ticks. */
@@ -104,6 +110,8 @@ final class Collisions {
     private final Set<Pair<Ref>> loose = new LinkedHashSet<>();
     /** Celles qu'une réponse a fait repartir d'une heure passée. */
     private final Set<Ref> revised = new LinkedHashSet<>();
+    /** Ceux qui voient le plus loin ; nul : à refaire. */
+    private Wide wide;
     private Look look;
     private boolean judging;
     private boolean queued;
@@ -124,6 +132,7 @@ final class Collisions {
     private int hitting;
     private long looks;
     private long examined;
+    private long candidates;
 
     Collisions(SpaceServer space) {
         this.space = space;
@@ -167,6 +176,11 @@ final class Collisions {
 
     /** Une approche à guetter autour d'une chose. */
     private record Near(double radius, Set<Id> kinds, Object by) {
+        /** {@return à quelle distance on n'en est plus proche} Au contact, un arrondi ne doit pas suffire. */
+        double leave() {
+            return Math.max(radius * (1 + SpaceConfig.PROXIMITY_EXIT_MARGIN.get()), radius + APART);
+        }
+
         boolean wants(Ref ref, Profiles.Known known) {
             return ofLayer(kinds, ref, known);
         }
@@ -200,10 +214,9 @@ final class Collisions {
 
         /** {@return jusqu'où elle voit, depuis sa surface} */
         double reach() {
-            double margin = 1 + SpaceConfig.PROXIMITY_EXIT_MARGIN.get();
             double reach = hits.isEmpty() ? 0 : APART;
             for (Near near : nears) {
-                reach = Math.max(reach, near.radius * margin);
+                reach = Math.max(reach, near.leave());
             }
             return reach;
         }
@@ -211,6 +224,14 @@ final class Collisions {
         boolean hits(Ref other, Profiles.Known known) {
             return !hits.isEmpty() && ofLayer(hits, other, known);
         }
+    }
+
+    /**
+     * Ceux qui voient le plus loin.
+     *
+     * @param others jusqu'où voit le premier des autres
+     */
+    private record Wide(List<Ref> seekers, double others) {
     }
 
     private final class Watch implements ProximityWatch {
@@ -249,11 +270,26 @@ final class Collisions {
         public void close() {
             onServerThread();
             if (open) {
+                shut();
+                space.simulation().store().onRollback(this::reopen);
+            }
+        }
+
+        private void shut() {
+            if (open) {
                 open = false;
                 watches.computeIfPresent(around, (same, all) -> {
                     all.remove(this);
                     return all.isEmpty() ? null : all;
                 });
+                unread.add(around);
+            }
+        }
+
+        private void reopen() {
+            if (!open && space.feeder().exists(around)) {
+                open = true;
+                watches.computeIfAbsent(around, same -> new ArrayList<>()).add(this);
                 unread.add(around);
             }
         }
@@ -271,7 +307,7 @@ final class Collisions {
         Watch watch = new Watch(around, radius, wanted);
         watches.computeIfAbsent(around, same -> new ArrayList<>()).add(watch);
         unread.add(around);
-        space.simulation().store().onRollback(watch::close);
+        space.simulation().store().onRollback(watch::shut);
         return watch;
     }
 
@@ -310,29 +346,88 @@ final class Collisions {
         paths.gliding(flight);
     }
 
-    /** L'heure ou les astres vont changer : ce qui attendait d'être jugé l'est maintenant, d'après ce qui était vrai. */
+    /** Pendant cette écriture, un mod place lui-même cette chose ; {@code how} : ce qu'il dit de son chemin, s'il le dit. */
+    <T> T placing(Ref ref, @Nullable Displacement how, Supplier<T> write) {
+        return paths.placing(ref, how, write);
+    }
+
+    /** Vrai pendant qu'on demande à un mod où sont les choses, de quoi elles sont faites ou à quelle distance l'une de l'autre. */
+    boolean asking() {
+        return judging || space.feeder().busy();
+    }
+
+    /** L'heure va changer : ce qui attendait d'être jugé l'est maintenant, quel qu'en soit le travail. */
     void catchUp() {
-        // Un mod qui change l'heure pendant qu'on lui demande où sont les choses perd ce qui attendait.
-        if (seekers.isEmpty() || judging || space.feeder().busy()) {
+        if (seekers.isEmpty() || asking()) {
             return;
         }
-        try {
+        attempt(() -> {
+            AxionBridge.touches().forEach(this::hear);
             settle();
-            while (look != null || !revised.isEmpty()) {
+        });
+        while (look != null || !revised.isEmpty()) {
+            attempt(() -> {
                 look = look == null ? nextRevised() : look;
                 run();
-            }
-            for (Seeker seeker : List.copyOf(seekers.values())) {
+            });
+        }
+        // Celui qui lève n'empêche pas les autres.
+        for (Seeker seeker : List.copyOf(seekers.values())) {
+            attempt(() -> {
                 while (!seeker.closed && seeker.until < now()) {
                     look = open(seeker.ref, seeker.until, Mode.ROUTINE, seeker);
                     if (look == null) {
-                        break;
+                        return;
                     }
                     run();
                 }
-            }
+            });
+        }
+    }
+
+    private void attempt(Runnable work) {
+        try {
+            work.run();
         } catch (RuntimeException e) {
             failed(e);
+        }
+    }
+
+    /**
+     * Ces choses vont finir : ce qu'elles ont touché jusqu'à maintenant se juge et se dit tant qu'elles existent. Une
+     * réponse a pu en faire repartir une : elle se regarde encore.
+     */
+    void ending(Collection<Ref> refs) {
+        if (seekers.isEmpty() || asking()) {
+            return;
+        }
+        Set<Ref> urgent = Set.copyOf(refs);
+        if (oldest < now()) {
+            urgent.forEach(ref -> look(ref, oldest));
+        }
+        for (int round = 0;; round++) {
+            tell(urgent);
+            List<Ref> again = urgent.stream().filter(revised::contains).toList();
+            if (again.isEmpty() || round == ENDINGS) {
+                break;
+            }
+            again.forEach(this::lookAgain);
+        }
+        for (Ref ref : urgent) {
+            Track track = paths.track(ref);
+            if (track != null) {
+                // Celle que quelqu'un prolonge n'est pas à juger deux fois.
+                track.fresh = now();
+            }
+        }
+    }
+
+    private void lookAgain(Ref ref) {
+        Track track = paths.track(ref);
+        if (revised.remove(ref) && track != null) {
+            look(ref, track.revisedFrom);
+            track.revised = 0;
+            track.revisedFrom = Double.POSITIVE_INFINITY;
         }
     }
 
@@ -348,6 +443,9 @@ final class Collisions {
     }
 
     private void restart() {
+        answers.remember();
+        // Noté avec l'heure d'avant, et trop tard pour l'entendre.
+        AxionBridge.touches();
         era++;
         look = null;
         revised.clear();
@@ -394,6 +492,11 @@ final class Collisions {
         return seekers.isEmpty() ? 0 : window;
     }
 
+    /** Vrai si cette chose a fait un chemin que l'index ne sait pas : voir {@link #trail}. */
+    boolean glided(Ref ref) {
+        return !seekers.isEmpty() && paths.glided(ref);
+    }
+
     /** De combien élargir la place d'une chose dont l'index ne sait pas la vitesse : voir {@link Paths#trail}. */
     double trail(Ref ref, Ref frame, Vec3d local) {
         return seekers.isEmpty() ? 0 : paths.trail(ref, frame, local, oldest);
@@ -406,10 +509,12 @@ final class Collisions {
 
     // Pour les mesures et les essais
 
-    /** {@return combien guettent, combien de choses sont suivies, de paires gardées, et combien de recherches et de paires jugées
-     * depuis le démarrage} */
+    /**
+     * {@return combien guettent, combien de choses sont suivies, de paires gardées ; depuis le démarrage, combien de
+     * recherches et de paires jugées ; combien de profils sont à lire ; et combien de choses ces recherches ont trouvées}
+     */
     long[] counts() {
-        return new long[] {seekers.size(), paths.size(), pairs.size(), looks, examined, unread.size()};
+        return new long[] {seekers.size(), paths.size(), pairs.size(), looks, examined, unread.size(), candidates};
     }
 
     // Le tick
@@ -420,6 +525,7 @@ final class Collisions {
             return;
         }
         tick = space.server().getTickCount();
+        wide = null;
         judged = 0;
         toRead = unread.size();
         if (enabled != SpaceConfig.COLLISIONS_ENABLED.get()) {
@@ -444,7 +550,11 @@ final class Collisions {
 
     /** Dit ce qui a été trouvé et ne l'a pas encore été, faute de temps, et fait ce que les mods en disent. */
     void tell() {
-        answers.tell();
+        tell(Set.of());
+    }
+
+    private void tell(Set<Ref> urgent) {
+        answers.tell(look == null ? null : look.track.ref, look == null ? 0 : look.from, urgent);
     }
 
     private void loosen() {
@@ -463,7 +573,7 @@ final class Collisions {
     }
 
     private void settle() {
-        double least = look == null ? now() : Math.min(now(), look.from);
+        double least = Math.min(answers.oldest(), look == null ? now() : Math.min(now(), look.from));
         for (Seeker seeker : seekers.values()) {
             least = Math.min(least, seeker.until);
         }
@@ -515,6 +625,20 @@ final class Collisions {
     }
 
     private Step step() {
+        boolean over = true;
+        try {
+            Step next = work();
+            over = next == Step.DONE;
+            return next;
+        } finally {
+            if (over) {
+                // Fini, ou jeté parce qu'il lève : le prochain tick le redemande s'il le faut.
+                queued = false;
+            }
+        }
+    }
+
+    private Step work() {
         try {
             if (full()) {
                 return Step.NEXT;
@@ -534,18 +658,14 @@ final class Collisions {
                 return Step.MORE;
             }
             if (answers.pending()) {
-                answers.tell();
+                tell();
                 return Step.MORE;
             }
         } catch (RuntimeException e) {
             failed(e);
             return Step.NEXT;
         }
-        if (seekers.isEmpty() && unread.isEmpty()) {
-            queued = false;
-            return Step.DONE;
-        }
-        return Step.NEXT;
+        return seekers.isEmpty() && unread.isEmpty() ? Step.DONE : Step.NEXT;
     }
 
     /** Ce qui lève ici ne doit pas lever de nouveau à chaque étape : ce regard-là est abandonné. */
@@ -647,6 +767,7 @@ final class Collisions {
             seeker.hits = hits;
             seeker.nears = List.copyOf(nears);
             seeker.seen = -1;
+            wide = null;
             listen();
             unmatched(ref);
         }
@@ -661,6 +782,7 @@ final class Collisions {
         // Son tour, s'il l'attend encore, sera passé.
         seeker.closed = true;
         seekers.remove(seeker.ref);
+        wide = null;
         hitting -= seeker.hits.isEmpty() ? 0 : 1;
         unmatched(seeker.ref);
         if (seekers.isEmpty()) {
@@ -673,6 +795,7 @@ final class Collisions {
     /** Plus personne ne guette : tout s'oublie. */
     private void stop() {
         AxionBridge.listenToTouches(false, () -> 0, () -> 0);
+        answers.remember();
         look = null;
         hitting = 0;
         due.clear();
@@ -839,9 +962,15 @@ final class Collisions {
     private void look(Ref ref, double from) {
         Look interrupted = look;
         long before = era;
-        look = open(ref, from, Mode.LAST, seekers.get(ref));
-        run();
-        look = era == before ? interrupted : null;
+        try {
+            look = open(ref, from, Mode.LAST, seekers.get(ref));
+            run();
+        } catch (RuntimeException e) {
+            // Ce regard-ci est abandonné, pas celui qu'il interrompt.
+            failed(e);
+        } finally {
+            look = era == before ? interrupted : null;
+        }
     }
 
     @Nullable
@@ -860,6 +989,7 @@ final class Collisions {
             judging = false;
         }
         looks++;
+        candidates += next.others.size();
         return next;
     }
 
@@ -950,13 +1080,33 @@ final class Collisions {
             found.add(pair.first().equals(ref) ? pair.second() : pair.first());
         }
         Profiles.Known known = paths.known(at.track);
-        double reach = at.mode == Mode.ROUTINE ? at.seeker.reach()
-                : seekers.values().stream().mapToDouble(Seeker::reach).max().orElse(0);
+        double reach = at.seeker == null ? 0 : at.seeker.reach();
+        if (at.mode != Mode.ROUTINE) {
+            // Tous ceux qui la cherchent : un guetteur qui voit loin ne fait pas chercher si loin pour les autres.
+            Wide far = wide();
+            found.addAll(far.seekers);
+            reach = Math.max(reach, far.others);
+        }
         if (known != null) {
             search(at, reach + known.radius, found);
         }
         found.remove(ref);
         return List.copyOf(found);
+    }
+
+    private Wide wide() {
+        if (wide == null) {
+            PriorityQueue<Seeker> widest = new PriorityQueue<>(Comparator.comparingDouble(Seeker::reach));
+            for (Seeker seeker : seekers.values()) {
+                widest.add(seeker);
+                if (widest.size() > WIDEST + 1) {
+                    widest.poll();
+                }
+            }
+            double others = widest.size() > WIDEST ? widest.poll().reach() : 0;
+            wide = new Wide(widest.stream().map(seeker -> seeker.ref).toList(), others);
+        }
+        return wide;
     }
 
     private void search(Look at, double reach, Set<Ref> found) {
@@ -1013,22 +1163,9 @@ final class Collisions {
         double since = paths.jumped(frame);
         TreeSet<Double> all = new TreeSet<>(times);
         paths.turns(frame, times.first(), times.last(), all::add);
-        double most = 0;
-        double longest = 0;
-        Vec3d previous = null;
-        for (double time : all) {
-            if (time < since) {
-                continue;
-            }
-            Vec3d local = paths.between(frame, ref, time, time > from && time > since);
-            if (local != null) {
-                most = Math.max(most, local.minus(aim).length());
-                longest = previous == null ? longest : Math.max(longest, local.minus(previous).length());
-                previous = local;
-            }
-        }
+        List<Vec3d> way = paths.way(frame, ref, all.tailSet(since, true), Math.max(from, since));
         // Entre deux heures regardées, la route n'est pas droite.
-        return most + longest / 2;
+        return Paths.farthest(aim, way) + Paths.longest(way) / 2;
     }
 
     private static StepPlan plan(double seconds) {
@@ -1072,18 +1209,17 @@ final class Collisions {
             boolean ordered = ORDER.compare(a.ref, other) <= 0;
             pass(at, ordered ? a : b, ordered ? b : a, null, SKIN, APART, hits ? seeker : null, hit ? looked : null);
         }
-        double margin = 1 + SpaceConfig.PROXIMITY_EXIT_MARGIN.get();
         if (seeker != null) {
             for (Near near : seeker.nears) {
                 if (near.wants(other, its)) {
-                    pass(at, a, b, near, near.radius, near.radius * margin, seeker, null);
+                    pass(at, a, b, near, near.radius, near.leave(), seeker, null);
                 }
             }
         }
         if (looked != null && !routine) {
             for (Near near : looked.nears) {
                 if (near.wants(a.ref, mine)) {
-                    pass(at, b, a, near, near.radius, near.radius * margin, null, looked);
+                    pass(at, b, a, near, near.radius, near.leave(), null, looked);
                 }
             }
         }
@@ -1156,6 +1292,7 @@ final class Collisions {
             return;
         }
         Way way = new Way(one, a0, a1, two, b0, b1);
+        double out = leave + Math.max(Paths.blur(a0.position()), Paths.blur(b0.position()));
         PairWatch.State state = pairs.get(pair);
         if (state == null && way.apart(enter)) {
             return;
@@ -1167,7 +1304,7 @@ final class Collisions {
             }
             if (physical(first.ref, second.ref, to, early)) {
                 if (state != null) {
-                    state.skip(tick, to, leave, way);
+                    state.skip(tick, to, out, way);
                 }
                 return;
             }
@@ -1175,11 +1312,11 @@ final class Collisions {
         PairWatch.State known = state == null ? pairs.open(pair, from) : state;
         for (int attempt = 0;; attempt++) {
             try {
-                known.pass(tick, from, to, enter, leave, way, change -> {
+                known.pass(tick, from, to, enter, out, way, change -> {
                     if (near != null) {
                         answers.approach(change.time(), era, pair, near.radius, change.entering(), change.gap());
                     } else if (change.entering() && change.contact() != null) {
-                        met(pair, known, way, from, to, change, coarse);
+                        met(pair, known, way, from, to, change, coarse || change.coarse());
                     }
                 });
                 return;
@@ -1225,18 +1362,33 @@ final class Collisions {
         }
 
         @Override
-        public double before() {
-            return Sweep.distance(one.shape, a0, two.shape, b0);
+        public double length() {
+            return Sweep.between(b1.position(), a1.position()).minus(Sweep.between(b0.position(), a0.position())).length();
         }
 
         @Override
-        public double after() {
-            return Sweep.distance(one.shape, a1, two.shape, b1);
+        public boolean convex() {
+            return one.shape.parts().size() == 1 && two.shape.parts().size() == 1;
         }
 
         @Override
-        public Optional<Sweep.Contact> first(double reach) {
-            return Sweep.first(one.shape, a0, a1, two.shape, b0, b1, reach);
+        public double gap(double part) {
+            return Sweep.distance(one.shape, at(true, part), two.shape, at(false, part));
+        }
+
+        @Override
+        public Optional<Sweep.Contact> first(double after, double reach) {
+            Optional<Sweep.Contact> met = Sweep.first(one.shape, at(true, after), a1, two.shape, at(false, after), b1, reach);
+            return after == 0 ? met : met.map(contact -> new Sweep.Contact(
+                    Math.min(1, after + (1 - after) * contact.fraction()), contact.point(), contact.normal(),
+                    contact.converged()));
+        }
+
+        private Pose at(boolean first, double part) {
+            Pose from = first ? a0 : b0;
+            Pose to = first ? a1 : b1;
+            return part == 0 ? from : part == 1 ? to : new Pose(place(first, part), to.orientation(), to.velocity(),
+                    to.angularVelocity());
         }
 
         SpacePos place(boolean first, double fraction) {
@@ -1262,7 +1414,7 @@ final class Collisions {
         Vec3d velocity = first.surface().minus(second.surface());
         answers.meet(time, era, pair, new CollisionAnswers.Contact(contact.point(), contact.normal(), velocity,
                 velocity.length(), energy(pair, velocity.length()), CollisionEvent.Source.ENGINE,
-                coarse || !contact.converged(), first, second));
+                coarse || !contact.converged(), first, second, time > from));
     }
 
     /** Une chose à l'instant d'un choc : sa vitesse est celle de sa loi, à défaut celle du chemin qu'on lui a vu faire. */
@@ -1390,7 +1542,7 @@ final class Collisions {
         answers.meet(touch.time(), era, pair, new CollisionAnswers.Contact(at.position().plus(touch.arm()), normal,
                 normal.scale(-touch.speed()), touch.speed(), energy(pair, touch.speed()), CollisionEvent.Source.AXION,
                 false, new Side(one.position(), one.velocity(), one.velocity()),
-                new Side(two.position(), two.velocity(), two.velocity())));
+                new Side(two.position(), two.velocity(), two.velocity()), true));
     }
 
     // Ce que change une réponse

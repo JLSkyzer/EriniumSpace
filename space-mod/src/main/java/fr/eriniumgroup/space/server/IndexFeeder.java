@@ -332,12 +332,15 @@ final class IndexFeeder implements LiveIndex.Source {
      * chocs cherche ce qui était là il y a un moment.
      */
     private LiveIndex.Place trailing(Ref ref, LiveIndex.Place place) {
-        boolean told = place.speed() < Double.POSITIVE_INFINITY && !(ref.kind().equals(Ref.VESSEL)
-                && Places.uuid(ref).flatMap(id -> space.vessels().record(id)).map(FleetVessel::state)
+        Collisions collisions = space.collisions();
+        if (place.frame() == null || collisions == null) {
+            return place;
+        }
+        boolean told = place.speed() < Double.POSITIVE_INFINITY && !collisions.glided(ref) && !(ref.kind()
+                .equals(Ref.VESSEL) && Places.uuid(ref).flatMap(id -> space.vessels().record(id)).map(FleetVessel::state)
                         .filter(state -> state instanceof VesselState.Flying || state instanceof VesselState.Driven)
                         .isPresent());
-        Collisions collisions = space.collisions();
-        if (told || place.frame() == null || collisions == null) {
+        if (told) {
             return place;
         }
         double trail = collisions.trail(ref, place.frame(), place.local());

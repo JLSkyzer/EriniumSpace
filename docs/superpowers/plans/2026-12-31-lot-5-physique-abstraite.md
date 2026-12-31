@@ -299,6 +299,7 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 | `collisions.maxStepSeconds` / `.maxPieces` | 60 / 64 | un pas plus long est coupé en morceaux, au plus ce nombre |
 | `collisions.maxPairsPerTick` | 4 096 | au-delà, le reste attend son tour |
 | `collisions.maxBounces` | 20 | réponses de suite qui font repartir une même chose du passé ; au-delà, elle repart de maintenant |
+| `collisions.pathTolerance` | 2 | quand un mod déplace lui-même un engin sans dire si c'est un trajet : de combien il peut s'écarter d'où ses vitesses le mènent, en part de ce chemin ; `0` = tout est un saut |
 | `collisions.axion.minSpeed` | 0,5 (m/s) | vitesse d'approche à partir de laquelle un choc d'AxionEngine est publié ; P2 : 0 au repos, 0,42 au plus après un choc à 5 m/s |
 | `collisions.axion.minImpulse` | 0 | impulsion en plus, donnée à `ContactListener.minimumImpulse()` ; aucune valeur ne sépare seule un engin posé d'un vrai choc (P2) |
 | `collisions.axion.rearmTicks` | 10 | ticks sans contact avant qu'une même paire d'engins puisse être annoncée de nouveau |
@@ -734,6 +735,19 @@ Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
 - **Choix 91** : un véhicule en voyage ne heurte ni ce qu'il quitte ni ce où il va. **Choix 92** : `collisions.idleTicks`.
 - **`WorkBudget`** (relecture de la tâche 4) : un travail qui lève est dit une fois par minute et par rang ; un travail permanent
   rend `NEXT` (une fois par tick) et retrouve son rang une fois servi ; les chocs n'ont qu'un seul travail, jamais redéposé.
+- **Relecture, tour 1** (5 points importants, 14 mineurs, essais manquants) :
+  - une réponse ne touche plus à une chose qui a changé de route entre le choc et le moment où il est dit
+    (`CollisionEvent.late()`) ; `bounce` est alors abandonné pour les deux, `remove` reste fait ;
+  - ce qui concerne la chose dont le regard est coupé par le budget attend la fin de ce regard, avec ce qui en découle ;
+  - un engin qui touche deux choses au même instant n'est poussé qu'une fois ;
+  - `Displacement` (`WAY`, `JUMP`), avec `VesselService.drive` et `ObjectService.move`, et `collisions.pathTolerance` : le
+    chemin attendu se mesure vu de l'astre qui domine, sur le temps écoulé depuis la dernière place de **cette** chose
+    (**choix 93**) ;
+  - une forme creuse est touchée par chacune de ses parois : au plus 16 rencontres par paire et par morceau, `coarse` au-delà ;
+  - les univers traversés sont gardés avec leur heure : un astre déplacé ne fait plus tout juger d'un coup ;
+  - `setTime` est refusé pendant une question du moteur (choix 88) ; un objet qui expire est jugé jusqu'à sa fin ; ce qui ne
+    bougera pas compte comme immobile dans un rebond ; `ProximityWatch.close()` suit un lot abandonné ; loin de l'origine, la
+    séparation tient compte des arrondis.
 - **À savoir** : une chose dont la forme change repart de cet instant ; ce qui se pose après un rebond est à accrocher par le mod ;
   avant un saut du temps, ce qui attendait est jugé d'un coup, hors budget ; un véhicule garé ou posé n'est pas déplacé par un
   choc ; dès qu'un mod déclare une règle de profil, le profil de chaque chose est lu une fois.

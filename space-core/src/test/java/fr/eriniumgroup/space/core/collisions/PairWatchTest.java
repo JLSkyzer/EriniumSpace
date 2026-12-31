@@ -11,6 +11,7 @@ import fr.eriniumgroup.space.core.collisions.PairWatch.Change;
 import fr.eriniumgroup.space.core.collisions.PairWatch.Pair;
 import fr.eriniumgroup.space.core.collisions.PairWatch.State;
 import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.spatial.SpaceShape;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class PairWatchTest {
@@ -31,35 +33,60 @@ class PairWatchTest {
 
     private final PairWatch<String> watch = new PairWatch<>();
     private final List<Change> changes = new ArrayList<>();
+    /** Combien d'écarts ont été mesurés. */
+    private int measured;
 
     private static Pose at(double x) {
         return Pose.at(SpacePos.origin(SYSTEM).plus(new Vec3d(x, 0, 0)));
     }
 
     /** Une boule qui va de {@code from} à {@code to} devant une boule qui reste à l'origine. */
-    private static PairWatch.Way way(double from, double to) {
+    private PairWatch.Way way(double from, double to) {
+        return way(BALL, from, to);
+    }
+
+    private PairWatch.Way way(SpaceShape still, double from, double to) {
         return new PairWatch.Way() {
             @Override
             public boolean apart(double reach) {
                 double nearest = from * to <= 0 ? 0 : Math.min(Math.abs(from), Math.abs(to));
-                return nearest - 2 > reach;
+                return nearest - 1 - still.radius() > reach;
             }
 
             @Override
-            public double before() {
-                return Sweep.distance(BALL, at(from), BALL, at(0));
+            public double length() {
+                return Math.abs(to - from);
             }
 
             @Override
-            public double after() {
-                return Sweep.distance(BALL, at(to), BALL, at(0));
+            public boolean convex() {
+                return still.parts().size() == 1;
+            }
+
+            private Pose there(double part) {
+                return at(from + (to - from) * part);
             }
 
             @Override
-            public Optional<Sweep.Contact> first(double reach) {
-                return Sweep.first(BALL, at(from), at(to), BALL, at(0), at(0), reach);
+            public double gap(double part) {
+                measured++;
+                return Sweep.distance(BALL, there(part), still, at(0));
+            }
+
+            @Override
+            public Optional<Sweep.Contact> first(double after, double reach) {
+                return Sweep.first(BALL, there(after), at(to), still, at(0), at(0), reach)
+                        .map(contact -> new Sweep.Contact(after + (1 - after) * contact.fraction(), contact.point(),
+                                contact.normal(), contact.converged()));
             }
         };
+    }
+
+    /** Des plaques de deux mètres d'épaisseur, face au chemin, à ces places. */
+    private static SpaceShape plates(double... places) {
+        SpaceShape.Convex plate = SpaceShapes.box(new Vec3d(1, 50, 50)).parts().get(0).convex();
+        return SpaceShapes.compound(java.util.Arrays.stream(places)
+                .mapToObj(x -> new SpaceShape.Part(new Vec3d(x, 0, 0), Quat.IDENTITY, plate)).toList());
     }
 
     /** Une suite de places, une par seconde. */
@@ -125,7 +152,7 @@ class PairWatchTest {
         assertEquals(98.0 / 99, changes.get(0).time(), 1e-3, "their surfaces are at 100 metres");
         walk(state, 5, radius, leave, 106.9, 107.1);
         assertEquals(List.of(true, false), changes.stream().map(Change::entering).toList());
-        assertEquals(105.1, changes.get(1).gap(), 1e-6);
+        assertEquals(leave, changes.get(1).gap(), 1e-3);
         walk(state, 6, radius, leave, 107.1, 103, 101.9);
         assertEquals(3, changes.size(), "in again");
     }
@@ -137,6 +164,68 @@ class PairWatchTest {
         walk(state, 0, 10, 11, 1e6, -1e6);
         assertEquals(List.of(true, false), changes.stream().map(Change::entering).toList());
         assertFalse(state.in());
+    }
+
+    /** Elle rebondit sur une paroi d'une caisse creuse et atteint l'autre dans le même pas, puis la traverse. */
+    @Test
+    void theFarWallOfAHollowShapeIsMetInTheSameStep() {
+        SpaceShape hollow = plates(-101, 101);
+        State state = watch.open(PAIR, 0);
+        state.pass(1, 0, 1, SKIN, APART, way(hollow, 0, -99.5), changes::add);
+        assertEquals(1, met().size());
+        double touch = met().get(0).time();
+        double wall = 99 - SKIN;
+        assertEquals(wall / 99.5, touch, 1e-6);
+        watch.rewind("a", touch);
+        assertTrue(state.in(), "it touches the wall it leaves");
+        state.pass(1, touch, touch + 1, SKIN, APART, way(hollow, -wall, 250), changes::add);
+        assertEquals(2, met().size(), "the other wall: " + changes);
+        assertEquals(touch + 2 * wall / (250 + wall), met().get(1).time(), 1e-5);
+        assertEquals(List.of(true, false, true, false), changes.stream().map(Change::entering).toList());
+        assertFalse(met().get(1).coarse());
+        assertFalse(state.in(), "beyond it");
+    }
+
+    /** Un peigne : on en dit autant qu'on s'est donné, et que la suite n'a pas été cherchée. */
+    @Test
+    void aShapeMetTooOftenInOneStepSaysSo() {
+        double[] places = IntStream.range(0, 40).mapToDouble(i -> 10 * i).toArray();
+        State state = watch.open(PAIR, 0);
+        state.pass(1, 0, 1, SKIN, APART, way(plates(places), -20, 500), changes::add);
+        assertEquals(PairWatch.MEETINGS, met().size());
+        assertEquals(List.of(PairWatch.MEETINGS - 1), IntStream.range(0, met().size())
+                .filter(i -> met().get(i).coarse()).boxed().toList(), "only the last says so");
+        assertFalse(state.in(), "it is beyond them all");
+        assertEquals(1, state.until());
+    }
+
+    /** Ce qui reste dedans tout un pas, d'un astre ou d'une forme creuse, ne coûte que quelques mesures. */
+    @Test
+    void stayingInsideCostsLittle() {
+        SpaceShape planet = SpaceShapes.sphere(1e6);
+        State state = watch.open(PAIR, 0);
+        state.pass(1, 0, 1, SKIN, APART, way(planet, 0, 10), changes::add);
+        assertTrue(state.in());
+        measured = 0;
+        state.pass(2, 1, 2, SKIN, APART, way(planet, 10, 5e5), changes::add);
+        assertTrue(state.in());
+        assertTrue(measured <= 3, measured + " gaps measured in a planet");
+        SpaceShape thick = SpaceShapes.compound(List.of(planet.parts().get(0), planet.parts().get(0)));
+        measured = 0;
+        state.pass(3, 2, 3, SKIN, APART, way(thick, 10, 5e5), changes::add);
+        assertTrue(state.in());
+        assertTrue(measured <= 60, measured + " gaps measured in a shape that may be hollow");
+    }
+
+    /** La sortie se dit à son heure, pas à la fin du pas. */
+    @Test
+    void leavingIsToldAtItsMoment() {
+        State state = watch.open(PAIR, 0);
+        walk(state, 0, SKIN, APART, -10, 10);
+        assertEquals(List.of(true, false), changes.stream().map(Change::entering).toList());
+        assertEquals((12 + APART) / 20, changes.get(1).time(), 1e-4);
+        assertEquals(APART, changes.get(1).gap(), 1e-3);
+        assertTrue(changes.get(1).gap() > APART);
     }
 
     /** Un choc a changé la route de l'une : ce qu'on avait vu après lui n'a pas eu lieu. */

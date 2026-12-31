@@ -19,6 +19,7 @@ import fr.eriniumgroup.space.api.event.VesselSeatEvent;
 import fr.eriniumgroup.space.api.event.VesselTransferEvent;
 import fr.eriniumgroup.space.api.event.VesselTowEvent;
 import fr.eriniumgroup.space.api.event.VesselUndockEvent;
+import fr.eriniumgroup.space.api.spatial.Displacement;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
 import fr.eriniumgroup.space.api.vessels.Vessel;
@@ -1093,9 +1094,18 @@ final class VesselServiceImpl implements VesselService {
 
     @Override
     public void drive(UUID id, Pose pose) {
+        place(id, pose, null);
+    }
+
+    @Override
+    public void drive(UUID id, Pose pose, Displacement how) {
+        place(id, pose, Objects.requireNonNull(how, "how"));
+    }
+
+    private void place(UUID id, Pose pose, @Nullable Displacement how) {
         require(id);
         Objects.requireNonNull(pose, "pose");
-        Convert.refusing(() -> fleet.drive(id, pose));
+        space.collisions().placing(Ref.vessel(id), how, () -> Convert.refusing(() -> fleet.drive(id, pose)));
     }
 
     // Arrivées

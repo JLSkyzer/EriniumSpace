@@ -142,4 +142,20 @@ class CourseTest {
         assertFalse(new Course<>(5, "x").redate(5, 4), "it was not there before");
         assertEquals(new Spot<>("c", null, 0), course.at(10.5, false));
     }
+
+    /** Un choc au milieu d'un chemin : il s'arrête là, et ce qui en a été fait ne change pas. */
+    @Test
+    void aWayCanEndBeforeItsEnd() {
+        course.glide(9, 10, "b");
+        assertTrue(course.glided());
+        assertFalse(course.redate(10, 9.5), "its end is not another place");
+        course.write(10, "c");
+        assertTrue(course.redate(10, 9.5));
+        assertEquals(new Spot<>("a", "b", 0.25), course.at(9.25, false));
+        assertEquals(new Spot<>("a", "b", 0.5), course.at(9.5, true));
+        assertEquals(new Spot<>("c", null, 0), course.at(9.5, false));
+        assertEquals(9.5, course.jump(9));
+        course.forget(9.6);
+        assertFalse(course.glided());
+    }
 }

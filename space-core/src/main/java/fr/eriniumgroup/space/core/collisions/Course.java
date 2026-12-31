@@ -26,8 +26,15 @@ public final class Course<P> {
     public record Spot<P>(P from, P to, double part) {
     }
 
-    /** Une place depuis cette heure ; {@code to} non nul : elle va vers cette autre place, atteinte à la suivante. */
-    private record Leg<P>(double since, P place, P to) {
+    /**
+     * Une place depuis cette heure ; {@code to} non nul : elle va vers cette autre place, où elle arrive à {@code there}.
+     * La suivante commence là, ou plus tôt si elle n'a pas fini le chemin.
+     */
+    private record Leg<P>(double since, P place, P to, double there) {
+        Leg(double since, P place) {
+            this(since, place, null, since);
+        }
+
         P end() {
             return to == null ? place : to;
         }
@@ -40,7 +47,7 @@ public final class Course<P> {
     /** @param birth l'heure où elle est apparue ; moins l'infini si elle était déjà là */
     public Course(double birth, P place) {
         this.birth = birth;
-        legs.add(new Leg<>(birth, Objects.requireNonNull(place, "place"), null));
+        legs.add(new Leg<>(birth, Objects.requireNonNull(place, "place")));
     }
 
     public double birth() {
@@ -64,18 +71,18 @@ public final class Course<P> {
             return false;
         }
         if (last.since < now) {
-            legs.add(new Leg<>(now, place, null));
+            legs.add(new Leg<>(now, place));
             return true;
         }
         legs.remove(legs.size() - 1);
         if (legs.isEmpty()) {
-            legs.add(new Leg<>(last.since, place, null));
+            legs.add(new Leg<>(last.since, place));
             return true;
         }
         Leg<P> before = latest();
         boolean jumped = !before.end().equals(place);
         if (jumped || before.to != null) {
-            legs.add(new Leg<>(last.since, place, null));
+            legs.add(new Leg<>(last.since, place));
         }
         return jumped;
     }
@@ -91,8 +98,8 @@ public final class Course<P> {
         if (start == last.since) {
             legs.remove(legs.size() - 1);
         }
-        legs.add(new Leg<>(start, last.place, place));
-        legs.add(new Leg<>(now, place, null));
+        legs.add(new Leg<>(start, last.place, place, now));
+        legs.add(new Leg<>(now, place));
     }
 
     /**
@@ -109,7 +116,7 @@ public final class Course<P> {
         if (leg.to == null) {
             return new Spot<>(leg.place, null, 0);
         }
-        double part = (time - leg.since) / (legs.get(i + 1).since - leg.since);
+        double part = (time - leg.since) / (leg.there - leg.since);
         return new Spot<>(leg.place, leg.to, Math.max(0, Math.min(1, part)));
     }
 
@@ -127,6 +134,11 @@ public final class Course<P> {
         while (legs.size() > 1 && legs.get(1).since <= before) {
             legs.remove(0);
         }
+    }
+
+    /** {@return si l'une des places gardées est celle d'un chemin} */
+    public boolean glided() {
+        return legs.stream().anyMatch(leg -> leg.to != null);
     }
 
     /** {@return combien de places sont gardées} */
@@ -156,7 +168,7 @@ public final class Course<P> {
 
     /**
      * Sa dernière place, écrite à {@code now}, vaut en fait depuis une heure passée : la suite d'une rencontre, qu'on
-     * n'apprend qu'après.
+     * n'apprend qu'après. Le chemin qu'elle faisait alors s'arrête là.
      *
      * @return faux, et rien ne change, si sa place n'a pas été écrite à {@code now} ou si sa route avait changé entre les
      *         deux heures
@@ -167,10 +179,11 @@ public final class Course<P> {
             return false;
         }
         Leg<P> before = legs.get(last - 1);
-        if (before.since > time || before.to != null) {
+        P place = legs.get(last).place;
+        if (before.since > time || before.to != null && before.to.equals(place)) {
             return false;
         }
-        legs.set(last, new Leg<>(time, legs.get(last).place, null));
+        legs.set(last, new Leg<>(time, place));
         return true;
     }
 }

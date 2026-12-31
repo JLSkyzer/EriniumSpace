@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.api.vessels;
 
 import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.spatial.Displacement;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
@@ -195,6 +196,19 @@ public interface VesselService {
      *                               {@link #bodyOf}
      */
     void drive(UUID id, Pose pose);
+
+    /**
+     * Le même, en disant comment il est arrivé là : c'est ce qui décide de ce qu'il a pu heurter en chemin. Sans le dire,
+     * le moteur le devine d'après sa vitesse : voir {@code collisions.pathTolerance}.
+     *
+     * @param id   le véhicule
+     * @param pose sa pose
+     * @param how  un trajet ou un saut
+     * @throws SpaceRefusedException comme {@link #drive(UUID, Pose)}
+     */
+    default void drive(UUID id, Pose pose, Displacement how) {
+        drive(id, pose);
+    }
 
     /**
      * {@return le véhicule, passé à un autre propriétaire}

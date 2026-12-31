@@ -11,8 +11,9 @@ import net.minecraftforge.eventbus.api.Event;
  * ({@code proximity}) and for each {@link ProximityWatch}: the distance is that of the surfaces.
  *
  * <p>What is already near when the engine starts looking comes in at once. It leaves when it is further than the distance
- * asked and a margin ({@code proximity.exitMargin}), so that it does not come and go at the edge; when it no longer
- * exists; or when it is no longer of a kind asked for. When the thing that watches is gone, nothing more is sent.
+ * asked and a margin ({@code proximity.exitMargin}, one centimetre at least), so that it does not come and go at the edge;
+ * when it no longer exists; or when it is no longer of a kind asked for. When the thing that watches is gone, nothing more
+ * is sent.
  */
 public class ProximityEvent extends Event {
     private final Ref first;

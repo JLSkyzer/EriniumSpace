@@ -1709,16 +1709,26 @@ event.collisionRule(new Hulls());   // RegisterSpaceEvent
   (`layers(...)`). A thing without a shape is the ball its type gives, or a point. A body is always a ball.
 - **Nothing is missed.** The whole way is looked at, not only where things are at each tick: one that crosses 50 km in a tick
   meets the 20 m on its way. Time sped up included. A look that must wait (`collisions.*` and `sectors.nanosPerTick`) covers
-  what it missed: `CollisionEvent.time()` is always the real moment.
-- **Nothing is invented.** A jump is not a way: time that is set, a vessel released or an object moved by a mod, a batch of
-  writes that is given up. What is made or put against something has not met it.
-- **Once each.** The same two meet again after they have been apart. Two craft that have a body at the same place of the same
-  world are left to AxionEngine (`Source.AXION`), all the others are seen by the engine (`Source.ENGINE`), never both.
+  what it missed: `CollisionEvent.time()` is always the real moment. An object whose lifetime ends is judged to its end, and
+  what it met is told while it still exists. `SpaceService.setTime` first judges and tells all that waits, whatever the limits:
+  that call may be long on a busy server. Only two things are lost: what a thing **you remove** had met since its last look
+  (`collisions.idleTicks` where nobody is), and what was still waiting when the server stops.
+- **Nothing is invented.** A jump is not a way: time that is set, a thing a mod puts elsewhere, a body that leaves its orbit, a
+  batch of writes that is given up. What is made or put against something has not met it.
+- **Once each.** Two surfaces 1 mm from each other touch, and the same two meet again after they have been apart, by 1 cm (more
+  very far from the middle of a system, where a position is less exact: 10 cm at a thousand million kilometres). A hollow shape
+  is met by each of its walls, 16 times per step at most: the last one is then `coarse`. Two craft that have a body at the same
+  place of the same world are left to AxionEngine (`Source.AXION`), all the others are seen by the engine (`Source.ENGINE`),
+  never both.
 - **Never with what holds it.** Things attached to each other (parked, landed, docked, an object anchored to a vessel) do not
   meet, nor does a vessel on a trip meet what it leaves and where it goes.
 - **The answer counts from the moment of the meeting**, even when it is told later: a thing that bounces has already gone back,
   and what it meets on its new way is told next. `bounce` shares the push according to the two masses; when the mass of a thing
-  that can move is unknown nothing bounces, so give a mass or the velocities. A body, a region and a zone do not move.
+  that can move is unknown nothing bounces, so give a mass or the velocities. What will not move sends everything back, whatever
+  its mass: a body, a region, a zone, a vessel that is parked or that its mod drives, one whose body is not loaded.
+- **The last word on where a thing is belongs to whoever wrote it last.** If its way has changed between the meeting and the
+  moment it is told (your mod hooked it to something, another answer sent it elsewhere), `CollisionEvent.late()` is true and the
+  answer leaves that thing alone; a `bounce` is then given up for both. The event is still told, and what you do yourself is done.
 - **The first rule that answers is obeyed**, from the greatest priority; `CollisionResponse.pass()` is an answer. Cancelling
   `CollisionEvent` asks none. A listener or a rule may do anything, remove one of the two included.
 - `space.spatial().setVelocity(ref, velocity)` gives a velocity to a vessel that is free or in flight, or to an object.
@@ -1739,11 +1749,17 @@ or a watch, nothing is searched and AxionEngine is not listened to.
 - During a step (a tick, or `collisions.maxStepSeconds` when time is sped up) a thing goes in a straight line, and is turned the
   way it is at the end of the step.
 - Two things of different systems never meet: no distance exists between them.
-- A thing you move yourself has a way only if you say how it moves: `ObjectService.move` at each tick is a row of jumps. Give it
-  a law of motion (`linear`, `kepler`, yours) or `setVelocity`. The body or the driver of a vessel that a mod provides has a way
-  when the velocity of its pose explains where it went, and jumps otherwise.
+- A thing you put somewhere yourself was carried there, or put there at once: only you know. Say it, with
+  `VesselService.drive(id, pose, Displacement.WAY)` or `ObjectService.move(id, anchor, Displacement.WAY)`: it then met what was
+  between its two places, and `Displacement.JUMP` says the opposite. When you do not say it, an object has jumped, and a vessel
+  you drive (or whose `VesselBody` you provide) has made a way if the velocities of its two poses lead about there. How far off
+  they may be is `collisions.pathTolerance`; seen from the body it is near, so the speed of a planet does not count. For a thing
+  that moves for long, a law of motion (`linear`, `kepler`, yours) or `setVelocity` is lighter than a write at each tick.
 - One that bounces more than `collisions.maxBounces` times in a single look (20) goes on from the last one, from now: it loses the
   time it was late, never its place.
+- A vessel that has landed meets nothing: the world it stands in does that.
+- The speed of a meeting seen by AxionEngine is in metres per real second, the one of the engine in metres per second of the
+  universe: they differ while time is sped up.
 - What must stay at rest on another after a meeting is for the rule to attach (`attach`): a bounce at zero only stops the
   approach, and the pull of a body starts it again.
 - A craft embodied in a world is not stopped by such a meeting, only pushed: see AxionEngine in "Limits".

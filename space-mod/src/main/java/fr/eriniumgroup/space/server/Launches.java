@@ -29,9 +29,11 @@ import javax.annotation.Nullable;
  */
 final class Launches {
     private final SpaceServer space;
+    private final Paths paths;
 
-    Launches(SpaceServer space) {
+    Launches(SpaceServer space, Paths paths) {
         this.space = space;
+        this.paths = paths;
     }
 
     /**
@@ -59,6 +61,31 @@ final class Launches {
         return space.feeder().asking(() -> space.places().context(now()).poseOf(ref).orElse(null));
     }
 
+    /** L'univers d'où part une route : celui de cette heure, si l'astre qui y dominait existe encore. */
+    private Universe universe(From from) {
+        Universe now = space.universe().universe();
+        Universe then = paths.universe(from.time(), false);
+        return then == now || then.dominantBodyAt(from.place(), from.time())
+                .filter(body -> now.body(body.id()).isEmpty()).isPresent() ? now : then;
+    }
+
+    /** Vrai si un choc peut la faire bouger ; faux pour ce qui reste où il est, quelle que soit sa masse. */
+    boolean movable(Ref ref) {
+        UUID id = Places.uuid(ref).orElse(null);
+        if (id == null || !ref.kind().equals(Ref.VESSEL)) {
+            return id != null && ref.kind().equals(Ref.OBJECT);
+        }
+        VesselState state = space.vessels().record(id).map(FleetVessel::state).orElse(null);
+        if (state == null || space.passages().passing(id)) {
+            return false;
+        }
+        if (state instanceof VesselState.Flying) {
+            return space.vessels().pilotable(id).isPresent() && space.simulation().clock().rate() > 0;
+        }
+        return !space.vessels().selfPlaced(id)
+                && (state instanceof VesselState.Free || state instanceof VesselState.Travelling);
+    }
+
     /** La vitesse que demande un mod, d'où est la chose. */
     boolean setVelocity(Ref ref, Vec3d velocity) {
         Pose at = pose(ref);
@@ -78,7 +105,7 @@ final class Launches {
      * @param velocity dans les axes du système, en mètres par seconde d'univers
      */
     private Anchor route(From from, Vec3d velocity) {
-        Universe universe = space.universe().universe();
+        Universe universe = universe(from);
         Body body = universe.dominantBodyAt(from.place(), from.time()).orElse(null);
         Ref frame = body == null ? Ref.system(from.place().system()) : Ref.body(body.id());
         Pose centre = universe.poseOf(frame, from.time())
@@ -240,7 +267,7 @@ final class Launches {
             return refused(ref, "it is not on a trip");
         }
         space.vessels().interrupt(vessel.id(),
-                new VesselState.Free(Flight.drift(space.universe().universe(), from.place(), from.time())));
+                new VesselState.Free(Flight.drift(universe(from), from.place(), from.time())));
         return true;
     }
 

@@ -1,7 +1,9 @@
 package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.spatial.Displacement;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
+import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.collisions.Course;
@@ -23,15 +25,18 @@ import fr.eriniumgroup.space.core.vessels.Destination;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.DoubleConsumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
 /**
@@ -40,14 +45,14 @@ import javax.annotation.Nullable;
  * personne ne guette. Fil du serveur seulement.
  *
  * <p>Une chose suit la loi écrite pour elle, et sa route est alors exacte à tout instant ; écrite ailleurs, elle a sauté
- * et n'a fait aucun chemin. Seuls un engin en vol, et ce qu'un mod place lui-même en disant sa vitesse, font un chemin
- * d'une place à la suivante.
+ * et n'a fait aucun chemin. Seuls un engin en vol, et ce qu'un mod place lui-même en disant que c'est un trajet, ou en
+ * disant une vitesse qui l'explique, font un chemin d'une place à la suivante.
  */
 final class Paths {
-    /** De combien un mod peut se tromper sur la vitesse de ce qu'il place, avant qu'un déplacement soit un saut. */
-    private static final double TOLD = 2;
-    /** Le même en mètres, pour ce qui ne bouge presque pas. */
+    /** En mètres : de combien ce qui ne bouge presque pas peut s'écarter d'où sa vitesse le menait, sans avoir sauté. */
     private static final double CREEP = 1e-3;
+    /** Ce que valent, par mètre depuis l'origine du système, les arrondis d'une place que plusieurs lois ont calculée. */
+    private static final double BLUR = 1e-13;
     /** Les contextes gardés au plus : ils ne servent que le temps d'un tick. */
     private static final int CONTEXTS = 256;
 
@@ -62,8 +67,8 @@ final class Paths {
     private final TreeSet<Double> turns = new TreeSet<>();
     /** Celles qui ont sauté depuis la dernière fois qu'on a rangé leurs anciennes places. */
     private final Set<Ref> jumped = new LinkedHashSet<>();
-    /** Celles qu'un mod a conduites ailleurs depuis le dernier relevé : au suivant, on saura en combien de temps. */
-    private final Set<Ref> driven = new LinkedHashSet<>();
+    /** Celles qu'un mod a placées depuis le dernier relevé : au suivant, on saura en combien de temps. */
+    private final Map<Ref, Placed> driven = new LinkedHashMap<>();
     /** Où étaient, avant de sauter, celles que l'index ne sait plus trouver là ; et l'heure de ce saut. */
     private final SpatialIndex ghosts = FrameIndex.FACTORY.create();
     private final Map<Ref, Double> ghostly = new HashMap<>();
@@ -72,8 +77,11 @@ final class Paths {
     private final SpaceContext.Places after = new Then(false);
     private boolean awake;
     private boolean gliding;
-    /** L'univers tel que les choses l'ont traversé : le nouveau n'est pris qu'une fois l'ancien jugé. */
-    private Universe sky;
+    /** La chose qu'un mod est en train de placer lui-même, et ce qu'il dit de son chemin. */
+    private Ref placing;
+    private Displacement said;
+    /** Les univers que les choses ont traversés, du plus ancien à celui de maintenant ; vide tant que personne ne guette. */
+    private final List<Sky> skies = new ArrayList<>(1);
     /** L'heure du tick d'avant : ce qui vole a fait son chemin depuis elle. */
     private double last;
     /** Compte ce qui a changé ; {@link #sequence} numérote en plus ce qui a été regardé. */
@@ -88,6 +96,18 @@ final class Paths {
     private record Moment(double time, boolean before) {
     }
 
+    /** L'univers depuis cette heure. */
+    private record Sky(double since, Universe universe) {
+    }
+
+    /**
+     * Une place qu'un mod a donnée lui-même.
+     *
+     * @param how ce qu'il dit du chemin, {@code null} s'il n'en dit rien
+     */
+    private record Placed(@Nullable Displacement how, Stand at) {
+    }
+
     /** Une chose suivie. */
     static final class Track {
         final Ref ref;
@@ -100,16 +120,18 @@ final class Paths {
         /** Sa route a été récrite depuis cette heure passée, et le numéro de cette réécriture ; l'infini : non. */
         double revisedFrom = Double.POSITIVE_INFINITY;
         long revised;
-        /** Le numéro de la dernière écriture de sa place. */
+        /** Le numéro de la dernière écriture de sa place, et l'heure où elle a été donnée, même inchangée. */
         long written;
+        double placed;
         /** Combien de réponses de suite l'ont fait repartir du passé, et l'heure où la dernière a été donnée. */
         int answers;
         double answered = Double.NEGATIVE_INFINITY;
         boolean gone;
 
-        private Track(Ref ref, double birth, Stand stand) {
+        private Track(Ref ref, double birth, Stand stand, double now) {
             this.ref = ref;
             this.course = new Course<>(birth, stand);
+            this.placed = now;
         }
 
         /** {@return depuis quand on peut juger sa route telle qu'elle est} */
@@ -126,6 +148,8 @@ final class Paths {
         @Nullable
         private final FleetVessel vessel;
         private Function<MotionContext, Pose> law;
+        /** Si elle vient là par un chemin : en combien de secondes un mod l'y a amenée ; zéro s'il ne le dit pas. */
+        private double took;
         private boolean read;
         private Ref around;
         private Ref left;
@@ -152,6 +176,11 @@ final class Paths {
             return what instanceof VesselState.Flying flying ? flying : null;
         }
 
+        /** Vrai si quelqu'un la mène de place en place : chacune n'est qu'un point de sa route. */
+        private boolean steered() {
+            return what instanceof VesselState.Flying || what instanceof Pose;
+        }
+
         boolean landed() {
             return what instanceof VesselState.Landed;
         }
@@ -159,6 +188,27 @@ final class Paths {
         /** Vrai si elle suit une loi du moteur : sa vitesse à tout instant est exacte. */
         boolean lawful() {
             return what instanceof Anchor anchor && types.motions().neverTurns(anchor.motion().type());
+        }
+
+        /** Vrai si l'on sait à quelle vitesse elle vient là, quand un mod l'y amène. */
+        private boolean paced() {
+            return took > 0 && (what instanceof Pose || lawful());
+        }
+
+        /**
+         * La vitesse de qui vient là : celle que dit le mod, à défaut celle qu'il lui faut ; à une loi s'ajoute ce dont il
+         * déplace la chose en plus.
+         *
+         * @param there sa pose ici
+         * @param way   d'où elle vient, jusqu'ici
+         */
+        private Vec3d pace(Pose there, Vec3d way) {
+            if (!paced()) {
+                return there.velocity();
+            }
+            Vec3d needed = way.scale(1 / took);
+            return !(what instanceof Pose) ? there.velocity().plus(needed)
+                    : there.velocity().length() > 0 ? there.velocity() : needed;
         }
 
         /** Vrai si sa route ne dépend que d'elle et de ce qui la porte. */
@@ -264,8 +314,12 @@ final class Paths {
         if (!awake) {
             awake = true;
             last = now();
-            sky = space.universe().universe();
-            space.feeder().all().forEach(ref -> follow(ref, Double.NEGATIVE_INFINITY, true));
+            skies.add(new Sky(Double.NEGATIVE_INFINITY, space.universe().universe()));
+            space.feeder().all().forEach(ref -> {
+                follow(ref, Double.NEGATIVE_INFINITY, true);
+                // Ce dont elle est faite jusqu'ici, si on l'a déjà demandé : elle peut changer avant qu'on la regarde.
+                tracks.get(ref).known = space.feeder().profiles().last(ref);
+            });
         }
     }
 
@@ -281,18 +335,26 @@ final class Paths {
         ghosts.clear();
         ghostly.clear();
         contexts.clear();
+        skies.clear();
     }
 
     /** @param sample vrai si l'on peut demander maintenant à un mod où est ce qu'il place */
     private void follow(Ref ref, double birth, boolean sample) {
-        if (ref.kind().equals(Ref.BODY)) {
-            // L'univers sait où il a été : sa route n'est pas à retenir.
-            tracks.put(ref, new Track(ref, birth, new Stand(ref, null, null)));
-            return;
-        }
         Stand stand = space.feeder().asking(() -> stand(ref, sample));
-        tracks.put(ref, new Track(ref, birth, stand));
+        tracks.put(ref, new Track(ref, birth, stand, now()));
         hang(ref, null, stand);
+    }
+
+    /** Pendant cette écriture, un mod place lui-même cette chose ; {@code how} : ce qu'il dit de son chemin, s'il le dit. */
+    <T> T placing(Ref ref, @Nullable Displacement how, Supplier<T> write) {
+        placing = ref;
+        said = how;
+        try {
+            return write.get();
+        } finally {
+            placing = null;
+            said = null;
+        }
     }
 
     /** Pendant cette durée, ce que le vol écrit est un chemin parcouru, et non un saut. */
@@ -320,27 +382,40 @@ final class Paths {
             follow(ref, now(), false);
             return;
         }
-        if (ref.kind().equals(Ref.BODY)) {
+        FleetVessel vessel = !ref.kind().equals(Ref.VESSEL) ? null
+                : Places.uuid(ref).flatMap(id -> space.vessels().record(id)).orElse(null);
+        boolean polled = vessel != null && placedByMod(ref, vessel);
+        boolean given = ref.equals(placing);
+        Displacement how = given ? said : null;
+        Stand next = stand(ref, false);
+        Placed waiting = driven.get(ref);
+        if (polled && how == null || waiting != null && how == null && next.equals(waiting.at)) {
+            // Autre chose d'elle a changé, pas sa place : celle que donne un mod se relève au prochain tick.
             return;
         }
-        if (ref.kind().equals(Ref.VESSEL)) {
-            FleetVessel vessel = Places.uuid(ref).flatMap(id -> space.vessels().record(id)).orElse(null);
-            if (vessel != null && placedByMod(ref, vessel)) {
-                return;
+        boolean driving = vessel != null && vessel.state() instanceof VesselState.Driven;
+        if (polled || how == Displacement.WAY || driving && how == null) {
+            boolean elsewhere = !next.equals(track.course.last());
+            if (elsewhere) {
+                track.written = ++sequence;
             }
-            if (vessel != null && vessel.state() instanceof VesselState.Driven) {
-                if (!stand(ref, false).equals(track.course.last())) {
-                    track.written = ++sequence;
-                }
-                driven.add(ref);
-                return;
+            if (given || elsewhere) {
+                driven.put(ref, new Placed(how, next));
+            } else {
+                // Un lot abandonné l'a rendue où elle était.
+                driven.remove(ref);
             }
-            driven.remove(ref);
+            return;
         }
-        write(track, stand(ref, false), gliding);
+        driven.remove(ref);
+        write(track, next, how);
+        if (given) {
+            track.placed = now();
+        }
     }
 
-    private void write(Track track, Stand next, boolean way) {
+    /** @param how ce qu'un mod dit du chemin qui mène là, {@code null} s'il n'en dit rien */
+    private void write(Track track, Stand next, @Nullable Displacement how) {
         double now = now();
         Stand previous = track.course.last();
         if (next.equals(previous)) {
@@ -348,11 +423,16 @@ final class Paths {
         }
         writes++;
         track.written = ++sequence;
-        if (way || onItsWay(previous, next, now)) {
+        double took = Math.max(now - track.placed, now - last);
+        if (gliding || how == Displacement.WAY && now > last && together(previous, next)
+                || how == null && onItsWay(previous, next, track.placed, took)) {
+            next.took = gliding ? 0 : took;
             track.course.glide(last, now, next);
         } else if (track.course.write(now, next)) {
             jumped.add(track.ref);
         }
+        track.placed = now;
+        contexts.clear();
         if (track.course.size() > 1) {
             restless.add(track.ref);
             turns.add(now);
@@ -360,14 +440,49 @@ final class Paths {
         hang(track.ref, previous, next);
     }
 
-    /** Un mod qui place lui-même une chose l'a-t-il fait avancer, ou l'a-t-il mise ailleurs ? Sa vitesse le dit. */
-    private boolean onItsWay(Stand from, Stand to, double now) {
-        if (!(from.what instanceof Pose a) || !(to.what instanceof Pose b)
+    /** Vrai si ces deux places sont maintenant dans le même système : sinon, aucun chemin ne mène de l'une à l'autre. */
+    private boolean together(Stand from, Stand to) {
+        MotionContext context = context(now(), false);
+        Pose a = space.feeder().asking(() -> from.pose(context));
+        Pose b = space.feeder().asking(() -> to.pose(context));
+        return a != null && b != null && a.position().system().equals(b.position().system());
+    }
+
+    /**
+     * Un mod qui place lui-même une chose l'a-t-il fait avancer, ou l'a-t-il mise ailleurs ? Les vitesses qu'il a dites
+     * mènent quelque part, et c'est de ce chemin-là vu de l'astre qui domine, donc sans le mouvement de celui-ci, qu'on
+     * accepte qu'elle s'écarte.
+     *
+     * @param placed l'heure où on l'avait placée avant
+     * @param took   les secondes qu'elle a eues pour venir
+     */
+    private boolean onItsWay(Stand from, Stand to, double placed, double took) {
+        double tolerance = SpaceConfig.COLLISIONS_PATH_TOLERANCE.get();
+        if (!(tolerance > 0) || !(took > 0) || !(from.what instanceof Pose a) || !(to.what instanceof Pose b)
                 || !a.position().system().equals(b.position().system())) {
             return false;
         }
-        double fastest = Math.max(a.velocity().length(), b.velocity().length());
-        return Sweep.between(a.position(), b.position()).length() <= TOLD * fastest * (now - last) + CREEP;
+        double now = now();
+        Universe before = universe(placed, false);
+        Ref frame = before.dominantBodyAt(a.position(), placed).map(body -> Ref.body(body.id()))
+                .orElseGet(() -> Ref.system(a.position().system()));
+        Pose start = before.poseOf(frame, placed).orElse(null);
+        Pose end = universe(now, false).poseOf(frame, now).orElse(null);
+        boolean carried = start != null && end != null
+                && start.position().system().equals(end.position().system());
+        Vec3d moved = carried ? Sweep.between(start.position(), end.position()) : Vec3d.ZERO;
+        Vec3d leaving = carried ? a.velocity().minus(start.velocity()) : a.velocity();
+        Vec3d coming = carried ? b.velocity().minus(end.velocity()) : b.velocity();
+        Vec3d expected = moved.plus(leaving.plus(coming).scale(took / 2));
+        double speed = Math.min(Math.max(a.velocity().length(), b.velocity().length()),
+                Math.max(leaving.length(), coming.length()));
+        return Sweep.between(a.position(), b.position()).minus(expected).length()
+                <= tolerance * speed * took + CREEP + blur(b.position());
+    }
+
+    /** {@return ce que valent en mètres les arrondis d'une place, à cette distance de l'origine de son système} */
+    static double blur(SpacePos at) {
+        return BLUR * Sweep.between(SpacePos.origin(at.system()), at).length();
     }
 
     private void hang(Ref ref, @Nullable Stand from, Stand to) {
@@ -399,16 +514,18 @@ final class Paths {
     /** Un tick commence : ce que les mods placent eux-mêmes est relevé. */
     void sample() {
         contexts.clear();
-        Set<Ref> placed = new LinkedHashSet<>(driven);
+        Map<Ref, Displacement> placed = new LinkedHashMap<>();
+        driven.forEach((ref, place) -> placed.put(ref, place.how));
         driven.clear();
-        space.vessels().selfPlaced(placed::add);
-        for (Ref ref : placed) {
+        space.vessels().selfPlaced(ref -> placed.putIfAbsent(ref, null));
+        placed.forEach((ref, how) -> {
             Track track = tracks.get(ref);
             if (track != null) {
                 space.feeder().moved(ref);
-                write(track, space.feeder().asking(() -> stand(ref, true)), false);
+                write(track, space.feeder().asking(() -> stand(ref, true)), how);
+                track.placed = now();
             }
-        }
+        });
     }
 
     /** Un tick finit : ce qui vole fera son chemin depuis maintenant. */
@@ -429,16 +546,20 @@ final class Paths {
         for (Track track : tracks.values()) {
             // Née, ou faite ainsi, à une heure qui est peut-être encore à venir.
             track.course = new Course<>(Double.NEGATIVE_INFINITY, track.course.last());
+            track.placed = now();
             track.fresh = Double.NEGATIVE_INFINITY;
             track.answered = Double.NEGATIVE_INFINITY;
             track.revisedFrom = Double.POSITIVE_INFINITY;
             track.revised = 0;
         }
+        Universe universe = universe(now(), false);
+        skies.clear();
+        skies.add(new Sky(Double.NEGATIVE_INFINITY, universe));
     }
 
     /** Tout a pu changer sans être dit : chaque chose est relue. {@return celles qui n'existent plus} */
     List<Ref> reread() {
-        sky = space.universe().universe();
+        universeChanged(space.universe().universe());
         Set<Ref> there = new HashSet<>(space.feeder().all());
         // Une loi a pu changer sous le même nom.
         tracks.values().forEach(track -> track.course.last().law = null);
@@ -447,11 +568,29 @@ final class Paths {
         return tracks.keySet().stream().filter(ref -> !there.contains(ref)).toList();
     }
 
-    /** L'univers a changé : les astres sont ailleurs. */
+    /** L'univers a changé : à partir de maintenant, les astres sont ailleurs. */
     void universeChanged(Universe snapshot) {
-        sky = snapshot;
+        double now = now();
+        skies.removeIf(sky -> sky.since == now);
+        skies.add(new Sky(now, snapshot));
         writes++;
         contexts.clear();
+    }
+
+    /**
+     * {@return les astres tels qu'ils étaient à cette heure}
+     *
+     * @param before vrai pour ceux d'avant un changement de cette même heure
+     */
+    Universe universe(double time, boolean before) {
+        if (skies.isEmpty()) {
+            return space.universe().universe();
+        }
+        int i = skies.size() - 1;
+        while (i > 0 && (before ? skies.get(i).since >= time : skies.get(i).since > time)) {
+            i--;
+        }
+        return skies.get(i).universe;
     }
 
     void drop(Ref ref) {
@@ -501,6 +640,9 @@ final class Paths {
             return track.course.size() == 1;
         });
         turns.headSet(oldest, true).clear();
+        while (skies.size() > 1 && skies.get(1).since <= oldest) {
+            skies.remove(0);
+        }
         ghostly.entrySet().removeIf(ghost -> {
             if (ghost.getValue() > oldest) {
                 return false;
@@ -528,33 +670,20 @@ final class Paths {
     /** Range l'ancienne place d'une chose, là où quelqu'un qui est en retard pourrait encore l'avoir rencontrée. */
     private void haunt(Ref ref, double oldest) {
         Track track = tracks.get(ref);
-        double until = track == null ? oldest : jumped(ref);
-        if (track == null || !(until > oldest)) {
+        // Ce que porte un astre déplacé reste rangé autour de lui : seule sa propre place d'avant est à retenir.
+        boolean body = ref.kind().equals(Ref.BODY);
+        double until = track == null ? oldest : body ? track.course.jumped() : jumped(ref);
+        Pose at = until > oldest ? pose(ref, oldest, false) : null;
+        if (at == null) {
             return;
         }
-        Ref frame = root(ref, oldest);
-        List<Double> times = new ArrayList<>(List.of(oldest));
+        Ref frame = body ? Ref.system(at.position().system()) : root(ref, oldest);
+        TreeSet<Double> times = new TreeSet<>(List.of(oldest, (oldest + until) / 2, until));
         turns(ref, oldest, until, times::add);
-        times.add((oldest + until) / 2);
-        times.add(until);
-        times.sort(null);
-        Vec3d first = null;
-        Vec3d previous = null;
-        double reach = 0;
-        double longest = 0;
-        for (double time : times) {
-            Vec3d local = between(frame, ref, time, time > oldest);
-            if (local == null) {
-                continue;
-            }
-            first = first == null ? local : first;
-            reach = Math.max(reach, local.minus(first).length());
-            longest = previous == null ? longest : Math.max(longest, local.minus(previous).length());
-            previous = local;
-        }
-        if (first != null) {
+        List<Vec3d> way = way(frame, ref, times, oldest);
+        if (!way.isEmpty()) {
             Profiles.Known known = known(track);
-            ghosts.put(new SpatialIndex.Entry(ref, frame, first, grown(reach + longest
+            ghosts.put(new SpatialIndex.Entry(ref, frame, way.get(0), grown(farthest(way.get(0), way) + longest(way)
                     + (known == null ? 0 : known.reach()))));
             ghostly.put(ref, until);
         }
@@ -610,8 +739,9 @@ final class Paths {
             if (to == null || !to.position().system().equals(from.position().system())) {
                 return Optional.of(from);
             }
-            return Optional.of(new Pose(from.position().plus(Sweep.between(from.position(), to.position())
-                    .scale(spot.part())), to.orientation(), to.velocity(), to.angularVelocity()));
+            Vec3d way = Sweep.between(from.position(), to.position());
+            return Optional.of(new Pose(from.position().plus(way.scale(spot.part())), to.orientation(),
+                    spot.to().pace(to, way), to.angularVelocity()));
         }
 
         @Override
@@ -625,7 +755,7 @@ final class Paths {
             contexts.clear();
         }
         return contexts.computeIfAbsent(new Moment(time, early), moment -> new SpaceContext(
-                sky, time, early ? before : after).remembering());
+                universe(time, early), time, early ? before : after).remembering());
     }
 
     /** {@return où était cette chose à cette heure, {@code null} si elle n'avait pas de place} */
@@ -643,13 +773,53 @@ final class Paths {
                 : Sweep.between(from.position(), at.position());
     }
 
-    /** Une chose, puis ce qui la porte à cette heure, jusqu'au bout. */
+    /**
+     * Du repère à la chose, à chacune de ces heures où tous deux ont une place dans le même système ; deux fois à celle où
+     * les astres ont changé, avant et après, sauf si c'est la dernière.
+     *
+     * @param after jusqu'à cette heure, on se tient après un saut ; ensuite, avant lui
+     */
+    List<Vec3d> way(Ref frame, Ref ref, SortedSet<Double> times, double after) {
+        List<Vec3d> way = new ArrayList<>();
+        for (double time : times) {
+            boolean early = time > after;
+            boolean twice = early && time < times.last() && skies.stream().anyMatch(sky -> sky.since == time);
+            for (int side = 0; side < (twice ? 2 : 1); side++) {
+                Vec3d local = between(frame, ref, time, early && side == 0);
+                if (local != null) {
+                    way.add(local);
+                }
+            }
+        }
+        return way;
+    }
+
+    /** {@return de combien ce chemin s'écarte au plus de cette place} */
+    static double farthest(Vec3d from, List<Vec3d> way) {
+        return way.stream().mapToDouble(at -> at.minus(from).length()).max().orElse(0);
+    }
+
+    /** {@return le plus long de ses pas : entre deux heures regardées, un chemin n'est pas droit} */
+    static double longest(List<Vec3d> way) {
+        double longest = 0;
+        for (int i = 1; i < way.size(); i++) {
+            longest = Math.max(longest, way.get(i).minus(way.get(i - 1)).length());
+        }
+        return longest;
+    }
+
+    /** Une chose, puis ce qui la porte à cette heure, jusqu'à l'astre ou au système autour duquel tout cela tourne. */
     private void chain(Ref ref, double time, boolean early, Consumer<Track> each) {
+        chain(ref, time, early, false, each);
+    }
+
+    /** @param bodies vrai pour continuer par cet astre et ceux qui le portent */
+    private void chain(Ref ref, double time, boolean early, boolean bodies, Consumer<Track> each) {
         Set<Ref> seen = new HashSet<>();
         Ref next = ref;
         while (next != null && seen.add(next)) {
             Track track = tracks.get(next);
-            if (track == null || next.kind().equals(Ref.BODY)) {
+            if (track == null || !bodies && next.kind().equals(Ref.BODY)) {
                 return;
             }
             each.accept(track);
@@ -669,8 +839,9 @@ final class Paths {
         return at == null ? ref : Ref.system(at.position().system());
     }
 
-    /** Les heures, strictement entre ces deux-là, où sa route ou celle de ce qui la porte a changé. */
+    /** Les heures, strictement entre ces deux-là, où sa route ou celle de ce qui la porte a changé, ou les astres. */
     void turns(Ref ref, double from, double to, DoubleConsumer each) {
+        skiesBetween(from, to, each);
         if (restless.isEmpty()) {
             return;
         }
@@ -688,16 +859,60 @@ final class Paths {
         }
     }
 
-    /** {@return la première heure après celle-ci où elle a sauté, ou ce qui la porte ; l'infini si elle ne l'a pas fait} */
+    private void skiesBetween(double from, double to, DoubleConsumer each) {
+        for (Sky sky : skies) {
+            if (sky.since > from && sky.since < to) {
+                each.accept(sky.since);
+            }
+        }
+    }
+
+    /**
+     * {@return la première heure après celle-ci où elle a sauté, ou ce qui la porte, astres compris ; l'infini si elle ne
+     * l'a pas fait}
+     */
     double jump(Ref ref, double after) {
         double[] first = {Double.POSITIVE_INFINITY};
         if (!restless.isEmpty()) {
-            chain(ref, after, false, track -> first[0] = Math.min(first[0], track.course.jump(after)));
+            chain(ref, after, false, true, track -> first[0] = Math.min(first[0], track.course.jump(after)));
         }
         return first[0];
     }
 
-    /** {@return la dernière heure où elle a sauté, ou ce qui la porte ; moins l'infini si elle ne l'a pas fait} */
+    /**
+     * Vrai si cette chose, ou ce qui la porte, n'est plus sur la route qu'elle suivait à cette heure : on l'a écrite ailleurs,
+     * ou une réponse l'a fait repartir. Un engin qui vole, ou qu'un mod conduit, y est encore tant qu'il n'a pas sauté.
+     *
+     * @param before vrai pour ce qui précède une écriture de cette même heure
+     */
+    boolean strayed(Ref ref, double time, boolean before) {
+        boolean[] strayed = {false};
+        if (!restless.isEmpty() || !driven.isEmpty()) {
+            chain(ref, time, before, true, track -> strayed[0] |= waits(track) || strayed(track.course, time, before));
+        }
+        return strayed[0];
+    }
+
+    /** Vrai si un mod vient de la placer ailleurs, et que le prochain relevé ne l'a pas encore vu. */
+    private boolean waits(Track track) {
+        Placed placed = driven.get(track.ref);
+        return placed != null && !placed.at.equals(track.course.last());
+    }
+
+    private static boolean strayed(Course<Stand> course, double time, boolean before) {
+        Course.Spot<Stand> spot = course.at(time, before);
+        Stand then = spot.to() == null ? spot.from() : spot.to();
+        Stand now = course.last();
+        return then.steered() && now.steered() ? course.jump(time) < Double.POSITIVE_INFINITY : !then.equals(now);
+    }
+
+    /** Vrai si l'on se souvient que cette chose a fait un chemin d'une place à une autre. */
+    boolean glided(Ref ref) {
+        Track track = tracks.get(ref);
+        return track != null && track.course.glided();
+    }
+
+    /** {@return la dernière heure où elle a sauté, ou ce qui la porte jusqu'à un astre ; moins l'infini sinon} */
     double jumped(Ref ref) {
         double[] latest = {Double.NEGATIVE_INFINITY};
         if (!restless.isEmpty()) {
@@ -708,17 +923,21 @@ final class Paths {
     }
 
     /**
-     * {@return la vitesse de cette chose à cette heure, dans les axes du système ; {@code null} si sa loi ne la dit pas}
+     * {@return la vitesse de cette chose à cette heure, dans les axes du système ; {@code null} si ni sa loi ni le mod qui
+     * l'amène ne la disent}
      *
      * @param point d'où on la regarde : un point qui tourne avec elle
      */
     @Nullable
     Vec3d velocity(Ref ref, double time, boolean early, SpacePos point) {
-        boolean[] lawful = {true};
+        boolean[] told = {true};
         if (!ref.kind().equals(Ref.BODY)) {
-            chain(ref, time, early, track -> lawful[0] &= track.course.at(time, early).from().lawful());
+            chain(ref, time, early, track -> {
+                Course.Spot<Stand> spot = track.course.at(time, early);
+                told[0] &= spot.to() == null ? spot.from().lawful() : spot.to().paced();
+            });
         }
-        Pose at = lawful[0] ? pose(ref, time, early) : null;
+        Pose at = told[0] ? pose(ref, time, early) : null;
         if (at == null || !at.position().system().equals(point.system())) {
             return null;
         }
@@ -735,21 +954,12 @@ final class Paths {
         if (!awake || !(from < now) || !tracks.containsKey(ref)) {
             return 0;
         }
-        List<Double> times = new ArrayList<>(List.of(from, (from + now) / 2));
+        TreeSet<Double> times = new TreeSet<>(List.of(from, (from + now) / 2));
         tracks.get(ref).course.turns(from, now, times::add);
-        times.sort(Double::compare);
-        double reach = 0;
-        double longest = 0;
-        Vec3d next = local;
-        for (int i = times.size() - 1; i >= 0; i--) {
-            Vec3d then = between(frame, ref, times.get(i), false);
-            if (then != null) {
-                reach = Math.max(reach, then.minus(local).length());
-                longest = Math.max(longest, then.minus(next).length());
-                next = then;
-            }
-        }
-        return reach + longest;
+        skiesBetween(from, now, times::add);
+        List<Vec3d> way = way(frame, ref, times, from);
+        way.add(local);
+        return farthest(local, way) + longest(way);
     }
 
     // Qui tient à qui

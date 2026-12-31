@@ -781,6 +781,10 @@ public final class SpaceServer {
 
     /** Pose l'heure : la sauvegarde, les clients et les événements la suivent. */
     void setTime(double time) {
+        if (collisions.asking()) {
+            throw new IllegalStateException("the time cannot be set from here: the engine is asking where things are and what "
+                    + "they are made of");
+        }
         double before = simulation.clock().time();
         // Ce qui n'était pas encore jugé l'est avec l'heure d'avant ; un lot abandonné la rend, et c'est un autre saut.
         collisions.catchUp();
@@ -822,8 +826,6 @@ public final class SpaceServer {
             publish(snapshot);
             // Le premier univers se lit avant que quoi que ce soit n'existe pour le chercher.
             if (collisions != null) {
-                // Les routes d'avant se jugent avec les astres d'avant.
-                collisions.catchUp();
                 collisions.universeChanged(snapshot);
             }
             if (feeder != null) {
@@ -936,7 +938,6 @@ public final class SpaceServer {
             guard("passages", () -> passages.tick());
             guard("ground watch", ground::tick);
             guard("atmospheres", atmospheres::tick);
-            guard("objects", objects::tick);
             guard("regions", regions::tick);
         }
         long before = System.nanoTime();
@@ -973,6 +974,10 @@ public final class SpaceServer {
         // Après tout ce qui bouge et tout ce qui peut demander du travail.
         guard("sectors", sectors::tick);
         guard("collisions", () -> collisions.tick());
+        if (ticks % SpaceConfig.VESSEL_WATCH_TICKS.get() == 0) {
+            // Une fois relevé où sont les choses : ce qui finit est d'abord jugé jusque-là.
+            guard("objects", objects::tick);
+        }
         guard("abstract work", () -> work.run(SpaceConfig.SECTOR_NANOS_PER_TICK.get(),
                 SpaceConfig.SECTOR_CLIMB_AFTER_TICKS.get()));
         guard("sector states", sectors::tell);
