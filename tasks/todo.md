@@ -610,10 +610,13 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   régions), attente du disque avant de clore les journaux, `RefillRule`. Choix 60 à 64.
   Passes finales sur le mini PC (30/12) : moteur 664/664 avec AxionEngine et 664/664 avec `-PaxionOff`, `-Palone` 6/6,
   mod d'exemple 43/43, `build`, `listTemporary` (6) et `compileFilmJava` verts.
-- [ ] `EnvironmentGameTests.aDisabledProviderIsSkipped` tombé une fois (première passe complète du 30/12, « a disabled
-  layer of the engine spoke »), vert ensuite ; cause non cherchée.
-- [ ] Essai instable `anEntryFollowsWhatTheBodyWritesAndWhatAModDecides` : cause non établie, pas reproduit ; l'essai dit
-  maintenant la suite des vitesses quand il tombe.
+- [x] Essais instables (31/12) : `aDisabledProviderIsSkipped` et `registerRefusesAPlanItCannotKeepAndWritesNothing`
+  (réglages d'essai relus par Forge, tenus en mémoire maintenant), `anEntryFollowsWhatTheBodyWritesAndWhatAModDecides`
+  (arrivée dans une montagne selon la graine, relevée à 300 dans les données d'essai) et les trois « still loaded »
+  (engin qui recharge son propre chunk, demande D26, attente `Site.gone`). Causes et preuves dans `lessons.md`.
+- [ ] À retirer quand AxionEngine livre D26 : la lecture du chunk dans `Site.gone` (`AxionBodyGameTests`).
+- [ ] Le mod d'exemple arrive aussi à 100 dans l'Overworld : dans un monde où une montagne dépasse, l'engin apparaît dans
+  la roche. Attend le choix 70.
 - Restes à nous, dits dans l'audit : format d'un plan (un tableau Java : 2^31 places, 65 536 états), lots 5 à 10.
 - [x] Ajouts trouvés en vérifiant : météo d'un monde sans ciel, changement de type d'un monde (`setStem`).
 - [x] Film « Limites levées » (30/12, `tools/film-limites.cmd`). Trouvé en tournant et corrigé : un cratère dépassant
