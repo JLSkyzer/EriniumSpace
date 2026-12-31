@@ -65,7 +65,7 @@ Notation : `server/` = `space-mod/src/main/java/fr/eriniumgroup/space/server/`, 
 | 71 | Pour trouver vite ce qui est proche, le moteur range les choses par ce autour de quoi elles tournent : une lune qui avance n'oblige à rien réécrire. Un mod peut fournir son propre rangement | une grille unique de taille fixe : simple, mais inefficace entre un caillou d'un mètre et une orbite d'un milliard de kilomètres |
 | 72 | Sur le disque, un objet reste rangé par son identifiant, pas par son secteur : changer de secteur ne peut donc ni le perdre ni le dédoubler | un fichier par secteur : un fichier par caillou quand l'espace est presque vide |
 | 73 | Rien n'entre en collision tant qu'un mod n'a pas dit que cette sorte de chose a une forme et ce qu'elle heurte | tout se heurte par défaut : les mods existants changeraient de comportement |
-| 74 | Deux véhicules présents au même endroit d'un monde se heurtent par la physique d'AxionEngine ; tout le reste est jugé par le moteur, jamais les deux à la fois | tout juger nous-mêmes : chaque choc compterait double |
+| 74 | Deux véhicules présents au même endroit d'un monde se heurtent par la physique d'AxionEngine ; tout le reste est jugé par le moteur, jamais les deux à la fois. Un frôlement à moins de 0,5 m/s n'est pas annoncé (réglable) | tout juger nous-mêmes : chaque choc compterait double |
 | 75 | Un choc sans règle de mod prévient les mods et ne change rien : les deux choses se traversent | un rebond par défaut, qu'il faudrait désactiver |
 | 76 | Un astre se heurte et cache toujours comme une boule parfaite | laisser un mod lui donner une autre forme |
 | 77 | Une chose sans masse déclarée ne reçoit pas de rebond calculé ; un astre et une construction comptent comme immobiles | supposer une masse d'après la taille |
@@ -166,10 +166,10 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
   - `Occlusion.blocked(SpacePos from, SpacePos to, SpacePos centre, double radius) → boolean`.
   - `interface SpatialIndex { void put(Entry entry); boolean remove(Ref ref); void clear(); int size(); void near(SpacePos centre, double radius, Frames frames, Consumer<Ref> found); void along(SpacePos from, Vec3d motion, double radius, Frames frames, Consumer<Ref> found); record Entry(Ref ref, Ref frame, Vec3d local, double radius) {} interface Frames { Optional<Pose> pose(Ref frame); } }`. Contrat : rendre **au moins** tout ce dont la boule touche la requête, chaque chose une fois ; en rendre trop est permis. `local` = décalage depuis le repère dans les **axes du système**, qui ne tournent pas.
   - `interface SpatialIndexFactory { Id id(); SpatialIndex create(); }` ; intégrés : `eriniumspace:frames` et `eriniumspace:linear`.
-  - `Motion.linear(Vec3d offset, Vec3d velocity, double since)`, identifiant `Motion.LINEAR` ; `MotionType.maxSpeed(Motion) → double`, par défaut `+∞` (« inconnue »).
+  - `Motion.linear(Vec3d offset, Vec3d velocity, double since)`, identifiant `Motion.LINEAR` ; `MotionType.maxSpeed(Motion) → double`, par défaut `+∞` (« inconnue ») ; `MotionType.distance(Motion) → DistanceRange(double min, double max)`, distances au repère entre lesquelles la chose reste toujours, par défaut `[0 ; +∞]` (`fixed` : la norme du décalage ; `kepler` : périapside et apoapside ; `hyperbolic` et `linear` : le minimum, `+∞`). La tâche 3 s'en sert pour L64.
   - `OrbitFit.of(Vec3d position, Vec3d velocity, double mu, double time) → Motion` : `kepler`, `hyperbolic`, ou `linear` si `mu ≤ 0` ou si la chute est radiale.
 
-**Algorithme de `Sweep.first`** (non déterminé par sa signature) : se placer dans le repère de `b` (`a0.relativeTo(b0)`, `a1.relativeTo(b1)`), déplacement relatif `d` ; résoudre d'abord boule contre boule (équation du second degré) pour obtenir l'entrée `t₀`, ou conclure à l'absence de choc ; repartir de `t₀` pour que les distances restent petites, puis avancer de `distance / max(0, −d·n)` par GJK sur chaque couple de parties jusqu'à `tolerance`, 32 fois au plus ; au-delà, rendre le dernier `t` avec `converged = false`. Déjà en contact à `t = 0` : fraction 0. Les orientations sont celles de la fin du pas.
+**Algorithme de `Sweep.first`** (non déterminé par sa signature) : se placer dans le repère de `b` (`a0.relativeTo(b0)`, `a1.relativeTo(b1)`), déplacement relatif `d` ; résoudre d'abord boule contre boule (équation du second degré) pour obtenir l'entrée `t₀`, ou conclure à l'absence de choc ; repartir de `t₀` pour que les distances restent petites, puis avancer de `distance / max(0, −d·n)` par GJK sur chaque couple de parties jusqu'à `tolerance`, 32 fois au plus (une surcharge publique prend ce nombre, `0` = sans limite, l'avancée s'arrêtant alors quand `t` ne change plus) ; au-delà, rendre le dernier `t` avec `converged = false`. Déjà en contact à `t = 0` : fraction 0. Les orientations sont celles de la fin du pas.
 
 **Algorithme de `FrameIndex`** : un arbre de boîtes englobantes par repère. Un repère qui porte des choses est lui-même une entrée de l'arbre de **son** repère, avec un rayon qui contient tous ses enfants ; ce rayon ne fait que grandir jusqu'à la prochaine reconstruction. Une requête part des racines du système et ne descend que dans ce qu'elle touche ; la pose d'un repère n'est demandée qu'une fois par requête. Chaque boîte est élargie de 4 `ulp` de sa coordonnée.
 
@@ -182,7 +182,7 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
   - `aCustomConvexWorks`, `alreadyTouchingIsFractionZero`, `differentSystemsNeverMeet` (vide, pas d'exception), `badShapesAreRefused` (rayon négatif, `NaN`, forme sans partie : `IllegalArgumentException`).
 - [ ] **Step 2: essais rouges de l'occlusion** : `aBodyBetweenBlocks`, `aBodyBehindDoesNot`, `grazingIsNotBlocked` (distance = rayon), `anAntennaOnTheGroundSeesTheSkyNotThePlanet` (extrémité à la surface : visible au zénith, bloquée à 10° sous l'horizon).
 - [ ] **Step 3: essais rouges de l'index** : `framesAgreesWithLinear` (graine fixe, 3 systèmes, 2 000 entrées sur 4 niveaux de repères, 500 requêtes `near` et 500 `along`, rayons de 1 m à 1e13 m : l'ensemble rendu par `frames` contient tout ce qui touche exactement, et rien n'y est en double) ; `anInfiniteRadiusReturnsEverythingOfTheSystem` (rend la main en moins de 2 s) ; `movingAFrameNeedsNoWrite` (la pose du repère change entre deux requêtes, sans `put`) ; `removedEntriesNeverComeBack` ; `aFrameThatDisappearsHidesItsChildren`.
-- [ ] **Step 4: essais rouges des lois** : `linearMovesAtConstantSpeed` ; `linearRoundTripsThroughItsJson` ; `orbitFitGivesBackTheState` (elliptique, hyperbolique, équatoriale, circulaire : position et vitesse rendues à 1e-6 près en relatif au même instant) ; `aRadialFallBecomesLinear` ; `maxSpeedBoundsTheRealSpeed` (kepler et hyperbolic : 1 000 instants, jamais dépassé).
+- [ ] **Step 4: essais rouges des lois** : `linearMovesAtConstantSpeed` ; `linearRoundTripsThroughItsJson` ; `orbitFitGivesBackTheState` (elliptique, hyperbolique, équatoriale, circulaire : position et vitesse rendues à 1e-6 près en relatif au même instant) ; `aRadialFallBecomesLinear` ; `maxSpeedBoundsTheRealSpeed` et `distanceHoldsTheRealDistance` (kepler et hyperbolic : 1 000 instants, jamais dépassé).
 - [ ] **Step 5: voir échouer** : cœur `SweepTest`, `OcclusionTest`, `IndexTest`, `OrbitFitTest`, `MotionLawsTest` → échecs d'assertion, aucun « cannot find symbol ».
 - [ ] **Step 6: implémenter**, relancer, puis `build` (`compilePublicCore`).
 - [ ] **Step 7: commit** `feat(spatial): formes, balayage, occlusion et index du cœur, loi linear`.
@@ -217,7 +217,7 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 
 **Nourrir l'index :** une entrée vaut `refreshTicks`, avec une marge `maxSpeed × durée d'univers`. `fixed` autour d'un astre : marge `ω × décalage` ; autour d'un véhicule : boule centrée sur lui, car il pivote sans prévenir. Vitesse inconnue, `Flying`, `Driven`, `Travelling`, `Custom` : remis à chaque tick. Les autres sont remis par tranches, un vingtième par tick. Un saut d'heure, un changement de vitesse du temps, un univers changé ou un lot abandonné : l'index est reconstruit à la prochaine requête.
 
-- [ ] **Step 1: essais rouges du cœur** (`UniverseTest`, `ObjectRegistryTest`) : `dominantBodyStopsAtTheFirstOneInside` (compteur de poses : 1 quand le point est dans la première candidate), `otherSystemsCostNothing` (0 pose), `dominanceIsUnchanged` (graine fixe, 300 astres, 1 000 points : même réponse que l'ancien parcours, gardé dans l'essai), `aPoseIsComputedOncePerInstant` (si la tâche 1 a décidé de garder les poses), `aCachedLawFollowsItsAnchor`.
+- [ ] **Step 1: essais rouges du cœur** (`UniverseTest`, `ObjectRegistryTest`) : `dominantBodyStopsAtTheFirstOneInside` (compteur de poses : 1 quand le point est dans la première candidate), `otherSystemsCostNothing` (0 pose), `aBodyThatCannotReachThePointCostsNoLaw` (point au centre de l'étoile, 1 000 planètes : une seule loi), `aLawWithoutARangeIsStillAsked`, `dominanceIsUnchanged` (graine fixe, 300 astres, 1 000 points : même réponse que l'ancien parcours, gardé dans l'essai), `aPoseIsComputedOncePerInstant` (si la tâche 1 a décidé de garder les poses), `aCachedLawFollowsItsAnchor`.
 - [ ] **Step 2: essais rouges en jeu** (`SpatialGameTests`) :
   - `everyKindIsFound` : un astre, un véhicule, un objet, une région ancrée et une zone de l'espace dans une boule → les cinq `Ref`, triées par distance.
   - `aRayStopsAtTheFirstShape` ; `filtersKindsTypesAndLimit` ; `aBoxQueryFollowsItsOrientation` ; `nearestIgnoresTheOneAsked`.
@@ -227,7 +227,7 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
   - `anInfiniteRadiusDoesNotFreeze` : `ObjectService.within` à rayon infini rend tous les objets du système (défaut 1).
   - `objectsWithinAndZonesAtAreUnchanged` : mêmes réponses qu'avant sur le jeu d'essai de `ObjectGameTests` et `ZoneGameTests`.
   - `DormantSpatialGameTests.nothingDeclaredNothingIndexed` (`-Palone`) : `size() == 0` après 100 ticks.
-- [ ] **Step 3: voir échouer**, puis implémenter. L64 : astres triés par système, par rang puis par sphère d'influence, donc le premier qui contient le point gagne ; si la tâche 1 l'a décidé, poses des astres gardées pour le dernier instant demandé, dans un objet remplacé d'un bloc (`Snapshot` se lit de tout fil).
+- [ ] **Step 3: voir échouer**, puis implémenter. L64, en deux temps, chacun mesuré : (1) astres triés par système, par rang puis par sphère d'influence, donc le premier qui contient le point gagne ; et, avant de calculer une place, comparer la distance du point au **parent** à `MotionType.distance` élargie de la sphère d'influence : hors de cette bande, l'astre ne peut pas contenir le point et sa loi n'est pas calculée (aucun état gardé, vrai dès la première question d'un instant ; la place d'un parent n'est calculée qu'une fois par appel) ; (2) les poses gardées pour le dernier instant demandé, dans un objet remplacé d'un bloc (`Snapshot` se lit de tout fil), **seulement si** la première question d'un instant dépasse encore 50 µs à 1 000 astres. Une loi de mod sans bande connue se calcule toujours.
 - [ ] **Step 4: vert** : cœur `UniverseTest`, `ObjectRegistryTest`, `IndexTest` ; jeu `SpatialGameTests,ObjectGameTests,ZoneGameTests,UniverseGameTests,SkyGameTests` ; refaire M1 à M3 et les écrire à côté des premières.
 - [ ] **Step 5: commit** `feat(spatial): SpatialService fourni, profil physique, astres et lois sans calcul refait`.
 
@@ -244,7 +244,7 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 - Produces:
   - `SectorKey(Ref frame, long x, long y, long z)`, `SectorKey.of(Ref frame, Vec3d local, int size)` ; taille `objects.sectorSize` (existant, 1 024 m).
   - `enum SectorState { ABSENT, KNOWN, GENERATED, LOADED, ACTIVE, IDLE, TO_COMPACT, REMOVABLE }`, les huit états du cahier §6. `LOADED` = son contenu est en mémoire (toujours vrai pour un secteur non vide dans ce lot) ; `ACTIVE` = un regard ou une prise à portée ; `TO_COMPACT` = contenu supprimé, fichier pas encore réécrit.
-  - `enum SectorPriority { PLAYERS, INTERACTIONS, EVENTS, PHYSICS, BACKGROUND }` (ordre du cahier) ; `WorkBudget.submit(SectorPriority, Runnable)`, `run(long nanos)` : ce qui n'a pas pu passer attend le tick suivant, n'est jamais perdu, et monte d'un rang toutes les 20 attentes.
+  - `enum SectorPriority { PLAYERS, INTERACTIONS, EVENTS, PHYSICS, BACKGROUND }` (ordre du cahier) ; `WorkBudget.submit(SectorPriority, Runnable)`, `run(long nanos)` : ce qui n'a pas pu passer attend le tick suivant, n'est jamais perdu, et monte d'un rang toutes les `sectors.climbAfterTicks` attentes.
   - `SectorService` : `at(SpacePos) → SectorKey`, `view(SectorKey) → SectorView`, `active() → Collection<SectorView>`, `hold(Ref around, double radius, SectorPriority) → SectorHold` (`close()`).
   - `SectorFiller { Id id(); boolean fills(SectorKey, MinecraftServer); void fill(SectorContext); default boolean mayReclaim(SectorView) }`, enregistré par `RegisterSpaceEvent.sectorFiller` ; `SectorContext.spawn(Id type, Anchor at, CompoundTag data)`.
   - Table `sectors`, FORMAT 1 : seulement les secteurs remplis (qui les a remplis, dernière activité, touché ou non).
@@ -256,6 +256,7 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 | `sectors.activeRadius` | 8 192 (m) | un joueur ou un véhicule habité rend actifs les secteurs à cette distance |
 | `sectors.idleSeconds` | 30 | délai avant qu'un secteur quitté soit inactif |
 | `sectors.nanosPerTick` | 2 000 000 | budget du travail abstrait du lot (chocs, capteurs, remplissage) |
+| `sectors.climbAfterTicks` | 20 | attentes après lesquelles un travail monte d'un rang ; 0 = jamais |
 | `sectors.fillPerTick` | 2 | secteurs remplis par tick au plus |
 | `sectors.reclaimUntouchedHours` | 0 (jamais) | heures d'univers sans activité après lesquelles le contenu engendré et intact est retiré |
 
@@ -297,10 +298,14 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 | `collisions.idleTicks` | 20 | dans un secteur inactif, un pas couvre ce nombre de ticks |
 | `collisions.maxStepSeconds` / `.maxPieces` | 60 / 64 | un pas plus long est coupé en morceaux, au plus ce nombre |
 | `collisions.maxPairsPerTick` | 4 096 | au-delà, le reste attend son tour |
-| `collisions.axion.minImpulse` | valeur de P2 | impulsion à partir de laquelle un choc d'AxionEngine est publié |
+| `collisions.axion.minSpeed` | 0,5 (m/s) | vitesse d'approche à partir de laquelle un choc d'AxionEngine est publié ; P2 : 0 au repos, 0,42 au plus après un choc à 5 m/s |
+| `collisions.axion.minImpulse` | 0 | impulsion en plus, donnée à `ContactListener.minimumImpulse()` ; aucune valeur ne sépare seule un engin posé d'un vrai choc (P2) |
+| `collisions.axion.rearmTicks` | 10 | ticks sans contact avant qu'une même paire d'engins puisse être annoncée de nouveau |
 | `proximity.exitMargin` | 0,05 | part du rayon ajoutée pour sortir |
 
 **Un mod remplace :** la forme, ce qui se heurte, la réponse, chaque choc par l'événement. **Rien ne se heurte** entre deux choses accrochées l'une à l'autre (`fixed`, `Parked`, `Landed`, amarrage). Un choc est dit une fois, puis réarmé quand les deux se séparent ; ce qui naît en se touchant n'en déclenche pas.
+
+**Chocs d'AxionEngine (sondes P2 et P3).** L'événement arrive par paire de **formes**, jusqu'à quatre par tick et par côté, et chaque côté le reçoit : le pont regroupe par paire d'**engins** et garde le plus fort du tick. Il arrive après notre tick : il est mis de côté et jugé au tick suivant, avec l'instant et la place du choc ; un engin disparu entre-temps ne fait pas d'exception. `approachSpeed` est déjà en mètres réels par seconde : aucune conversion.
 
 **Impulsion d'un engin incarné contre une chose sans corps** (objet, station vue de l'espace, astre) : calculée d'après la réponse et donnée par `applyImpulse`, `@Temporary(until = "AxionEngine CAP-115 (forme de collision sans assembly)", reason = "un engin ne bute pas sur une forme déclarée par un mod")`.
 
@@ -366,14 +371,14 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 - Produces, signatures définitives, avec un défaut qui dit « non » :
   - `PilotableBody.impact(BodyImpact) → boolean` ; `BodyImpact(Vec3d point, Vec3d normal, double joules, double areaSquareMetres, double massKg, Set<Kind> kinds, Optional<Entity> author)`, `Kind { SHARP, BLUNT, THERMAL, CONTINUOUS }`.
   - `PilotableBody.parts() → List<BodyPart>` (`BodyPart(String name, double health)`, de 0 à 1), `setPart(String name, double health) → boolean`.
-  - `PilotableBody.raycast(Vec3d from, Vec3d to) → Optional<BodyHit>` (`BodyHit(Vec3d point, Vec3d normal, double distance, Optional<String> part, boolean approximate)`), déjà possible à l'épingle actuelle (A5).
+  - `PilotableBody.raycast(Vec3d from, Vec3d to) → Optional<BodyHit>` (`BodyHit(Vec3d point, Vec3d normal, double distance, Optional<String> part, Optional<String> node, boolean approximate)` ; `part` est vide pour une definition sans pièces), déjà possible à l'épingle actuelle (A5).
   - `MeteorVehicleHitEvent.{energy(), damagePoints(), setDamagePoints(double)}`.
 
 **Réglages :** `meteors.craftDamage` (`true`, par monde ou par astre) ; `damage.axion.link` (`AUTO` : relie les composants qui nomment une pièce ; `OFF`) ; `damage.axion.sampleTicks` (10 : relecture de la santé des pièces). **Un mod remplace :** les points d'une météorite par l'événement, le lien composant-pièce par le profil, tout le corps par `PilotableBodyDecorator`.
 
 **Qui compte :** composant relié et engin incarné → la santé de la pièce est la vérité, recopiée chez nous toutes les `sampleTicks` et à la perte du corps, puis reposée par `setPart` quand un corps neuf apparaît. Un choc donné par `impact` ne retire **pas** aussi des points aux composants reliés. Composants non reliés : nos points seuls.
 
-- [x] **Step 0: version validée par AxionEngine le 31/12** : api `1.0.0-20261230.203504-285` et mod `1.0.0-20261230.203504-277`, à prendre **ensemble** (master `1c1da249`). Elle contient `53bc2211`, qui cassait la prédiction des clients distants, **et** sa correction, rejouée chez eux à deux processus ; `AxionApi.damage()`, `ContentRegistrar.registerDamageListener` et `Assembly.touchingGround()` y sont (dit par AxionEngine, à confirmer par P7). Les touches de conduite sont à fournir par le mod : `InputProvider`, enregistré par `ContentRegistrar.registerInputProvider`, guide `docs/guides/addons/entrees.fr.md` de leur dépôt ; sans fournisseur, un engin ne reçoit aucune commande. Le dépôt Maven ne garde que la dernière copie : les jars sont mis en cache dans le Gradle du mini PC. Si AxionEngine annonce plus récent d'ici là, prendre ce numéro.
+- [x] **Step 0: version validée par AxionEngine le 31/12** : api `1.0.0-20261230.203504-285` et mod `1.0.0-20261230.203504-277`, à prendre **ensemble** (master `1c1da249`). Elle contient `53bc2211`, qui cassait la prédiction des clients distants, **et** sa correction, rejouée chez eux à deux processus ; `AxionApi.damage()`, `ContentRegistrar.registerDamageListener` et `Assembly.touchingGround()` y sont (dit par AxionEngine, à confirmer par P7). Les touches de conduite sont à fournir par le mod : `InputProvider`, enregistré par `ContentRegistrar.registerInputProvider`, guide `docs/guides/addons/entrees.fr.md` de leur dépôt ; sans fournisseur, un siège garde les touches de déplacement mais perd tangage, roulis, lacet, commandes 1 à 16 et vitesses (P7) : l'exemple fournit tangage, roulis et lacet, côté client seulement. Le dépôt Maven ne garde que la dernière copie : les jars sont mis en cache dans le Gradle du mini PC. Si AxionEngine annonce plus récent d'ici là, prendre ce numéro.
 - [ ] **Step 1: changer l'épingle, seul, dans un commit à part.** Lire les deux `maven-metadata.xml` le jour même (le dépôt ne garde que la dernière copie), garder les anciens jars du cache, puis passer : `build`, moteur, moteur `-PaxionOff`, exemple. Écarts connus d'après ADR-243 : plus aucune touche de conduite dans AxionEngine (`InputProvider` à fournir, donc à l'**exemple**), ABI et protocole changés. **Si une régression ne se corrige pas chez nous : revenir à l'épingle actuelle**, garder les signatures ci-dessus avec `@Temporary(until = "AxionEngine M6 à notre épingle", reason = "rien n'applique un impact")`, l'écrire dans « Écarts », et finir la tâche avec nos points.
 - [ ] **Step 2: remplacer le provisoire D5** : `AxionBody.grounded()` lit `touchingGround()`, l'annotation tombe ; `aCraftThatIsNotAVehicleTakesOffAndLands` reste vert.
 - [ ] **Step 3: essais rouges** (`AxionDamageGameTests`) : `anImpactHurtsAPart`, `aLinkedComponentFollowsItsPart`, `aHitIsNotCountedTwice` (composant relié : perte égale à celle de la pièce, à 1 % près), `healthCrossesAWorldChange` (même santé après un passage, à 1 % près), `aDefinitionWithoutDamageUsesOurPoints`, `withoutAxionEngineOurPointsRemain` (`-PaxionOff`).
@@ -433,7 +438,7 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
   - `TransmissionRequest` : source `Ref`, destination `Ref` **ou** `Id network` **ou** toutes choses à moins de N mètres, canal, contenu `CompoundTag`, puissance. `CommsService.send(TransmissionRequest) → Status { SENT, NO_ROUTE, CANCELLED, TOO_LARGE, TOO_MANY }`.
   - `Router { Id id(); Optional<Route> route(TransmissionRequest, Collection<Relay>, CommsContext) }` ; par défaut `eriniumspace:shortest_delay` (Dijkstra sur la distance, sauts limités à la portée et à la ligne de vue).
   - `TransmissionReceivedEvent(Ref receiver, Transmission)`, `TransmissionLostEvent(Transmission, Reason { RECEIVER_GONE, OUT_OF_REACH, EXPIRED })` ; livrés aux mods du **serveur** : aucun contenu n'est envoyé à un client par le moteur.
-  - Tables `relays` et `transmissions`, FORMAT 1 ; à l'échéance, un destinataire qui s'est éloigné reçoit plus tard (8 reports au plus). Un relais dont le support disparaît est retiré dans le même lot.
+  - Tables `relays` et `transmissions`, FORMAT 1 ; à l'échéance, un destinataire qui s'est éloigné reçoit plus tard (`comms.maxRetries` reports au plus). Un relais dont le support disparaît est retiré dans le même lot.
 
 **Réglages :**
 
@@ -443,6 +448,7 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 | `comms.router` | `eriniumspace:shortest_delay` | la règle de chemin |
 | `comms.maxHops` / `comms.maxRelays` | 16 / 1 024 | par message / par réseau |
 | `comms.maxPending` / `comms.maxBytes` | 10 000 / 8 192 | messages en route / taille d'un contenu |
+| `comms.maxRetries` | 8 | reports d'un message dont le destinataire s'est éloigné ; 0 = sans limite |
 | `comms.deliveriesPerTick` | 64 | au-delà, le tick suivant |
 | `comms.crossSystemDelay` | `true` | entre deux systèmes : délai d'après `Universe.lightYears`, sans ligne de vue |
 
@@ -469,8 +475,8 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
   - `CombatService` : `fire(Id weapon, ShotRequest) → Optional<Shot>`, `shots()`, `cancel(UUID)`, `aim(SpacePos from, Vec3d ownVelocity, Ref target, double shotSpeed) → Optional<Vec3d>`, `lock(LockRequest) → TargetLock` (`progress()`, `held()`, `close()`), `locksOn(Ref)`.
   - `LockRule { Id id(); double progress(TargetLock lock, double seconds); }` ; par défaut `eriniumspace:sensor_lock` : avance tant qu'un guet tient la cible, retombe à 0 quand il la perd.
   - `Intercept.direction(Vec3d relativePosition, Vec3d relativeVelocity, double speed) → Optional<Vec3d>` : plus petite racine positive ; vide si la cible est trop rapide.
-  - Ordre d'un coup : balayage **relatif** (déplacement du tir moins celui de la cible) → sur un engin incarné, `raycast` d'AxionEngine pour la pièce exacte → `ShotEvent` annulable → `WeaponType.hit` → dégât. Un tir qui perce ne touche pas deux fois la même chose ; le tireur est épargné tant que le tir n'est pas sorti de sa forme.
-  - `SpaceDeathEvent(ServerPlayer, Optional<UUID> vessel, Optional<Pose> place, DamageSource)` à la mort dans un monde de vol, à bord d'un véhicule ou dans une région ancrée.
+  - Ordre d'un coup : balayage **relatif** (déplacement du tir moins celui de la cible) → sur un engin incarné, `raycast` d'AxionEngine pour la pièce exacte (une réponse `approximate` ne juge que la boîte et donne de faux coups au but, P4 : elle vaut « inconnu », notre forme simple tranche) → `ShotEvent` annulable → `WeaponType.hit` → dégât. Un tir qui perce ne touche pas deux fois la même chose ; le tireur est épargné tant que le tir n'est pas sorti de sa forme.
+  - `SpaceDeathEvent(ServerPlayer, Optional<UUID> vessel, Optional<Pose> place, DamageSource)` à la mort dans un monde de vol, à bord d'un véhicule ou dans une région ancrée. Le véhicule et la place se lisent **avant** que `SpaceServer.died` ne fasse descendre le mort (P6).
   - `RespawnRule { Id id(); int priority(); Optional<RespawnPlace> place(ServerPlayer, SpaceDeathEvent death); }` ; `RespawnPlace` : `world(WorldPos, float yaw)`, `region(UUID)`, `vessel(UUID)` (à bord). Demandée seulement après un `SpaceDeathEvent`. Un lieu devenu impossible au clic : règle suivante, puis lit, puis point d'apparition.
   - `ClientSpace.shots() → Collection<ShotView>` : départ, vitesse et instant ; le client calcule la place.
 
@@ -526,7 +532,7 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 
 | n° | Question |
 |---|---|
-| **D23** | Sous une échelle de distance de 20, est-il possible que `Contact.approachSpeed` et l'énergie d'un choc soient comptées en mètres réels, ou au moins que la javadoc dise laquelle des deux unités est rendue ? (posée seulement si P3 ne tranche pas) |
+| **D23** | retirée : P3 a tranché, `approachSpeed` est en mètres réels par seconde |
 | **D24** | Est-il possible de donner la santé des pièces d'un engin **à son apparition** (dans `Launch`, par exemple), pour qu'un véhicule abîmé pendant qu'il n'existait dans aucun monde n'apparaisse pas intact un instant ? |
 | **D25** | Est-il possible qu'un `DamageListener` déclare son propre seuil pour `heavyDamage`, comme `ContactListener.minimumImpulse()`, au lieu du seul `damage.log_threshold_energy` du serveur ? |
 | Rappel S8 / CAP-115 | Est-il possible, avant M13, qu'un engin bute sur une forme simple posée par un mod (boule, capsule, boîte), sans blocs ni assembly ? |
@@ -588,3 +594,10 @@ Chauffe plus courte que 2 000 appels, faute de temps : à 1 000 objets, environ 
 ### Décision L64
 
 À 1 000 astres, `dominantBodyAt` coûte **6 206 µs** par appel pour un seuil de 50 µs : la tâche 3 fait **les deux** corrections, astres triés et poses gardées par instant. Le tri seul ne changerait rien au centre de l'étoile ni dehors : aucun astre plus proche ne contient le point, donc toutes les places sont calculées. Pour refaire M1, séparer la première question d'un instant (lignes « centre » et « hors de toute influence », où le temps avance) de la question reposée (ligne « sur une lune ») : les poses gardées n'accélèrent pleinement que la seconde. La première calculerait encore une loi par astre, 1 000 au lieu de 2 898 (déduit du code, à mesurer).
+
+### Décisions prises après la tâche 1
+
+- **Chocs d'AxionEngine** : seuil de vitesse (`collisions.axion.minSpeed`) et non d'impulsion ; regroupés par paire d'engins ; jugés au tick suivant ; réarmés après `rearmTicks`.
+- **L64** : plutôt que de garder d'abord les poses, écarter sans calcul les astres dont l'orbite ne peut pas passer par le point (`MotionType.distance`). Cela vaut aussi pour la première question d'un instant, que les poses gardées laisseraient à environ 2 ms. Les poses gardées ne viennent qu'après, si la mesure le demande.
+- **D23** retirée. **`approximate`** d'un rayon vaut « inconnu ». **`BodyHit`** gagne `node`.
+- Trois nombres écrits en dur deviennent réglables : `sectors.climbAfterTicks`, `comms.maxRetries`, nombre d'avancées de `Sweep.first`.
