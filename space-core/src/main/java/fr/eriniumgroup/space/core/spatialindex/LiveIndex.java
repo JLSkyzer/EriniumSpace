@@ -27,8 +27,9 @@ import java.util.function.Consumer;
  * <li>Ce qui ne bouge pas par rapport à son repère n'est redemandé que si quelqu'un dit qu'il a changé ;
  * <li>ce qui bouge à une vitesse connue est rangé avec la marge de ce qu'il peut parcourir pendant une durée, la
  * <em>fenêtre</em>, et redemandé avant qu'elle ne passe, une part à chaque tick ;
- * <li>ce qui bouge sans qu'on sache à quelle vitesse est redemandé avant chaque recherche d'un nouvel instant, ou qui
- * suit une écriture : il dépend peut-être de ce qui vient d'être écrit ;
+ * <li>ce qui bouge sans qu'on sache à quelle vitesse est redemandé avant la première recherche de chaque tick, même si
+ * l'heure d'univers est arrêtée, puis d'une heure différente, ou qui suit une écriture : il dépend peut-être de ce qui
+ * vient d'être écrit ;
  * <li>ce qui bouge au milieu d'un instant sans rien écrire est à dire par {@link #mayHaveMoved}.
  * </ul>
  *
@@ -38,7 +39,7 @@ import java.util.function.Consumer;
 public final class LiveIndex {
     /**
      * Un code de mod qui récrit une chose, ou fait tout oublier, pendant qu'on demande une place fait redemander, ce
-     * nombre de fois au plus. Au-delà, ce qui n'a pas pu être rangé est rendu sans que l'index en juge.
+     * nombre de fois au plus. Au-delà, l'index ne sert plus jusqu'au prochain tick : tout est rendu.
      */
     private static final int ROUNDS = 8;
 
@@ -90,6 +91,8 @@ public final class LiveIndex {
     /** Ce dont on ignore la vitesse, ou qui n'a pas de place maintenant. */
     private final Set<Ref> wild = new LinkedHashSet<>();
     private boolean stirred;
+    /** Rien n'a pu être rangé juste à ce tick : inutile de l'essayer de nouveau à chaque recherche. */
+    private boolean aside;
     /** Ces défauts reviennent à chaque recherche : le journal ne les dit pas chaque fois. */
     private final Throttle failing = new Throttle(60_000);
     private final Throttle restless = new Throttle(60_000);
@@ -125,7 +128,7 @@ public final class LiveIndex {
 
     /**
      * Cette chose a pu bouger sans que rien ne l'écrive : elle seule est à redemander. Ce qui en dépend autrement qu'en
-     * l'ayant pour repère attend le prochain instant.
+     * l'ayant pour repère attend le prochain tick.
      */
     public void mayHaveMoved(Ref ref) {
         if (filled) {
@@ -153,15 +156,23 @@ public final class LiveIndex {
         return filled ? sorted.size() : 0;
     }
 
+    /** Vrai si cette réponse, qui vient d'être rendue, est tout ce qu'il y a : chercher plus loin n'y ajoute rien. */
+    public boolean whole(List<Ref> found) {
+        return aside || filled && found.size() == sorted.size();
+    }
+
     /**
-     * L'entretien d'un tick : ce qui bouge est redemandé à tour de rôle, pour que la prochaine recherche n'ait rien à
-     * faire. Ne remplit rien.
+     * Un tick du serveur est passé : ce dont on ignore la vitesse a pu bouger, quelle que soit l'heure de l'univers. Ce
+     * qui bouge à une vitesse connue est redemandé à tour de rôle, pour que la prochaine recherche n'ait rien à faire.
+     * Ne remplit rien.
      *
      * @param now    l'heure de l'univers
      * @param window comme pour une recherche
      * @param ticks  en combien de ticks chacun est redemandé une fois ; zéro laisse tout à la recherche
      */
     public void tick(double now, double window, int ticks) {
+        stir();
+        aside = false;
         // Un saut, une vitesse changée : la prochaine recherche redemande tout, si quelqu'un cherche encore.
         if (!filled || busy || ticks <= 0 || moving.isEmpty() || now < time || window != this.window) {
             return;
@@ -222,9 +233,12 @@ public final class LiveIndex {
         }
         busy = true;
         try {
-            for (int round = 0; round < ROUNDS; round++) {
+            for (int round = 0; round < ROUNDS && !aside; round++) {
                 try {
                     refresh(now, window);
+                    if (aside || !filled) {
+                        continue;
+                    }
                     // Un rangement de mod peut rendre deux fois la même chose.
                     Set<Ref> found = new LinkedHashSet<>();
                     guarded(() -> {
@@ -233,28 +247,30 @@ public final class LiveIndex {
                             throw new NullPointerException("the index gave a thing that is null");
                         }
                     });
-                    // Sinon tout a été oublié en route, et ce qui a changé depuis n'a pas été noté : rien n'est sûr.
-                    if (filled) {
+                    // Sinon quelque chose a changé en route : ce qui le porte, ou ce qu'il porte, a pu être manqué.
+                    if (settled()) {
                         found.retainAll(sorted);
-                        // Ce qu'on n'a pas réussi à ranger juste : à qui cherche de regarder où c'est.
-                        found.addAll(written);
-                        if (stirred) {
-                            found.addAll(wild);
-                        }
                         return List.copyOf(found);
                     }
                 } catch (Broken e) {
                     replace(e);
                 }
             }
-            restless("everything is to be sorted again each time a place is asked, searches do without an index");
+            if (!aside) {
+                setAside("everything");
+            }
             return List.copyOf(source.all());
         } finally {
             busy = false;
         }
     }
 
-    /** Rend tout ce qui est rangé juste à cet instant, et pour la durée de la fenêtre. */
+    /** Vrai si tout ce qui est rangé l'est à sa place. */
+    private boolean settled() {
+        return filled && written.isEmpty() && !stirred;
+    }
+
+    /** Range tout juste, à cet instant et pour la durée de la fenêtre ; sinon l'index est mis de côté, ou à remplir. */
     private void refresh(double now, double window) {
         if (!filled) {
             guarded(index::clear);
@@ -280,7 +296,7 @@ public final class LiveIndex {
         this.window = window;
         for (int round = 0; stirred || !written.isEmpty(); round++) {
             if (round == ROUNDS) {
-                restless(written.size() + " things change each time a place is asked: " + written.stream().limit(5).toList());
+                setAside((written.isEmpty() ? wild : written).stream().limit(5).toList().toString());
                 return;
             }
             if (stirred) {
@@ -298,9 +314,12 @@ public final class LiveIndex {
         }
     }
 
-    private void restless(String what) {
+    /** @param what ce qu'il faut ranger de nouveau chaque fois qu'on demande une place */
+    private void setAside(String what) {
+        aside = true;
         if (restless.pass(System.currentTimeMillis())) {
-            source.problem(what, null);
+            source.problem("asking where things are changes them without end (" + what + "): until the next tick, "
+                    + "searches look at everything", null);
         }
     }
 

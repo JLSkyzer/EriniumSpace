@@ -214,7 +214,8 @@ public interface VesselType extends DataType {
      * a point.
      *
      * <p>Kept until the vessel is written (the moves of a flight do not count) or {@code SpatialService.refresh} is
-     * called. It must not search space.
+     * called. When this throws, the last answer is kept, and it is asked again about a minute later. It must not search
+     * space.
      *
      * @param vessel the vessel
      */

@@ -78,8 +78,12 @@ final class ZoneServiceImpl implements ZoneService {
     private final Map<UUID, Entry> entries = new HashMap<>();
     /** Les zones dont une recherche a regardé la place depuis le démarrage, pour les essais. */
     private long examined;
-    /** Les zones rangées pour les recherches, refaites quand {@link #revision} change. */
+    /** Les zones rangées pour les recherches, refaites quand {@link #revision} change ou à l'heure {@link #resize}. */
     private Index index;
+    /** Le dernier rayon que la forme de chaque zone a su dire, à l'index des zones ou à celui de l'espace. */
+    private Map<UUID, Double> sizes = new HashMap<>();
+    /** Quand redemander ceux qu'une forme n'a pas su dire. */
+    private long resize = Long.MAX_VALUE;
 
     /** Une zone lisible, prête à être placée ; {@code fixed} : sa place, quand elle ne bouge pas dans son monde. */
     private record Indexed(ZoneRecord record, Entry entry, double radius, @Nullable Pose fixed) {
@@ -468,7 +472,18 @@ final class ZoneServiceImpl implements ZoneService {
 
     /** Le rayon de la boule qui la contient toute, que dit sa forme : le code d'un mod, qui peut lever. */
     double radius(UUID id) {
-        return record(id).map(record -> entry(record).shape().boundingRadius()).orElse(0.0);
+        ZoneRecord record = record(id).orElse(null);
+        if (record == null) {
+            return 0;
+        }
+        double radius = entry(record).shape().boundingRadius();
+        sizes.put(id, radius);
+        return radius;
+    }
+
+    /** Le dernier rayon qu'elle a su dire ; nul si elle n'a jamais répondu. */
+    double lastRadius(UUID id) {
+        return sizes.getOrDefault(id, 0.0);
     }
 
     /** Sa place dans l'univers, pour tout ce qui s'y réfère ; vide pour celle d'un monde. */
@@ -602,10 +617,31 @@ final class ZoneServiceImpl implements ZoneService {
 
     private Index index() {
         long revision = revision();
-        if (index == null || index.revision() != revision) {
+        if (index == null || index.revision() != revision
+                || resize != Long.MAX_VALUE && space.feeder().profiles().due(resize)) {
             index = build(revision);
         }
         return index;
+    }
+
+    /** La question qu'on pose à la forme d'une zone de ce type. */
+    static String sizeOf(Id type) {
+        return "the size of a zone of " + type;
+    }
+
+    /** Le rayon que dit cette forme ; si elle lève, celui d'avant, et la question lui sera reposée. */
+    private double size(ZoneRecord record, ZoneShape shape, Map<UUID, Double> before) {
+        double radius;
+        try {
+            radius = shape.boundingRadius();
+        } catch (RuntimeException e) {
+            Profiles profiles = space.feeder().profiles();
+            profiles.say(sizeOf(record.type()), Ref.zone(record.id()), e);
+            resize = Math.min(resize, profiles.again());
+            radius = before.getOrDefault(record.id(), 0.0);
+        }
+        sizes.put(record.id(), radius);
+        return radius;
     }
 
     private Index build(long revision) {
@@ -615,6 +651,9 @@ final class ZoneServiceImpl implements ZoneService {
         boolean environmental = false;
         Map<Id, List<ZoneRecord>> environmentalByWorld = new HashMap<>();
         MotionContext context = context();
+        Map<UUID, Double> before = sizes;
+        sizes = new HashMap<>();
+        resize = Long.MAX_VALUE;
         for (ZoneRecord record : records()) {
             boolean shapes = environmental(record);
             environmental |= shapes;
@@ -629,7 +668,7 @@ final class ZoneServiceImpl implements ZoneService {
                 continue;
             }
             ZoneShape shape = entry.shape();
-            double radius = ModCalls.ask("size of zone " + record.id(), 0.0, shape::boundingRadius);
+            double radius = size(record, shape, before);
             Ref around = record.anchor().around();
             if (around.kind().equals(Ref.VESSEL)) {
                 vessels.add(new Indexed(record, entry, radius, null));
@@ -659,7 +698,8 @@ final class ZoneServiceImpl implements ZoneService {
         try {
             return entry.law().apply(context);
         } catch (RuntimeException e) {
-            EriniumSpace.LOGGER.error("Anchor of zone {} failed", record.id(), e);
+            space.feeder().profiles().say("the law " + record.anchor().motion().type() + " of a zone",
+                    Ref.zone(record.id()), e);
             return null;
         }
     }
@@ -748,7 +788,8 @@ final class ZoneServiceImpl implements ZoneService {
      * Les zones voulues qui contiennent cette place, de la plus forte à la plus faible : priorité la plus haute, puis la
      * plus petite, puis par identifiant.
      *
-     * @param placed les zones déjà placées à cet instant : un relevé de beaucoup de sujets ne les replace pas
+     * @param placed les zones déjà placées à cet instant, {@code null} pour celles qui n'ont pas de place : un relevé
+     *               de beaucoup de sujets ne les redemande pas
      */
     private List<ZoneSnapshot> containing(Index index, MotionContext context, Map<Indexed, Located> placed,
             Predicate<ZoneRecord> wanted, Place place) {
@@ -789,7 +830,11 @@ final class ZoneServiceImpl implements ZoneService {
                 continue;
             }
             examined++;
-            Located located = placed.computeIfAbsent(zone, z -> locate(z, context));
+            Located located = placed.get(zone);
+            if (located == null && !placed.containsKey(zone)) {
+                located = locate(zone, context);
+                placed.put(zone, located);
+            }
             if (located != null && contains(located, place)) {
                 found.add(located);
             }

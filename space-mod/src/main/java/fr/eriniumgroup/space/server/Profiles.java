@@ -16,12 +16,16 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
@@ -29,11 +33,18 @@ import javax.annotation.Nullable;
  * De quoi les choses sont faites : ce que dit leur type, changé par les règles des mods, et gardé tant que la chose ne
  * change pas. Fil du serveur seulement.
  *
- * <p>Le même code de mod répond ici pour des milliers de choses : s'il lève, le journal le dit une fois par minute, et
- * la chose garde ce qu'on savait d'elle sans lui.
+ * <p>Le même code de mod répond ici pour des milliers de choses : s'il lève, le journal le dit une fois par minute. La
+ * chose garde alors ce que son type disait d'elle, sa taille ou sa forme d'avant, si elle en avait ; une règle qui lève
+ * ne change rien. La question est reposée une minute plus tard, sans attendre que la chose change.
  */
 final class Profiles {
+    /** Ce qu'attend une panne, en millisecondes : le journal avant de la redire, la question avant d'être reposée. */
+    static final long PACE = 60_000;
+    /** En combien de ticks les reposer toutes : un mod qui lève pour dix mille choses n'en fige pas un. */
+    private static final int SPREAD = 200;
+
     private final SpaceServer space;
+    private final LongSupplier millis;
     private final Registrations types = EriniumSpace.registrations();
     private final List<Rule> rules = ordered(types.physicalProfiles.all());
     private final Map<Ref, Known> known = new HashMap<>();
@@ -41,9 +52,13 @@ final class Profiles {
     private final Map<Ref, Boolean> reading = new HashMap<>();
     /** Par question posée à un mod, quand sa panne a été dite. */
     private final Map<String, Throttle> failures = new HashMap<>();
+    /** Ce dont une question est restée sans réponse et l'heure de la reposer, de la plus proche à la plus lointaine. */
+    private final Map<Ref, Long> unanswered = new LinkedHashMap<>();
 
-    Profiles(SpaceServer space) {
+    /** @param millis une heure réelle qui ne recule pas, en millisecondes */
+    Profiles(SpaceServer space, LongSupplier millis) {
         this.space = space;
+        this.millis = millis;
     }
 
     /** Une règle, avec la place et le nom qu'elle a donnés une fois pour toutes. */
@@ -70,6 +85,8 @@ final class Profiles {
         /** Son type, {@code null} pour un astre. */
         @Nullable
         final Id type;
+        /** Ce que son type dit d'elle, avant les règles. */
+        private final PhysicalProfile own;
         final PhysicalProfile profile;
         /** Le rayon que donne le type, forme ou pas : les recherches d'objets et de zones partent de lui. */
         final double typeRadius;
@@ -79,12 +96,17 @@ final class Profiles {
         double radius;
         /** Ce même rayon quand la forme est une boule centrée, indéfini sinon. */
         double ball;
+        /** Vrai si cette forme est celle d'un profil, et non la boule de son type. */
+        private boolean dressed;
         /** Le véhicule pour lequel tout cela a été lu : un pas de vol ne le fait pas relire. */
         @Nullable
         private FleetVessel vessel;
+        /** À relire : ne sert plus qu'à répondre pour un mod qui n'y arrive pas. */
+        private boolean stale;
 
-        private Known(@Nullable Id type, PhysicalProfile profile, double typeRadius) {
+        private Known(@Nullable Id type, PhysicalProfile own, PhysicalProfile profile, double typeRadius) {
             this.type = type;
+            this.own = own;
             this.profile = profile;
             this.typeRadius = typeRadius;
             undress();
@@ -99,6 +121,17 @@ final class Profiles {
             shape = SpaceShapes.sphere(typeRadius);
             radius = typeRadius;
             ball = typeRadius;
+            dressed = false;
+        }
+
+        /** Garde la forme qu'elle avait, si un profil lui en a donné une. */
+        private void keep(Known last) {
+            if (last.dressed) {
+                shape = last.shape;
+                radius = last.radius;
+                ball = last.ball;
+                dressed = true;
+            }
         }
 
         /** @throws RuntimeException si cette forme ne peut pas servir ; rien n'est alors changé */
@@ -115,6 +148,7 @@ final class Profiles {
             shape = worn;
             radius = Double.isNaN(centred) ? reach : centred;
             ball = centred;
+            dressed = true;
         }
 
         private static double centred(SpaceShape.Part part) {
@@ -141,15 +175,45 @@ final class Profiles {
     /** Cette chose a été créée, changée ou retirée. */
     void changed(Ref ref, boolean gone) {
         reading.computeIfPresent(ref, (same, changed) -> true);
-        // Un véhicule qui n'a fait que voler garde le sien : voir known.
-        if (gone || !ref.kind().equals(Ref.VESSEL)) {
+        if (gone) {
             known.remove(ref);
+            unanswered.remove(ref);
+        } else if (!ref.kind().equals(Ref.VESSEL)) {
+            // Un véhicule qui n'a fait que voler garde le sien : voir known.
+            refresh(ref);
         }
     }
 
     /** Le profil de cette chose est à redemander, sans qu'elle ait changé. */
     void refresh(Ref ref) {
-        known.remove(ref);
+        Known before = known.get(ref);
+        if (before != null) {
+            before.stale = true;
+        }
+    }
+
+    /**
+     * Un tick est passé : les questions restées sans réponse depuis assez longtemps sont à reposer.
+     *
+     * @param due reçoit ce dont le profil est à relire
+     */
+    void retry(Consumer<Ref> due) {
+        if (unanswered.isEmpty()) {
+            return;
+        }
+        long now = millis.getAsLong();
+        List<Ref> again = new ArrayList<>();
+        for (Map.Entry<Ref, Long> next : unanswered.entrySet()) {
+            if (next.getValue() > now || (long) again.size() * SPREAD >= unanswered.size()) {
+                break;
+            }
+            again.add(next.getKey());
+        }
+        again.forEach(ref -> {
+            unanswered.remove(ref);
+            refresh(ref);
+            due.accept(ref);
+        });
     }
 
     /** L'univers a changé : ce qu'on est en train de lire ne vaut que pour cette fois. */
@@ -157,9 +221,11 @@ final class Profiles {
         reading.replaceAll((ref, changed) -> true);
     }
 
-    void forget() {
+    /** Tous les profils sont à redemander ; ce qui n'existe plus s'oublie. */
+    void forget(Predicate<Ref> exists) {
         universeChanged();
-        known.clear();
+        known.keySet().removeIf(exists.negate());
+        known.values().forEach(thing -> thing.stale = true);
     }
 
     // Ce qu'on en sait
@@ -176,23 +242,26 @@ final class Profiles {
             }
             if (before != null && before.vessel != vessel) {
                 if (!onlyFlew(before.vessel, vessel)) {
-                    before = null;
+                    before.stale = true;
                 } else {
                     before.vessel = vessel;
                 }
             }
         }
-        if (before != null) {
+        if (before != null && !before.stale) {
             return before;
         }
         // Quelqu'un demande, en répondant, ce qu'il est en train de dire.
         if (reading.containsKey(ref)) {
-            return new Known(null, PhysicalProfile.NONE, 0);
+            return new Known(null, PhysicalProfile.NONE, PhysicalProfile.NONE, 0);
         }
         reading.put(ref, false);
+        unanswered.remove(ref);
         try {
-            Known read = read(ref);
-            if (read != null) {
+            Known read = read(ref, before);
+            if (read == null) {
+                known.remove(ref);
+            } else {
                 read.vessel = vessel;
                 if (!reading.get(ref)) {
                     known.put(ref, read);
@@ -212,22 +281,24 @@ final class Profiles {
                 && before.crew().equals(now.crew()) && before.attachments().equals(now.attachments());
     }
 
+    /** @param last ce qu'on savait d'elle : la réponse d'un mod qui n'y arrive pas */
     @Nullable
-    private Known read(Ref ref) {
-        PhysicalProfile profile = own(ref);
-        if (profile == null) {
+    private Known read(Ref ref, @Nullable Known last) {
+        PhysicalProfile own = own(ref, last == null ? PhysicalProfile.NONE : last.own);
+        if (own == null) {
             return null;
         }
+        PhysicalProfile profile = own;
         for (Rule rule : rules) {
             PhysicalProfile current = profile;
             profile = ask("the physical profile rule " + rule.id(), ref, current, () -> rule.rule().profile(ref, current));
         }
-        return thing(ref, profile);
+        return thing(ref, own, profile, last);
     }
 
     /** Ce que dit le type de cette chose, {@code null} si elle n'existe pas ; son mod absent, elle ne dit rien. */
     @Nullable
-    private PhysicalProfile own(Ref ref) {
+    private PhysicalProfile own(Ref ref, PhysicalProfile last) {
         if (ref.kind().equals(Ref.BODY)) {
             return Places.id(ref).flatMap(space.universe().universe()::body).isPresent() ? PhysicalProfile.NONE : null;
         }
@@ -236,32 +307,34 @@ final class Profiles {
             return null;
         }
         if (ref.kind().equals(Ref.VESSEL)) {
-            return space.vessels().get(id).map(vessel -> physics(ref, vessel.type(),
+            return space.vessels().get(id).map(vessel -> physics(ref, last, vessel.type(),
                     types.vesselTypes.get(vessel.type()), type -> type.physics(vessel))).orElse(null);
         }
         if (ref.kind().equals(Ref.OBJECT)) {
-            return space.objects().get(id).map(object -> physics(ref, object.type(),
+            return space.objects().get(id).map(object -> physics(ref, last, object.type(),
                     types.objectTypes.get(object.type()), type -> type.physics(object))).orElse(null);
         }
         if (ref.kind().equals(Ref.REGION)) {
-            return space.regions().get(id).map(region -> physics(ref, region.type(),
+            return space.regions().get(id).map(region -> physics(ref, last, region.type(),
                     types.regionTypes.get(region.type()), type -> type.physics(region))).orElse(null);
         }
         if (ref.kind().equals(Ref.ZONE)) {
-            return space.zones().get(id).map(zone -> physics(ref, zone.type(),
+            return space.zones().get(id).map(zone -> physics(ref, last, zone.type(),
                     types.zoneTypes.get(zone.type()), type -> type.physics(zone))).orElse(null);
         }
         return null;
     }
 
-    private <T> PhysicalProfile physics(Ref ref, Id name, Optional<T> type, Function<T, PhysicalProfile> question) {
-        return type.map(found -> ask("the physics of " + name, ref, PhysicalProfile.NONE, () -> question.apply(found)))
+    private <T> PhysicalProfile physics(Ref ref, PhysicalProfile last, Id name, Optional<T> type,
+            Function<T, PhysicalProfile> question) {
+        return type.map(found -> ask("the physics of " + name, ref, last,
+                () -> Objects.requireNonNullElse(question.apply(found), PhysicalProfile.NONE)))
                 .orElse(PhysicalProfile.NONE);
     }
 
     /** Une chose avec ce profil, sa forme vérifiée. */
     @Nullable
-    private Known thing(Ref ref, PhysicalProfile profile) {
+    private Known thing(Ref ref, PhysicalProfile own, PhysicalProfile profile, @Nullable Known last) {
         Id type = null;
         double radius = 0;
         boolean body = ref.kind().equals(Ref.BODY);
@@ -280,32 +353,41 @@ final class Profiles {
                 type = space.vessels().record(id).map(FleetVessel::type).orElse(null);
             } else if (ref.kind().equals(Ref.OBJECT)) {
                 type = space.objects().record(id).map(object -> object.type()).orElse(null);
-                radius = ask("the radius of " + type, ref, 0.0, () -> space.objects().radius(id));
+                radius = ask("the radius of " + type, ref, last == null ? 0.0 : last.typeRadius,
+                        () -> space.objects().radius(id));
             } else if (ref.kind().equals(Ref.REGION)) {
                 type = space.regions().record(id).map(region -> region.type()).orElse(null);
             } else if (ref.kind().equals(Ref.ZONE)) {
                 type = space.zones().record(id).map(zone -> zone.type()).orElse(null);
-                radius = ask("the size of a zone of " + type, ref, 0.0, () -> space.zones().radius(id));
+                radius = ask(ZoneServiceImpl.sizeOf(type), ref, space.zones().lastRadius(id),
+                        () -> space.zones().radius(id));
             }
             if (type == null) {
                 return null;
             }
         }
-        Known thing = new Known(type, profile, radius >= 0 ? radius : 0);
+        Known thing = new Known(type, own, profile, radius >= 0 ? radius : 0);
         profile.shape().ifPresent(shape -> {
             try {
                 thing.dress(shape, body);
             } catch (RuntimeException e) {
-                distrust(ref, thing, e);
+                if (last != null) {
+                    thing.keep(last);
+                }
+                failed(shapeOf(thing), ref, e);
             }
         });
         return thing;
     }
 
-    /** Une forme qui a levé, à sa lecture ou pendant une mesure, ne sert plus jusqu'à ce que la chose change. */
+    /** Une forme lisible qui lève pendant une mesure : la chose est la boule de son type jusqu'à ce qu'on la relise. */
     void distrust(Ref ref, Known thing, RuntimeException cause) {
         thing.undress();
-        failed("the shape of " + (thing.type == null ? "a body" : thing.type), ref, cause);
+        failed(shapeOf(thing), ref, cause);
+    }
+
+    private static String shapeOf(Known thing) {
+        return "the shape of " + (thing.type == null ? "a body" : thing.type);
     }
 
     /** Une question au code d'un mod, posée pour chaque chose. */
@@ -320,9 +402,26 @@ final class Profiles {
     }
 
     private void failed(String what, Ref ref, RuntimeException cause) {
-        if (failures.computeIfAbsent(what, same -> new Throttle(60_000)).pass(System.currentTimeMillis())) {
-            EriniumSpace.LOGGER.error("Space: {} failed for {}, which does without (said once a minute, whatever the "
-                    + "number of things)", what, ref, cause);
+        say(what, ref, cause);
+        unanswered.remove(ref);
+        unanswered.put(ref, again());
+    }
+
+    /** Une panne qui peut se répéter pour chaque chose et à chaque question : dite une fois par minute. */
+    void say(String what, Ref ref, RuntimeException cause) {
+        if (failures.computeIfAbsent(what, same -> new Throttle(PACE)).pass(millis.getAsLong())) {
+            EriniumSpace.LOGGER.error("Space: {} failed for {}, which keeps its last answer or does without (said once "
+                    + "a minute, whatever the number of things)", what, ref, cause);
         }
+    }
+
+    /** L'heure à laquelle reposer une question restée maintenant sans réponse. */
+    long again() {
+        return millis.getAsLong() + PACE;
+    }
+
+    /** Vrai si cette heure est venue. */
+    boolean due(long time) {
+        return millis.getAsLong() >= time;
     }
 }

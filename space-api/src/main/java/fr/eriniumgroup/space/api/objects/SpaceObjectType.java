@@ -51,7 +51,8 @@ public interface SpaceObjectType extends DataType {
      * {@return what an object is made of: its shape, its mass, what it meets} By default nothing, and searches then see
      * a ball of the radius given by {@link #radius}.
      *
-     * <p>Kept until the object is written, or {@code SpatialService.refresh} is called. It must not search space.
+     * <p>Kept until the object is written, or {@code SpatialService.refresh} is called. When this throws, the last answer is
+     * kept, and it is asked again about a minute later. It must not search space.
      *
      * @param object the object
      */

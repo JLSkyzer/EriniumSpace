@@ -53,8 +53,9 @@ public interface MotionType {
     /**
      * {@return the greatest speed this motion ever gives, in metres per second of universe time, next to what the thing
      * is around; infinite when it is not known} The engine keeps the thing in its searches with a margin of this speed
-     * times the age of its last known place: with an infinite answer it asks for the place again at each tick, which is
-     * right but costs more. Too small an answer makes the thing be missed.
+     * times the age of its last known place: with an infinite answer it asks for the place again at each tick of the
+     * server where something is searched, even while the time of the universe stands still. That is right but costs
+     * more. Too small an answer makes the thing be missed.
      *
      * <p>A law that turns its thing with the frame, as {@link Motion#FIXED} does, answers for a frame that does not
      * turn. Around one that may turn (a vessel, a thing on it), the engine does not use this speed: it keeps the thing

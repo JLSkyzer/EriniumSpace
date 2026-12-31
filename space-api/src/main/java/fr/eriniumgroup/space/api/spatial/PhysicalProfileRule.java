@@ -9,7 +9,8 @@ import fr.eriniumgroup.space.core.motion.Ref;
  *
  * <p>Declared with {@code RegisterSpaceEvent.physicalProfile}. Rules apply from the smallest {@link #priority} to the
  * greatest, and by identifier at the same one: each receives the answer of the previous ones, the last has the last
- * word. A rule that throws changes nothing, and is logged at most once a minute, whatever the number of things.
+ * word. A rule that throws changes nothing, is logged at most once a minute, whatever the number of things, and is asked
+ * again about a minute later.
  *
  * <p>The answer is kept until the thing is written or {@link SpatialService#refresh} is called. Called on the server
  * thread; it must not search space ({@link SpatialService}).

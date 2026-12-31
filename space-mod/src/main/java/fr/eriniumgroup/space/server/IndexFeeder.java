@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
@@ -39,8 +40,9 @@ import javax.annotation.Nullable;
  *
  * <p>Les registres disent chaque écriture, lot abandonné compris ; l'index redemande alors la chose avant la recherche
  * suivante. Un engin en vol passe par là à chaque mouvement. Un corps qui n'est pas celui du moteur, lui, peut bouger
- * sans que rien ne l'écrive : il est redemandé avant chaque recherche. Une loi ne dit qu'une place par instant : celle
- * dont on ignore la vitesse est redemandée à chaque tick.
+ * sans que rien ne l'écrive : il est redemandé avant chaque recherche. Une loi ne dit qu'une place par instant, sauf si
+ * elle suit un tel corps : celle dont on ignore la vitesse est redemandée à chaque tick où l'on cherche, même quand le
+ * temps de l'univers est arrêté.
  */
 final class IndexFeeder implements LiveIndex.Source {
     /** Un tick, en secondes réelles. */
@@ -61,10 +63,11 @@ final class IndexFeeder implements LiveIndex.Source {
     private int asking;
     private long work;
 
-    IndexFeeder(SpaceServer space, MotionCache laws) {
+    /** @param millis une heure réelle qui ne recule pas, en millisecondes */
+    IndexFeeder(SpaceServer space, MotionCache laws, LongSupplier millis) {
         this.space = space;
         this.laws = laws;
-        this.profiles = new Profiles(space);
+        this.profiles = new Profiles(space, millis);
         this.index = new LiveIndex(chosen(), this);
     }
 
@@ -157,7 +160,7 @@ final class IndexFeeder implements LiveIndex.Source {
 
     /** Tout est à redemander : univers rétabli, data packs relus. */
     void forget() {
-        profiles.forget();
+        profiles.forget(this::exists);
         own.clear();
         steady.clear();
         foreign.clear();
@@ -169,6 +172,11 @@ final class IndexFeeder implements LiveIndex.Source {
 
     int size() {
         return index.size();
+    }
+
+    /** Vrai si cette réponse, qui vient d'être rendue, est déjà tout ce qu'il y a dans l'univers. */
+    boolean whole(List<Ref> found) {
+        return index.whole(found);
     }
 
     /** Vrai si quelqu'un a déjà cherché : faux, la prochaine recherche range tout l'univers. */
@@ -211,8 +219,9 @@ final class IndexFeeder implements LiveIndex.Source {
         return ticks == 0 ? 0 : (ticks + 1.0) * TICK * space.simulation().clock().rate();
     }
 
-    /** L'entretien d'un tick. */
+    /** Un tick du serveur est passé : ce qui a échoué il y a une minute est repris, et l'index entretenu. */
     void tick() {
+        profiles.retry(index::changed);
         asking(() -> {
             index.tick(now(), window(), SpaceConfig.SPATIAL_REFRESH_TICKS.get());
             return null;

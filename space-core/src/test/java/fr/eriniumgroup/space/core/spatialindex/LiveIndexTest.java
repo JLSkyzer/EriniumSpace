@@ -266,6 +266,47 @@ class LiveIndexTest {
         assertEquals(Set.of(wild.ref), near(1_300, 1));
     }
 
+    /** Le temps de l'univers peut être arrêté : un tick du serveur suffit à faire redemander, et un seul par tick. */
+    @Test
+    void anUnknownSpeedIsAskedAtEachTickEvenWhileTimeStands() {
+        window = 0;
+        Thing wild = thing(1, 0);
+        wild.said = Double.POSITIVE_INFINITY;
+        Thing rock = thing(2, 1e6);
+        near(0, 1);
+        asked.clear();
+        for (int i = 1; i <= 10; i++) {
+            index.tick(now, window, 20);
+            wild.centre = new Vec3d(i * 1_000, 0, 0);
+            assertEquals(Set.of(wild.ref), near(i * 1_000, 1));
+            assertEquals(Set.of(rock.ref), near(1e6, 1));
+        }
+        assertEquals(java.util.Collections.nCopies(10, wild.ref), asked, "once a tick, and nothing else");
+        // Personne ne cherche : rien n'est demandé.
+        for (int i = 0; i < 10; i++) {
+            index.tick(now, window, 20);
+        }
+        assertEquals(10, asked.size());
+    }
+
+    /** Une place qui lève une seule fois : la chose n'est perdue que pour ce tick, même si l'heure n'avance pas. */
+    @Test
+    void aPlaceThatThrowsOnceIsBackAtTheNextTickWhileTimeStands() {
+        window = 0;
+        Thing rock = thing(1, 100);
+        whileAsked = ref -> {
+            whileAsked = same -> {
+            };
+            throw new IllegalStateException("this place is broken on purpose");
+        };
+        assertEquals(Set.of(), near(100, 1));
+        index.tick(now, window, 20);
+        assertEquals(Set.of(rock.ref), near(100, 1));
+        index.tick(now, window, 20);
+        assertEquals(Set.of(rock.ref), near(100, 1));
+        assertEquals(2, asked.size(), "found again, it does not move");
+    }
+
     /** Un corps de mod bouge au milieu d'un tick : lui seul est redemandé, pas tout ce dont on ignore la vitesse. */
     @Test
     void onlyWhatMayHaveMovedIsAskedAgain() {
@@ -337,10 +378,105 @@ class LiveIndexTest {
             assertTrue(found.containsAll(List.of(one.ref, other.ref)), "lost: " + found);
         }
         assertEquals(1, problems.size(), problems::toString);
-        assertEquals(Set.of(rock.ref, one.ref, other.ref), near(300, 1), "the sorted ones by their place");
         whileAsked = ref -> {
         };
+        index.tick(now, window, 5);
         assertEquals(Set.of(rock.ref), near(300, 1), "once they stop, nothing is given without reason");
+    }
+
+    /** Ces deux-là portent chacune une chose, qui n'est pas écrite, elle : elle ne manque pas pour autant. */
+    @Test
+    void whatARestlessThingCarriesIsStillFound() {
+        Thing one = thing(1, 100);
+        Thing other = thing(2, 200);
+        List<Thing> carried = new ArrayList<>();
+        for (Thing craft : List.of(one, other)) {
+            Thing cargo = thing(3 + carried.size(), 30);
+            cargo.frame = craft.ref;
+            carried.add(cargo);
+        }
+        whileAsked = ref -> {
+            if (ref.equals(one.ref) || ref.equals(other.ref)) {
+                Thing moved = ref.equals(one.ref) ? other : one;
+                moved.centre = moved.centre.plus(new Vec3d(0, 1_000, 0));
+                index.changed(moved.ref);
+            }
+        };
+        near(0, 1);
+        for (int tick = 0; tick < 50; tick++) {
+            for (Thing cargo : carried) {
+                SpacePos there = pose(cargo.ref).orElseThrow().position();
+                List<Ref> found = index.near(there, 0, now, window, this::pose);
+                // La place d'après, si la recherche l'a encore déplacée : à l'essai de mesurer, à l'index de proposer.
+                assertTrue(found.contains(cargo.ref), "tick " + tick + " lost " + cargo.ref + ": " + found);
+            }
+            index.tick(now, window, 5);
+        }
+        assertEquals(1, problems.size(), problems::toString);
+    }
+
+    /** Un repère écrit pendant que l'index cherche : ce qu'il porte est trouvé là où il vient d'aller. */
+    @Test
+    void whatAFrameWrittenDuringTheSearchCarriesIsFound() {
+        Thing craft = thing(1, 100);
+        Thing cargo = thing(2, 30);
+        cargo.frame = craft.ref;
+        near(0, 1);
+        boolean[] moved = {false};
+        List<Ref> found = index.near(at(5_030), 1, now, window, ref -> {
+            if (!moved[0]) {
+                moved[0] = true;
+                craft.centre = new Vec3d(5_000, 0, 0);
+                index.changed(craft.ref);
+            }
+            return pose(ref);
+        });
+        assertEquals(List.of(cargo.ref), found);
+        assertEquals(List.of(), problems);
+    }
+
+    /** Tout oublié à la dernière place demandée : l'index n'est pas rempli de nouveau à chaque recherche du tick. */
+    @Test
+    void whatCannotBeSortedIsNotTriedAgainBeforeTheNextTick() {
+        for (boolean forgets : new boolean[] {true, false}) {
+            things.clear();
+            problems.clear();
+            asked.clear();
+            index = new LiveIndex(new FrameIndex(), new Source());
+            for (int i = 1; i <= 100; i++) {
+                thing(i, i * 1_000);
+            }
+            Ref last = Ref.object(new UUID(0, 100));
+            whileAsked = ref -> {
+                if (ref.equals(last)) {
+                    if (forgets) {
+                        index.forget();
+                    } else {
+                        things.keySet().forEach(index::changed);
+                    }
+                }
+            };
+            for (int search = 0; search < 20; search++) {
+                List<Ref> found = index.near(at(1_000), 1, now, window, this::pose);
+                assertEquals(things.keySet(), new HashSet<>(found), "all of them, for want of better");
+                assertTrue(index.whole(found), "nothing is left to look for further");
+            }
+            assertTrue(asked.size() <= 800, "twenty searches among a hundred things asked " + asked.size() + " places");
+            index.tick(now, window, 5);
+            near(1_000, 1);
+            assertTrue(asked.size() <= 1_600, "one more tick asked " + asked.size() + " places in all");
+            assertEquals(1, problems.size(), problems::toString);
+            // Ce qui a changé pendant que l'index ne servait pas n'est pas oublié pour autant.
+            whileAsked = ref -> {
+            };
+            things.get(last).centre = new Vec3d(-9_000, 0, 0);
+            index.changed(last);
+            index.tick(now, window, 5);
+            List<Ref> found = index.near(at(-9_000), 1, now, window, this::pose);
+            assertEquals(List.of(last), found);
+            assertTrue(!index.whole(found), "there is more, further");
+            assertEquals(Set.of(), near(100_000, 1));
+        }
     }
 
     /** Une question d'un mod fait tout oublier au milieu du rangement : ce qui change ensuite compte aussi. */
@@ -377,6 +513,7 @@ class LiveIndexTest {
         assertTrue(asked.size() <= 40, "asked " + asked.size() + " times");
         whileAsked = ref -> {
         };
+        index.tick(now, window, 5);
         assertEquals(Set.of(rock.ref), near(0, 100));
         assertEquals(1, problems.size(), problems::toString);
     }
@@ -586,46 +723,24 @@ class LiveIndexTest {
         }
     }
 
-    /** Un vaisseau qui fait demi-tour emmène ce qui est boulonné à sa coque, par la loi du moteur ou celle d'un mod. */
-    @Test
-    void whatIsBoltedToATurningFrameIsFoundAfterItTurned() {
-        Ref ship = Ref.vessel(new UUID(0, 9));
-        Vec3d arm = new Vec3d(100, 0, 0);
-        for (DistanceRange told : List.of(DistanceRange.ANY, new DistanceRange(100, 100))) {
+    /** Un vaisseau à l'origine et ce qui le suit : {@code bolt} par la loi d'un mod, {@code twin} par le moteur. */
+    private final class Dock implements MotionContext {
+        final Ref ship = Ref.vessel(new UUID(0, 9));
+        final Ref bolt = Ref.object(new UUID(0, 1));
+        final Ref twin = Ref.object(new UUID(0, 2));
+        final Map<Ref, Anchor> hung = new LinkedHashMap<>();
+        final MotionCache laws;
+        final LiveIndex live;
+        Quat facing = Quat.IDENTITY;
+
+        /** @param speed ce qu'on sait de la vitesse du vaisseau : infinie si son corps vient d'un mod */
+        Dock(DistanceRange told, double speed) {
             Motions motions = new Motions();
-            motions.register(new Bolted(arm, told));
-            MotionCache laws = new MotionCache(motions);
-            Quat[] facing = {Quat.IDENTITY};
-            Map<Ref, Anchor> hung = new LinkedHashMap<>();
-            Ref bolt = Ref.object(new UUID(0, 1));
-            Ref twin = Ref.object(new UUID(0, 2));
+            motions.register(new Bolted(new Vec3d(100, 0, 0), told));
+            laws = new MotionCache(motions);
             hung.put(bolt, new Anchor(ship, new Motion(Bolted.ID, "{}")));
             hung.put(twin, new Anchor(ship, Motion.fixed(100, 0, 0)));
-            MotionContext context = new MotionContext() {
-                @Override
-                public double time() {
-                    return now;
-                }
-
-                @Override
-                public MotionContext at(double time) {
-                    return this;
-                }
-
-                @Override
-                public Optional<Pose> poseOf(Ref ref) {
-                    return ref.equals(SYSTEM) ? Optional.of(Pose.at(SpacePos.origin(SOL))) : ref.equals(ship)
-                            ? Optional.of(new Pose(SpacePos.origin(SOL), facing[0], Vec3d.ZERO, Vec3d.ZERO))
-                            : Optional.ofNullable(laws.at(ref, hung.get(ref), this));
-                }
-
-                @Override
-                public Optional<Pose> poseOf(Destination destination) {
-                    return Optional.empty();
-                }
-            };
-            asked.clear();
-            LiveIndex live = new LiveIndex(new FrameIndex(), new Source() {
+            live = new LiveIndex(new FrameIndex(), new Source() {
                 @Override
                 public Collection<Ref> all() {
                     return List.of(ship, bolt, twin);
@@ -634,20 +749,85 @@ class LiveIndexTest {
                 @Override
                 public Optional<LiveIndex.Place> place(Ref ref) {
                     asked.add(ref);
-                    return ref.equals(ship) ? Optional.of(new LiveIndex.Place(SYSTEM, Vec3d.ZERO, 0, 0))
-                            : laws.span(ref, hung.get(ref), false, context).map(span ->
+                    return ref.equals(ship) ? Optional.of(new LiveIndex.Place(SYSTEM, Vec3d.ZERO, 0, speed))
+                            : laws.span(ref, hung.get(ref), false, Dock.this).map(span ->
                                     new LiveIndex.Place(ship, span.local(), span.reach(), span.speed()));
                 }
             });
-            assertTrue(live.near(at(100), 5, now, WINDOW, context::poseOf).containsAll(List.of(bolt, twin)), "at first");
-            facing[0] = Quat.axisAngle(new Vec3d(0, 1, 0), Math.PI);
-            live.changed(ship);
-            assertEquals(-100, context.poseOf(bolt).orElseThrow().position().relativeTo(SpacePos.origin(SOL)).x(), 1e-9);
-            List<Ref> found = live.near(at(-100), 5, now, WINDOW, context::poseOf);
-            assertTrue(found.containsAll(List.of(bolt, twin)), told + ": only " + found);
+        }
+
+        /** Les deux sont-ils trouvés là où ils sont vraiment ? */
+        void find(String when) {
+            SpacePos there = poseOf(bolt).orElseThrow().position();
+            assertEquals(0, there.distanceTo(poseOf(twin).orElseThrow().position()), 1e-9);
+            List<Ref> found = live.near(there, 5, now, window, this::poseOf);
+            assertTrue(found.containsAll(List.of(bolt, twin)), when + ": only " + found);
+        }
+
+        long times(Ref ref) {
+            return asked.stream().filter(ref::equals).count();
+        }
+
+        @Override
+        public double time() {
+            return now;
+        }
+
+        @Override
+        public MotionContext at(double time) {
+            return this;
+        }
+
+        @Override
+        public Optional<Pose> poseOf(Ref ref) {
+            return ref.equals(SYSTEM) ? Optional.of(Pose.at(SpacePos.origin(SOL))) : ref.equals(ship)
+                    ? Optional.of(new Pose(SpacePos.origin(SOL), facing, Vec3d.ZERO, Vec3d.ZERO))
+                    : Optional.ofNullable(laws.at(ref, hung.get(ref), this));
+        }
+
+        @Override
+        public Optional<Pose> poseOf(Destination destination) {
+            return Optional.empty();
+        }
+    }
+
+    /** Un vaisseau qui fait demi-tour emmène ce qui est boulonné à sa coque, par la loi du moteur ou celle d'un mod. */
+    @Test
+    void whatIsBoltedToATurningFrameIsFoundAfterItTurned() {
+        for (DistanceRange told : List.of(DistanceRange.ANY, new DistanceRange(100, 100))) {
+            asked.clear();
+            Dock dock = new Dock(told, 0);
+            dock.find(told + ", at first");
+            dock.facing = Quat.axisAngle(new Vec3d(0, 1, 0), Math.PI);
+            dock.live.changed(dock.ship);
+            Vec3d there = dock.poseOf(dock.bolt).orElseThrow().position().relativeTo(SpacePos.origin(SOL));
+            assertEquals(-100, there.x(), 1e-9);
+            dock.find(told + ", turned");
             int times = told.max() < Double.POSITIVE_INFINITY ? 1 : 2;
-            assertEquals(times, asked.stream().filter(bolt::equals).count(), "how often the bolt was asked");
-            assertEquals(1, asked.stream().filter(twin::equals).count(), "how often the fixed one was asked");
+            assertEquals(times, dock.times(dock.bolt), "how often the bolt was asked");
+            assertEquals(1, dock.times(dock.twin), "how often the fixed one was asked");
+        }
+    }
+
+    /**
+     * Le temps de l'univers arrêté, un vaisseau dont seul le corps d'un mod sait où il est tourne sur place, sans que
+     * rien ne l'écrive : ce qui le suit est à sa vraie place à chaque tick, et n'est demandé qu'une fois par tick.
+     */
+    @Test
+    void whatFollowsACraftThatTurnsByItselfIsFoundWhileTimeStands() {
+        window = 0;
+        Dock dock = new Dock(DistanceRange.ANY, Double.POSITIVE_INFINITY);
+        dock.find("at first");
+        for (int tick = 1; tick <= 200; tick++) {
+            dock.facing = Quat.axisAngle(new Vec3d(0.6, 0.8, 0), tick * 0.7);
+            dock.live.tick(now, window, 20);
+            asked.clear();
+            for (int search = 0; search < 3; search++) {
+                dock.live.mayHaveMoved(dock.ship);
+                dock.find("tick " + tick);
+            }
+            assertEquals(1, dock.times(dock.bolt), "how often the bolt was asked in one tick");
+            assertEquals(0, dock.times(dock.twin), "how often the fixed one was asked");
         }
     }
 

@@ -306,7 +306,7 @@ final class SpatialServiceImpl implements SpatialService {
             reach[0] = look >= Math.min(radius, ACROSS) ? radius : look;
             List<Ref> near = feeder.near(centre, reach[0]);
             // Déjà tout ce qu'il y a : regarder plus loin d'un coup.
-            look = near.size() == feeder.size() ? ACROSS : look * FURTHER;
+            look = feeder.whole(near) ? ACROSS : look * FURTHER;
             // Ce qui a déjà été montré au filtre ne l'est pas deux fois.
             List<Found> found = measured(near.stream().filter(ref -> !shown.contains(ref)).toList(), asked, measure);
             found.forEach(one -> shown.add(one.ref()));

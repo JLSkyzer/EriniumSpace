@@ -181,7 +181,8 @@ public interface ZoneType extends DataType {
      * {@return what a zone is made of: its shape, its mass, what it meets} By default nothing, and searches then see a
      * ball that holds the whole zone.
      *
-     * <p>Kept until the zone is written, or {@code SpatialService.refresh} is called. It must not search space.
+     * <p>Kept until the zone is written, or {@code SpatialService.refresh} is called. When this throws, the last answer is
+     * kept, and it is asked again about a minute later. It must not search space.
      *
      * @param zone the zone
      */

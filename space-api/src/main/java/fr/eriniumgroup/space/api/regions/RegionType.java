@@ -348,7 +348,8 @@ public interface RegionType extends DataType {
      * {@return what a region is made of: its shape, its mass, what it meets} By default nothing, and searches then see
      * a point.
      *
-     * <p>Kept until the region is written, or {@code SpatialService.refresh} is called. It must not search space.
+     * <p>Kept until the region is written, or {@code SpatialService.refresh} is called. When this throws, the last answer is
+     * kept, and it is asked again about a minute later. It must not search space.
      *
      * @param region the region
      */
