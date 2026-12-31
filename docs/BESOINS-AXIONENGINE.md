@@ -218,6 +218,12 @@ véhicule conduit est déjà chargé. Le moteur attend maintenant toute la cours
 |---|---|---|---|
 | **D21** | Éclairer les engins depuis une autre direction que le soleil du jeu | un réglage ou un point d'entrée côté client qui donne la direction (et la couleur) de la lumière directe, par monde ou par assembly | en monde de vol (heure fixée à midi), un engin vu par dessous est presque noir alors que la planète sous lui est éclairée par l'étoile de l'univers ; la vision nocturne n'y change rien. Lu dans ses sources : `WorldLight.direct(level.getTimeOfDay(…), …)`, la direction vient de l'heure du ciel (lien non vérifié par un essai). Nous ne le contournons pas dans le moteur |
 
+**Demande née des essais instables (31/12)** (D23 à D25 sont réservés par le plan du lot 5)
+
+| n° | Besoin | Forme attendue | État constaté |
+|---|---|---|---|
+| **D26** | Qu'un engin que plus rien ne charge parte avec son chunk — est-ce possible ? | au choix d'AxionEngine : ne pas reposer l'entité quand sa position n'a pas changé ou que son corps est suspendu ; ou la reposer sans charger de chunk | mesuré à l'épingle `-256` : un engin posé, seul, dont on relâche les chunks 40 ou 100 ticks après son apparition, est encore chargé 1 500 ticks plus tard ; relâchés après 20 ticks, il part en 4 ticks (supposé : son terrain n'est pas encore lu). Cause suivie tick par tick : `AssemblyRuntime.applyStates` appelle `entity.setPos` pour tous les corps, endormis ou suspendus compris ; `Entity.setPosRaw` (Forge) appelle alors `Level.getChunk`, qui repose un billet `unknown` de niveau 33. Encore écrit ainsi à `c12f49ed`. En jeu, un engin que plus personne ne regarde garde son chunk en mémoire |
+
 Restent aussi sans effet sur les joueurs les zones de gravité d'AxionEngine : le moteur applique les siennes lui-même,
 rien n'est demandé pour lui.
 

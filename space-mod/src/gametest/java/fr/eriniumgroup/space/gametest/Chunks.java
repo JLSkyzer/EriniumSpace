@@ -1,10 +1,16 @@
 package fr.eriniumgroup.space.gametest;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.function.BooleanSupplier;
 import java.util.concurrent.locks.LockSupport;
+import net.minecraft.Util;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 
@@ -47,6 +53,33 @@ final class Chunks {
     static String describe(ServerLevel level, BlockPos at) {
         return at + " loaded " + level.hasChunkAt(at) + ", entities "
                 + level.areEntitiesLoaded(ChunkPos.asLong(at)) + ", ticking " + level.isPositionEntityTicking(at);
+    }
+
+    /**
+     * Ce qui retient un chunk qu'on attend de voir partir : son niveau, ses billets, ce que le monde fait de ses entités, et le
+     * retard du serveur ({@code haveTime} faux : Minecraft remet le déchargement à plus tard).
+     */
+    static String retained(ServerLevel level, ChunkPos at) {
+        MinecraftServer server = level.getServer();
+        try {
+            Object manager = read(ServerLevel.class, level, "entityManager");
+            Method tickets = DistanceManager.class.getDeclaredMethod("getTicketDebugString", long.class);
+            tickets.setAccessible(true);
+            return at + " loaded " + loaded(level, at) + ", " + level.getChunkSource().getChunkDebugData(at)
+                    + ", ticket " + tickets.invoke(level.getChunkSource().chunkMap.getDistanceManager(), at.toLong())
+                    + ", entities " + ((Long2ObjectMap<?>) read(manager.getClass(), manager, "chunkVisibility")).get(at.toLong())
+                    + " " + ((Long2ObjectMap<?>) read(manager.getClass(), manager, "chunkLoadStatuses")).get(at.toLong())
+                    + ", server late by " + (Util.getMillis() - server.getNextTickTime()) + " ms at tick "
+                    + server.getTickCount();
+        } catch (ReflectiveOperationException e) {
+            return at + " loaded " + loaded(level, at) + ", " + e;
+        }
+    }
+
+    private static Object read(Class<?> type, Object from, String name) throws ReflectiveOperationException {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(from);
     }
 
     /** Une attente de chunks, appelée à chaque tick par {@code thenWaitUntil}. */

@@ -492,7 +492,7 @@ public final class DockingGameTests {
     }
 
     /** Les corps rechargés retrouvent leur amarrage : la liste le dit, et les mods apprennent qu'il est rétabli. */
-    @GameTest(template = "empty", batch = "docking", timeoutTicks = 1200)
+    @GameTest(template = "empty", batch = "dockingReload", timeoutTicks = 1200)
     public static void aPairIsFoundDockedAfterItsChunksReload(GameTestHelper helper) {
         if (AxionBodyGameTests.skipped(helper)) {
             return;
@@ -523,8 +523,7 @@ public final class DockingGameTests {
                     listen(VesselLinkEvent.Broken.class, lost);
                     yard.site.unforce();
                 })
-                .thenWaitUntil(() -> helper.assertTrue(AxionApi.get().assemblies().byId(key[0]).isEmpty()
-                        && AxionApi.get().assemblies().byId(key[1]).isEmpty(), "still loaded"))
+                .thenWaitUntil(() -> yard.site.gone(key))
                 .thenIdle(60)
                 .thenExecute(() -> {
                     helper.assertTrue(yard.vessels.get(id[0]).isPresent() && yard.vessels.get(id[1]).isPresent(),

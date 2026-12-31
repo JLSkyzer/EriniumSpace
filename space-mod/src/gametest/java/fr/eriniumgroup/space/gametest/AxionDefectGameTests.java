@@ -64,11 +64,13 @@ public final class AxionDefectGameTests {
         AxionBodyGameTests.Site site = new AxionBodyGameTests.Site(helper, 20);
         Pig[] pig = new Pig[1];
         UUID[] who = new UUID[1];
+        UUID[] key = new UUID[1];
         helper.startSequence()
                 .thenWaitUntil(site::loaded)
                 .thenExecute(() -> site.land(TestDeclarations.TWO_SEATS))
                 .thenWaitUntil(site::embodied)
                 .thenExecute(() -> {
+                    key[0] = site.body().key().orElseThrow();
                     pig[0] = pig(site, 3);
                     who[0] = pig[0].getUUID();
                     helper.assertTrue(site.vessels.board(site.id, pig[0], CrewMember.PASSENGER), "not aboard");
@@ -76,6 +78,7 @@ public final class AxionDefectGameTests {
                 })
                 .thenIdle(20)
                 .thenExecute(site::unforce)
+                .thenWaitUntil(() -> site.gone(key[0]))
                 .thenWaitUntil(() -> helper.assertTrue(
                         pig[0].getRemovalReason() == Entity.RemovalReason.UNLOADED_TO_CHUNK, "the pig is still loaded"))
                 .thenIdle(40)

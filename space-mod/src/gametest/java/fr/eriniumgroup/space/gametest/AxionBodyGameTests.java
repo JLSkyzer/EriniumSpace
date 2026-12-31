@@ -28,14 +28,17 @@ import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
@@ -75,7 +78,7 @@ public final class AxionBodyGameTests {
     }
 
     /** Ses chunks déchargés puis rechargés, le véhicule retrouve son engin et n'en fait pas un second. */
-    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 2000)
+    @GameTest(template = "empty", batch = "bodiesReload", timeoutTicks = 2000)
     public static void theSavedBodyIsFoundNotRespawned(GameTestHelper helper) {
         if (skipped(helper)) {
             return;
@@ -91,8 +94,7 @@ public final class AxionBodyGameTests {
                     key[0] = site.body().key().orElseThrow();
                     site.unforce();
                 })
-                .thenWaitUntil(() -> helper.assertTrue(AxionApi.get().assemblies().byId(key[0]).isEmpty(),
-                        "the craft is still loaded"))
+                .thenWaitUntil(() -> site.gone(key[0]))
                 .thenIdle(150)
                 .thenExecute(() -> {
                     helper.assertTrue(!site.vessel().wrecked(), "an unloaded craft was taken for destroyed");
@@ -200,7 +202,7 @@ public final class AxionBodyGameTests {
     }
 
     /** Retiré pendant que son engin n'est pas chargé, un véhicule l'emporte quand même : à son retour. */
-    @GameTest(template = "empty", batch = "bodies", timeoutTicks = 2000)
+    @GameTest(template = "empty", batch = "bodiesRemovedAway", timeoutTicks = 2000)
     public static void theCraftOfARemovedVesselIsRemovedWhenItComesBack(GameTestHelper helper) {
         if (skipped(helper)) {
             return;
@@ -216,8 +218,7 @@ public final class AxionBodyGameTests {
                     key[0] = site.body().key().orElseThrow();
                     site.unforce();
                 })
-                .thenWaitUntil(() -> helper.assertTrue(AxionApi.get().assemblies().byId(key[0]).isEmpty(),
-                        "the craft is still loaded"))
+                .thenWaitUntil(() -> site.gone(key[0]))
                 .thenExecute(() -> {
                     site.vessels.remove(site.id);
                     site.force();
@@ -462,6 +463,21 @@ public final class AxionBodyGameTests {
         void unforce() {
             forced.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
             forced.clear();
+        }
+
+        /**
+         * Attend que ces engins soient partis avec leurs chunks ; sinon dit ce qui les retient.
+         *
+         * <p>AxionEngine repose chaque engin à chaque tick, et Minecraft charge alors le chunk où il est : une fois son
+         * terrain lu, un engin que plus rien ne charge ne part donc jamais (D26 de {@code BESOINS-AXIONENGINE.md}).
+         * Un des quatre derniers chunks lus dans le tick n'est pas redemandé : on lit le sien ici, et l'essai a son
+         * propre lot, sans autre engin. À retirer quand D26 est livrée.
+         */
+        void gone(UUID... crafts) {
+            List<Entity> here = Stream.of(crafts).map(level::getEntity).filter(Objects::nonNull).toList();
+            here.forEach(craft -> level.getChunkSource().getChunkNow(craft.chunkPosition().x, craft.chunkPosition().z));
+            helper.assertTrue(here.isEmpty(), "still loaded: " + here.stream()
+                    .map(craft -> Chunks.retained(level, craft.chunkPosition())).toList());
         }
 
         /** Attend, en temps réel, que les neuf chunks tenus autour du site tournent avec leurs entités. */
