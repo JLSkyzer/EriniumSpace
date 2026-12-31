@@ -23,7 +23,7 @@ Toujours sur le mini PC (`C:\srv\projet\ModSpatial`), jamais depuis `M:` sur le 
 (skill `lancer-minecraft`) :
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\.claude\outils\lancer-minecraft.ps1" -Build -Machine minipc -Projet ERINIUMSPACE -Dossier C:\srv\projet\ModSpatial -Commande ".\gradlew.bat build"
+powershell -NoProfile -ExecutionPolicy Bypass -File "D:\verrou-minecraft\lancer-minecraft.ps1" -Build -Machine minipc -Projet ERINIUMSPACE -Dossier C:\srv\projet\ModSpatial -Commande ".\gradlew.bat build"
 ```
 
 GameTests : même lanceur sans `-Build`, commande `.\gradlew.bat :space-mod:runGameTestServer`. Le code de retour ne
