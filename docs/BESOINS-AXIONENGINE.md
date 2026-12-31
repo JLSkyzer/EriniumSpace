@@ -224,6 +224,21 @@ véhicule conduit est déjà chargé. Le moteur attend maintenant toute la cours
 |---|---|---|---|
 | **D26** | Qu'un engin que plus rien ne charge parte avec son chunk — est-ce possible ? | au choix d'AxionEngine : ne pas reposer l'entité quand sa position n'a pas changé ou que son corps est suspendu ; ou la reposer sans charger de chunk | mesuré à l'épingle `-256` : un engin posé, seul, dont on relâche les chunks 40 ou 100 ticks après son apparition, est encore chargé 1 500 ticks plus tard ; relâchés après 20 ticks, il part en 4 ticks (supposé : son terrain n'est pas encore lu). Cause suivie tick par tick : `AssemblyRuntime.applyStates` appelle `entity.setPos` pour tous les corps, endormis ou suspendus compris ; `Entity.setPosRaw` (Forge) appelle alors `Level.getChunk`, qui repose un billet `unknown` de niveau 33. Encore écrit ainsi à `c12f49ed`. En jeu, un engin que plus personne ne regarde garde son chunk en mémoire |
 
+**Réponses d'AxionEngine à D20, D21, D22 et D26 (31/12)**
+
+- **D20 et D22 : corrigés chez lui** (amendement A420, `0971ef32`, essai T-1647), pas encore dans une version à prendre : sa CI est
+  rouge sur 4 autres essais, il donnera le numéro d'un instantané vert. D20 : le corps qui part rend l'orientation et la vitesse du
+  tick en cours (elles étaient celles du tick d'avant). Un engin sans bail continue de quitter le monde devant un chunk qui ne le suit
+  pas : c'est voulu, notre bail (`flight.trajectoryLoading`) reste donc utile. D22 : garde du terrain, attente et course comptent en
+  blocs. À la prise de cette version : retirer `givenBack` (`@Temporary` D20) et la conversion de `@Temporary` D22, puis refaire les
+  mesures de `MESURES-VOL-SPATIAL.md` § 3.
+- **D21** : prévu à son jalon M9, pas avant.
+- **D26 : cause confirmée**, correctif écrit, ni testé ni poussé au 31/12 (essai T-1715) : une entité déjà à sa place n'est plus
+  reposée. Un engin qui bouge vraiment charge toujours son chunk d'arrivée.
+- **À surveiller**, signalé par lui : une pièce détachée qui tombe sans fin entraîne l'origine flottante de sa grappe et dégrade la
+  précision autour d'elle (hauteurs arrondies à 1/4096 de bloc). Correctif écrit, pas testé. Rien de tel vu chez nous, qui n'avons
+  aucun essai de rupture avant le lot 5.
+
 Restent aussi sans effet sur les joueurs les zones de gravité d'AxionEngine : le moteur applique les siennes lui-même,
 rien n'est demandé pour lui.
 
