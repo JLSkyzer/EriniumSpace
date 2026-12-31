@@ -28,6 +28,8 @@ public final class Settings {
             SpaceConfig.METEOR_STOP_AT_ENTITIES,
             SpaceConfig.EVENT_CHECK_TICKS, SpaceConfig.METEOR_UNLOADED_CHUNKS,SpaceConfig.JOIN_DISTANCE,
             SpaceConfig.SPLIT_DISTANCE, SpaceConfig.RECENTER_RADIUS, SpaceConfig.RECENTER_HEIGHT,
+            SpaceConfig.HOLD_UNMANNED, SpaceConfig.PRELOAD_SECONDS, SpaceConfig.PRELOAD_BLOCKS,
+            SpaceConfig.TRAJECTORY_LOADING, SpaceConfig.TRAJECTORY_TICKS,
             SpaceConfig.DOCK_REACH, SpaceConfig.CLOCK_TICKS, SpaceConfig.WEATHER_TICKS,
             SpaceConfig.SLEEP_SKIPS_CLOCKED_NIGHTS, SpaceConfig.MAX_CREATED, SpaceConfig.MAX_LOADED,
             SpaceConfig.UNLOAD_IDLE_SECONDS, SpaceConfig.SURFACE_PREPARE_FACTOR, SpaceConfig.SURFACE_WATCH_TICKS,

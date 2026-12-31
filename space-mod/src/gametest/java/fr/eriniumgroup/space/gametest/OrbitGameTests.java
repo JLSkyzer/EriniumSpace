@@ -5,6 +5,7 @@ import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.config.TrajectoryLoading;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.bodies.Body;
@@ -13,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
@@ -27,7 +29,8 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
  * {@code orbit …}). {@code orbitProbe} est une mesure longue, jouée seulement avec {@code -Pmeasure=<sample>[,<lead>]} :
  * les ticks entre deux lectures de la pesanteur radiale (0 : le réglage d'origine), puis l'avance de visée en ticks ; avec
  * une avance donnée, seules les deux premières orbites, deux tours chacune ; avec une troisième valeur, les cinq, chacune
- * pour cette part de ses tours (de quoi avoir des retenues de chunks sans emplir la mémoire).
+ * pour cette part de ses tours (de quoi avoir des retenues de chunks sans emplir la mémoire) ; une quatrième, le nom d'un
+ * {@link TrajectoryLoading}, dit pour qui le moteur fait charger la course.
  */
 @GameTestHolder(EriniumSpace.ID)
 @PrefixGameTestTemplate(false)
@@ -56,6 +59,8 @@ public final class OrbitGameTests {
         double low = Double.MAX_VALUE;
         double high;
         double speed;
+        double launched;
+        int held;
         int ticks;
         int still;
         int stillRun;
@@ -126,15 +131,16 @@ public final class OrbitGameTests {
                 new Orbit("C round 25 km", 25_000, 25_000, Math.PI, false, 3 * part),
                 new Orbit("D long 28-46 km", 28_000, 46_000, -Math.PI / 2, false, 2 * part),
                 new Orbit("E round 56 km", 56_000, 56_000, Math.PI / 4, false, 1.2 * part));
-        follow(helper, orbits, Double.NaN, sample,
-                asked.length > 1 ? Double.parseDouble(asked[1]) : Double.NaN);
+        follow(helper, orbits, Double.NaN, sample, asked.length > 1 ? Double.parseDouble(asked[1]) : Double.NaN,
+                asked.length > 3 ? TrajectoryLoading.valueOf(asked[3]) : null);
     }
 
     private static void follow(GameTestHelper helper, List<Orbit> orbits, double tolerance) {
-        follow(helper, orbits, tolerance, 0, Double.NaN);
+        follow(helper, orbits, tolerance, 0, Double.NaN, null);
     }
 
-    private static void follow(GameTestHelper helper, List<Orbit> orbits, double tolerance, int sample, double lead) {
+    private static void follow(GameTestHelper helper, List<Orbit> orbits, double tolerance, int sample, double lead,
+            @Nullable TrajectoryLoading loading) {
         FlightGameTests.Sky sky = new FlightGameTests.Sky(helper, 0);
         SpaceService space = SpaceApi.require(helper.getLevel().getServer());
         Body home = space.universe().body(HOME).orElseThrow();
@@ -151,6 +157,9 @@ public final class OrbitGameTests {
         }
         if (!Double.isNaN(lead)) {
             Settings.hold(SpaceConfig.AXION_RADIAL_LEAD_TICKS, lead);
+        }
+        if (loading != null) {
+            Settings.hold(SpaceConfig.TRAJECTORY_LOADING, loading);
         }
         Id held = new Id(EriniumSpace.ID, "test_orbit");
         orbits.forEach(orbit -> orbit.id = sky.craft(TestDeclarations.TWO_SEATS));
@@ -195,6 +204,7 @@ public final class OrbitGameTests {
         sky.body(orbit.id).unhold(held);
         sky.body(orbit.id).setMotion(orbit.along(at).scale(speed), Vec3d.ZERO);
         orbit.speed = speed;
+        orbit.launched = speed;
         orbit.lastAngle = orbit.angleOf(at);
         orbit.firstAxis = axis(radius, speed);
         orbit.lastAxis = orbit.firstAxis;
@@ -218,14 +228,21 @@ public final class OrbitGameTests {
         // Comme le paquet de regard d'un client : le monde suit la place du passager.
         sky.level.getChunkSource().move(orbit.pilot);
         orbit.ticks++;
+        if (speed < orbit.launched * 0.05) {
+            // Tenu devant un chunk pas prêt : ce serveur enchaîne ses ticks et ne charge alors presque plus rien. Une
+            // tenue dure le temps réel d'un serveur à vingt ticks par seconde, sans quoi elle compte des milliers de ticks.
+            Chunks.pace(sky.level);
+            orbit.held++;
+        }
         orbit.stillRun = moved < 1e-9 ? orbit.stillRun + 1 : 0;
         orbit.longestStill = Math.max(orbit.longestStill, orbit.stillRun);
         if (orbit.ticks % 500 == 0) {
             EriniumSpace.LOGGER.info(String.format(Locale.ROOT, "orbit %s: tick %d, %.3f turns, r %.1f m, %.2f m/s "
-                    + "(%.2f outward), %d still ticks (longest run %d)", orbit.name, orbit.ticks,
-                    orbit.turned / (2 * Math.PI), radius, speed,
-                    (at.x() * velocity.x() + at.y() * velocity.y() + at.z() * velocity.z()) / radius, orbit.still,
-                    orbit.longestStill));
+                    + "(%.2f outward), %d held ticks, %d still ticks (longest run %d), %d chunks, %d MB", orbit.name,
+                    orbit.ticks, orbit.turned / (2 * Math.PI), radius, speed,
+                    (at.x() * velocity.x() + at.y() * velocity.y() + at.z() * velocity.z()) / radius, orbit.held,
+                    orbit.still, orbit.longestStill, sky.level.getChunkSource().getLoadedChunksCount(),
+                    (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20));
         }
         if (moved < 1e-9) {
             orbit.still++;
@@ -261,10 +278,10 @@ public final class OrbitGameTests {
             orbit.axisError = Math.max(orbit.axisError, error);
             EriniumSpace.LOGGER.info(String.format(Locale.ROOT, "orbit %s rev %.2f: %d ticks, r %.1f..%.1f m, "
                             + "semi-major axis %.1f m (%+.1f since last, %+.1f since launch), eccentricity %.6f, "
-                            + "%d still ticks, %d jumps, %d speed steps over 1 m/s, %d moves in chunks not ticking",
+                            + "%d held ticks, %d still ticks, %d jumps, %d speed steps over 1 m/s, %d moves in chunks not ticking",
                     orbit.name, done, orbit.ticks,
                     orbit.low, orbit.high, axis, axis - orbit.lastAxis, axis - orbit.firstAxis, eccentricity,
-                    orbit.still, orbit.jumps, orbit.drops, orbit.unticked));
+                    orbit.held, orbit.still, orbit.jumps, orbit.drops, orbit.unticked));
             orbit.lastAxis = axis;
             orbit.low = Double.MAX_VALUE;
             orbit.high = 0;

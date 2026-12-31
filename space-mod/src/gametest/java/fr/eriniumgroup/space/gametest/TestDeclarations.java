@@ -102,6 +102,9 @@ public final class TestDeclarations {
     /** Le facteur du frein de l'atmosphère que la règle d'essai donne à un véhicule ; absent : 1. */
     static final java.util.Map<UUID, Double> DRAG = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** Ce que la règle d'essai dit de charger la course d'un véhicule ; absent : ce qu'on lui a donné. */
+    static final java.util.Map<UUID, Boolean> LOADED = new java.util.concurrent.ConcurrentHashMap<>();
+
     private TestDeclarations() {
     }
 
@@ -135,6 +138,17 @@ public final class TestDeclarations {
             @Override
             public double factor(Vessel vessel, fr.eriniumgroup.space.core.bodies.Body around) {
                 return DRAG.getOrDefault(vessel.id(), 1.0);
+            }
+        });
+        event.trajectoryLoadingRule(new fr.eriniumgroup.space.api.vessels.TrajectoryLoadingRule() {
+            @Override
+            public Id id() {
+                return new Id(EriniumSpace.ID, "test_loading");
+            }
+
+            @Override
+            public boolean loads(Vessel vessel, boolean wanted) {
+                return LOADED.getOrDefault(vessel.id(), wanted);
             }
         });
         event.vesselType(craft(SLED, new Id("axion", "example/jet_sled")));

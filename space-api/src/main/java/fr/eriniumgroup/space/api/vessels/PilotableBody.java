@@ -76,6 +76,32 @@ public interface PilotableBody extends VesselBody {
     }
 
     /**
+     * Demande que les chunks de sa course soient chargés devant lui pendant ce temps, et qu'il attende ceux qui ne sont
+     * pas prêts sans perdre sa vitesse, qu'il soit conduit ou non ; il reste simulé même loin de tout joueur. À redemander
+     * avant la fin pour durer : la demande la plus longue l'emporte, et rien n'en est sauvegardé. Le moteur le demande
+     * lui-même pour les engins en vol ({@link TrajectoryLoadingRule}) ; un mod peut le faire ailleurs.
+     *
+     * @param ticks la durée, au moins 1 ; un corps peut la borner (1200 pour celui du moteur)
+     * @return {@code true} si c'est accordé ; {@code false} par défaut : un corps qui ne charge pas sa course, ou un
+     *     serveur qui le refuse
+     */
+    default boolean loadAhead(int ticks) {
+        return false;
+    }
+
+    /** Retire la demande de {@link #loadAhead}. Sans effet sans demande, et par défaut. */
+    default void stopLoadingAhead() {
+    }
+
+    /**
+     * {@return {@code true} si ce qui le simule charge déjà sa course sans qu'on le demande, comme AxionEngine pour un
+     * véhicule qu'un joueur conduit ; {@code false} par défaut}
+     */
+    default boolean loadsOwnPath() {
+        return false;
+    }
+
+    /**
      * {@return {@code true} s'il touche le sol ; {@code false} par défaut} C'est ce qui fait les décollages et les
      * atterrissages ({@code TakeoffEvent}, {@code LandingEvent}) : un corps de mod qui ne le dit pas n'en a jamais.
      */

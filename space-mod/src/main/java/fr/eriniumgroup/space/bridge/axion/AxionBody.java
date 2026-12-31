@@ -40,6 +40,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
@@ -192,6 +193,31 @@ final class AxionBody implements PilotableBody {
         if (AxionBridge.stretches()) {
             scale(cause, new DistanceScale(metresPerBlock, DistanceScale.Axes.ALL, near, far));
         }
+    }
+
+    @Override
+    public boolean loadAhead(int ticks) {
+        return AxionBridge.leases() && assembly.isValid()
+                && assembly.requestTrajectoryLoading(Math.min(ticks, Assembly.MAX_TRAJECTORY_LOADING_TICKS));
+    }
+
+    @Override
+    public void stopLoadingAhead() {
+        if (AxionBridge.leases() && assembly.isValid()) {
+            assembly.cancelTrajectoryLoading();
+        }
+    }
+
+    /** AxionEngine ne charge de lui-même que la course d'un véhicule dont un joueur tient le siège de conduite. */
+    @Override
+    public boolean loadsOwnPath() {
+        if (!assembly.isValid() || assembly.vehicle().isEmpty()) {
+            return false;
+        }
+        // Le joueur d'abord : demandé à chaque tick, et un engin vide n'a pas à lire sa définition.
+        return assembly.seats().stream().map(Seat::name)
+                .anyMatch(name -> assembly.occupant(name).filter(Player.class::isInstance).isPresent()
+                        && driver(definition(assembly), name));
     }
 
     @Override

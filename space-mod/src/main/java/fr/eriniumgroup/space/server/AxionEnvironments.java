@@ -622,7 +622,8 @@ final class AxionEnvironments {
     /**
      * {@return l'accélération d'un tick qui rend à un engin reparti ce qu'un arrêt lui a pris, ou zéro} Devant un chunk
      * pas prêt, AxionEngine arrête un engin qui a de la vitesse ; reparti, il lui manque de la pesanteur (mesuré : un pas
-     * sur la vitesse de l'arrêt, et le pas de la reprise), et son orbite changerait de forme à chaque arrêt.
+     * sur la vitesse de l'arrêt, et le pas de la reprise), et son orbite changerait de forme à chaque arrêt. Un engin dont
+     * la course est chargée ({@code flight.trajectoryLoading}) n'en a pas besoin : tenu, il garde sa vitesse entière.
      *
      * @param gravity l'accélération de l'astre sur lui à ce tick
      */

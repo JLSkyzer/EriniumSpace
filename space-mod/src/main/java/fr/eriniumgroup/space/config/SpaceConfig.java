@@ -148,6 +148,8 @@ public final class SpaceConfig {
     public static final Setting<Double> NEARBY_RADIUS;
     public static final Setting<Double> PRELOAD_SECONDS;
     public static final Setting<Integer> PRELOAD_BLOCKS;
+    public static final Setting<TrajectoryLoading> TRAJECTORY_LOADING;
+    public static final Setting<Integer> TRAJECTORY_TICKS;
     public static final Setting<Double> ENTRY_FACTOR;
     public static final Setting<Double> ENTRY_SPEED;
     public static final Setting<Boolean> LEVEL_ON_ENTRY;
@@ -367,10 +369,22 @@ public final class SpaceConfig {
         NEARBY_RADIUS = global(builder.comment("Blocks around a craft within which a player keeps it flying.")
                 .defineInRange("nearbyRadius", 256d, 0, 1e6));
         PRELOAD_SECONDS = global(builder.comment("Seconds of its way ahead of a flying craft whose chunks are asked for in",
-                "advance; 0 asks for none. A craft that enters chunks not ready yet stops until they are.")
+                "advance. A craft that enters chunks not ready yet stops until they are. A tenth of a second of its",
+                "speed, counted in blocks, always comes on top, even with 0: AxionEngine wants these chunks ready",
+                "before it lets a craft go on.")
                 .defineInRange("preloadSeconds", 2d, 0, 3600));
         PRELOAD_BLOCKS = global(builder.comment("Blocks of its way asked for in advance at most, whatever preloadSeconds",
-                "says. More costs chunks: memory and time.").defineInRange("preloadBlocks", 512, 0, 1_000_000));
+                "says; the tenth of a second is not counted. More costs chunks: memory and time.")
+                .defineInRange("preloadBlocks", 512, 0, 1_000_000));
+        TRAJECTORY_LOADING = placed(builder.comment("Which flying craft AxionEngine is asked to load the path of. Such a",
+                "craft waits for chunks that are not ready without losing its speed, and stays simulated far from",
+                "any player, at the cost of the chunks on its way. UNDRIVEN: those no player drives (AxionEngine",
+                "already does it for a driven vehicle). ALL: driven ones too. OFF: none. A craft held by",
+                "holdUnmanned is never asked for. Needs world.trajectory.allow_api in the settings of AxionEngine.")
+                .defineEnum("trajectoryLoading", TrajectoryLoading.UNDRIVEN));
+        TRAJECTORY_TICKS = global(builder.comment("Ticks each of these requests lasts; it is renewed at half of it. It is",
+                "how long a craft stays loaded at most if the engine stops asking without a word.")
+                .defineInRange("trajectoryTicks", 100, 2, 1200));
         ENTRY_FACTOR = global(builder.comment("A flying craft closer to the centre of a body with a surface than this many",
                 "times its radius enters its atmosphere.").defineInRange("entryFactor", 1.2d, 1, 100));
         ENTRY_SPEED = global(builder.comment("Fastest downward speed, in metres per second, a craft keeps on arriving on a",

@@ -106,6 +106,21 @@ public class ForwardingPilotableBody implements PilotableBody {
     }
 
     @Override
+    public boolean loadAhead(int ticks) {
+        return delegate.loadAhead(ticks);
+    }
+
+    @Override
+    public void stopLoadingAhead() {
+        delegate.stopLoadingAhead();
+    }
+
+    @Override
+    public boolean loadsOwnPath() {
+        return delegate.loadsOwnPath();
+    }
+
+    @Override
     public boolean grounded() {
         return delegate.grounded();
     }

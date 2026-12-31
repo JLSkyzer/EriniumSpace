@@ -580,6 +580,32 @@ A vehicle controller of yours that reads the air (`view.environment()`) now find
 computes a drag of its own, check that the craft can still climb out: the factor above does not reach it. The skiff of
 the example caps its own at 10 m/s², below its thrust.
 
+### Deciding whose path is loaded ahead
+
+A craft that no player drives does not wait for the chunks ahead of it: when one is not ready, it enters it, leaves the
+world until the chunk is ready, and loses the push of that instant. The engine asks AxionEngine to load the path of such
+craft in flight (`flight.trajectoryLoading`): they wait at the edge instead, and go on with all their speed. A mod
+decides craft by craft:
+
+```java
+event.trajectoryLoadingRule(new TrajectoryLoadingRule() {
+    public Id id() { return new Id("mymod", "autopilot"); }
+    public boolean loads(Vessel vessel, boolean wanted) {
+        // wanted: what the setting and the rules before this one say. Return it for craft that are not yours.
+        return vessel.data().getBoolean("mymod:autopilot") || wanted;
+    }
+});
+```
+
+The rules follow one another in the order they are declared and the last one decides; one that throws is ignored. It is
+asked every tick for each craft in flight that the engine does not hold still, and a new answer acts on that tick. A
+craft loaded this way also stays simulated far from any player. For a drone that flies on alone, its type must say so
+too (`VesselType.holdWhenUnattended`), or the engine holds it still and loads nothing.
+
+Outside a flight zone, or with your own timing, ask the body yourself: `PilotableBody.loadAhead(ticks)`, renewed before
+it ends, and `stopLoadingAhead()`. A `PilotableBody` of yours gets the same calls from the engine; both do nothing by
+default. Answer `true` to `loadsOwnPath()` if whatever simulates your body already loads its path.
+
 ## What a player's client knows
 
 The server decides. Each player receives, then only the differences of, the star systems, bodies, vehicles, free

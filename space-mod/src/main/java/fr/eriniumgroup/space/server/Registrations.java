@@ -40,6 +40,7 @@ import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
 import fr.eriniumgroup.space.api.storage.StorageBackendFactory;
 import fr.eriniumgroup.space.api.storage.TableMigration;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
+import fr.eriniumgroup.space.api.vessels.TrajectoryLoadingRule;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
 import fr.eriniumgroup.space.api.vessels.VesselAttachmentType;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
@@ -156,6 +157,7 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<fr.eriniumgroup.space.api.environment.BreathRule> breathRules = new Registry<>("breath rule");
     final Registry<RadialGravityRule> radialGravityRules = new Registry<>("radial gravity rule");
     final Registry<AtmosphereDragRule> atmosphereDragRules = new Registry<>("atmosphere drag rule");
+    final Registry<TrajectoryLoadingRule> trajectoryLoadingRules = new Registry<>("trajectory loading rule");
     final Registry<SolarLaw> solarLaws = new Registry<>("solar law");
     final Registry<fr.eriniumgroup.space.api.meteors.MeteorTrajectory> meteorTrajectories =
             new Registry<>("meteor trajectory");
@@ -285,7 +287,7 @@ public final class Registrations extends RegisterSpaceEvent {
                 systemGenerators, surfaceProviders, environmentProviders, altitudeLaws, skyLaws, zoneTypes, zoneShapes,
                 airtightRules, environmentRules, environmentProtections, hazards, exposedEntities, fallingEntities, breathableGases, breathRules, temperatureLaws, sunlightLaws,
                 starlightLaws, leakLaws, solarLaws, meteorTrajectories,
-                meteorCraters, radialGravityRules, atmosphereDragRules, flightZones, cellSpaces, flightArrangements, bodyDecorators,
+                meteorCraters, radialGravityRules, atmosphereDragRules, trajectoryLoadingRules, flightZones, cellSpaces, flightArrangements, bodyDecorators,
                 dominanceRules));
     }
 
@@ -510,6 +512,11 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void atmosphereDragRule(AtmosphereDragRule rule) {
         add(atmosphereDragRules, rule.id(), rule);
+    }
+
+    @Override
+    public void trajectoryLoadingRule(TrajectoryLoadingRule rule) {
+        add(trajectoryLoadingRules, rule.id(), rule);
     }
 
     @Override

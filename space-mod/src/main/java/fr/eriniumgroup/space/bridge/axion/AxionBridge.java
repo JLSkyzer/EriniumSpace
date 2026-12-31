@@ -37,6 +37,7 @@ public final class AxionBridge {
     private static Boolean stretches;
     private static Boolean impulses;
     private static Boolean parameters;
+    private static Boolean leases;
     private static boolean listingRefused;
     private static Boolean environmentCompatible;
     private static volatile boolean withoutEnvironment;
@@ -409,6 +410,19 @@ public final class AxionBridge {
             }
         }
         return impulses;
+    }
+
+    /** Vrai si une assembly du moteur chargé fait charger sa trajectoire à la demande (CAP-97). */
+    static synchronized boolean leases() {
+        if (leases == null) {
+            try {
+                leases = compatible() && has(Assembly.class, "requestTrajectoryLoading")
+                        && has(Assembly.class, "cancelTrajectoryLoading");
+            } catch (LinkageError e) {
+                leases = false;
+            }
+        }
+        return leases;
     }
 
     private static boolean has(Class<?> type, String method) {

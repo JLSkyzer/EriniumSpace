@@ -4,12 +4,16 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.event.FlightStrayEvent;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.api.vessels.TrajectoryLoadingRule;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselType;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
+import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Notice;
+import fr.eriniumgroup.space.core.Temporary;
+import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
@@ -68,6 +72,16 @@ final class Flights {
     private static final int KEPT_RADIUS = 3;
     /** Les chunks tenus devant un engin le sont tous les tant de blocs, et pas plus loin que cela. */
     private static final double AHEAD_STEP = 32;
+    /** Le temps de vol devant un engin où AxionEngine exige un chunk prêt, sans quoi il le tient sur place (R-649). */
+    @Temporary(until = "AxionEngine D22 (juger le terrain devant un engin à l'échelle de sa dimension)",
+            reason = "its guard counts metres as blocks, so it looks much further than the craft goes")
+    private static final double GUARD_SECONDS = 0.1;
+    /** Les blocs que cette garde regarde au plus, quelle que soit la vitesse. */
+    private static final double GUARD_BLOCKS = 1024;
+    /** Une vitesse tombée d'un coup sous cette part d'elle-même n'est pas un freinage. */
+    private static final double DROPPED = 0.05;
+    /** Les ticks laissés à un engin tenu pour repartir une fois sa course prête ; au-delà, il s'est vraiment arrêté. */
+    private static final int REST_TICKS = 20;
     /** Le temps au plus qu'on attend les chunks d'une arrivée avant d'y déplacer un engin quand même. */
     private static final int PRELOAD_TICKS = 100;
     /** La marge en hauteur au moins qu'une dimension de vol laisse sous ses cases : le plancher du réglage. */
@@ -79,6 +93,10 @@ final class Flights {
     /** Depuis quel tick un véhicule en vol attend son premier corps. */
     private final Map<UUID, Integer> wanted = new HashMap<>();
     private final Map<UUID, Integer> strays = new HashMap<>();
+    /** Les engins dont on fait charger la course. */
+    private final Map<UUID, Loading> loading = new HashMap<>();
+    /** Les règles de chargement de course dont la panne a déjà été dite. */
+    private final Set<Id> failedRules = new HashSet<>();
     /** Les zones dont l'environnement et l'échelle sont posés, par dimension. */
     private final Map<Id, FlightZone> applied = new HashMap<>();
     private final Set<String> told = new HashSet<>();
@@ -99,11 +117,41 @@ final class Flights {
         private int jumped;
         /** Ses chunks ne tournaient pas : revenu à l'arrêt, sa vitesse lui est rendue. */
         private boolean stalled;
-        /** Le tick depuis lequel on attend les chunks où le déplacer, 0 pour aucun. */
-        private int waiting;
+        /** L'attente des chunks où le déplacer, {@code null} sans attente. */
+        @Nullable
+        private Wait waiting;
+        /** La vitesse qui dit où il va : la sienne, ou celle d'avant quand elle vient de tomber d'un coup. */
+        private Vec3d course = Vec3d.ZERO;
+        /** Les ticks depuis lesquels sa course est prête alors que sa vitesse est tombée. */
+        private int rested;
 
         private Seen(Vec3d at) {
             last = at;
+        }
+    }
+
+    /** Une attente avant un déplacement : depuis quel tick et quelle place, et le dernier tick où on l'a voulue. */
+    private static final class Wait {
+        private final int since;
+        private final Vec3d from;
+        private int last;
+
+        private Wait(int since, Vec3d from) {
+            this.since = since;
+            this.from = from;
+        }
+    }
+
+    /** Une demande de chargement de course en cours. */
+    private static final class Loading {
+        private final PilotableBody body;
+        /** Le tick de la dernière demande, qui dure {@code flight.trajectoryTicks}. */
+        private int asked;
+        /** Le dernier tick où cet engin en voulait. */
+        private int wanted;
+
+        private Loading(PilotableBody body) {
+            this.body = body;
         }
     }
 
@@ -381,6 +429,7 @@ final class Flights {
         ticks++;
         refresh();
         if (zones.isEmpty()) {
+            stopLoading();
             return;
         }
         double time = space.simulation().clock().time();
@@ -397,6 +446,7 @@ final class Flights {
                 attend(zone, group);
             }
         }
+        stopLoading();
         for (Craft craft : crafts.values()) {
             space.vessels().flightState(craft.id(), craft.state());
         }
@@ -549,8 +599,10 @@ final class Flights {
     }
 
     /**
-     * L'arrivée d'abord : déplacé dans des chunks qui ne tournent pas, un engin s'arrêterait net. Faux tant qu'on les
-     * attend.
+     * L'arrivée d'abord, et la course de chacun depuis elle : déplacé dans des chunks qui ne tournent pas, ou devant eux,
+     * un engin s'arrêterait net. Faux tant qu'on les attend. Il avance pendant ce temps : passé un rayon de recentrage de
+     * plus, sa course n'est plus attendue, l'arrivée seule l'est, sans quoi un engin très rapide sortirait de sa case.
+     * Remonté ou redescendu sur place, il garde ses chunks et sa course : rien n'est attendu de plus, il tombe peut-être.
      */
     private boolean ready(FlightZone zone, List<Craft> unit, Craft leader, Vec3d to, Vec3d by) {
         ServerLevel level = Convert.level(space.server(), zone.dimension());
@@ -558,25 +610,36 @@ final class Flights {
         if (level == null || known == null) {
             return false;
         }
-        keep(level, new ChunkPos(Convert.block(to)));
-        boolean ticking = level.isPositionEntityTicking(Convert.block(to));
+        boolean across = Math.hypot(by.x(), by.z()) >= 1;
+        boolean there = true;
+        boolean ahead = true;
         // Ce qui lui est attaché arrive d'un seul bloc : ses chunks d'arrivée aussi, sans quoi AxionEngine les charge
         // d'un coup pendant le saut.
         for (Craft member : unit) {
-            if (member != leader) {
-                Vec3d arrival = member.at.position().plus(by);
-                keep(level, new ChunkPos(Convert.block(arrival)));
-                ticking &= level.isPositionEntityTicking(Convert.block(arrival));
-            }
+            Vec3d arrival = member == leader ? to : member.at.position().plus(by);
+            keep(level, new ChunkPos(Convert.block(arrival)));
+            there &= awake(level, arrival);
+            ahead &= !across || member.body == null || keepAhead(level, member, arrival);
         }
-        if (known.waiting == 0) {
-            known.waiting = ticks;
+        Wait wait = known.waiting;
+        if (wait == null || ticks - wait.last > PRELOAD_TICKS) {
+            // La première, ou celle d'un déplacement auquel on a renoncé depuis longtemps.
+            wait = new Wait(ticks, leader.at.position());
+            known.waiting = wait;
         }
-        if (!ticking && ticks - known.waiting < PRELOAD_TICKS) {
+        wait.last = ticks;
+        boolean gone = leader.at.position().minus(wait.from).length() > radius(zone);
+        if (ticks - wait.since < PRELOAD_TICKS && !(there && (ahead || gone))) {
             return false;
         }
-        known.waiting = 0;
+        known.waiting = null;
         return true;
+    }
+
+    /** Vrai si le chunk de cette place tourne et a ses entités : AxionEngine n'y laisse pas entrer un engin avant. */
+    private static boolean awake(ServerLevel level, Vec3d at) {
+        BlockPos block = Convert.block(at);
+        return level.isPositionEntityTicking(block) && level.areEntitiesLoaded(ChunkPos.asLong(block));
     }
 
     /** Vrai s'il n'a pas sauté à l'instant ; un engin sans corps ne bouge pas. */
@@ -639,7 +702,10 @@ final class Flights {
             boolean held = !attended && SpaceConfig.HOLD_UNMANNED.get() && holds(craft.record);
             if (!held) {
                 keep(level, new ChunkPos(Convert.block(craft.at.position())));
-                keepAhead(level, craft);
+                boolean ready = keepAhead(level, craft, craft.at.position());
+                Seen known = Objects.requireNonNull(seen.get(craft.id()));
+                known.rested = ready && dropped(craft, known) ? known.rested + 1 : 0;
+                loadAhead(zone, craft, craft.body);
             }
             if (craft.ticking) {
                 hold(craft, held);
@@ -648,16 +714,107 @@ final class Flights {
         }
     }
 
-    /** Les chunks où sa vitesse le mène sont demandés d'avance : entré dans des chunks absents, il s'arrêterait. */
-    private void keepAhead(ServerLevel level, Craft craft) {
+    /**
+     * Les chunks où sa vitesse le mène sont demandés d'avance : entré dans des chunks absents, il s'arrêterait. Celui que la
+     * garde d'AxionEngine regarde devant lui l'est aussi, avec la même avance.
+     *
+     * @param from d'où sa course part : là où il est, ou là où on va le déplacer
+     * @return vrai si tous tournent déjà
+     */
+    private boolean keepAhead(ServerLevel level, Craft craft, Vec3d from) {
         double factor = Math.max(1, ModCalls.ask("body of vessel " + craft.id(), 1.0,
                 Objects.requireNonNull(craft.body)::distanceFactor));
-        Vec3d way = craft.velocity.scale(SpaceConfig.PRELOAD_SECONDS.get() / factor);
-        double length = Math.min(way.length(), SpaceConfig.PRELOAD_BLOCKS.get());
+        Vec3d way = course(craft);
+        double speed = way.length();
+        double length = Math.min(speed * SpaceConfig.PRELOAD_SECONDS.get() / factor, SpaceConfig.PRELOAD_BLOCKS.get())
+                + Math.min(speed * GUARD_SECONDS, GUARD_BLOCKS);
+        boolean ticking = true;
         for (double along = AHEAD_STEP; along < length + AHEAD_STEP; along += AHEAD_STEP) {
-            Vec3d at = craft.at.position().plus(way.scale(Math.min(along, length) / way.length()));
+            double reached = Math.min(along, length);
+            Vec3d at = from.plus(way.scale(reached / speed));
+            Vec3d before = from.plus(way.scale(Math.max(0, reached - AHEAD_STEP / 2) / speed));
             keep(level, new ChunkPos(Convert.block(at)));
+            ticking &= awake(level, at) && awake(level, before);
         }
+        return ticking;
+    }
+
+    /**
+     * {@return la vitesse qui dit où va cet engin} Tenu devant un chunk pas prêt (R-649), il dit presque zéro et repartira
+     * avec toute sa vitesse : on garde celle d'avant, sans quoi le chunk qu'il attend ne serait plus demandé et il y
+     * resterait. S'il ne repart pas une fois sa course prête, il s'est vraiment arrêté.
+     */
+    private Vec3d course(Craft craft) {
+        Seen known = Objects.requireNonNull(seen.get(craft.id()));
+        if (!dropped(craft, known) || known.rested > REST_TICKS) {
+            known.course = craft.velocity;
+        }
+        return known.course;
+    }
+
+    private static boolean dropped(Craft craft, Seen known) {
+        return craft.velocity.length() < known.course.length() * DROPPED;
+    }
+
+    /**
+     * Fait charger la course d'un engin par ce qui le simule : devant un chunk pas prêt, il attend et repart avec sa
+     * vitesse. AxionEngine ne le fait de lui-même que pour un véhicule conduit : un autre entre dans le chunk, y perd son
+     * corps, et le retrouve plus tard sans la dernière poussée.
+     */
+    private void loadAhead(FlightZone zone, Craft craft, PilotableBody body) {
+        if (!loads(zone, craft, body)) {
+            return;
+        }
+        Loading known = loading.get(craft.id());
+        boolean first = known == null || known.body != body;
+        if (first) {
+            known = new Loading(body);
+            loading.put(craft.id(), known);
+        }
+        known.wanted = ticks;
+        int lasts = SpaceConfig.TRAJECTORY_TICKS.get();
+        if (first || ticks - known.asked >= lasts / 2) {
+            known.asked = ticks;
+            if (!ModCalls.ask("path of vessel " + craft.id(), false, () -> body.loadAhead(lasts))
+                    && told.add("trajectory loading")) {
+                EriniumSpace.LOGGER.warn("The path of vessel {} is not loaded ahead of it: AxionEngine refuses it"
+                        + " (world.trajectory.allow_api is false or one of its limits is 0) or its body cannot. Said"
+                        + " once", craft.id());
+            }
+        }
+    }
+
+    /** {@return si la course de cet engin est à charger : le réglage, puis les règles des mods, la dernière décidant} */
+    private boolean loads(FlightZone zone, Craft craft, PilotableBody body) {
+        Body around = craft.around.kind().equals(Ref.BODY)
+                ? space.universe().universe().body(Id.parse(craft.around.key())).orElse(null) : null;
+        boolean wanted = switch (SpaceConfig.TRAJECTORY_LOADING.at(new SettingPlace(zone.dimension(), around))) {
+            case OFF -> false;
+            case UNDRIVEN -> !ModCalls.ask("body of vessel " + craft.id(), false, body::loadsOwnPath);
+            case ALL -> true;
+        };
+        for (TrajectoryLoadingRule rule : EriniumSpace.registrations().trajectoryLoadingRules.all()) {
+            try {
+                wanted = rule.loads(space.vessels().view(craft.record), wanted);
+            } catch (RuntimeException | LinkageError error) {
+                if (failedRules.add(rule.id())) {
+                    EriniumSpace.LOGGER.error("The trajectory loading ignores {}, which failed; said once", rule.id(),
+                            error);
+                }
+            }
+        }
+        return wanted;
+    }
+
+    /** Retire la demande des engins qui n'en veulent plus : posés, partis, retenus, conduits, retirés. */
+    private void stopLoading() {
+        loading.entrySet().removeIf(entry -> {
+            if (entry.getValue().wanted == ticks) {
+                return false;
+            }
+            SpaceServer.guard("path of vessel " + entry.getKey(), entry.getValue().body::stopLoadingAhead);
+            return true;
+        });
     }
 
     /** Après des chunks arrêtés, un engin qui reste à l'arrêt reprend sa vitesse. */

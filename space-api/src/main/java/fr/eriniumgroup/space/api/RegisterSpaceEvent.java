@@ -28,6 +28,7 @@ import fr.eriniumgroup.space.api.vessels.AtmosphereDragRule;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
 import fr.eriniumgroup.space.api.vessels.PilotableBodyDecorator;
 import fr.eriniumgroup.space.api.vessels.RadialGravityRule;
+import fr.eriniumgroup.space.api.vessels.TrajectoryLoadingRule;
 import fr.eriniumgroup.space.api.vessels.TrajectoryPlanner;
 import fr.eriniumgroup.space.api.vessels.VesselAttachmentType;
 import fr.eriniumgroup.space.api.vessels.VesselBodyProvider;
@@ -360,6 +361,13 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param rule la règle
      */
     public abstract void atmosphereDragRule(AtmosphereDragRule rule);
+
+    /**
+     * Déclare une règle disant pour quels engins en vol le moteur fait charger la course devant eux.
+     *
+     * @param rule la règle
+     */
+    public abstract void trajectoryLoadingRule(TrajectoryLoadingRule rule);
 
     /**
      * Déclare une loi d'altitude, que les astres nomment dans le champ {@code altitude} de leur

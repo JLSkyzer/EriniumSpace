@@ -64,6 +64,10 @@ final class TestDrone implements PilotableBody {
     boolean failingLinks;
     /** Combien de lectures ont levé : la preuve que le service a bien lu pendant la panne. */
     int failedReads;
+    /** Les demandes de chargement de sa course, dans l'ordre : leur durée, ou 0 pour un retrait. */
+    final List<Integer> loads = new ArrayList<>();
+    /** Vrai pour un corps dont la course est chargée sans qu'on le demande, comme un véhicule conduit. */
+    boolean loadsItself;
     /** Les impulsions reçues, en N·s, dans l'ordre. */
     final List<Vec3d> impulses = new ArrayList<>();
 
@@ -258,6 +262,21 @@ final class TestDrone implements PilotableBody {
     @Override
     public void applyImpulse(Vec3d impulse, Vec3d at) {
         impulses.add(impulse);
+    }
+
+    @Override
+    public boolean loadAhead(int ticks) {
+        return loads.add(ticks);
+    }
+
+    @Override
+    public void stopLoadingAhead() {
+        loads.add(0);
+    }
+
+    @Override
+    public boolean loadsOwnPath() {
+        return loadsItself;
     }
 
     @Override
