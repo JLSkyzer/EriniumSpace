@@ -1,6 +1,7 @@
 package fr.eriniumgroup.space.core.motion;
 
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.orbits.OrbitElements;
 import java.util.Objects;
 
@@ -19,6 +20,7 @@ import java.util.Objects;
  * pose d'un astre ou de l'origine d'un système n'est pas tournée : sa rotation sur lui-même n'en fait pas partie.</li>
  * <li>{@link #KEPLER} et {@link #HYPERBOLIC} : les éléments sont dans les axes du système et ne tournent avec
  * rien ; la chose n'est pas tournée.</li>
+ * <li>{@link #LINEAR} : de même, la place et la vitesse sont dans les axes du système.</li>
  * </ul>
  *
  * @param type    le type de mouvement
@@ -45,6 +47,13 @@ public record Motion(Id type, String params, int version) {
      * (radians par seconde d'univers, positif).
      */
     public static final Id HYPERBOLIC = new Id("eriniumspace", "hyperbolic");
+    /**
+     * A straight line at a constant speed, next to what one is around: a shot, a piece of wreck far from everything.
+     * Fields {@code x}, {@code y}, {@code z} (metres), {@code vx}, {@code vy}, {@code vz} (metres per second of
+     * universe time) and {@code since} (the universe time, in seconds, at which the thing is at {@code x, y, z}); all
+     * zero when absent. The line has no beginning: before {@code since}, the thing was further back on it.
+     */
+    public static final Id LINEAR = new Id("eriniumspace", "linear");
 
     /**
      * Refuse les valeurs nulles.
@@ -105,5 +114,52 @@ public record Motion(Id type, String params, int version) {
                 + ",\"argument_of_periapsis\":" + orbit.argumentOfPeriapsis()
                 + ",\"mean_anomaly_at_epoch\":" + orbit.meanAnomalyAtEpoch()
                 + ",\"period\":" + orbit.period() + "}");
+    }
+
+    /**
+     * {@return an open path, see {@link #HYPERBOLIC}} An eccentricity of one or less, an axis or a mean motion that is
+     * not positive are refused when the law is read, not here.
+     *
+     * @param semiMajorAxis       the size of the half axis in metres, positive
+     * @param eccentricity        above one
+     * @param inclination         on the plane of reference, in radians
+     * @param ascendingNode       longitude of the ascending node, in radians
+     * @param argumentOfPeriapsis argument of the periapsis, in radians
+     * @param meanAnomalyAtEpoch  hyperbolic mean anomaly at universe time zero
+     * @param meanMotion          radians per second of universe time, positive
+     * @throws IllegalArgumentException if a number is not finite
+     */
+    public static Motion hyperbolic(double semiMajorAxis, double eccentricity, double inclination,
+            double ascendingNode, double argumentOfPeriapsis, double meanAnomalyAtEpoch, double meanMotion) {
+        for (double value : new double[] {semiMajorAxis, eccentricity, inclination, ascendingNode, argumentOfPeriapsis,
+                meanAnomalyAtEpoch, meanMotion}) {
+            if (!Double.isFinite(value)) {
+                throw new IllegalArgumentException("the elements of an open path must be finite");
+            }
+        }
+        return new Motion(HYPERBOLIC, "{\"semi_major_axis\":" + semiMajorAxis
+                + ",\"eccentricity\":" + eccentricity
+                + ",\"inclination\":" + inclination
+                + ",\"ascending_node\":" + ascendingNode
+                + ",\"argument_of_periapsis\":" + argumentOfPeriapsis
+                + ",\"mean_anomaly_at_epoch\":" + meanAnomalyAtEpoch
+                + ",\"mean_motion\":" + meanMotion + "}");
+    }
+
+    /**
+     * {@return a straight line at a constant speed, see {@link #LINEAR}}
+     *
+     * @param offset   where the thing is at {@code since}, in metres from what it is around, in the axes of the system
+     * @param velocity its velocity next to what it is around, in metres per second of universe time, in the same axes
+     * @param since    the universe time at which it is at {@code offset}, in seconds
+     * @throws IllegalArgumentException if a number is not finite
+     */
+    public static Motion linear(Vec3d offset, Vec3d velocity, double since) {
+        if (!offset.isFinite() || !velocity.isFinite() || !Double.isFinite(since)) {
+            throw new IllegalArgumentException("a straight line must be finite");
+        }
+        return new Motion(LINEAR, "{\"x\":" + offset.x() + ",\"y\":" + offset.y() + ",\"z\":" + offset.z()
+                + ",\"vx\":" + velocity.x() + ",\"vy\":" + velocity.y() + ",\"vz\":" + velocity.z()
+                + ",\"since\":" + since + "}");
     }
 }

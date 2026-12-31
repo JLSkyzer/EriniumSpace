@@ -49,4 +49,58 @@ public interface MotionType {
      * @throws IllegalArgumentException si les paramètres sont invalides
      */
     Function<MotionContext, Pose> read(Anchor anchor);
+
+    /**
+     * {@return the greatest speed this motion ever gives, in metres per second of universe time, next to what the thing
+     * is around; infinite when it is not known} The engine keeps the thing in its searches with a margin of this speed
+     * times the age of its last known place: with an infinite answer it asks for the place again at each tick, which is
+     * right but costs more. Too small an answer makes the thing be missed.
+     *
+     * <p>A law that turns its thing with the frame, as {@link Motion#FIXED} does, answers for a frame that does not
+     * turn: the engine adds what the turning brings.
+     *
+     * @param motion the parameters, at the current version
+     * @throws IllegalArgumentException if the parameters are invalid
+     */
+    default double maxSpeed(Motion motion) {
+        return Double.POSITIVE_INFINITY;
+    }
+
+    /**
+     * {@return the distances between which the thing always stays from what it is around, at any time, past or future;
+     * {@link DistanceRange#ANY} when they are not known} The engine uses them to discard, without computing the motion,
+     * what cannot be near a place. Too wide a range only costs time; too narrow a one makes the thing be forgotten, so
+     * it is widened by what rounding may add to the place the law gives.
+     *
+     * @param motion the parameters, at the current version
+     * @throws IllegalArgumentException if the parameters are invalid
+     */
+    default DistanceRange distance(Motion motion) {
+        return DistanceRange.ANY;
+    }
+
+    /**
+     * The least and the greatest distance between a thing and what it is around, in metres.
+     *
+     * @param min the least one, zero when it is not known
+     * @param max the greatest one, infinite when it is not known or when the thing leaves for good
+     */
+    record DistanceRange(double min, double max) {
+        /** Nothing is known. */
+        public static final DistanceRange ANY = new DistanceRange(0, Double.POSITIVE_INFINITY);
+
+        /**
+         * Checks the order.
+         *
+         * @param min the least distance
+         * @param max the greatest distance
+         * @throws IllegalArgumentException if the least one is negative or infinite, if the greatest one is below it,
+         *                                  or if one is not a number
+         */
+        public DistanceRange {
+            if (!(min >= 0 && min < Double.POSITIVE_INFINITY && max >= min)) {
+                throw new IllegalArgumentException("invalid range of distances: " + min + " to " + max);
+            }
+        }
+    }
 }

@@ -57,6 +57,7 @@ Motion types provided by the engine:
 | `eriniumspace:fixed` | `x`, `y`, `z` in metres, in the frame of what it is attached to |
 | `eriniumspace:kepler` | `semi_major_axis`, `period`, and optionally `eccentricity` (below 1), `inclination`, `ascending_node`, `argument_of_periapsis`, `mean_anomaly_at_epoch` |
 | `eriniumspace:hyperbolic` | `semi_major_axis` (positive), `eccentricity` (above 1), `mean_motion` (radians per second), and optionally the four angles |
+| `eriniumspace:linear` | a straight line at a constant speed: `x`, `y`, `z` (metres), `vx`, `vy`, `vz` (metres per second) and `since` (the universe time, in seconds, at which it is at `x`, `y`, `z`), all 0 by default, in the axes of the system |
 
 A motion type that no loaded mod declares is kept, and the body simply has no position.
 

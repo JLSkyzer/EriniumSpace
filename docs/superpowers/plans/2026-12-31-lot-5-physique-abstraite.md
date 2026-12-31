@@ -173,19 +173,19 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 
 **Algorithme de `FrameIndex`** : un arbre de boîtes englobantes par repère. Un repère qui porte des choses est lui-même une entrée de l'arbre de **son** repère, avec un rayon qui contient tous ses enfants ; ce rayon ne fait que grandir jusqu'à la prochaine reconstruction. Une requête part des racines du système et ne descend que dans ce qu'elle touche ; la pose d'un repère n'est demandée qu'une fois par requête. Chaque boîte est élargie de 4 `ulp` de sa coordonnée.
 
-- [ ] **Step 1: essais rouges des formes** (coquilles qui rendent vide ou 0) :
+- [x] **Step 1: essais rouges des formes** (coquilles qui rendent vide ou 0) :
   - `twoSpheresMeetAtTheExactFraction` : rayons 1 et 1, départ à 10 m, déplacement 16 m → fraction 0,5 (± 1e-6), normale (−1, 0, 0) pour une approche vers +x.
   - `aFastThinThingDoesNotTunnel` : boule de 0,5 m, 1e9 m en un pas, à travers une boîte d'épaisseur 1 m → choc ; décalée de 2 m → aucun.
   - `movingTogetherNeverCollides` : les deux font 3e4 m dans le même sens à 5 m d'écart → vide.
   - `farFromTheOriginNothingChanges` : le premier essai refait à (4e18, 4e18, −4e18) → même fraction (± 1e-6).
   - `capsuleBoxHullAndCompoundAgreeWithASampledReference` : 2 000 couples tirés d'une graine fixe, comparés à 10 000 pas échantillonnés → écart de fraction < 1e-3.
   - `aCustomConvexWorks`, `alreadyTouchingIsFractionZero`, `differentSystemsNeverMeet` (vide, pas d'exception), `badShapesAreRefused` (rayon négatif, `NaN`, forme sans partie : `IllegalArgumentException`).
-- [ ] **Step 2: essais rouges de l'occlusion** : `aBodyBetweenBlocks`, `aBodyBehindDoesNot`, `grazingIsNotBlocked` (distance = rayon), `anAntennaOnTheGroundSeesTheSkyNotThePlanet` (extrémité à la surface : visible au zénith, bloquée à 10° sous l'horizon).
-- [ ] **Step 3: essais rouges de l'index** : `framesAgreesWithLinear` (graine fixe, 3 systèmes, 2 000 entrées sur 4 niveaux de repères, 500 requêtes `near` et 500 `along`, rayons de 1 m à 1e13 m : l'ensemble rendu par `frames` contient tout ce qui touche exactement, et rien n'y est en double) ; `anInfiniteRadiusReturnsEverythingOfTheSystem` (rend la main en moins de 2 s) ; `movingAFrameNeedsNoWrite` (la pose du repère change entre deux requêtes, sans `put`) ; `removedEntriesNeverComeBack` ; `aFrameThatDisappearsHidesItsChildren`.
-- [ ] **Step 4: essais rouges des lois** : `linearMovesAtConstantSpeed` ; `linearRoundTripsThroughItsJson` ; `orbitFitGivesBackTheState` (elliptique, hyperbolique, équatoriale, circulaire : position et vitesse rendues à 1e-6 près en relatif au même instant) ; `aRadialFallBecomesLinear` ; `maxSpeedBoundsTheRealSpeed` et `distanceHoldsTheRealDistance` (kepler et hyperbolic : 1 000 instants, jamais dépassé).
-- [ ] **Step 5: voir échouer** : cœur `SweepTest`, `OcclusionTest`, `IndexTest`, `OrbitFitTest`, `MotionLawsTest` → échecs d'assertion, aucun « cannot find symbol ».
-- [ ] **Step 6: implémenter**, relancer, puis `build` (`compilePublicCore`).
-- [ ] **Step 7: commit** `feat(spatial): formes, balayage, occlusion et index du cœur, loi linear`.
+- [x] **Step 2: essais rouges de l'occlusion** : `aBodyBetweenBlocks`, `aBodyBehindDoesNot`, `grazingIsNotBlocked` (distance = rayon), `anAntennaOnTheGroundSeesTheSkyNotThePlanet` (extrémité à la surface : visible au zénith, bloquée à 10° sous l'horizon).
+- [x] **Step 3: essais rouges de l'index** : `framesAgreesWithLinear` (graine fixe, 3 systèmes, 2 000 entrées sur 4 niveaux de repères, 500 requêtes `near` et 500 `along`, rayons de 1 m à 1e13 m : l'ensemble rendu par `frames` contient tout ce qui touche exactement, et rien n'y est en double) ; `anInfiniteRadiusReturnsEverythingOfTheSystem` (rend la main en moins de 2 s) ; `movingAFrameNeedsNoWrite` (la pose du repère change entre deux requêtes, sans `put`) ; `removedEntriesNeverComeBack` ; `aFrameThatDisappearsHidesItsChildren`.
+- [x] **Step 4: essais rouges des lois** : `linearMovesAtConstantSpeed` ; `linearRoundTripsThroughItsJson` ; `orbitFitGivesBackTheState` (elliptique, hyperbolique, équatoriale, circulaire : position et vitesse rendues à 1e-6 près en relatif au même instant) ; `aRadialFallBecomesLinear` ; `maxSpeedBoundsTheRealSpeed` et `distanceHoldsTheRealDistance` (kepler et hyperbolic : 1 000 instants, jamais dépassé).
+- [x] **Step 5: voir échouer** : cœur `SweepTest`, `OcclusionTest`, `IndexTest`, `OrbitFitTest`, `MotionLawsTest` → échecs d'assertion, aucun « cannot find symbol ».
+- [x] **Step 6: implémenter**, relancer, puis `build` (`compilePublicCore`).
+- [x] **Step 7: commit** `feat(spatial): formes, balayage, occlusion et index du cœur, loi linear`.
 
 ---
 
@@ -601,3 +601,17 @@ Chauffe plus courte que 2 000 appels, faute de temps : à 1 000 objets, environ 
 - **L64** : plutôt que de garder d'abord les poses, écarter sans calcul les astres dont l'orbite ne peut pas passer par le point (`MotionType.distance`). Cela vaut aussi pour la première question d'un instant, que les poses gardées laisseraient à environ 2 ms. Les poses gardées ne viennent qu'après, si la mesure le demande.
 - **D23** retirée. **`approximate`** d'un rayon vaut « inconnu ». **`BodyHit`** gagne `node`.
 - Trois nombres écrits en dur deviennent réglables : `sectors.climbAfterTicks`, `comms.maxRetries`, nombre d'avancées de `Sweep.first`.
+
+### Tâche 2
+
+Aucune signature de l'énoncé n'a changé. Ce qui s'y ajoute ou s'en écarte :
+
+- **Ajouts publics** : `Motion.hyperbolic(…)` (`OrbitFit` en a besoin, et seules `fixed` et `kepler` avaient leur fabrique), `Sweep.between(from, to)` (l'écart de deux places sans débordement ; un index écrit par un mod en a besoin), `Sweep.STEPS` (32, le défaut), `SpaceShapes.FARTHEST` (1e75 m, ce qu'un `double` sait élever à la puissance quatre), `SpatialIndexFactory.{FRAMES, LINEAR}`, `DistanceRange.ANY`. `Sweep.distance` rend `+∞` entre deux systèmes.
+- **Fichiers internes en plus** : `core/spatial/{Vectors, Gjk}`, `core/spatialindex/{Search, BuiltInFactory}`. `Search` porte la comparaison commune aux deux index : ils rendent le même ensemble, pas seulement un ensemble suffisant.
+- **« 4 `ulp` par boîte » ne suffit pas** : l'arrondi vient aussi de la distance entre la recherche et le repère, que la boîte ne connaît pas. La marge est prise au moment de la question, sur tous les nombres qui y entrent (2⁻⁴⁸ pour une chose, 2⁻⁴⁵ pour ce qui en contient d'autres). Mise à zéro, `framesAgreesWithLinear` échoue.
+- **Rayon d'un repère** : au lieu de seulement grandir jusqu'à une reconstruction, il est refait quand ce qu'il porte dépasse le rayon annoncé ou n'en remplit plus la moitié. Il n'y a pas de reconstruction.
+- **`Sweep.first` sans limite de pas** s'arrête quand le produit de l'écart et de la vitesse d'approche n'est plus divisé par deux (la théorie donne quatre), et non quand `t` ne change plus : la fin est garantie, même avec une forme de mod qui se contredit.
+- **Loi `hyperbolic`** : son équation était résolue à 1e-12 près en valeur absolue, ce qui décalait la place d'un cent-millième près de la vitesse de libération. Elle l'est maintenant jusqu'au dernier chiffre. Une place déjà enregistrée peut changer d'un arrondi, et de cet écart près de la vitesse de libération.
+- **`OrbitFit` à la vitesse de libération** : aucune des deux lois ne sait écrire une parabole. À moins d'un millionième (en énergie), la vitesse est poussée vers l'hyperbole, d'un demi-millionième au plus.
+
+**Ce que la tâche 3 doit tenir** : tant qu'une chose rangée porte d'autres choses, la position rendue par `Frames.pose` reste dans la boule de son entrée (contrat écrit sur `SpatialIndex`). La marge de rafraîchissement doit donc entrer dans `Entry.radius`, et la chose être rangée de nouveau avant d'en sortir.

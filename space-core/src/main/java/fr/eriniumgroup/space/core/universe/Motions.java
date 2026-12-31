@@ -21,7 +21,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 /**
- * Les lois de mouvement connues : les trois du moteur et celles que les mods déclarent. Utilisable de plusieurs fils ;
+ * Les lois de mouvement connues : les quatre du moteur et celles que les mods déclarent. Utilisable de plusieurs fils ;
  * les déclarations se font au chargement.
  */
 public final class Motions {
@@ -33,6 +33,7 @@ public final class Motions {
         register(new Fixed());
         register(new Kepler());
         register(new Hyperbolic());
+        register(new Linear());
     }
 
     /**
@@ -136,7 +137,25 @@ public final class Motions {
 
     /** Une loi du moteur : ses champs sont connus, un champ de trop est une faute de frappe. */
     private interface BuiltIn extends MotionType {
+        /**
+         * Ce que l'arrondi peut ajouter à une place ou à une vitesse calculée par une loi, relativement aux nombres qui
+         * y entrent : une trentaine d'unités du dernier rang, pour une dizaine d'opérations.
+         */
+        double ROUNDING = 0x1p-48;
+
         Motion canonical(String params);
+
+        /**
+         * Des distances, élargies de ce que l'arrondi peut leur ajouter.
+         *
+         * @param scale la plus grande longueur qui entre dans le calcul de la place, d'où vient l'arrondi
+         */
+        static DistanceRange range(double min, double max, double scale) {
+            // Un mètre de plus : la fraction de mètre d'une position a son propre arrondi.
+            double doubt = (scale + 1) * ROUNDING;
+            double least = min - doubt;
+            return new DistanceRange(least > 0 && least < Double.POSITIVE_INFINITY ? least : 0, max + doubt);
+        }
 
         static JsonObject fields(String params, Set<String> known) {
             JsonObject object = object(params);
@@ -179,11 +198,28 @@ public final class Motions {
                     BuiltIn.number(object, "y", 0.0), BuiltIn.number(object, "z", 0.0));
         }
 
+        private static Vec3d offset(String params) {
+            JsonObject object = BuiltIn.fields(params, FIELDS);
+            return new Vec3d(BuiltIn.number(object, "x", 0.0), BuiltIn.number(object, "y", 0.0),
+                    BuiltIn.number(object, "z", 0.0));
+        }
+
+        @Override
+        public double maxSpeed(Motion motion) {
+            offset(motion.params());
+            return 0;
+        }
+
+        @Override
+        public DistanceRange distance(Motion motion) {
+            double length = offset(motion.params()).length();
+            // Une orientation n'est unitaire qu'à 1e-12 près, et tourner étire d'autant.
+            return BuiltIn.range(length * (1 - 4e-12), length * (1 + 4e-12), length);
+        }
+
         @Override
         public Function<MotionContext, Pose> read(Anchor anchor) {
-            JsonObject object = BuiltIn.fields(anchor.motion().params(), FIELDS);
-            Vec3d offset = new Vec3d(BuiltIn.number(object, "x", 0.0), BuiltIn.number(object, "y", 0.0),
-                    BuiltIn.number(object, "z", 0.0));
+            Vec3d offset = offset(anchor.motion().params());
             return context -> context.poseOf(anchor.around()).map(around -> {
                 Vec3d turned = around.orientation().rotate(offset);
                 Vec3d spin = around.angularVelocity();
@@ -195,7 +231,7 @@ public final class Motions {
         }
     }
 
-    /** Une orbite : position et vitesse dans les axes du système, ajoutées à celles de ce qu'elle entoure. */
+    /** Position et vitesse dans les axes du système, ajoutées à celles de ce autour de quoi l'on est. */
     private static Pose orbiting(Pose around, Vec3d offset, Vec3d velocity) {
         Pose unturned = Pose.at(around.position().plus(offset));
         return new Pose(unturned.position(), unturned.orientation(), around.velocity().plus(velocity),
@@ -223,6 +259,23 @@ public final class Motions {
         @Override
         public Motion canonical(String params) {
             return Motion.kepler(orbit(params));
+        }
+
+        /** La vitesse au périastre ; l'arrondi y est grossi par la division par ce qui reste de {@code 1 - e}. */
+        @Override
+        public double maxSpeed(Motion motion) {
+            OrbitElements orbit = orbit(motion.params());
+            double e = orbit.eccentricity();
+            return 2 * Math.PI / orbit.period() * orbit.semiMajorAxis() * Math.sqrt((1 + e) / (1 - e))
+                    * (1 + ROUNDING * (1 + 1 / (1 - e)));
+        }
+
+        @Override
+        public DistanceRange distance(Motion motion) {
+            OrbitElements orbit = orbit(motion.params());
+            double axis = orbit.semiMajorAxis();
+            double e = orbit.eccentricity();
+            return BuiltIn.range(axis * (1 - e), axis * (1 + e), axis * (1 + e));
         }
 
         @Override
@@ -271,10 +324,22 @@ public final class Motions {
         @Override
         public Motion canonical(String params) {
             Elements e = elements(params);
-            return new Motion(Motion.HYPERBOLIC, "{\"semi_major_axis\":" + e.axis + ",\"eccentricity\":"
-                    + e.eccentricity + ",\"inclination\":" + e.inclination + ",\"ascending_node\":" + e.node
-                    + ",\"argument_of_periapsis\":" + e.periapsis + ",\"mean_anomaly_at_epoch\":" + e.anomaly
-                    + ",\"mean_motion\":" + e.motion + "}");
+            return Motion.hyperbolic(e.axis, e.eccentricity, e.inclination, e.node, e.periapsis, e.anomaly, e.motion);
+        }
+
+        /** La vitesse au périastre, comme sur une orbite fermée. */
+        @Override
+        public double maxSpeed(Motion motion) {
+            Elements e = elements(motion.params());
+            double beyond = e.eccentricity - 1;
+            return e.motion * e.axis * Math.sqrt((e.eccentricity + 1) / beyond) * (1 + ROUNDING * (1 + 1 / beyond));
+        }
+
+        @Override
+        public DistanceRange distance(Motion motion) {
+            Elements e = elements(motion.params());
+            return BuiltIn.range(e.axis * (e.eccentricity - 1), Double.POSITIVE_INFINITY,
+                    e.axis * (e.eccentricity + 1));
         }
 
         @Override
@@ -301,7 +366,7 @@ public final class Motions {
             double h = low;
             for (int i = 0; i < 200; i++) {
                 double error = e.eccentricity * Math.sinh(h) - h - size;
-                if (Math.abs(error) <= 1e-12 * Math.max(1, size)) {
+                if (error == 0) {
                     break;
                 }
                 if (error > 0) {
@@ -310,13 +375,80 @@ public final class Motions {
                     low = h;
                 }
                 double next = h - error / (e.eccentricity * Math.cosh(h) - 1);
-                h = next > low && next < high ? next : (low + high) / 2;
+                next = next > low && next < high ? next : (low + high) / 2;
+                // Jusqu'au dernier chiffre : près d'une parabole, une erreur infime de l'équation déplace beaucoup.
+                if (next == h) {
+                    break;
+                }
+                h = next;
             }
             return Math.copySign(h, mean);
         }
 
+        /** D'un nombre positif ; écrit pour garder aussi les plus petits, qu'un logarithme direct arrondit à zéro. */
         private static double asinh(double value) {
-            return Math.log(value + Math.sqrt(value * value + 1));
+            return Math.log1p(value + value * (value / (1 + Math.hypot(1, value))));
+        }
+    }
+
+    private static final class Linear implements BuiltIn {
+        private static final Set<String> FIELDS = Set.of("x", "y", "z", "vx", "vy", "vz", "since");
+
+        private record Line(Vec3d offset, Vec3d velocity, double since) {
+        }
+
+        @Override
+        public Id id() {
+            return Motion.LINEAR;
+        }
+
+        private static Line line(String params) {
+            JsonObject object = BuiltIn.fields(params, FIELDS);
+            return new Line(
+                    new Vec3d(BuiltIn.number(object, "x", 0.0), BuiltIn.number(object, "y", 0.0),
+                            BuiltIn.number(object, "z", 0.0)),
+                    new Vec3d(BuiltIn.number(object, "vx", 0.0), BuiltIn.number(object, "vy", 0.0),
+                            BuiltIn.number(object, "vz", 0.0)),
+                    BuiltIn.number(object, "since", 0.0));
+        }
+
+        @Override
+        public Motion canonical(String params) {
+            Line line = line(params);
+            return Motion.linear(line.offset, line.velocity, line.since);
+        }
+
+        @Override
+        public double maxSpeed(Motion motion) {
+            return line(motion.params()).velocity.length() * (1 + ROUNDING);
+        }
+
+        /** La ligne n'a pas de début : sa distance la plus courte est celle de la droite entière. */
+        @Override
+        public DistanceRange distance(Motion motion) {
+            Line line = line(motion.params());
+            Vec3d offset = line.offset;
+            Vec3d v = line.velocity;
+            double least = offset.length();
+            double scale = least;
+            double largest = Math.max(Math.abs(v.x()), Math.max(Math.abs(v.y()), Math.abs(v.z())));
+            if (largest > 0) {
+                // Ramenée près de un : le carré d'une vitesse infime se perdrait.
+                Vec3d way = new Vec3d(v.x() / largest, v.y() / largest, v.z() / largest);
+                least = new Vec3d(offset.y() * way.z() - offset.z() * way.y(),
+                        offset.z() * way.x() - offset.x() * way.z(),
+                        offset.x() * way.y() - offset.y() * way.x()).length() / way.length();
+            }
+            return BuiltIn.range(least, Double.POSITIVE_INFINITY, scale);
+        }
+
+        @Override
+        public Function<MotionContext, Pose> read(Anchor anchor) {
+            Line line = line(anchor.motion().params());
+            return context -> context.poseOf(anchor.around())
+                    .map(around -> orbiting(around,
+                            line.offset.plus(line.velocity.scale(context.time() - line.since)), line.velocity))
+                    .orElse(null);
         }
     }
 }
