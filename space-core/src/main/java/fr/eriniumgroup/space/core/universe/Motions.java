@@ -58,7 +58,10 @@ public final class Motions {
         return Optional.ofNullable(types.get(id));
     }
 
-    /** Où va ce qu'un code de mod a levé ; le moteur le journalise. */
+    /**
+     * Où va ce qu'un code de mod a levé ; le moteur le journalise. Une loi en panne lève à chaque question : c'est à lui de
+     * ne pas le redire sans fin. Appelé de n'importe quel fil.
+     */
     public void onFailure(BiConsumer<Id, Throwable> listener) {
         onFailure = Objects.requireNonNull(listener, "listener");
     }

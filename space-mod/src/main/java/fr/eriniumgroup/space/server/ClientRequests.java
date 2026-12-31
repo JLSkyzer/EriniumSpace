@@ -165,7 +165,7 @@ final class ClientRequests {
         if (duration.isEmpty()) {
             return null;
         }
-        Optional<Anchor> anchor = ModCalls.ask("destination " + to.type(), Optional.empty(),
+        Optional<Anchor> anchor = ModCalls.askOften("destination " + to.type(), Optional.empty(),
                 () -> type.anchor(to.key(), context));
         return new ViewData.DestinationData(to,
                 ModCalls.ask("name of " + to.type(), fr.eriniumgroup.space.core.Label.literal(to.key()),

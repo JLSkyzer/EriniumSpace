@@ -66,7 +66,7 @@ final class Places implements SpaceContext.Places {
         if (type == null) {
             return Optional.empty();
         }
-        return ModCalls.ask("destination " + destination.type(), Optional.empty(),
+        return ModCalls.askOften("destination " + destination.type(), Optional.empty(),
                 () -> type.anchor(destination.key(), context)
                         .map(anchor -> EriniumSpace.registrations().motions().at(anchor, context)));
     }
@@ -78,7 +78,7 @@ final class Places implements SpaceContext.Places {
             return Optional.empty();
         }
         Id id = leg.planner();
-        return ModCalls.ask("planner " + id, Optional.empty(),
+        return ModCalls.askOften("planner " + id, Optional.empty(),
                 () -> Optional.ofNullable(planner.position(leg, time, context)));
     }
 }

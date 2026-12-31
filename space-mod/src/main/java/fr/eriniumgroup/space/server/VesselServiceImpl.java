@@ -488,7 +488,7 @@ final class VesselServiceImpl implements VesselService {
         if (place instanceof VesselState.Parked parked) {
             Destination at = parked.at();
             boolean known = types.destinationTypes.get(at.type())
-                    .map(type -> ModCalls.ask("destination " + at.type(), false,
+                    .map(type -> ModCalls.askOften("destination " + at.type(), false,
                             () -> type.anchor(at.key(), context(now())).isPresent()))
                     .orElse(false);
             if (!known || at.type().equals(Destination.VESSEL) && parsed(at.key()).flatMap(fleet::get).isEmpty()) {

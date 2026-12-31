@@ -169,6 +169,8 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<PhysicalProfileRule> physicalProfiles = new Registry<>("physical profile rule");
     final Registry<SpatialIndexFactory> spatialIndexes = new Registry<>("spatial index");
 
+    /** Ce que lève un code de mod interrogé sans cesse, dit une fois par minute. */
+    final RepeatedFailures failures = new RepeatedFailures();
     private final Motions motions = new Motions();
 
     public Registrations() {
@@ -178,7 +180,12 @@ public final class Registrations extends RegisterSpaceEvent {
         storageBackends.add(FILES, (server, directory) -> {
             throw new IllegalStateException("the files backend is opened by the engine");
         }, EriniumSpace.ID);
-        motions.onFailure((type, error) -> EriniumSpace.LOGGER.error("Motion or dominance rule {} failed", type, error));
+        motions.onFailure((type, error) -> {
+            if (failures.toSay("rule " + type)) {
+                EriniumSpace.LOGGER.error("Motion or dominance rule {} failed (said once a minute, whatever the number of "
+                        + "things)", type, error);
+            }
+        });
         engineTypes();
         BuiltinLaws.clocks().forEach(clock -> levelClocks.add(clock.id(), clock, EriniumSpace.ID));
         BuiltinLaws.weathers().forEach(weather -> levelWeathers.add(weather.id(), weather, EriniumSpace.ID));

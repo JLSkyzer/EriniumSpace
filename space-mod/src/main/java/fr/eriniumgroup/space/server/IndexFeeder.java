@@ -67,6 +67,7 @@ final class IndexFeeder implements LiveIndex.Source {
     IndexFeeder(SpaceServer space, MotionCache laws, LongSupplier millis) {
         this.space = space;
         this.laws = laws;
+        types.failures.restart(millis);
         this.profiles = new Profiles(space, millis);
         this.index = new LiveIndex(chosen(), this);
     }

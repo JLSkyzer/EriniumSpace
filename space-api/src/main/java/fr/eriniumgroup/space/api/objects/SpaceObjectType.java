@@ -30,7 +30,9 @@ public interface SpaceObjectType extends DataType {
     }
 
     /**
-     * {@return le rayon en mètres, zéro pour un point} Sert aux recherches et à l'affichage.
+     * {@return le rayon en mètres, zéro pour un point} Sert aux recherches et à l'affichage. Les recherches le gardent
+     * tant que l'objet ne change pas ; si la méthode lève, elles gardent le dernier rayon et le redemandent environ une minute
+     * plus tard.
      *
      * @param object l'objet
      */

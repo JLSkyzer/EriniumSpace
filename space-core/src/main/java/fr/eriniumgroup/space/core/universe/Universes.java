@@ -12,7 +12,6 @@ import fr.eriniumgroup.space.core.coordinates.GalacticPos;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
-import fr.eriniumgroup.space.core.internal.Throttle;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.MotionContext;
 import fr.eriniumgroup.space.core.motion.MotionType.DistanceRange;
@@ -269,8 +268,6 @@ public final class Universes {
         private final List<DominanceRule> rules;
         /** Le rang des astres qui en écrivent un ; les autres ont zéro. */
         private final Map<Id, Integer> ranks;
-        /** Une règle en panne est appelée à chaque tick : elle ne remplit pas le journal. */
-        private final Map<Id, Throttle> ruleFailures = new ConcurrentHashMap<>();
         private final Map<Id, List<Body>> bySystem;
         /** Par système, à sa première question : qui peut y dominer, dans l'ordre où on l'emporte. */
         private final Map<Id, Candidate[]> candidates = new ConcurrentHashMap<>();
@@ -430,10 +427,7 @@ public final class Universes {
                 }
                 return Optional.of(known);
             } catch (RuntimeException e) {
-                Id id = rule.id();
-                if (ruleFailures.computeIfAbsent(id, key -> new Throttle(60_000)).pass(System.currentTimeMillis())) {
-                    motions.report(id, e);
-                }
+                motions.report(rule.id(), e);
                 return current;
             }
         }

@@ -81,8 +81,6 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
  */
 public final class SpaceServer {
     private static final LevelResource DIRECTORY = new LevelResource(EriniumSpace.ID);
-    /** Une heure qui ne recule pas, contrairement à celle de la machine. */
-    private static final LongSupplier REAL_MILLIS = () -> TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
 
     private static volatile SpaceServer current;
     private static volatile boolean dormant;
@@ -162,7 +160,7 @@ public final class SpaceServer {
         this.places = new Places(this);
         // Avant tout ce qui range des choses : chaque registre lui dit ce qui change.
         this.laws = new MotionCache(EriniumSpace.registrations().motions());
-        this.feeder = new IndexFeeder(this, laws, REAL_MILLIS);
+        this.feeder = new IndexFeeder(this, laws, RepeatedFailures.REAL_MILLIS);
         this.spatial = new SpatialServiceImpl(this, feeder);
         this.transits = new Transits(server);
         this.atmospheres = new Atmospheres(this);
@@ -542,7 +540,7 @@ public final class SpaceServer {
 
     /** Comme un redémarrage pour les recherches dans l'espace : {@code spatial.index} est relu, rien n'est rangé. */
     public void restartSpatial() {
-        restartSpatial(REAL_MILLIS);
+        restartSpatial(RepeatedFailures.REAL_MILLIS);
     }
 
     /** Le même, avec l'heure réelle que donne un essai : elle dit quand reprendre ce qu'un mod n'a pas su répondre. */

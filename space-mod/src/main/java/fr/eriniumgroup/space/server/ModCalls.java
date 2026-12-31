@@ -35,6 +35,24 @@ final class ModCalls {
         }
     }
 
+    /**
+     * Comme {@link #ask}, pour une question posée sans cesse, à chaque chose ou à chaque recherche : sa panne est dite
+     * une fois par minute.
+     *
+     * @param what la question, sans ce qui change d'une chose à l'autre
+     */
+    static <T> T askOften(String what, T otherwise, Supplier<T> question) {
+        try {
+            T answer = question.get();
+            return answer == null ? otherwise : answer;
+        } catch (RuntimeException e) {
+            if (EriniumSpace.registrations().failures.toSay(what)) {
+                EriniumSpace.LOGGER.error("{} failed (said once a minute, however often it is asked)", what, e);
+            }
+            return otherwise;
+        }
+    }
+
     static void tell(String what, Runnable action) {
         SpaceServer.guard(what, action);
     }

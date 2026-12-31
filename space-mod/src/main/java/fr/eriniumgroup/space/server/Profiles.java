@@ -7,7 +7,6 @@ import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.fleet.FleetVessel;
-import fr.eriniumgroup.space.core.internal.Throttle;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.spatial.SpaceShape;
 import fr.eriniumgroup.space.core.spatial.SpaceShapes;
@@ -38,8 +37,8 @@ import javax.annotation.Nullable;
  * ne change rien. La question est reposée une minute plus tard, sans attendre que la chose change.
  */
 final class Profiles {
-    /** Ce qu'attend une panne, en millisecondes : le journal avant de la redire, la question avant d'être reposée. */
-    static final long PACE = 60_000;
+    /** Ce qu'attend une question restée sans réponse avant d'être reposée, en millisecondes. */
+    private static final long PACE = RepeatedFailures.PACE;
     /** En combien de ticks les reposer toutes : un mod qui lève pour dix mille choses n'en fige pas un. */
     private static final int SPREAD = 200;
 
@@ -50,10 +49,10 @@ final class Profiles {
     private final Map<Ref, Known> known = new HashMap<>();
     /** Les profils en cours de lecture ; {@code true} : la chose a changé pendant ce temps. */
     private final Map<Ref, Boolean> reading = new HashMap<>();
-    /** Par question posée à un mod, quand sa panne a été dite. */
-    private final Map<String, Throttle> failures = new HashMap<>();
     /** Ce dont une question est restée sans réponse et l'heure de la reposer, de la plus proche à la plus lointaine. */
     private final Map<Ref, Long> unanswered = new LinkedHashMap<>();
+    /** Combien en reposer par tick tant que dure la vague en cours ; zéro : aucune ne dure. */
+    private int share;
 
     /** @param millis une heure réelle qui ne recule pas, en millisecondes */
     Profiles(SpaceServer space, LongSupplier millis) {
@@ -134,8 +133,12 @@ final class Profiles {
             }
         }
 
-        /** @throws RuntimeException si cette forme ne peut pas servir ; rien n'est alors changé */
-        private void dress(SpaceShape worn, boolean ballOnly) {
+        /**
+         * {@return si cette forme est prise} Un astre refuse pour de bon tout ce qui n'est pas une boule centrée.
+         *
+         * @throws RuntimeException si cette forme ne peut pas servir ; rien n'est alors changé
+         */
+        private boolean dress(SpaceShape worn, boolean ballOnly) {
             double reach = worn.radius();
             List<SpaceShape.Part> parts = worn.parts();
             if (!(reach >= 0) || parts.isEmpty()) {
@@ -143,12 +146,13 @@ final class Profiles {
             }
             double centred = parts.size() == 1 ? centred(parts.get(0)) : Double.NaN;
             if (ballOnly && Double.isNaN(centred)) {
-                throw new IllegalArgumentException("a body is always a ball around its centre");
+                return false;
             }
             shape = worn;
             radius = Double.isNaN(centred) ? reach : centred;
             ball = centred;
             dressed = true;
+            return true;
         }
 
         private static double centred(SpaceShape.Part part) {
@@ -199,15 +203,21 @@ final class Profiles {
      */
     void retry(Consumer<Ref> due) {
         if (unanswered.isEmpty()) {
+            share = 0;
             return;
         }
         long now = millis.getAsLong();
+        // Celle du début de la vague : recomptée sur ce qui reste, elle fondrait avec lui et la fin tarderait sans borne.
+        share = Math.max(share, (int) ((unanswered.size() + (long) SPREAD - 1) / SPREAD));
         List<Ref> again = new ArrayList<>();
         for (Map.Entry<Ref, Long> next : unanswered.entrySet()) {
-            if (next.getValue() > now || (long) again.size() * SPREAD >= unanswered.size()) {
+            if (next.getValue() > now || again.size() == share) {
                 break;
             }
             again.add(next.getKey());
+        }
+        if (again.size() < share) {
+            share = 0;
         }
         again.forEach(ref -> {
             unanswered.remove(ref);
@@ -369,7 +379,11 @@ final class Profiles {
         Known thing = new Known(type, own, profile, radius >= 0 ? radius : 0);
         profile.shape().ifPresent(shape -> {
             try {
-                thing.dress(shape, body);
+                if (!thing.dress(shape, body)) {
+                    // Ni une panne ni une réponse à attendre : l'astre garde sa boule, et rien n'est redemandé.
+                    say("the shape given to a body", ref,
+                            new IllegalArgumentException("a body is always a ball around its centre"));
+                }
             } catch (RuntimeException e) {
                 if (last != null) {
                     thing.keep(last);
@@ -409,7 +423,7 @@ final class Profiles {
 
     /** Une panne qui peut se répéter pour chaque chose et à chaque question : dite une fois par minute. */
     void say(String what, Ref ref, RuntimeException cause) {
-        if (failures.computeIfAbsent(what, same -> new Throttle(PACE)).pass(millis.getAsLong())) {
+        if (types.failures.toSay(what)) {
             EriniumSpace.LOGGER.error("Space: {} failed for {}, which keeps its last answer or does without (said once "
                     + "a minute, whatever the number of things)", what, ref, cause);
         }

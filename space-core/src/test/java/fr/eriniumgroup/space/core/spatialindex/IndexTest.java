@@ -74,12 +74,12 @@ class IndexTest {
         return new Entry(ref, frame, new Vec3d(x, y, z), radius);
     }
 
-    /** Ce que rend une recherche, qui ne doit rien dire deux fois et ne demander chaque repère qu'une fois. */
     /** Combien de choses un index du moteur garde ; celui d'un mod n'a pas à le dire. */
     private static int size(SpatialIndex index) {
         return index instanceof FrameIndex frames ? frames.size() : ((LinearIndex) index).size();
     }
 
+    /** Ce que rend une recherche, qui ne doit rien dire deux fois et ne demander chaque repère qu'une fois. */
     private Set<Ref> near(SpatialIndex index, SpacePos centre, double radius) {
         world.asked.clear();
         List<Ref> found = new ArrayList<>();

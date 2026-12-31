@@ -88,6 +88,9 @@ public final class SpatialGameTests {
     private static final Vec3d ARM = new Vec3d(100, 0, 0);
     /** Une destination de mod : à cinquante mètres d'un véhicule, que dit sa clé. */
     private static final Id BERTH = new Id(EriniumSpace.ID, "test_berth");
+    /** Une loi et une destination de mod qui lèvent tant que l'essai le veut. */
+    private static final Id TRIP = new Id(EriniumSpace.ID, "test_trip");
+    private static boolean tripping;
     /** Une forme de zone d'un mod : une boule de trente mètres, qui ne sait pas toujours dire son rayon. */
     private static final Id CLOUD = new Id(EriniumSpace.ID, "test_cloud");
     private static final Id BRITTLE = new Id(EriniumSpace.ID, "test_brittle_index");
@@ -214,6 +217,41 @@ public final class SpatialGameTests {
             @Override
             public Optional<Anchor> anchor(String key, MotionContext context) {
                 return Optional.of(new Anchor(Ref.vessel(UUID.fromString(key)), Motion.fixed(50, 0, 0)));
+            }
+
+            @Override
+            public Label name(String key) {
+                return Label.literal(key);
+            }
+        });
+        event.motionType(new MotionType() {
+            @Override
+            public Id id() {
+                return TRIP;
+            }
+
+            @Override
+            public Function<MotionContext, Pose> read(Anchor anchor) {
+                return context -> {
+                    if (tripping) {
+                        throw new IllegalStateException("this led law is broken on purpose");
+                    }
+                    return context.poseOf(anchor.around()).orElse(null);
+                };
+            }
+        });
+        event.destinationType(new DestinationType() {
+            @Override
+            public Id id() {
+                return TRIP;
+            }
+
+            @Override
+            public Optional<Anchor> anchor(String key, MotionContext context) {
+                if (tripping) {
+                    throw new IllegalStateException("this berth is broken on purpose");
+                }
+                return Optional.of(new Anchor(Ref.system(Id.parse(key)), Motion.still()));
             }
 
             @Override
@@ -1662,6 +1700,35 @@ public final class SpatialGameTests {
                 .thenExecute(mod::close).thenSucceed();
     }
 
+    /** Le même au-delà de deux cents choses : la dernière est relue deux cents ticks plus tard au plus. */
+    @GameTest(template = "empty", batch = "spatialCrowd", timeoutTicks = 400)
+    public static void aCrowdIsAskedAgainWithinItsTicks(GameTestHelper helper) {
+        Moody mod = new Moody(helper, "crowd");
+        Sky sky = mod.sky;
+        int[] asked = {0};
+        helper.startSequence()
+                .thenExecute(step(mod::close, () -> {
+                    for (int i = 0; i < 401; i++) {
+                        ASKED.put(id(sky.ball(sky.fixed(0, 100 * i, 0), 1)), object -> {
+                            asked[0]++;
+                            mod.answer("type");
+                        });
+                    }
+                    mod.mute = true;
+                    sky.within(sky.origin, 1);
+                    sky.same(401, asked[0], "how often they were asked at first");
+                    mod.mute = false;
+                    mod.millis = MINUTE;
+                }))
+                .thenIdle(160)
+                .thenExecute(step(mod::close, () -> {
+                    // Trois par tick du début à la fin, et non de moins en moins : cent trente-quatre ticks.
+                    sky.within(sky.origin, 1);
+                    sky.same(802, asked[0], "how often they were asked in all");
+                }))
+                .thenExecute(mod::close).thenSucceed();
+    }
+
     @GameTest(template = "empty", batch = "spatial")
     public static void aBodyStaysABall(GameTestHelper helper) {
         try (Sky sky = new Sky(helper, "round")) {
@@ -1673,6 +1740,69 @@ public final class SpatialGameTests {
             LAST.put(star, current -> PhysicalProfile.builder().shape(SpaceShapes.sphere(300)).build());
             sky.spatial.refresh(star);
             sky.near(700, sky.spatial.nearest(sky.at(1000, 0, 0), 5000, ref -> true).orElseThrow().distance(), "a ball");
+        }
+        helper.succeed();
+    }
+
+    /** Une boîte pour un astre est un refus, pas une panne : il reprend sa propre boule, et rien n'est redemandé. */
+    @GameTest(template = "empty", batch = "spatialBox", timeoutTicks = 200)
+    public static void aBodyGivenABoxTakesItsOwnBallBack(GameTestHelper helper) {
+        long[] millis = {0};
+        SpaceServer.get().restartSpatial(() -> millis[0]);
+        Sky sky = new Sky(helper, "boxed");
+        Logs logs = new Logs();
+        int[] asked = {0};
+        Runnable clean = () -> {
+            logs.close();
+            sky.close();
+            SpaceServer.get().restartSpatial();
+        };
+        helper.startSequence()
+                .thenExecute(step(clean, () -> {
+                    Ref star = sky.star(100);
+                    LAST.put(star, current -> current.toBuilder().shape(SpaceShapes.sphere(300)).build());
+                    sky.near(700, sky.spatial.nearest(sky.at(1000, 0, 0), 5000, ref -> true).orElseThrow().distance(),
+                            "the ball of a rule");
+                    LAST.put(star, current -> {
+                        asked[0]++;
+                        return current.toBuilder().shape(SpaceShapes.box(new Vec3d(900, 1, 1))).build();
+                    });
+                    sky.spatial.refresh(star);
+                    sky.near(900, sky.spatial.nearest(sky.at(1000, 0, 0), 5000, ref -> true).orElseThrow().distance(),
+                            "its own ball");
+                    sky.same(1, asked[0], "how often the rule was asked");
+                    millis[0] = MINUTE;
+                }))
+                .thenIdle(10)
+                .thenExecute(step(clean, () -> {
+                    sky.within(sky.origin, 1);
+                    sky.same(1, asked[0], "how often the rule was asked a minute later");
+                    sky.same(1, logs.count("a body is always a ball around its centre"), "times it was said");
+                }))
+                .thenExecute(clean).thenSucceed();
+    }
+
+    /** La loi, ou la destination, d'un mod qui lève : une place demandée cent fois n'écrit qu'une ligne par minute. */
+    @GameTest(template = "empty", batch = "spatialTrip")
+    public static void aPlaceThatThrowsIsSaidOnceAMinute(GameTestHelper helper) {
+        long[] millis = {0};
+        SpaceServer.get().restartSpatial(() -> millis[0]);
+        try (Logs logs = new Logs(); Sky sky = new Sky(helper, "trip")) {
+            Ref led = sky.object(TestDeclarations.PROBE, new Anchor(Ref.system(sky.system), new Motion(TRIP, "{}")),
+                    new CompoundTag());
+            Ref moored = sky.ship(new Destination(TRIP, sky.system.toString()));
+            tripping = true;
+            for (int minute = 1; minute <= 2; minute++) {
+                for (int i = 0; i < 100; i++) {
+                    sky.check(sky.space.poseOf(led).isEmpty() && sky.space.poseOf(moored).isEmpty(), "still a place");
+                }
+                sky.same(minute, logs.count("this led law is broken on purpose"), "times its law was said");
+                sky.same(minute, logs.count("this berth is broken on purpose"), "times its destination was said");
+                millis[0] += MINUTE;
+            }
+        } finally {
+            tripping = false;
+            SpaceServer.get().restartSpatial();
         }
         helper.succeed();
     }

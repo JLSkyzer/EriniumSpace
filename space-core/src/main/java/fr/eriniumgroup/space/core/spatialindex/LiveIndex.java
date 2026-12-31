@@ -317,7 +317,7 @@ public final class LiveIndex {
     /** @param what ce qu'il faut ranger de nouveau chaque fois qu'on demande une place */
     private void setAside(String what) {
         aside = true;
-        if (restless.pass(System.currentTimeMillis())) {
+        if (restless.pass(System.nanoTime() / 1_000_000)) {
             source.problem("asking where things are changes them without end (" + what + "): until the next tick, "
                     + "searches look at everything", null);
         }
@@ -357,7 +357,7 @@ public final class LiveIndex {
         try {
             return source.place(ref).orElse(null);
         } catch (RuntimeException e) {
-            if (failing.pass(System.currentTimeMillis())) {
+            if (failing.pass(System.nanoTime() / 1_000_000)) {
                 source.problem(ref + " cannot be sorted now", e);
             }
             return Place.NOWHERE;
