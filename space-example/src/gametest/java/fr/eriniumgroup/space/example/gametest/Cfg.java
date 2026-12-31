@@ -1,11 +1,9 @@
 package fr.eriniumgroup.space.example.gametest;
 
+import com.electronwill.nightconfig.core.CommentedConfig;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import net.minecraftforge.common.ForgeConfigSpec;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.fml.config.ConfigTracker;
 import net.minecraftforge.fml.config.ModConfig;
 
@@ -13,13 +11,12 @@ import net.minecraftforge.fml.config.ModConfig;
  * Les réglages que les essais de l'exemple changent, les siens ({@code ExampleConfig}) et ceux du moteur, qu'il ne peut
  * atteindre que par le fichier de réglages de Forge (l'exemple n'importe rien d'interne au moteur).
  *
- * <p>Même raison que {@code Settings} du moteur : Forge écrit chaque changement dans le fichier de réglages puis le relit, et une
- * relecture qui tombe entre deux changements d'un même tick redonne l'ancienne valeur. Chaque valeur voulue est donc reposée
- * à chaque tick tant qu'elle n'est pas rendue, et un essai attend {@link #settled()} (et un tick de plus) avant d'agir.
+ * <p>Tenus en mémoire, comme ceux du moteur ({@code Settings}) : écrits dans leur fichier, Forge le relirait sur un autre
+ * fil et remettrait l'ancienne valeur au milieu d'un tick.
  */
 public final class Cfg {
     private static final Map<ForgeConfigSpec.ConfigValue<?>, Object> WANTED = new LinkedHashMap<>();
-    private static boolean listening;
+    private static boolean detached;
 
     private Cfg() {
     }
@@ -46,9 +43,9 @@ public final class Cfg {
 
     /** Pose ce réglage et le garde posé jusqu'à {@link #release}. */
     public static <T> void hold(ForgeConfigSpec.ConfigValue<T> value, T wanted) {
+        detach();
         WANTED.put(value, wanted);
-        enforce();
-        listen();
+        value.set(wanted);
     }
 
     /** Rend ce réglage à sa valeur d'origine. */
@@ -61,23 +58,19 @@ public final class Cfg {
         return WANTED.entrySet().stream().allMatch(entry -> entry.getValue().equals(entry.getKey().get()));
     }
 
-    @SuppressWarnings("unchecked")
-    private static void enforce() {
-        WANTED.forEach((value, wanted) -> {
-            if (!wanted.equals(value.get())) {
-                ((ForgeConfigSpec.ConfigValue<Object>) value).set(wanted);
-            }
-        });
-    }
-
-    private static void listen() {
-        if (!listening) {
-            listening = true;
-            MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, false, TickEvent.ServerTickEvent.class, event -> {
-                if (event.phase == TickEvent.Phase.START) {
-                    enforce();
+    /** Remplace les fichiers du serveur, sous les réglages, par des tables en mémoire aux valeurs d'origine. */
+    private static void detach() {
+        if (!detached) {
+            detached = true;
+            for (ModConfig config : ConfigTracker.INSTANCE.configSets().get(ModConfig.Type.SERVER)) {
+                if (config.getModId().startsWith("eriniumspace")) {
+                    Object said = config.<ForgeConfigSpec>getSpec();
+                    ForgeConfigSpec spec = (ForgeConfigSpec) said;
+                    CommentedConfig memory = CommentedConfig.inMemory();
+                    spec.correct(memory);
+                    spec.setConfig(memory);
                 }
-            });
+            }
         }
     }
 }

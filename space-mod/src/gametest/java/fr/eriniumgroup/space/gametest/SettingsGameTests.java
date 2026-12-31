@@ -27,6 +27,9 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.motion.Ref;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +42,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -69,6 +73,30 @@ public final class SettingsGameTests {
         // Un essai tombé avant sa remise en place laisserait un astre réglé.
         space(helper).bodies().reset(MOON_BODY);
         space(helper).bodies().reset(SUN);
+    }
+
+    /**
+     * Un réglage d'essai garde sa valeur tant qu'un essai ne la change pas, même au milieu d'un tick, et le fichier de
+     * réglages du serveur n'est pas touché : Forge le relirait sur un autre fil et remettrait l'ancienne valeur.
+     */
+    @GameTest(template = "empty", batch = "settingsHeld")
+    public static void aHeldSettingNeverChangesByItself(GameTestHelper helper) throws IOException {
+        clear(helper);
+        Path file = server(helper).getWorldPath(new LevelResource("serverconfig"))
+                .resolve(EriniumSpace.ID + "-server.toml");
+        String before = Files.readString(file);
+        String lost = "";
+        for (int i = 1; i <= 400 && lost.isEmpty(); i++) {
+            Settings.hold(SpaceConfig.DOCK_REACH, i);
+            for (long end = System.nanoTime() + 2_000_000; System.nanoTime() < end && lost.isEmpty(); ) {
+                double read = SpaceConfig.DOCK_REACH.stored();
+                lost = read == i ? "" : "held at " + i + ", the setting reads " + read;
+            }
+        }
+        Settings.release(SpaceConfig.DOCK_REACH);
+        helper.assertTrue(lost.isEmpty(), lost);
+        helper.assertTrue(before.equals(Files.readString(file)), "the tests wrote the settings file of the server");
+        helper.succeed();
     }
 
     @GameTest(template = "empty", batch = "settingsWorld", timeoutTicks = 300)

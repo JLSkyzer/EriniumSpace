@@ -1,25 +1,19 @@
 package fr.eriniumgroup.space.gametest;
 
-import com.electronwill.nightconfig.core.io.WritingException;
+import com.electronwill.nightconfig.core.CommentedConfig;
 import fr.eriniumgroup.space.config.Setting;
 import fr.eriniumgroup.space.config.SettingOverrides;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.locks.LockSupport;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
 
 /**
- * Les réglages que les essais changent. Forge enregistre chaque changement dans le fichier de réglages, puis relit ce
- * fichier quand il change : une relecture qui tombe entre deux changements d'un même tick redonne l'ancienne valeur
- * (observé : joinDistance restée à sa valeur d'essai après la remise en place). Chaque valeur voulue est donc reposée à
- * chaque tick tant qu'elle n'est pas rendue.
+ * Les réglages que les essais changent, tenus en mémoire : le fichier de réglages n'est jamais écrit.
  *
- * <p>La relecture a son propre fil, et Forge réécrit le fichier qu'il lit à moitié écrit : une écriture des essais peut
- * tomber pendant la sienne et lever {@link WritingException}. Elle est alors refaite.
+ * <p>Écrit, il l'était à chaque changement, et Forge le relit alors sur un autre fil : une relecture en retard
+ * redonnait l'ancienne valeur au milieu d'un tick, et sa correction d'un fichier lu à moitié écrit modifiait la table
+ * que le serveur enregistrait ({@link java.util.ConcurrentModificationException}). Aucun mod n'écrit ce fichier en jeu.
  */
 public final class Settings {
     private static final List<Setting<?>> TOUCHED = List.of(SpaceConfig.MAX_REQUEST_BYTES, SpaceConfig.METEOR_MAX_ACTIVE,
@@ -63,7 +57,7 @@ public final class Settings {
             SpaceConfig.SOLAR_LAW, SpaceConfig.SOLAR_ACTIVITY, SpaceConfig.SOLAR_PERIOD, SpaceConfig.SOLAR_STARS,
             SpaceConfig.SOLAR_RADIATION_GAIN, SpaceConfig.SOLAR_TEMPERATURE, SpaceConfig.WEATHER_AXION);
     private static final Map<Setting<?>, Object> WANTED = new LinkedHashMap<>();
-    private static boolean listening;
+    private static boolean detached;
 
     private Settings() {
     }
@@ -72,69 +66,36 @@ public final class Settings {
     public static void reset() {
         WANTED.clear();
         SettingOverrides.forgetChanges();
-        TOUCHED.forEach(value -> WANTED.put(value, value.getDefault()));
-        enforce();
-        listen();
+        TOUCHED.forEach(Settings::release);
     }
 
     public static void hold(Setting<Double> value, double wanted) {
-        WANTED.put(value, wanted);
-        enforce();
-        listen();
+        hold(value, Double.valueOf(wanted));
     }
 
     /** Un réglage entier ou booléen. */
     public static <T> void hold(Setting<T> value, T wanted) {
+        detach();
         WANTED.put(value, wanted);
-        enforce();
-        listen();
+        value.set(wanted);
     }
 
     public static <T> void release(Setting<T> value) {
         hold(value, value.getDefault());
     }
 
-    /**
-     * Tous les réglages voulus sont en place. Un essai qui change un réglage attend ce point (et un tick de plus) avant d'agir :
-     * agir dans le tick même du changement, c'est risquer la relecture qui redonne l'ancienne valeur.
-     */
+    /** Tous les réglages voulus sont en place : rien d'autre que les essais ne les a changés. */
     public static boolean settled() {
         return WANTED.entrySet().stream().allMatch(entry -> entry.getValue().equals(entry.getKey().stored()));
     }
 
-    @SuppressWarnings("unchecked")
-    private static void enforce() {
-        WANTED.forEach((value, wanted) -> {
-            if (!wanted.equals(value.stored())) {
-                write((Setting<Object>) value, wanted);
-            }
-        });
-    }
-
-    /** Écrit un réglage, en recommençant tant que le fil de relecture tient le fichier (une seconde au plus). */
-    private static void write(Setting<Object> value, Object wanted) {
-        for (int attempt = 1; ; attempt++) {
-            try {
-                value.set(wanted);
-                return;
-            } catch (WritingException e) {
-                if (attempt >= 200) {
-                    throw e;
-                }
-                LockSupport.parkNanos(5_000_000);
-            }
-        }
-    }
-
-    private static void listen() {
-        if (!listening) {
-            listening = true;
-            MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, false, TickEvent.ServerTickEvent.class,
-                    event -> {
-                        if (event.phase == TickEvent.Phase.START) {
-                            enforce();
-                        }
-                    });
+    /** Remplace le fichier du serveur, sous les réglages, par une table en mémoire aux valeurs d'origine. */
+    private static void detach() {
+        if (!detached) {
+            detached = true;
+            CommentedConfig memory = CommentedConfig.inMemory();
+            SpaceConfig.SPEC.correct(memory);
+            SpaceConfig.SPEC.setConfig(memory);
         }
     }
 }
