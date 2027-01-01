@@ -325,6 +325,7 @@
   "eriniumspace.notice.data.plan_list": "cannot list the plans in %1$s: %2$s",
   "eriniumspace.notice.data.plan_name": "the file %1$s does not have the name of a plan: left alone (%2$s)",
   "eriniumspace.notice.data.plan_orphan": "the plan %1$s had no file: it is dropped from the list",
+  "eriniumspace.notice.data.refused": "%1$s: the disk refuses it: %2$s",
   "eriniumspace.notice.data.region": "region %1$s is unreadable and ignored: %2$s",
   "eriniumspace.notice.data.reserved_cells": "reserved cells %1$s are unreadable: %2$s",
   "eriniumspace.notice.data.row": "%1$s %2$s is unreadable and left as it is: %3$s",

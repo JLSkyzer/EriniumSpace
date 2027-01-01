@@ -23,6 +23,11 @@ public final class RecordBackend implements StorageBackend {
         return new RecordBackend(RecordStore.open(directory, hook));
     }
 
+    /** @param onProblem voir {@link #onProblem} ; il entend aussi ce qu'une ouverture a trouvé avant d'échouer */
+    public static RecordBackend open(Path directory, CommitHook hook, Consumer<Notice> onProblem) throws IOException {
+        return new RecordBackend(RecordStore.open(directory, hook, onProblem));
+    }
+
     @Override
     public Map<String, byte[]> read(String table, String shard) {
         return store.readShard(table, shard);

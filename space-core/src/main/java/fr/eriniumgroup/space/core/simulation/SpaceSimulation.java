@@ -6,6 +6,7 @@ import fr.eriniumgroup.space.core.persistence.UniverseState;
 import fr.eriniumgroup.space.core.mirror.BlockMirror;
 import fr.eriniumgroup.space.core.storage.Key;
 import fr.eriniumgroup.space.core.storage.CachedStore;
+import fr.eriniumgroup.space.core.storage.CommitHook;
 import fr.eriniumgroup.space.core.storage.RecordBackend;
 import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.StorageBackend;
@@ -282,8 +283,8 @@ public final class SpaceSimulation {
         if (!backups().contains(backup)) {
             throw new IllegalArgumentException("No backup named " + backup);
         }
-        RecordBackend files = RecordBackend.open(directory.resolve("backups").resolve(backup));
-        files.onProblem(problem -> onProblem.accept(Notice.of("data.backup", "backup %1$s: %2$s", backup, problem)));
+        RecordBackend files = RecordBackend.open(directory.resolve("backups").resolve(backup), CommitHook.NONE,
+                problem -> onProblem.accept(Notice.of("data.backup", "backup %1$s: %2$s", backup, problem)));
         return new BlockMirror(Records.direct(files));
     }
 

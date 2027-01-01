@@ -237,8 +237,10 @@ public final class ServiceGameTests {
         DockingGameTests.Said check = new DockingGameTests.Said(server, 4);
         try (Logs logs = new Logs()) {
             write(table.resolve("s_all.esr"), "not a shard at all");
-            check.run("space check");
+            // Une lecture ordinaire d'abord : le contrôle, lui, relit tout.
             SpaceServer.get().simulation().store().readShard("test_damaged", "all");
+            helper.assertTrue(logs.said(".corrupt-") == 1, "an ordinary read said it " + logs.said(".corrupt-") + " time(s)");
+            check.run("space check");
             check.run("space check");
             List<Path> aside;
             try (var files = Files.list(table)) {

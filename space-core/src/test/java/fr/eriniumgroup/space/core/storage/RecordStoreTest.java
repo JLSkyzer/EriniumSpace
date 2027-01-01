@@ -206,6 +206,64 @@ class RecordStoreTest {
         assertEquals(List.of(), late, "already said to another");
     }
 
+    /** La copie est faite, la réécriture échoue (disque plein) : il est dit quand même, et une seule fois à force d'essayer. */
+    @Test
+    void aDamagedFileIsSaidEvenIfItCannotBeWrittenBack() throws IOException {
+        RecordStore.open(dir).commit(new Transaction().put(NEAR, bytes("one")).put(FAR, bytes("two")));
+        boolean[] full = {true};
+        List<String> said = new ArrayList<>();
+        RecordStore store = RecordStore.open(dir, step -> {
+            if (full[0] && step.equals("salvage")) {
+                throw new IOException("disk full");
+            }
+        }, problem -> said.add(problem.text()));
+        damage(NEAR);
+        assertThrows(UncheckedIOException.class, () -> store.get(NEAR));
+        assertEquals(1, said.size(), "said while the disk is full: " + said);
+        assertThrows(UncheckedIOException.class, () -> store.get(NEAR));
+        assertEquals(1, aside().size(), "one copy is enough: " + aside());
+        assertEquals(1, said.size(), "said again: " + said);
+        String copy = aside().get(0).getFileName().toString();
+        assertTrue(said.get(0).contains(copy), said.toString());
+        List<String> checked = store.verify().stream().map(Object::toString).toList();
+        assertTrue(checked.stream().anyMatch(text -> text.contains(copy))
+                && checked.stream().anyMatch(text -> text.contains("disk full")), "the check: " + checked);
+
+        full[0] = false;
+        assertEquals(null, read(store, NEAR));
+        assertEquals("two", read(store, FAR));
+        assertEquals(1, aside().size(), "still one copy: " + aside());
+        assertEquals(1, said.size(), "said again once written back: " + said);
+        // Abîmé une autre fois, de la même façon : c'est un autre fichier perdu.
+        store.commit(new Transaction().put(NEAR, bytes("again")));
+        damage(NEAR);
+        assertEquals(null, read(store, NEAR));
+        assertEquals(2, said.size(), "damaged a second time: " + said);
+        assertEquals(2, aside().size(), "damaged a second time: " + aside());
+    }
+
+    /** Ce que l'ouverture a trouvé se dit même si elle échoue ensuite : après elle, plus personne ne le saurait. */
+    @Test
+    void whatIsFoundWhileOpeningIsSaidEvenIfItThenFails() throws IOException {
+        RecordStore.open(dir).commit(new Transaction().put(NEAR, bytes("one")).put(FAR, bytes("two")));
+        RecordStore cut = RecordStore.open(dir, step -> {
+            if (step.equals("shard:0")) {
+                throw new IOException("power cut");
+            }
+        });
+        assertThrows(UncheckedIOException.class, () -> cut.commit(
+                new Transaction().put(NEAR, bytes("new one")).put(FAR, bytes("new two"))));
+        damage(NEAR);
+        List<String> said = new ArrayList<>();
+        assertThrows(IOException.class, () -> RecordStore.open(dir, step -> {
+            if (step.equals("salvage")) {
+                throw new IOException("disk full");
+            }
+        }, problem -> said.add(problem.text())));
+        assertEquals(1, said.size(), "said by an opening that failed: " + said);
+        assertTrue(said.get(0).contains(aside().get(0).getFileName().toString()), said.toString());
+    }
+
     /** Ce que le contrôle rend : chaque fichier mis de côté, une fois, par cette ouverture ou une autre, tant qu'il est là. */
     @Test
     void theCheckNamesWhatIsSetAsideUntilItIsRemoved() throws IOException {

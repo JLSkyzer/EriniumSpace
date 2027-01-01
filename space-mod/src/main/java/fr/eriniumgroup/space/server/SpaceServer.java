@@ -24,6 +24,7 @@ import fr.eriniumgroup.space.core.dimensions.DimensionRegistry;
 import fr.eriniumgroup.space.core.sectors.WorkBudget;
 import fr.eriniumgroup.space.core.simulation.LiveUniverse;
 import fr.eriniumgroup.space.core.simulation.SpaceSimulation;
+import fr.eriniumgroup.space.core.storage.CommitHook;
 import fr.eriniumgroup.space.core.storage.RecordBackend;
 import fr.eriniumgroup.space.core.storage.Records;
 import fr.eriniumgroup.space.core.storage.StorageBackend;
@@ -1095,9 +1096,7 @@ public final class SpaceServer {
             Id id = Id.parse(chosen);
             if (Registrations.isFiles(id)) {
                 try {
-                    RecordBackend files = RecordBackend.open(directory.resolve("data"));
-                    files.onProblem(Events::damaged);
-                    return files;
+                    return RecordBackend.open(directory.resolve("data"), CommitHook.NONE, Events::damaged);
                 } catch (IOException | RuntimeException e) {
                     EriniumSpace.LOGGER.error("Space features are off: cannot open {}", directory, e);
                     return null;

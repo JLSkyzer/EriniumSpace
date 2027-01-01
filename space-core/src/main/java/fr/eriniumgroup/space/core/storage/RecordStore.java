@@ -14,6 +14,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +41,8 @@ public final class RecordStore implements Records {
     private final List<Notice> problems = new ArrayList<>();
     /** Chaque fichier mis de côté, et ce qu'il y a à en dire. */
     private final Map<Path, Notice> setAside = new ConcurrentSkipListMap<>();
+    /** La copie de chaque fichier abîmé qui n'a pas encore pu être réécrit. */
+    private final Map<Path, Path> copies = new HashMap<>();
     /** À qui dire un problème, et combien ont déjà été dits. */
     private Consumer<Notice> onProblem;
     private int told;
@@ -53,12 +56,17 @@ public final class RecordStore implements Records {
     }
 
     public static RecordStore open(Path root) throws IOException {
-        return open(root, step -> {
-        });
+        return open(root, CommitHook.NONE);
     }
 
     public static RecordStore open(Path root, CommitHook hook) throws IOException {
+        return open(root, hook, null);
+    }
+
+    /** @param onProblem voir {@link #onProblem}, ou nul ; il entend aussi ce qu'une ouverture a trouvé avant d'échouer */
+    public static RecordStore open(Path root, CommitHook hook, Consumer<Notice> onProblem) throws IOException {
         RecordStore store = new RecordStore(root, hook);
+        store.onProblem = onProblem;
         store.sweep();
         store.recover();
         return store;
@@ -150,17 +158,26 @@ public final class RecordStore implements Records {
     /**
      * Relit tous les fichiers.
      *
-     * @return ce qu'il y a à dire de chaque fichier abîmé qui est encore là, trouvé maintenant ou avant
+     * @return ce qu'il y a à dire de chaque fichier abîmé qui est encore là, trouvé maintenant ou avant, et de chaque fichier
+     *         que le disque refuse de lire ou de réécrire
      */
     public synchronized List<Notice> verify() {
+        List<Notice> refused = new ArrayList<>();
         for (String table : tables()) {
             for (String shard : shards(table)) {
-                readShard(table, shard);
+                try {
+                    readShard(table, shard);
+                } catch (UncheckedIOException e) {
+                    refused.add(Notice.of("data.refused", "%1$s: the disk refuses it: %2$s",
+                            root.relativize(file(table, shard)), e.getCause()));
+                }
             }
         }
         // Ceux que quelqu'un a retirés ne comptent plus.
         damaged();
-        return List.copyOf(setAside.values());
+        List<Notice> found = new ArrayList<>(setAside.values());
+        found.addAll(refused);
+        return found;
     }
 
     /** Copie datée du dossier. La copie tient le verrou : aucune écriture n'y est à moitié faite. */
@@ -249,15 +266,25 @@ public final class RecordStore implements Records {
         ShardCodec.Decoded decoded = ShardCodec.decode(content);
         if (decoded.damaged() != null) {
             // Copié de côté, pas déplacé : si la réécriture échoue, l'original reste là et sera retraité.
-            Path aside = asideName(file);
-            DurableFiles.replace(aside, content);
-            setAside.put(aside, left(aside));
+            if (!copied(file, content)) {
+                Path aside = asideName(file);
+                DurableFiles.replace(aside, content);
+                copies.put(file, aside);
+                // Dit avant de réécrire : un disque plein le tairait.
+                report(aside, Notice.of("data.file", "%1$s: %2$s; original kept as %3$s, %4$s record(s) recovered",
+                        root.relativize(file), decoded.damaged(), aside.getFileName(), decoded.records().size()));
+            }
             hook.at("salvage");
             write(file, decoded.records());
-            report(aside, Notice.of("data.file", "%1$s: %2$s; original kept as %3$s, %4$s record(s) recovered",
-                    root.relativize(file), decoded.damaged(), aside.getFileName(), decoded.records().size()));
+            copies.remove(file);
         }
         return decoded.records();
+    }
+
+    /** Vrai si une réécriture ratée a déjà laissé une copie de ce même contenu : une seule suffit. */
+    private boolean copied(Path file, byte[] content) throws IOException {
+        Path aside = copies.get(file);
+        return aside != null && Files.exists(aside) && Arrays.equals(Files.readAllBytes(aside), content);
     }
 
     /** Ce qu'on dit d'un fichier mis de côté sans savoir ce qui en a été repris : il l'a été avant cette ouverture. */
