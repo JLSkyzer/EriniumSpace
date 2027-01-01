@@ -44,6 +44,8 @@ final class TestDrone implements PilotableBody {
     static final Map<UUID, TestDrone> CRAFTS = new HashMap<>();
     /** Les corps déjà faits que les fournisseurs donnent à ces véhicules, au lieu d'en faire un. */
     static final Map<UUID, TestDrone> GIVEN = new HashMap<>();
+    /** Combien de fois on a demandé son rang au fournisseur de {@link #KEPT}. */
+    static int ranked;
 
     WorldPos location;
     /** Ce qu'il dit de lui, {@code null} s'il n'en dit rien. */
@@ -132,6 +134,12 @@ final class TestDrone implements PilotableBody {
             @Override
             public boolean persistent() {
                 return lasting;
+            }
+
+            @Override
+            public int priority() {
+                ranked += id.equals(KEPT) ? 1 : 0;
+                return 0;
             }
 
             @Override

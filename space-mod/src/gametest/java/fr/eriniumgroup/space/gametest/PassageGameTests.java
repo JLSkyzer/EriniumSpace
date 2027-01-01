@@ -123,8 +123,11 @@ public final class PassageGameTests {
                         && "conducteur".equals(trip.seat(pilot[0])), "the pilot is in "
                         + pilot[0].level().dimension().location() + " on " + trip.seat(pilot[0])))
                 .thenIdle(5)
-                // Un engin que Minecraft cache le temps que son chunk voisin se charge n'est pas perdu : on attend qu'il se montre.
+                // Un engin que Minecraft cache le temps que son chunk voisin se charge n'est pas perdu : on attend qu'il se montre,
+                // et de même de qui est debout dessus.
                 .thenWaitUntil(trip::oneCopy)
+                .thenWaitUntil(() -> helper.assertTrue(trip.zone.getEntity(standing[0].getUUID()) != null,
+                        "the one standing on it was left in " + trip.whereIs(standing[0])))
                 .thenExecute(() -> {
                     Assembly craft = trip.assembly();
                     helper.assertTrue(craft.id().equals(trip.key), "another craft: " + craft.id());

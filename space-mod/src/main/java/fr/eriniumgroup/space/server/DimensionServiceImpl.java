@@ -683,6 +683,7 @@ final class DimensionServiceImpl implements DimensionService {
         // Ses prises de chunks s'en vont avec lui : leurs billets étaient dans le dossier qu'on vient de mettre de côté.
         space.holds().releaseWorld(record.key());
         space.regions().removed(record.key());
+        space.vessels().worldRemoved(record.key());
         durably(() -> registry().put(registry().get(record.key()).orElse(record).withPhase(Phase.REMOVED)));
     }
 

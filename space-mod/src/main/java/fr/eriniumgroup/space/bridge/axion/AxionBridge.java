@@ -47,6 +47,9 @@ public final class AxionBridge {
     private static Boolean environmentCompatible;
     private static volatile boolean withoutEnvironment;
 
+    /** Le fournisseur des corps qu'AxionEngine donne. */
+    public static final Id BODIES = new Id(EriniumSpace.ID, "axion");
+
     private AxionBridge() {
     }
 

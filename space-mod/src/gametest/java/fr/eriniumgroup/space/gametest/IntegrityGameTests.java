@@ -68,6 +68,7 @@ import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.view.ViewSync;
+import fr.eriniumgroup.space.server.Fleets;
 import fr.eriniumgroup.space.server.SpaceServer;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -487,6 +488,7 @@ public final class IntegrityGameTests {
                     EriniumSpace.LOGGER.debug("already gone", e);
                 }
             }
+            Fleets.zoneEmptied();
             PROFILES.clear();
             Settings.reset();
         }
@@ -774,6 +776,32 @@ public final class IntegrityGameTests {
                 site.same(1, logs.said("damage.maxChain"), "times their number was said to be too great");
                 site.same(0, logs.said("damage.maxDepth"), "times the depth was said to be too great");
             }
+        });
+    }
+
+    /** Un coup donné au fond des autres détruit une chose : ce que les mods entraînent en l'apprenant n'est plus au fond. */
+    @GameTest(template = "empty", batch = "integrity_deep_chain")
+    public static void whatADeepHitSetsOffIsNotInsideIt(GameTestHelper helper) {
+        on(helper, "deep_chain", site -> {
+            SpaceServer.get().restartSpatial();
+            Settings.hold(SpaceConfig.DAMAGE_MAX_DEPTH, 2);
+            List<Ref> mines = mines(site, 9);
+            FIRST.put(mines.get(0), hit -> {
+                site.hit(mines.get(1), 1);
+                return hit;
+            });
+            FIRST.put(mines.get(1), hit -> {
+                site.same(Status.DESTROYED, site.hit(mines.get(2), 100).status(), "the deepest hit");
+                return hit;
+            });
+            site.listen(SpaceDestroyedEvent.class, event -> {
+                int next = mines.indexOf(event.target()) + 1;
+                if (next > 0 && next < mines.size()) {
+                    site.hit(mines.get(next), 100);
+                }
+            });
+            site.hit(mines.get(0), 1);
+            site.same(2L, standing(site, mines), "mines left by a chain that the deepest hit set off");
         });
     }
 

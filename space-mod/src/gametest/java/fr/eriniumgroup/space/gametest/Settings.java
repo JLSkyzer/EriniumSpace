@@ -24,7 +24,7 @@ public final class Settings {
             SpaceConfig.SPLIT_DISTANCE, SpaceConfig.RECENTER_RADIUS, SpaceConfig.RECENTER_HEIGHT,
             SpaceConfig.HOLD_UNMANNED, SpaceConfig.PRELOAD_SECONDS, SpaceConfig.PRELOAD_BLOCKS,
             SpaceConfig.TRAJECTORY_LOADING, SpaceConfig.TRAJECTORY_TICKS,
-            SpaceConfig.DOCK_REACH, SpaceConfig.CLOCK_TICKS, SpaceConfig.WEATHER_TICKS,
+            SpaceConfig.DOCK_REACH, SpaceConfig.BODY_SEARCH_TICKS, SpaceConfig.CLOCK_TICKS, SpaceConfig.WEATHER_TICKS,
             SpaceConfig.SLEEP_SKIPS_CLOCKED_NIGHTS, SpaceConfig.MAX_CREATED, SpaceConfig.MAX_LOADED,
             SpaceConfig.UNLOAD_IDLE_SECONDS, SpaceConfig.SURFACE_PREPARE_FACTOR, SpaceConfig.SURFACE_WATCH_TICKS,
             SpaceConfig.SURFACE_RETRY_SECONDS, SpaceConfig.SURFACE_EVICT_WHEN_FULL, SpaceConfig.SURFACE_EVICT_GRACE_SECONDS,

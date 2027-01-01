@@ -25,8 +25,6 @@ import org.joml.Quaternionf;
 
 /** Le corps que le moteur donne aux véhicules dont le type nomme une definition d'AxionEngine. */
 final class AxionBodyProvider implements VesselBodyProvider {
-    private static final Id ID = new Id(EriniumSpace.ID, "axion");
-
     private final Function<Vessel, Optional<Id>> definitions;
     private final Function<UUID, Pose> poses;
     /** Les véhicules dont le refus est déjà au journal : on réessaie sans le redire. */
@@ -49,7 +47,7 @@ final class AxionBodyProvider implements VesselBodyProvider {
 
     @Override
     public Id id() {
-        return ID;
+        return AxionBridge.BODIES;
     }
 
     @Override
@@ -89,7 +87,10 @@ final class AxionBodyProvider implements VesselBodyProvider {
         if (!AxionBridge.ready()) {
             return Optional.empty();
         }
-        return vessel.bodyKey().flatMap(key -> AxionApi.get().assemblies().byId(key))
+        // D'abord celui qui est dans le monde où on le sait : après un arrêt brutal, un autre en a peut-être un second.
+        return vessel.bodyKey().flatMap(key -> Optional.ofNullable(level.getEntity(key))
+                        .flatMap(AxionApi.get().assemblies()::byEntity)
+                        .or(() -> AxionApi.get().assemblies().byId(key)))
                 .filter(Assembly::isValid)
                 .map(craft -> body(craft, vessel.id()));
     }

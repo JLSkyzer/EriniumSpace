@@ -308,9 +308,19 @@ public interface VesselService {
      * s'il est chargé, sinon quand il le sera. Le véhicule est alors là où est ce corps, que quelqu'un a pu mener ailleurs, et
      * ceux qui y sont assis sont jugés comme s'ils y montaient : de l'équipage s'ils en ont le droit, relevés sinon. Il reçoit
      * un corps neuf si le sien est détruit, n'était pas de ceux qui durent, a été pris par un autre véhicule, ou ne se retrouve
-     * pas à sa dernière place.
+     * pas à sa dernière place une fois celle-ci chargée depuis {@code vessels.bodySearchTicks} ticks. Une réparation qui attend
+     * son corps survit à un redémarrage.
      *
-     * <p>Un corps introuvable est remplacé par un neuf. L'ancien, s'il reparaît, est immobilisé, jamais retiré.
+     * <p><strong>Un monde ou un fournisseur de corps qui n'est plus là.</strong> Le corps qui en dépend ne reviendra pas : un
+     * neuf le remplace, d'une épave comme d'un véhicule sain. Le moteur distingue « disparu » de « pas encore là » ainsi. Un
+     * monde créé par {@code DimensionService} et fermé se rouvrira : on l'attend, aussi longtemps qu'il le faut. De même du
+     * fournisseur du moteur, tant qu'AxionEngine manque. Tout autre monde qui n'est pas ouvert, et tout fournisseur qu'aucun mod
+     * n'a déclaré ({@code RegisterSpaceEvent}, avant que le serveur ne commence), est tenu pour disparu s'il n'est toujours pas
+     * là au bout de {@code vessels.bodySearchTicks} ticks : un mod qui ouvre ses mondes un peu après le démarrage a ce temps
+     * pour le faire.
+     *
+     * <p>Un corps introuvable ({@link Vessel#bodyMissing}) est remplacé par un neuf. L'ancien, s'il reparaît, est immobilisé,
+     * jamais retiré.
      *
      * <p>S'il a des points ({@code IntegrityService}), ses composants vitaux qui n'en avaient plus les retrouvent tous :
      * sans cela, le premier coup en referait une épave. Les autres restent comme ils sont.
@@ -339,14 +349,24 @@ public interface VesselService {
     Vessel wreck(UUID id);
 
     /**
-     * Comme {@link #wreck}, d'un véhicule dont le corps n'est plus : le fournisseur de corps d'un mod l'appelle quand le sien
-     * est détruit, et le moteur pour ceux d'AxionEngine. {@link #repair} en fait alors un neuf, sans chercher l'ancien. Vaut
-     * aussi pour le corps qu'une épave avait laissé dans le monde.
+     * Un corps est détruit : le véhicule à qui il est devient une épave, comme par {@link #wreck}, et {@link #repair} lui en
+     * fera un neuf sans chercher l'ancien. Le fournisseur de corps d'un mod l'appelle pour les siens, le moteur pour ceux
+     * d'AxionEngine. Vaut aussi pour le corps qu'une épave a laissé dans le monde, même une fois sa fiche retirée : il n'occupe
+     * plus sa place.
      *
-     * @param id le véhicule
-     * @return le véhicule
+     * <p>Un corps peut survivre à sa fiche ou passer à un autre véhicule : sa clé dit duquel on parle. Si ce n'est plus celui de
+     * ce véhicule, ou si le véhicule n'existe plus, aucun véhicule ne change, et rien n'est levé.
+     *
+     * <pre>{@code
+     * // Chez le mod, quand un de ses engins meurt :
+     * space.vessels().bodyDestroyed(craft.madeFor, craft.key().orElse(null));
+     * }</pre>
+     *
+     * @param id  le véhicule pour lequel ce corps a été fait
+     * @param key ce que le corps disait de lui ({@link VesselBody#key}), {@code null} s'il n'en disait rien
+     * @return vrai si c'était le corps de ce véhicule, ou celui que son épave avait laissé
      */
-    Vessel bodyDestroyed(UUID id);
+    boolean bodyDestroyed(UUID id, @Nullable UUID key);
 
     /**
      * {@return le résultat de l'amarrage des deux véhicules par leurs corps} Ne vérifie aucun droit.

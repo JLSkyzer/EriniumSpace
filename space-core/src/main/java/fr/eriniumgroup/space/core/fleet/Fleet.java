@@ -40,11 +40,16 @@ public final class Fleet {
     private static final String TABLE = "fleet";
     /** Les corps de véhicules retirés : reparus plus tard, ils sont à retirer. Un enregistrement vide par corps. */
     private static final String ABANDONED = "fleet_abandoned";
-    private static final String REPLACED = "fleet_replaced";
+    /** Les corps que plus aucun véhicule n'a, et que le moteur n'efface pas. */
+    private static final String STRAYS = "fleet_strays";
     /** Les passages d'un monde à l'autre pas encore terminés. */
     private static final String PASSAGES = "fleet_passages";
     private static final String CONVOYS = "fleet_convoys";
     private static final int FORMAT = 1;
+    /** À qui est le corps d'un lien : au véhicule, à lui-même, ou à reprendre. */
+    private static final int OWN = 0;
+    private static final int WRECK = 1;
+    private static final int CLAIMED = 2;
 
     /** Ce que l'enregistrement demande aux types déclarés. */
     public interface SaveRules {
@@ -62,7 +67,7 @@ public final class Fleet {
     private final Map<UUID, FleetVessel> vessels = new LinkedHashMap<>();
     private final Map<UUID, UUID> aboard = new HashMap<>();
     private final Set<UUID> abandoned = new HashSet<>();
-    private final Set<UUID> replaced = new HashSet<>();
+    private final Map<UUID, Stray> strays = new HashMap<>();
     private final Map<UUID, Passage> passages = new HashMap<>();
     /** Les passages dont un lieu est écrit sous une clé qu'on ne sait pas lire. */
     private final Set<UUID> vague = new HashSet<>();
@@ -87,8 +92,13 @@ public final class Fleet {
                 }
             });
         }
-        read(ABANDONED, abandoned);
-        read(REPLACED, replaced);
+        for (String shard : store.shards(ABANDONED)) {
+            store.readShard(ABANDONED, shard).keySet().forEach(id -> body(ABANDONED, id, () -> abandoned.add(UUID.fromString(id))));
+        }
+        for (String shard : store.shards(STRAYS)) {
+            store.readShard(STRAYS, shard).forEach((id, bytes) -> body(STRAYS, id, () -> strays.put(UUID.fromString(id),
+                    Wire.read(bytes, in -> new Stray(Wire.worldPos(in), in.readBoolean() ? Wire.id(in) : null)))));
+        }
         for (String shard : store.shards(PASSAGES)) {
             store.readShard(PASSAGES, shard).forEach((id, bytes) -> {
                 try {
@@ -253,40 +263,83 @@ public final class Fleet {
         return new Key(PASSAGES, id.toString().substring(0, 1), id.toString());
     }
 
-    /** Un jeu de clés de corps : une table dont seules les clés comptent. */
-    private void read(String table, Set<UUID> keys) {
-        for (String shard : store.shards(table)) {
-            store.readShard(table, shard).keySet().forEach(id -> {
-                try {
-                    keys.add(UUID.fromString(id));
-                } catch (IllegalArgumentException e) {
-                    problems.add(Notice.of("data.body", "body %1$s of %2$s is unreadable and ignored", id, table));
-                }
-            });
+    private interface BodyReading {
+        void run() throws IOException;
+    }
+
+    /** Lit ce qui est gardé d'un corps ; ce qui ne se lit pas est signalé et ignoré. */
+    private void body(String table, String id, BodyReading reading) {
+        try {
+            reading.run();
+        } catch (IOException | RuntimeException e) {
+            problems.add(Notice.of("data.body", "body %1$s of %2$s is unreadable and ignored", id, table));
         }
     }
 
-    /**
-     * {@return {@code true} si ce corps n'est plus celui d'un véhicule qui, lui, existe toujours : remplacé par une
-     * réparation ou déclaré perdu par un mod}
-     *
-     * @param body ce par quoi le corps se reconnaît
-     */
-    public boolean replaced(UUID body) {
-        return replaced.contains(body);
+    private static Key bodyKey(String table, UUID body) {
+        return new Key(table, body.toString().substring(0, 1), body.toString());
     }
 
     /**
-     * Retient qu'un corps n'est plus celui de son véhicule : s'il reparaît, on ne le reprend pas.
+     * {@return les corps que plus aucun véhicule n'a et qui restent dans les mondes, par ce par quoi ils se reconnaissent
+     * ({@link Embodiment#handle})} Celui qu'une épave connaît encore n'y est pas : sa fiche le dit.
+     */
+    public Map<UUID, Stray> strays() {
+        return Map.copyOf(strays);
+    }
+
+    public Optional<Stray> stray(UUID body) {
+        return Optional.ofNullable(strays.get(body));
+    }
+
+    /**
+     * Retient un corps que plus aucun véhicule n'a, ou ce qu'il devient. Le jour où la fiche d'un véhicule le nomme de nouveau,
+     * il n'y est plus.
      *
      * @param body ce par quoi il se reconnaît
      */
-    public void replace(UUID body) {
-        if (replaced.add(body)) {
-            store.onRollback(() -> replaced.remove(body));
-            store.commit(new Transaction()
-                    .put(new Key(REPLACED, body.toString().substring(0, 1), body.toString()), new byte[0]));
+    public void putAside(UUID body, Stray stray) {
+        if (stray.equals(strays.get(body))) {
+            return;
         }
+        rememberStray(body);
+        strays.put(body, stray);
+        store.commit(new Transaction().put(bodyKey(STRAYS, body), Wire.bytes(out -> {
+            Wire.worldPos(out, stray.at());
+            out.writeBoolean(stray.heldBy() != null);
+            if (stray.heldBy() != null) {
+                Wire.id(out, stray.heldBy());
+            }
+        })));
+    }
+
+    /** Ce corps n'est plus dans aucun monde. Sans effet s'il n'est pas de ceux que plus aucun véhicule n'a. */
+    public void forget(UUID body) {
+        if (strays.containsKey(body)) {
+            rememberStray(body);
+            strays.remove(body);
+            store.commit(new Transaction().remove(bodyKey(STRAYS, body)));
+        }
+    }
+
+    /** Ce monde n'est plus : les corps que plus aucun véhicule n'a et qui y étaient s'en vont avec lui. */
+    public void forgetWorld(Id dimension) {
+        strays().forEach((body, stray) -> {
+            if (stray.at().dimension().equals(dimension)) {
+                forget(body);
+            }
+        });
+    }
+
+    private void rememberStray(UUID body) {
+        Stray before = strays.get(body);
+        store.onRollback(() -> {
+            if (before == null) {
+                strays.remove(body);
+            } else {
+                strays.put(body, before);
+            }
+        });
     }
 
     /** Vrai si ce corps est celui d'un véhicule retiré. */
@@ -364,11 +417,13 @@ public final class Fleet {
         if (vessel != null) {
             vessel.crew().forEach(member -> aboard.remove(member.entity()));
             Transaction changes = new Transaction().remove(key(id));
-            // Celui d'une épave est à lui-même : il ne s'en va pas avec elle.
-            UUID body = vessel.bodyLink().filter(link -> !link.wrecked()).map(Embodiment::key).orElse(null);
-            if (body != null && abandoned.add(body)) {
-                store.onRollback(() -> abandoned.remove(body));
-                changes.put(new Key(ABANDONED, body.toString().substring(0, 1), body.toString()), new byte[0]);
+            Embodiment link = vessel.embodiment();
+            if (link != null && link.leftBehind()) {
+                // Celui d'une épave est à lui-même : il ne s'en va pas avec elle.
+                putAside(link.handle(id), new Stray(link.at(), null));
+            } else if (link != null && !link.wrecked() && link.key() != null && abandoned.add(link.key())) {
+                store.onRollback(() -> abandoned.remove(link.key()));
+                changes.put(bodyKey(ABANDONED, link.key()), new byte[0]);
             }
             store.commit(changes);
             onChange.accept(id);
@@ -427,10 +482,20 @@ public final class Fleet {
 
     private FleetVessel write(FleetVessel vessel) {
         store.commit(new Transaction().put(key(vessel.id()), Wire.bytes(out -> encode(out, vessel))));
+        vessel.bodyLink().flatMap(Embodiment::keyIfAny).ifPresent(this::owned);
         remember(vessel.id());
         index(vessel);
         onChange.accept(vessel.id());
         return vessel;
+    }
+
+    /** Un véhicule a ce corps, d'où qu'il le tienne : il n'est plus de ceux que personne n'a, ni de ceux à retirer. */
+    private void owned(UUID body) {
+        forget(body);
+        if (abandoned.remove(body)) {
+            store.onRollback(() -> abandoned.add(body));
+            store.commit(new Transaction().remove(bodyKey(ABANDONED, body)));
+        }
     }
 
     /** Si le lot en cours est abandonné, ce véhicule et ses équipiers reviennent à ce qu'ils sont maintenant. */
@@ -527,7 +592,7 @@ public final class Fleet {
                 Wire.uuid(out, body.key());
             }
             Wire.worldPos(out, body.at());
-            out.writeBoolean(body.wrecked());
+            out.writeByte(body.wrecked() ? WRECK : body.claimed() ? CLAIMED : OWN);
         }
     }
 
@@ -594,8 +659,18 @@ public final class Fleet {
         for (int i = in.readInt(); i > 0; i--) {
             attachments.put(Wire.id(in), Wire.data(in));
         }
-        Embodiment body = in.available() == 0 ? null : new Embodiment(Wire.id(in),
-                in.readBoolean() ? Wire.uuid(in) : null, Wire.worldPos(in), in.readBoolean());
+        Embodiment body = in.available() == 0 ? null : embodiment(in);
         return new FleetVessel(id, type, owner, name, state, crew, data, attachments, kept, body);
+    }
+
+    private static Embodiment embodiment(DataInputStream in) throws IOException {
+        Id provider = Wire.id(in);
+        UUID key = in.readBoolean() ? Wire.uuid(in) : null;
+        WorldPos at = Wire.worldPos(in);
+        int tie = in.readByte();
+        if (tie < OWN || tie > CLAIMED) {
+            throw new IOException("unknown body link " + tie);
+        }
+        return new Embodiment(provider, key, at, tie == WRECK, tie == CLAIMED);
     }
 }

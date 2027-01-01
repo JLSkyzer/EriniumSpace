@@ -34,14 +34,15 @@ final class AxionLifecycle implements AssemblyListener {
         note(assembly, () -> {
             UUID key = assembly.id();
             WorldPos at = AxionBody.locate(assembly);
+            boolean loaded = cause == Cause.LOADED;
             seen.add(reader -> {
-                reader.changes().moved(key, at);
+                reader.changes().moved(key, at, loaded);
                 // Sa marque est posée après son apparition : elle se lit maintenant.
                 if (assembly.isValid()) {
                     Optional<UUID> vessel = AxionBody.mark(assembly);
                     reader.changes().appeared(
                             new AxionBody(assembly, () -> vessel.map(reader.poses()).orElse(null),
-                                    pose -> vessel.ifPresent(id -> reader.relocate().accept(id, pose))), vessel);
+                                    pose -> vessel.ifPresent(id -> reader.relocate().accept(id, pose))), vessel, loaded);
                 }
             });
         });

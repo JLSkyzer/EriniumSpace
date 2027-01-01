@@ -815,7 +815,8 @@ Relecture, tour 2 :
 - **Une épave garde le lien vers son engin** sans le tenir ni le mener : il est libre, le reste après un rechargement, et `repair` le
   reprend, chargé ou non. Un corps neuf seulement s'il n'en reste pas. Ni l'un ni l'autre ne retire l'engin : retirer la fiche
   d'une épave le laisse là. Le lien `eriniumspace:none` ne dit plus que « il n'en reste rien ».
-- **Ajout public** : `VesselService.bodyDestroyed`, pour le fournisseur de corps d'un mod dont le corps est détruit. `wreck` ne dit
+- **Ajout public** : `VesselService.bodyDestroyed` (véhicule et clé du corps depuis le tour 3), pour le fournisseur de corps d'un
+  mod dont le corps est détruit. `wreck` ne dit
   plus que « perdu » : sans cette différence, `repair` chercherait pendant quelques secondes un corps qui n'est plus.
 - **Le véhicule réparé est là où est son engin**, que quelqu'un a pu mener ailleurs : posé, ou à la dérive dans la zone de vol. Qui y
   est assis est jugé comme s'il y montait.
@@ -829,3 +830,19 @@ Relecture, tour 2 :
   l'autre. Mesuré le 01/01 sur le mini PC : 10 000 coups qui se répondent en 0,16 à 0,65 s, 1 000 destructions à la suite en 0,05 à
   0,11 s.
 - **Un composant absent du plan ne se recharge pas**, et les plans des choses abîmées sont relus une fois au démarrage.
+
+Relecture, tour 3 :
+
+- **Les engins que plus aucune fiche ne tient sont notés** (`Fleet.strays`, clé → place et ce qui les retient) : ceux d'une épave
+  dont la fiche est retirée, libres ; les remplacés et les douteux, immobilisés. Leur place compte parmi les cases prises de la zone
+  de vol. Ils sortent du registre repris par un véhicule, détruits, ou partis avec leur monde.
+- **Le moteur n'efface plus qu'un engin** : celui d'un véhicule sain dont la fiche est retirée (`abandoned`). Tout autre doute le
+  retient. « Un second engin du même véhicule » n'est donc plus retiré.
+- **`bodyDestroyed(véhicule, clé)`** ne touche que le véhicule à qui ce corps est encore.
+- **La réparation en attente est écrite avec le lien.** Un monde ou un fournisseur disparu vaut « il n'en reste aucun », au bout de
+  `vessels.bodySearchTicks` (100, réglage neuf) ; un monde créé par le moteur et fermé, ou le fournisseur d'AxionEngine, s'attend
+  sans fin.
+- **La file des événements d'après se vide à la sortie du premier coup** : `ComponentBrokenEvent` d'un coup donné au milieu d'un autre
+  vient donc après sa destruction.
+- **Un engin d'AxionEngine laissé par une épave n'est plus cherché** : il se signale en revenant. Celui d'un mod l'est toujours, rien
+  ne dit son retour.

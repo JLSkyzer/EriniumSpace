@@ -354,28 +354,113 @@ class FleetTest {
         assertTrue(again.all().isEmpty());
     }
 
+    private static final Id HELD = Id.parse("t:held");
+
     @Test
-    void theBodyOfARemovedWreckIsLeftAlone() throws IOException {
-        Fleet fleet = new Fleet(store(), rules(0));
-        FleetVessel wreck = fleet.add(ship(ALICE, parked()).withBody(link(true)), -1);
-        fleet.remove(wreck.id());
+    void theBodyOfARemovedWreckStaysAndItsPlaceIsKnown() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        Embodiment unkeyed = new Embodiment(Id.parse("t:other"), null, link(true).at(), true);
+        FleetVessel keyed = fleet.add(ship(ALICE, parked()).withBody(link(true)), -1);
+        FleetVessel bare = fleet.add(ship(ALICE, parked()).withBody(unkeyed), -1);
+        FleetVessel empty = fleet.add(ship(ALICE, parked()).withBody(Embodiment.NOTHING_LEFT), -1);
+        assertEquals(Map.of(), fleet.strays(), "a wreck still knows its craft");
+        List.of(keyed, bare, empty).forEach(wreck -> fleet.remove(wreck.id()));
         assertFalse(fleet.abandoned(link(true).key()), "the craft of a removed wreck is one to remove");
+        // Un corps sans clé se reconnaît à son véhicule.
+        Map<UUID, Stray> left = Map.of(link(true).key(), new Stray(link(true).at(), null), bare.id(),
+                new Stray(unkeyed.at(), null));
+        assertEquals(left, fleet.strays());
+        store.flush();
+        Fleet again = new Fleet(store(), rules(0));
+        assertEquals(left, again.strays(), "after a restart");
+        assertEquals(List.of(), again.problems());
     }
 
     @Test
-    void aReplacedBodyIsRememberedApartFromAbandonedOnes() throws IOException {
+    void aBodyPutAsideIsRememberedUntilItIsDestroyed() throws IOException {
         CachedStore store = store();
         Fleet fleet = new Fleet(store, rules(0));
         UUID key = link(false).key();
-        assertFalse(fleet.replaced(key));
-        fleet.replace(key);
-        assertTrue(fleet.replaced(key));
-        assertFalse(fleet.abandoned(key), "a replaced body is never one to remove");
+        Stray held = new Stray(link(false).at(), HELD);
+        fleet.putAside(key, held);
+        assertFalse(fleet.abandoned(key), "a body that is held is never one to remove");
+        Stray moved = held.moved(new WorldPos(ZONE, new Vec3d(9, 9, 9), Quat.IDENTITY));
+        assertEquals(HELD, moved.heldBy());
+        fleet.putAside(key, moved);
         store.flush();
         Fleet again = new Fleet(store(), rules(0));
-        assertTrue(again.replaced(key), "forgotten after a restart");
-        assertFalse(again.abandoned(key));
-        assertEquals(List.of(), again.problems());
+        assertEquals(Optional.of(moved), again.stray(key), "after a restart");
+        again.forget(key);
+        assertEquals(Map.of(), again.strays());
+        again.forget(key);
+    }
+
+    @Test
+    void aBodyAVesselHasIsNoStrayAndIsNotToBeRemoved() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        UUID key = link(false).key();
+        fleet.putAside(key, new Stray(link(false).at(), HELD));
+        FleetVessel taker = fleet.add(ship(ALICE, parked()), -1);
+        assertEquals(1, fleet.strays().size());
+        fleet.update(taker.withBody(link(false)));
+        assertEquals(Map.of(), fleet.strays(), "it is a stray, and somebody has it");
+        fleet.remove(taker.id());
+        assertTrue(fleet.abandoned(key));
+        FleetVessel next = fleet.add(ship(ALICE, parked()).withBody(link(false)), -1);
+        assertFalse(fleet.abandoned(key), "it is to be removed, and somebody has it");
+        fleet.remove(fleet.update(next.withBody(link(true))).id());
+        store.flush();
+        Fleet again = new Fleet(store(), rules(0));
+        assertFalse(again.abandoned(key), "it is to be removed again after a restart");
+        assertEquals(Optional.of(new Stray(link(true).at(), null)), again.stray(key));
+    }
+
+    @Test
+    void theStraysOfAWorldGoWithIt() throws IOException {
+        Fleet fleet = new Fleet(store(), rules(0));
+        Stray here = new Stray(link(false).at(), null);
+        Stray elsewhere = new Stray(new WorldPos(Id.parse("t:other"), Vec3d.ZERO, Quat.IDENTITY), HELD);
+        fleet.putAside(new UUID(1, 1), here);
+        fleet.putAside(new UUID(2, 2), elsewhere);
+        fleet.forgetWorld(ZONE);
+        assertEquals(Map.of(new UUID(2, 2), elsewhere), fleet.strays());
+    }
+
+    @Test
+    void aBatchGivenUpChangesNoStray() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        UUID key = link(false).key();
+        Stray before = new Stray(link(false).at(), HELD);
+        fleet.putAside(key, before);
+        FleetVessel taker = fleet.add(ship(ALICE, parked()), -1);
+        FleetVessel wreck = fleet.add(ship(ALICE, parked()).withBody(new Embodiment(Id.parse("t:other"), new UUID(8, 8),
+                link(true).at(), true)), -1);
+        for (Runnable work : List.<Runnable>of(() -> fleet.update(taker.withBody(link(false))), () -> fleet.forget(key),
+                () -> fleet.putAside(key, new Stray(before.at(), null)), () -> fleet.forgetWorld(ZONE),
+                () -> fleet.remove(wreck.id()))) {
+            assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+                work.run();
+                throw new IllegalStateException("not paid");
+            }));
+            assertEquals(Map.of(key, before), fleet.strays());
+        }
+    }
+
+    @Test
+    void aCraftThatIsStillToBeTakenBackIsSoAfterARestart() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        Embodiment claimed = link(true).claim();
+        assertTrue(claimed.claimed() && !claimed.wrecked() && !claimed.leftBehind());
+        assertTrue(claimed.moved(link(true).at()).claimed(), "forgotten once it has moved");
+        assertFalse(claimed.withWrecked(true).claimed() || claimed.withWrecked(false).claimed());
+        assertTrue(link(true).leftBehind() && !link(false).leftBehind() && !Embodiment.NOTHING_LEFT.leftBehind());
+        FleetVessel vessel = fleet.add(ship(ALICE, parked()).withBody(claimed), -1);
+        store.flush();
+        assertEquals(Optional.of(claimed), new Fleet(store(), rules(0)).get(vessel.id()).orElseThrow().bodyLink());
     }
 
     @Test

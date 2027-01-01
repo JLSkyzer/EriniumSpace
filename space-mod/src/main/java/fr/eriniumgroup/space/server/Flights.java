@@ -345,7 +345,7 @@ final class Flights {
         });
     }
 
-    /** Une case de la zone qu'aucun véhicule n'occupe ni ne va occuper, ni l'engin qu'une épave y a laissé. */
+    /** Une case de la zone qu'aucun véhicule n'occupe ni ne va occuper, ni un engin qu'un véhicule y a laissé. */
     FlightGrid.Cell freeCell(FlightZone zone) {
         Set<FlightGrid.Cell> used = new HashSet<>();
         for (FleetVessel vessel : space.vessels().records()) {
@@ -359,6 +359,7 @@ final class Flights {
         }
         space.passages().heading(zone.dimension()).forEach(at -> used.add(FlightGrid.at(zone, at)));
         space.vessels().travelPlaces(zone.dimension()).forEach(at -> used.add(FlightGrid.at(zone, at)));
+        space.vessels().strays(zone.dimension()).forEach(at -> used.add(FlightGrid.at(zone, at)));
         return FlightGrid.free(used);
     }
 

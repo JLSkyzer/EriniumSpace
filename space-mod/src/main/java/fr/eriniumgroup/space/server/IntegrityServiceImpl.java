@@ -133,19 +133,30 @@ final class IntegrityServiceImpl implements IntegrityService {
 
     /**
      * Dit un fait aux mods, une fois qu'ils ont tous appris les précédents : ce qu'un écouteur entraîne se dit après ce qu'il
-     * est en train d'apprendre, et non au milieu. Aucune suite de faits n'emplit donc la pile, aussi longue soit-elle.
+     * est en train d'apprendre, et non au milieu. Aucune suite de faits n'emplit donc la pile, aussi longue soit-elle. Celui
+     * d'une frappe donnée au milieu d'une autre attend la fin de la première, pour la même raison.
      */
     private void tell(Event fact) {
         untold.add(carried(() -> ModCalls.postOften(fact)));
+        if (depth <= 1) {
+            tellAll();
+        }
+    }
+
+    private void tellAll() {
         if (telling) {
             return;
         }
         telling = true;
+        // Ce qu'un mod frappe en l'apprenant n'est au milieu d'aucune autre frappe.
+        int inside = depth;
+        depth = 0;
         try {
             for (Runnable next = untold.poll(); next != null; next = untold.poll()) {
                 next.run();
             }
         } finally {
+            depth = inside;
             telling = false;
         }
     }
@@ -479,6 +490,9 @@ final class IntegrityServiceImpl implements IntegrityService {
         } finally {
             depth--;
             chain = from;
+            if (depth == 0) {
+                tellAll();
+            }
         }
     }
 

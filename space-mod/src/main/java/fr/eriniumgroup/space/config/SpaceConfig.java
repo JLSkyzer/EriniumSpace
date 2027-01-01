@@ -191,6 +191,8 @@ public final class SpaceConfig {
     public static final Setting<Boolean> DOCKED_MOVE_TOGETHER;
     public static final Setting<Integer> TRIP_CHECK_TICKS;
     public static final Setting<Integer> VESSEL_WATCH_TICKS;
+    /** 0 : on le cherche sans fin. */
+    public static final Setting<Integer> BODY_SEARCH_TICKS;
 
     public static final Setting<Double> RECENTER_RADIUS;
     public static final Setting<Double> RECENTER_HEIGHT;
@@ -347,6 +349,10 @@ public final class SpaceConfig {
         VESSEL_WATCH_TICKS = global(builder.comment("Ticks between two looks at the craft, their take-offs and landings, the ways in",
                 "and out of atmospheres, the passages, the objects and the regions.")
                 .defineInRange("watchTicks", 10, 1, 1200));
+        BODY_SEARCH_TICKS = global(builder.comment("Ticks a lasting body is looked for, where it was last seen and with that place",
+                "loaded, before it is said missing; or before a repaired vessel gets a new one, also when the world of the old one",
+                "or the mod that made it is no longer there. 0: looked for without end, nothing is said nor replaced.")
+                .defineInRange("bodySearchTicks", 100, 0, Integer.MAX_VALUE));
         builder.pop();
 
         builder.push("permissions");

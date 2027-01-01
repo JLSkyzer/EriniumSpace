@@ -232,14 +232,17 @@ public final class AxionBodyGameTests {
                 .thenSucceed();
     }
 
-    /** Ce qu'un journal d'AxionEngine peut rendre après un arrêt brutal : un second engin au nom d'un véhicule. */
+    /**
+     * Ce qu'un journal d'AxionEngine peut rendre après un arrêt brutal : un second engin au nom d'un véhicule. Il peut porter
+     * un chargement, et rien ne dit à qui il est : immobilisé, jamais retiré.
+     */
     @GameTest(template = "empty", batch = "bodies", timeoutTicks = 800)
-    public static void aSecondCraftOfTheSameVesselIsRemoved(GameTestHelper helper) {
+    public static void aSecondCraftOfTheSameVesselIsHeld(GameTestHelper helper) {
         if (skipped(helper)) {
             return;
         }
         Site site = new Site(helper, 5);
-        UUID[] second = new UUID[1];
+        Assembly[] second = new Assembly[1];
         helper.startSequence()
                 .thenWaitUntil(site::loaded)
                 .thenExecute(() -> site.land(TestDeclarations.CRAFT))
@@ -250,12 +253,20 @@ public final class AxionBodyGameTests {
                     Assembly copy = AxionApi.get().assemblies().spawn(helper.getLevel(), BUGGY,
                             new Vec3(at.position().x(), at.position().y(), at.position().z()), new Quaternionf());
                     copy.customData().put(EriniumSpace.ID, site.id.toString().getBytes(StandardCharsets.UTF_8));
-                    second[0] = copy.id();
+                    second[0] = copy;
                 })
                 .thenIdle(30)
                 .thenExecute(() -> {
-                    helper.assertTrue(AxionApi.get().assemblies().byId(second[0]).isEmpty(), "the copy stayed");
-                    helper.assertTrue(site.vessel().bodyKey().isPresent() && !site.vessel().wrecked(),
+                    boolean stayed = second[0].isValid();
+                    List<String> held = stayed ? second[0].freezeCauses() : List.of();
+                    UUID copy = second[0].id();
+                    Vessel vessel = site.vessel();
+                    if (stayed) {
+                        second[0].entity().discard();
+                    }
+                    helper.assertTrue(stayed, "the copy was removed from the world, with what it carries");
+                    helper.assertTrue(held.equals(List.of("eriniumspace:duplicate")), "what holds the copy: " + held);
+                    helper.assertTrue(vessel.bodyKey().isPresent() && !vessel.bodyKey().get().equals(copy) && !vessel.wrecked(),
                             "the vessel lost its own craft");
                     helper.assertTrue(site.crafts().size() == 1, "crafts of the vessel: " + site.crafts().size());
                     site.close();

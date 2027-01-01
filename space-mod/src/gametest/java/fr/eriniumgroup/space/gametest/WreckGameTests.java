@@ -16,30 +16,48 @@ import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.api.vessels.VesselService;
+import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.bodies.Surface;
+import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.fleet.Embodiment;
+import fr.eriniumgroup.space.core.fleet.Fleet;
+import fr.eriniumgroup.space.core.fleet.FleetVessel;
+import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.gametest.IntegrityGameTests.Manned;
 import fr.eriniumgroup.space.gametest.IntegrityGameTests.Site;
+import fr.eriniumgroup.space.server.Fleets;
 import fr.eriniumgroup.space.server.SpaceServer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.Level;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -603,6 +621,7 @@ public final class WreckGameTests {
         Site site = new Site(helper, "wreck_unloaded_" + number);
         AxionBodyGameTests.Site ground = ground(site, number);
         UUID[] key = new UUID[1];
+        List<UUID> crafts = new ArrayList<>();
         helper.startSequence()
                 .thenWaitUntil(ground::loaded)
                 .thenExecute(site.step(() -> ground.land(TestDeclarations.CRAFT)))
@@ -613,9 +632,10 @@ public final class WreckGameTests {
                     ground.body().hold(PASSAGE);
                     ground.body().hold(UNMANNED);
                     before.run(site, ground, key[0]);
+                    ground.crafts().forEach(craft -> crafts.add(craft.id()));
                     ground.unforce();
                 }))
-                .thenWaitUntil(() -> ground.gone(key[0]))
+                .thenWaitUntil(() -> ground.gone(crafts.toArray(UUID[]::new)))
                 .thenExecute(site.step(() -> {
                     away.accept(ground);
                     ground.force();
@@ -799,7 +819,7 @@ public final class WreckGameTests {
                 .thenExecute(site.step(() -> {
                     TestDrone drone = TestDrone.CRAFTS.get(ground.id);
                     drone.release();
-                    site.check(ground.vessels.bodyDestroyed(ground.id).wrecked(), "not a wreck");
+                    site.check(ground.vessels.bodyDestroyed(ground.id, null) && ground.vessel().wrecked(), "not a wreck");
                     ground.vessels.repair(ground.id);
                     site.check(ground.vessels.bodyOf(ground.id).filter(body -> body != drone).isPresent(),
                             "no new body at once for one a mod said destroyed");
@@ -819,6 +839,570 @@ public final class WreckGameTests {
                     site.same(3L, made(ground.id), "bodies made");
                     site.same(0, missing[0], "times it was told missing");
                     site.same(List.of(BodyCause.CREATED, BodyCause.REPLACED, BodyCause.REPLACED), told, "the bodies that were told");
+                }))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    // Une fois que plus aucune fiche ne parle de l'engin
+
+    /** La place où un véhicule de plus est mis dans la zone de vol, à cet instant. */
+    private static WorldPos cell(FlightGameTests.Sky sky) {
+        UUID next = sky.craft(TestDrone.KEPT);
+        sky.fly(next, sky.offset(900_000));
+        WorldPos at = sky.state(next).at();
+        sky.vessels.remove(next);
+        return at;
+    }
+
+    /** {@return la place d'un véhicule de plus, qui n'est pas là où est cet engin} */
+    private static WorldPos apart(Site site, FlightGameTests.Sky sky, WorldPos craft, String when) {
+        WorldPos at = cell(sky);
+        double away = at.position().minus(craft.position()).length();
+        site.check(away > 1000, when + ", a vessel was put " + away + " blocks from the craft of a wreck");
+        return at;
+    }
+
+    /** Un véhicule en vol qui reste dans la première case libre. */
+    private static void fill(FlightGameTests.Sky sky) {
+        sky.fly(sky.craft(TestDrone.KEPT), sky.offset(300_000));
+    }
+
+    /**
+     * La fiche d'une épave retirée, son engin reste : il tient sa case, celle où il va ensuite, et la tient encore après un
+     * redémarrage. Dit détruit, il la rend.
+     */
+    @GameTest(template = "empty", batch = "wreck_cell_removed", timeoutTicks = 600)
+    public static void theCraftOfARemovedWreckKeepsItsCell(GameTestHelper helper) {
+        Site site = new Site(helper, "wreck_cell_removed");
+        FlightGameTests.Sky sky = sky(site, 22);
+        UUID first = sky.craft(TestDrone.KEPT);
+        sky.fly(first, sky.offset(0));
+        TestDrone[] drone = new TestDrone[1];
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.containsKey(first), "no body yet"))
+                .thenExecute(site.step(() -> {
+                    site.stopTime();
+                    sky.vessels.travel(first, MOON);
+                }))
+                .thenIdle(5)
+                .thenExecute(site.step(() -> {
+                    drone[0] = sky.drone(first);
+                    sky.vessels.wreck(first);
+                    sky.vessels.remove(first);
+                    drone[0].location = apart(site, sky, drone[0].location(), "once the wreck is removed");
+                }))
+                .thenIdle(12)
+                .thenExecute(site.step(() -> {
+                    fill(sky);
+                    apart(site, sky, drone[0].location(), "once its craft has moved");
+                    SpaceServer.get().restartVessels();
+                    FlightGameTests.Sky after = sky(site, 22);
+                    fill(after);
+                    apart(site, after, drone[0].location(), "after a restart");
+                    site.check(!after.vessels.bodyDestroyed(first, null), "a vessel that is no more was made a wreck");
+                    site.near(drone[0].location().position(), cell(after).position(), "the place its craft had, once destroyed");
+                }))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    /** La même chose d'un engin d'AxionEngine, que le moteur voit bouger et mourir de lui-même. */
+    @GameTest(template = "empty", batch = "wreck_cell_engine", timeoutTicks = 1200)
+    public static void theCraftOfTheEngineKeepsItsCellUntilItIsDestroyed(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Site site = new Site(helper, "wreck_cell_engine");
+        FlightGameTests.Sky sky = sky(site, 22);
+        UUID first = sky.craft(TestDeclarations.CRAFT);
+        sky.fly(first, sky.offset(0));
+        UUID[] key = new UUID[1];
+        WorldPos[] at = new WorldPos[1];
+        FlightGameTests.Sky[] after = new FlightGameTests.Sky[1];
+        helper.startSequence()
+                .thenWaitUntil(() -> sky.ready(first))
+                .thenIdle(5)
+                .thenExecute(site.step(() -> {
+                    site.stopTime();
+                    key[0] = sky.body(first).key().orElseThrow();
+                    at[0] = sky.body(first).location();
+                    sky.vessels.wreck(first);
+                    sky.vessels.remove(first);
+                    apart(site, sky, at[0], "once the wreck is removed");
+                    // Le ciel d'un essai neuf est vide : l'engin en sort le temps de le refaire.
+                    SpaceServer.get().restartVessels();
+                }))
+                .thenIdle(12)
+                .thenExecute(site.step(() -> {
+                    site.check(craft(key[0]).isPresent(), "the craft of a removed wreck is gone");
+                    VesselService vessels = vessels(helper);
+                    UUID next = vessels.request(TestDrone.KEPT).at(Destination.orbit(HOME)).create().id();
+                    site.left.add(() -> vessels(helper).remove(next));
+                    vessels.fly(next, Ref.body(HOME), sky.offset(900_000));
+                    double away = ((VesselState.Flying) vessels.get(next).orElseThrow().state()).at().position()
+                            .minus(at[0].position()).length();
+                    site.check(away > 1000, "after a restart, a vessel was put " + away + " blocks from the craft of a wreck");
+                    vessels.remove(next);
+                    craft(key[0]).orElseThrow().entity().kill();
+                }))
+                .thenIdle(12)
+                .thenExecute(site.step(() -> {
+                    site.check(craft(key[0]).isEmpty(), "it was not destroyed");
+                    after[0] = sky(site, 22);
+                    site.check(cell(after[0]).position().minus(at[0].position()).length() < 1000,
+                            "the place of a craft that was destroyed is still taken");
+                }))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    /** Fait d'un engin laissé par une épave le corps d'un autre véhicule, d'un fournisseur de mod. */
+    private static UUID taken(Site site, AxionBodyGameTests.Site ground, UUID key) {
+        UUID taker = ground.vessels.request(TestDrone.KEPT).at(Destination.orbit(HOME)).create().id();
+        site.left.add(() -> ground.vessels.remove(taker));
+        TestDrone body = TestDrone.keyed(ground.at(0));
+        body.key = key;
+        TestDrone.GIVEN.put(taker, body);
+        ground.vessels.land(taker, HOME, Surface.MAIN, ground.at(0));
+        site.same(Optional.<VesselBody>of(body), ground.vessels.bodyOf(taker), "the body of the one that took it");
+        return taker;
+    }
+
+    private static void another(Site site, AxionBodyGameTests.Site ground, UUID key) {
+        site.check(ground.vessels.bodyOf(ground.id).flatMap(VesselBody::key).filter(own -> !own.equals(key)).isPresent(),
+                "not a body of its own: " + ground.vessels.bodyOf(ground.id).flatMap(VesselBody::key));
+    }
+
+    /** Pris à une épave par un autre véhicule, puis laissé par lui, un engin n'est à personne : il reste, et libre. */
+    @GameTest(template = "empty", batch = "wreck_left_twice", timeoutTicks = 2000)
+    public static void aCraftLeftByTheOneThatTookItStays(GameTestHelper helper) {
+        UUID[] taker = new UUID[1];
+        unloaded(helper, 107, (site, ground, key) -> {
+            ground.body().moveTo(ground.at(12), false);
+            ground.vessels.wreck(ground.id);
+            taker[0] = taken(site, ground, key);
+            ground.vessels.repair(ground.id);
+            another(site, ground, key);
+        }, ground -> {
+            ground.vessels.wreck(taker[0]);
+            ground.vessels.remove(taker[0]);
+        }, (site, ground, key) -> {
+            site.check(craft(key).isPresent(), "the craft was removed from the world, with what it carries");
+            site.same(List.of(), causes(key), "what holds a craft that is nobody's");
+            another(site, ground, key);
+            craft(key).orElseThrow().remove();
+        });
+    }
+
+    /** Dit détruit à tort par un mod, puis remplacé, un engin qui revient est retenu : il n'est pas effacé. */
+    @GameTest(template = "empty", batch = "wreck_not_destroyed", timeoutTicks = 2000)
+    public static void aCraftWronglySaidDestroyedIsHeld(GameTestHelper helper) {
+        unloaded(helper, 108, (site, ground, key) -> {
+            ground.body().moveTo(ground.at(12), false);
+            site.check(ground.vessels.bodyDestroyed(ground.id, key) && ground.vessel().wrecked(), "not a wreck");
+            ground.vessels.repair(ground.id);
+            another(site, ground, key);
+        }, ground -> {
+        }, (site, ground, key) -> {
+            site.check(craft(key).isPresent(), "the craft was removed from the world, with what it carries");
+            site.same(List.of("eriniumspace:duplicate"), causes(key).stream().filter(cause -> cause.endsWith("duplicate")).toList(),
+                    "what holds a craft nobody is sure of");
+            another(site, ground, key);
+            craft(key).orElseThrow().remove();
+        });
+    }
+
+    // Ce qui ne reviendra pas
+
+    /** Une réparation qui attend son engin l'attend encore après un redémarrage : sans engin, elle en donne un neuf. */
+    @GameTest(template = "empty", batch = "wreck_repair_restart", timeoutTicks = 800)
+    public static void aRepairThatWaitsSurvivesARestart(GameTestHelper helper) {
+        Site site = new Site(helper, "wreck_repair_restart");
+        AxionBodyGameTests.Site ground = ground(site, 109);
+        UUID[] id = new UUID[1];
+        int[] missing = new int[1];
+        site.listen(VesselBodyMissingEvent.class, event -> missing[0] += event.vessel().id().equals(id[0]) ? 1 : 0);
+        helper.startSequence()
+                .thenWaitUntil(ground::loaded)
+                .thenExecute(site.step(() -> ground.land(TestDrone.KEPT)))
+                .thenIdle(3)
+                .thenExecute(site.step(() -> {
+                    id[0] = ground.id;
+                    ground.vessels.wreck(id[0]);
+                    TestDrone.CRAFTS.get(id[0]).release();
+                    ground.vessels.repair(id[0]);
+                    SpaceServer.get().restartVessels();
+                    ground.id = null;
+                    site.left.add(() -> vessels(helper).remove(id[0]));
+                }))
+                .thenIdle(160)
+                .thenExecute(site.step(() -> {
+                    site.same(0, missing[0], "times its body was told missing");
+                    site.check(vessels(helper).bodyOf(id[0]).isPresent(), "no body at all");
+                }))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    private static final Id GONE = new Id(EriniumSpace.ID, "nobody_declares_it");
+
+    /** L'engin d'un véhicule posé, changé en ce que dirait une fiche relue sans un mod. */
+    private static void without(GameTestHelper helper, int number, boolean wreck, UnaryOperator<Embodiment> change) {
+        Site site = new Site(helper, "wreck_without_" + number);
+        AxionBodyGameTests.Site ground = ground(site, number);
+        UUID[] id = new UUID[1];
+        int[] missing = new int[1];
+        List<BodyCause> told = attached(site, () -> id[0]);
+        site.listen(VesselBodyMissingEvent.class, event -> missing[0] += event.vessel().id().equals(id[0]) ? 1 : 0);
+        helper.startSequence()
+                .thenWaitUntil(ground::loaded)
+                .thenExecute(site.step(() -> ground.land(TestDrone.KEPT)))
+                .thenIdle(12)
+                .thenExecute(site.step(() -> {
+                    id[0] = ground.id;
+                    TestDrone.CRAFTS.get(id[0]).release();
+                    if (wreck) {
+                        ground.vessels.wreck(id[0]);
+                    }
+                    Fleets.rewrite(id[0], vessel -> vessel.withBody(change.apply(vessel.embodiment())));
+                    ground.id = null;
+                    site.left.add(() -> vessels(helper).remove(id[0]));
+                    told.clear();
+                    vessels(helper).repair(id[0]);
+                    site.check(vessels(helper).bodyOf(id[0]).isEmpty(), "replaced before anything could come back");
+                }))
+                .thenIdle(60)
+                .thenExecute(site.step(() -> site.check(vessels(helper).bodyOf(id[0]).isEmpty(),
+                        "replaced before anything had the time to come back")))
+                .thenIdle(80)
+                .thenExecute(site.step(() -> {
+                    site.check(vessels(helper).bodyOf(id[0]).isPresent(), "it waits for ever for a craft that cannot come back");
+                    site.same(List.of(BodyCause.REPLACED), told, "the bodies that were told");
+                    site.same(0, missing[0], "times its body was told missing");
+                }))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    /** L'engin d'une épave est dans un monde qui n'existe plus : elle en reçoit un neuf. */
+    @GameTest(template = "empty", batch = "wreck_world_gone", timeoutTicks = 800)
+    public static void aWreckWhoseWorldIsGoneGetsANewBody(GameTestHelper helper) {
+        without(helper, 110, true, link -> new Embodiment(link.provider(), UUID.randomUUID(), new WorldPos(GONE,
+                link.at().position(), link.at().orientation()), true));
+    }
+
+    /** Le mod qui faisait le corps d'une épave n'est plus là : un autre fournisseur lui en fait un. */
+    @GameTest(template = "empty", batch = "wreck_provider_gone", timeoutTicks = 800)
+    public static void aWreckWhoseProviderIsGoneGetsANewBody(GameTestHelper helper) {
+        without(helper, 111, true, link -> new Embodiment(GONE, UUID.randomUUID(), link.at(), true));
+    }
+
+    /** De même d'un véhicule sain qu'un mod répare : c'est le demander. */
+    @GameTest(template = "empty", batch = "vessel_world_gone", timeoutTicks = 800)
+    public static void aVesselWhoseWorldIsGoneGetsANewBodyOnceRepaired(GameTestHelper helper) {
+        without(helper, 112, false, link -> new Embodiment(link.provider(), UUID.randomUUID(), new WorldPos(GONE,
+                link.at().position(), link.at().orientation()), false));
+    }
+
+    /**
+     * Un monde qui n'est pas encore là n'est pas un monde disparu : celui d'un autre mod, ouvert un peu plus tard, rend son
+     * engin ; et l'on attend celui que le moteur a fermé aussi longtemps qu'il le faut.
+     */
+    @GameTest(template = "empty", batch = "wreck_world_later", timeoutTicks = 1600)
+    public static void aWorldThatOpensLaterGivesTheCraftBack(GameTestHelper helper) {
+        Site site = new Site(helper, "wreck_world_later");
+        AxionBodyGameTests.Site ground = ground(site, 113);
+        MinecraftServer server = helper.getLevel().getServer();
+        ResourceKey<Level> others = Worlds.key("wreck_later_" + ++worlds);
+        ResourceKey<Level> ours = Worlds.key("wreck_later_" + ++worlds);
+        UUID[] id = new UUID[1];
+        TestDrone[] drone = new TestDrone[1];
+        List<CompletableFuture<?>> asked = new ArrayList<>();
+        Consumer<ResourceKey<Level>> repaired = key -> {
+            drone[0].location = new WorldPos(Id.parse(key.location().toString()), new Vec3d(0, 100, 0),
+                    Quat.IDENTITY);
+            vessels(helper).wreck(id[0]);
+            Fleets.rewrite(id[0], vessel -> vessel.withBody(new Embodiment(TestDrone.KEPT, null, drone[0].location, true)));
+            vessels(helper).repair(id[0]);
+        };
+        helper.startSequence()
+                .thenWaitUntil(ground::loaded)
+                .thenExecute(site.step(() -> {
+                    ground.land(TestDrone.KEPT);
+                    id[0] = ground.id;
+                    drone[0] = TestDrone.CRAFTS.get(id[0]);
+                    ground.id = null;
+                    site.left.add(() -> vessels(helper).remove(id[0]));
+                    repaired.accept(others);
+                }))
+                .thenIdle(50)
+                .thenExecute(site.step(() -> {
+                    site.check(vessels(helper).bodyOf(id[0]).isEmpty(), "replaced before its world could open");
+                    ServerLevel opened = Worlds.create(server, others, DimensionGameTests.sky(helper), 1);
+                    site.left.add(() -> Worlds.close(server, opened));
+                }))
+                .thenIdle(12)
+                .thenExecute(site.step(() -> {
+                    site.same(Optional.<VesselBody>of(drone[0]), vessels(helper).bodyOf(id[0]), "its craft, once its world is open");
+                    asked.add(site.space.dimensions().create(ours, DimensionGameTests.sky(helper), 1));
+                }))
+                .thenWaitUntil(() -> DimensionGameTests.done(helper, asked.get(0), "the creation"))
+                .thenExecute(site.step(() -> asked.add(site.space.dimensions().unload(ours))))
+                .thenWaitUntil(() -> DimensionGameTests.done(helper, asked.get(1), "the closing"))
+                .thenExecute(site.step(() -> {
+                    site.check(server.getLevel(ours) == null, "the world is still open");
+                    repaired.accept(ours);
+                }))
+                .thenIdle(220)
+                .thenExecute(site.step(() -> {
+                    site.check(vessels(helper).bodyOf(id[0]).isEmpty(), "replaced while its world was only closed");
+                    asked.add(site.space.dimensions().load(ours));
+                }))
+                .thenWaitUntil(() -> DimensionGameTests.done(helper, asked.get(2), "the opening"))
+                .thenIdle(12)
+                .thenExecute(site.step(() -> {
+                    site.same(Optional.<VesselBody>of(drone[0]), vessels(helper).bodyOf(id[0]), "its craft, once its world is open again");
+                    site.same(1L, made(id[0]), "bodies made");
+                    vessels(helper).remove(id[0]);
+                    asked.add(site.space.dimensions().remove(ours));
+                }))
+                .thenWaitUntil(() -> DimensionGameTests.done(helper, asked.get(3), "the removal"))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    private static int worlds;
+
+    /** Combien de temps on cherche un corps avant de le remplacer est un réglage ; à zéro, on le cherche sans fin. */
+    @GameTest(template = "empty", batch = "wreck_search", timeoutTicks = 800)
+    public static void howLongABodyIsLookedForIsASetting(GameTestHelper helper) {
+        Site site = new Site(helper, "wreck_search");
+        AxionBodyGameTests.Site ground = ground(site, 114);
+        helper.startSequence()
+                .thenWaitUntil(ground::loaded)
+                .thenExecute(site.step(() -> {
+                    Settings.hold(SpaceConfig.BODY_SEARCH_TICKS, 0);
+                    ground.land(TestDrone.KEPT);
+                }))
+                .thenIdle(3)
+                .thenExecute(site.step(() -> {
+                    ground.vessels.wreck(ground.id);
+                    TestDrone.CRAFTS.get(ground.id).release();
+                    ground.vessels.repair(ground.id);
+                }))
+                .thenIdle(160)
+                .thenExecute(site.step(() -> {
+                    site.check(ground.vessels.bodyOf(ground.id).isEmpty(), "replaced, and it was to be looked for without end");
+                    Settings.hold(SpaceConfig.BODY_SEARCH_TICKS, 20);
+                }))
+                .thenIdle(50)
+                .thenExecute(site.step(() -> site.check(ground.vessels.bodyOf(ground.id).isPresent(),
+                        "not replaced, and it was to be looked for during twenty ticks")))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    // Ce qui date
+
+    /** Dérouté en route, un véhicule dont le corps n'est qu'une image tient toujours sa case. */
+    @GameTest(template = "empty", batch = "wreck_redirected", timeoutTicks = 1200)
+    public static void aVesselRedirectedOnItsWayKeepsItsCell(GameTestHelper helper) {
+        Site site = new Site(helper, "wreck_redirected");
+        AxionBodyGameTests.Site ground = ground(site, 115);
+        FlightGameTests.Sky sky = sky(site, 22);
+        helper.startSequence()
+                .thenWaitUntil(ground::loaded)
+                .thenExecute(site.step(() -> {
+                    site.stopTime();
+                    ground.land(TestDrone.CREWED);
+                    sky.vessels.travel(ground.id, MOON);
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(TestDrone.CRAFTS.get(ground.id).location().dimension().equals(ZONE),
+                        "its body is not on its way yet"))
+                .thenIdle(5)
+                .thenExecute(site.step(() -> {
+                    sky.vessels.redirect(ground.id, Destination.orbit(HOME));
+                    site.check(ground.vessel().state() instanceof VesselState.Travelling, "not on its way any more");
+                    WorldPos craft = TestDrone.CRAFTS.get(ground.id).location();
+                    double away = cell(sky).position().minus(craft.position()).length();
+                    site.check(away > 1000, "a vessel was put " + away + " blocks from one that was redirected");
+                }))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    /** Ce qu'un écouteur change pendant que le moteur passe les corps en revue n'est pas défait par la suite de la revue. */
+    @GameTest(template = "empty", batch = "wreck_review", timeoutTicks = 800)
+    public static void whatAListenerChangesWhileTheBodiesAreLookedAtIsKept(GameTestHelper helper) {
+        Site site = new Site(helper, "wreck_review");
+        AxionBodyGameTests.Site ground = ground(site, 116);
+        UUID[] later = new UUID[2];
+        boolean[] heard = new boolean[1];
+        Consumer<UUID> move = id -> {
+            TestDrone drone = TestDrone.CRAFTS.get(id);
+            drone.location = new WorldPos(OVERWORLD, drone.location.position().plus(new Vec3d(0.5, 0, 0)),
+                    drone.location.orientation());
+        };
+        site.listen(VesselBodyMissingEvent.class, event -> {
+            if (event.vessel().id().equals(ground.id)) {
+                heard[0] = true;
+                ground.vessels.repair(later[0]);
+                ground.vessels.rename(later[1], Label.literal("renamed"));
+                move.accept(later[0]);
+                move.accept(later[1]);
+            }
+        });
+        helper.startSequence()
+                .thenWaitUntil(ground::loaded)
+                .thenExecute(site.step(() -> {
+                    // Dans l'ordre de leur création : celui dont le corps manque est vu le premier.
+                    ground.land(TestDrone.KEPT);
+                    for (int i = 0; i < 2; i++) {
+                        later[i] = ground.landAt(TestDrone.KEPT, 10 + 10 * i);
+                        UUID id = later[i];
+                        site.left.add(() -> ground.vessels.remove(id));
+                    }
+                }))
+                .thenIdle(3)
+                .thenExecute(site.step(() -> {
+                    ground.vessels.wreck(later[0]);
+                    TestDrone.CRAFTS.get(ground.id).release();
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(heard[0], "its body is not missed yet"))
+                .thenIdle(2)
+                .thenExecute(site.step(() -> {
+                    site.check(!ground.vessels.get(later[0]).orElseThrow().wrecked(), "a wreck again: its repair is lost");
+                    site.same(Optional.<VesselBody>of(TestDrone.CRAFTS.get(later[0])), ground.vessels.bodyOf(later[0]), "its body");
+                    site.same(Label.literal("renamed"), ground.vessels.get(later[1]).orElseThrow().name(), "the name it was given");
+                }))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    /** Un corps détruit ne fait une épave que du véhicule à qui il est encore. */
+    @GameTest(template = "empty", batch = "wreck_whose_body", timeoutTicks = 400)
+    public static void onlyTheVesselABodyBelongsToIsLostWithIt(GameTestHelper helper) {
+        Site site = new Site(helper, "wreck_whose_body");
+        AxionBodyGameTests.Site ground = ground(site, 117);
+        helper.startSequence()
+                .thenWaitUntil(ground::loaded)
+                .thenExecute(site.step(() -> {
+                    VesselService vessels = ground.vessels;
+                    ground.floor();
+                    UUID first = vessels.request(TestDrone.KEPT).at(Destination.orbit(HOME)).create().id();
+                    UUID taker = vessels.request(TestDrone.KEPT).at(Destination.orbit(HOME)).create().id();
+                    UUID image = vessels.request(TestDrone.TYPE).at(Destination.orbit(HOME)).create().id();
+                    site.left.add(() -> List.of(first, taker, image).forEach(vessels::remove));
+                    TestDrone old = TestDrone.keyed(ground.at(0));
+                    for (UUID id : List.of(first, taker)) {
+                        TestDrone.GIVEN.put(id, old);
+                        vessels.land(id, HOME, Surface.MAIN, ground.at(0));
+                        site.same(Optional.<VesselBody>of(old), vessels.bodyOf(id), "its craft");
+                        if (id.equals(first)) {
+                            vessels.wreck(id);
+                        }
+                    }
+                    vessels.repair(first);
+                    site.check(!vessels.bodyDestroyed(first, old.key), "the craft another has taken was said to be its own");
+                    site.check(!vessels.get(first).orElseThrow().wrecked(), "a wreck, and it has another body");
+                    site.check(!vessels.get(taker).orElseThrow().wrecked(), "the other is a wreck too");
+                    site.check(!vessels.bodyDestroyed(taker, UUID.randomUUID()), "a body nobody knows was said to be its own");
+                    site.check(!vessels.bodyDestroyed(taker, null), "a body without a key was said to be its own");
+                    site.check(vessels.bodyDestroyed(taker, old.key) && vessels.get(taker).orElseThrow().wrecked(),
+                            "its own body is destroyed, and it is no wreck");
+                    site.check(!vessels.bodyDestroyed(taker, old.key), "destroyed twice");
+                    site.check(vessels.bodyDestroyed(first, null) && vessels.get(first).orElseThrow().wrecked(),
+                            "its new body, without a key, is destroyed, and it is no wreck");
+                    vessels.land(image, HOME, Surface.MAIN, ground.at(4));
+                    site.check(!vessels.bodyDestroyed(image, old.key), "the image of a body said to be another");
+                    site.check(vessels.bodyDestroyed(image, null) && vessels.get(image).orElseThrow().wrecked(),
+                            "a body that does not last is destroyed, and it is no wreck");
+                    vessels.remove(first);
+                    site.check(!vessels.bodyDestroyed(first, null), "a vessel that is no more was made a wreck");
+                }))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    /**
+     * L'engin d'une épave dans deux mondes, après un arrêt brutal entre la sauvegarde de l'un et celle de l'autre : celui qui
+     * n'est pas où l'épave l'a laissé est immobilisé, et sa destruction n'est pas celle de l'engin.
+     */
+    @GameTest(template = "empty", batch = "wreck_twins", timeoutTicks = 800)
+    public static void aSecondCopyOfTheCraftOfAWreckIsHeld(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Site site = new Site(helper, "wreck_twins");
+        AxionBodyGameTests.Site ground = ground(site, 118);
+        FlightGameTests.Sky sky = sky(site, 22);
+        Chunks.Await wait = new Chunks.Await(helper);
+        BlockPos elsewhere = new BlockPos(8, 128, 8);
+        UUID[] key = new UUID[1];
+        Entity[] copy = new Entity[1];
+        helper.startSequence()
+                .thenWaitUntil(ground::loaded)
+                .thenExecute(site.step(() -> {
+                    ground.land(TestDeclarations.CRAFT);
+                    sky.level.setChunkForced(0, 0, true);
+                    site.left.add(() -> sky.level.setChunkForced(0, 0, false));
+                }))
+                .thenWaitUntil(ground::embodied)
+                .thenWaitUntil(() -> wait.until(sky.level, List.of(elsewhere)))
+                .thenIdle(20)
+                .thenExecute(site.step(() -> {
+                    key[0] = ground.body().key().orElseThrow();
+                    ground.vessels.wreck(ground.id);
+                    CompoundTag tag = new CompoundTag();
+                    craft(key[0]).orElseThrow().entity().save(tag);
+                    copy[0] = EntityType.loadEntityRecursive(tag, sky.level, entity -> {
+                        entity.moveTo(elsewhere.getX(), elsewhere.getY(), elsewhere.getZ());
+                        return entity;
+                    });
+                    site.check(copy[0] != null, "no copy");
+                    site.left.add(copy[0]::discard);
+                    // Comme relu du disque, et non apparu en jeu.
+                    sky.level.addLegacyChunkEntities(Stream.of(copy[0]));
+                }))
+                .thenIdle(20)
+                .thenExecute(site.step(() -> {
+                    site.same(List.of("eriniumspace:duplicate"), held(copy[0]), "what holds the second copy");
+                    site.same(List.of(), held(ground.level.getEntity(key[0])), "what holds the craft the wreck left");
+                    copy[0].discard();
+                }))
+                .thenIdle(12)
+                .thenExecute(site.step(() -> {
+                    site.same(Optional.of(key[0]), ground.vessel().bodyKey(), "the craft the wreck knows, once the copy is destroyed");
+                    ground.vessels.repair(ground.id);
+                    site.same(Optional.of(OVERWORLD), ground.vessels.bodyOf(ground.id).map(body -> body.location().dimension()),
+                            "where its body is once it is repaired");
+                }))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    private static List<String> held(Entity craft) {
+        return AxionApi.get().assemblies().byEntity(craft).map(Assembly::freezeCauses)
+                .orElseThrow(() -> new GameTestAssertException("no craft: " + craft));
+    }
+
+    /** Des épaves qui s'accumulent ne font pas demander à chacune le rang de tous les fournisseurs. */
+    @GameTest(template = "empty", batch = "wreck_ranks", timeoutTicks = 400)
+    public static void theProvidersAreRankedOnceATickAtMost(GameTestHelper helper) {
+        Site site = new Site(helper, "wreck_ranks");
+        List<UUID> made = new ArrayList<>();
+        int[] start = new int[1];
+        helper.startSequence()
+                .thenExecute(site.step(() -> {
+                    Fleet fleet = Fleets.kept();
+                    for (int i = 0; i < 20; i++) {
+                        FleetVessel wreck = FleetVessel.create(UUID.randomUUID(), TestDrone.KEPT, null, Label.literal("wreck"),
+                                new VesselState.Free(site.fixed(i, 0, 0)), new Blob(0, new byte[0]))
+                                .withBody(new Embodiment(TestDrone.KEPT, UUID.randomUUID(), new WorldPos(OVERWORLD,
+                                        new Vec3d(200_000 + i, 100, 0), Quat.IDENTITY), true));
+                        fleet.add(wreck, -1);
+                        made.add(wreck.id());
+                    }
+                    SpaceServer.get().restartVessels();
+                    site.left.add(() -> made.forEach(vessels(helper)::remove));
+                    TestDrone.ranked = 0;
+                    start[0] = helper.getLevel().getServer().getTickCount();
+                }))
+                .thenIdle(40)
+                .thenExecute(site.step(() -> {
+                    int ticks = helper.getLevel().getServer().getTickCount() - start[0] + 1;
+                    site.check(TestDrone.ranked <= ticks, "in " + ticks + " ticks, a provider was asked " + TestDrone.ranked
+                            + " times for its rank");
                 }))
                 .thenExecute(site::close).thenSucceed();
     }

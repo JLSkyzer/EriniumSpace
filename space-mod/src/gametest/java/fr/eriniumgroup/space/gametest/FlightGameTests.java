@@ -17,6 +17,7 @@ import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
+import fr.eriniumgroup.space.server.Fleets;
 import fr.eriniumgroup.space.server.SpaceServer;
 import java.util.ArrayList;
 import java.util.List;
@@ -1092,6 +1093,7 @@ public final class FlightGameTests {
             });
             forced.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, false));
             forced.clear();
+            Fleets.zoneEmptied();
         }
     }
 }

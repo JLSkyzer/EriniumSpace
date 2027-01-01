@@ -14,14 +14,17 @@ public interface BodyChanges {
      * Un engin est apparu ou vient d'être relu.
      *
      * @param vessel le véhicule dont il porte la marque, vide s'il n'est pas des nôtres
+     * @param loaded vrai s'il est relu du disque, faux s'il vient d'être fait ou arrive d'un autre monde
      */
-    void appeared(PilotableBody body, Optional<UUID> vessel);
+    void appeared(PilotableBody body, Optional<UUID> vessel, boolean loaded);
 
     /**
      * Un engin est apparu à cette place, qu'il soit encore chargé ou non : un engin parti loin ou dans un autre monde
      * n'est parfois plus lisible quand on l'apprend.
+     *
+     * @param loaded comme pour {@link #appeared}
      */
-    void moved(UUID key, WorldPos at);
+    void moved(UUID key, WorldPos at, boolean loaded);
 
     /**
      * Un engin a quitté un monde. Déchargé, parti dans un autre monde ou monde fermé, il n'est pas détruit : son lien et

@@ -846,16 +846,34 @@ A `VesselType` names the AxionEngine definition of its body (`definition`), or a
   takes it back if it shows up; `repair` asks for a new one, and the old one, if it ever returns, is frozen
   (`eriniumspace:replaced`), never removed.
 - **A wreck** is a vehicle that was explicitly lost: its body destroyed (AxionEngine says so; your provider calls
-  `VesselService.bodyDestroyed` for its own), `VesselService.wreck` called by a mod, or vital components at zero (see "Points,
-  hits, destruction and debris"). It keeps nobody aboard and does not depart; your mod may still move it with `drive`, to make it
-  drift or tow it, unless it was lost in a world (`Landed`, `Flying`): it then stays where it is, and `drive` answers `BUSY`.
+  `VesselService.bodyDestroyed(vehicle, key)` for its own, see below), `VesselService.wreck` called by a mod, or vital components
+  at zero (see "Points, hits, destruction and debris"). It keeps nobody aboard and does not depart; your mod may still move it
+  with `drive`, to make it drift or tow it, unless it was lost in a world (`Landed`, `Flying`): it then stays where it is, and
+  `drive` answers `BUSY`.
   Wrecked on its way, its trip ends there: it drifts from where it was, and there is no `VesselArriveEvent`.
 - **The craft of a wreck** stays in its world with its blocks and its cargo, unless it was destroyed: the engine neither holds nor
   flies it any more, anybody may sit in it, and it does not follow a docked vehicle into another world. The wreck only remembers
   it (`Vessel.bodyKey`). `repair` takes it back, at once if it is loaded and when its chunks are otherwise: the vehicle is then
   where its craft is, even if somebody moved it, and whoever is seated joins the crew if they may, and is put down if not. A new
-  body is made only if none is left: destroyed, taken by another vehicle, not a lasting one, or not found where it was last seen
-  after a few seconds with that place loaded. Removing a wreck leaves its craft there.
+  body is made only if none is left: destroyed, taken by another vehicle, not a lasting one, not found where it was last seen once
+  that place has been loaded for `vessels.bodySearchTicks`, or in a world, or from a body provider, that is no longer there. A
+  repair that waits for its craft still does after a restart.
+- **Gone, or not there yet?** A world made through `DimensionService` and closed will open again, and the engine's own provider
+  waits for AxionEngine: both are waited for, however long it takes. Any other world that is not open, and any provider that no
+  mod has declared, count as gone if they are still not there after `vessels.bodySearchTicks`. If your mod opens its worlds after
+  the server has started, that is the time it has; what it then opens too late is not lost, its craft is only frozen
+  (`eriniumspace:replaced`). `repair` does this for a healthy vehicle too.
+- **A craft that is nobody's.** Removing a wreck leaves its craft in the world. The engine then remembers where it is, across
+  restarts, and puts no vehicle there in the flight zone. It is free. A craft that was replaced, or whose vehicle the engine is
+  not sure of (`eriniumspace:duplicate`), is frozen. The engine removes one in a single case: the record of a healthy vehicle was
+  removed, and its craft goes with it.
+- **The body of your mod is destroyed**: call `bodyDestroyed` with the vehicle it was made for and the key it gave
+  (`VesselBody.key`, `null` if it has none). If it is still the body of that vehicle, or the one its wreck left, the vehicle is a
+  wreck with nothing to take back. If another vehicle has taken it, or the record is gone, no vehicle changes and it answers
+  `false`; the engine only forgets the place it had.
+  ```java
+  space.vessels().bodyDestroyed(craft.madeFor, craft.key().orElse(null));
+  ```
 - **Seats and roles**: a driver seat gives `CrewMember.PILOT` and, for a player, asks for `mayCommand`; other seats give
   `CrewMember.PASSENGER`. `VesselType.role` changes that, per seat. A role of your own, given with `board`, is kept when
   the player moves between seats or rejoins. `VesselSeatEvent.Enter`, `.Entered` and `.Leave` report the seats;
@@ -1852,9 +1870,9 @@ event.destructionRule(new Scraps());   // RegisterSpaceEvent; event.damageRule(.
   next. A component that only absorbs other kinds is hit only when it is named. The report says who took what.
 - **In which order.** The `DamageRule`s (smallest priority first, the last has the last word), `damage.multiplier`,
   `SpaceDamageEvent` (cancelable), the points, `ComponentBrokenEvent`, then the destruction. For a hit given in a batch of
-  writes, and a meeting always is one, or by a listener of `ComponentBrokenEvent` or `SpaceDestroyedEvent`,
-  `ComponentBrokenEvent` comes **after** the destruction: to save a thing, answer with a `DestructionRule`, which is asked in
-  time everywhere.
+  writes, and a meeting always is one, by a listener of `ComponentBrokenEvent` or `SpaceDestroyedEvent`, or in the middle of
+  another hit, `ComponentBrokenEvent` comes **after** the destruction: to save a thing, answer with a `DestructionRule`, which is
+  asked in time everywhere.
 - **Destroyed** means that all the vital components are at zero. A vessel then becomes a wreck (`VesselService.repair` raises
   it, and fills its vital components that had none left), an object disappears, and a region, a zone or a body stays: it is for
   you to break its blocks, or not. A `DestructionRule` decides otherwise (the greatest priority is asked first), even for a
@@ -1865,8 +1883,9 @@ event.destructionRule(new Scraps());   // RegisterSpaceEvent; event.damageRule(.
   source, where the thing was, and the identifiers of the debris that were really made. Use it to count a kill, give a reward or
   play an explosion. It cannot be cancelled, and is never sent for a destruction that was given up.
 - **A blast, a chain of explosions**: hit the neighbours from a listener of `SpaceDestroyedEvent`. The events of what you set off
-  come one after the other, once everybody has heard the current one: a blast that reaches two hundred things and a chain of a
-  thousand mines both go to their end.
+  come one after the other, once everybody has heard the current one and the first hit is over: a blast that reaches two hundred
+  things and a chain of a thousand mines both go to their end. Only `ComponentBrokenEvent` and `SpaceDestroyedEvent` are told this
+  way.
 - **All or nothing.** The end of the thing, its debris and its points are one batch of writes. If it is given up, nothing of the
   world was touched: the crew is still aboard and the body is there. So inside a batch of yours, `VesselService.remove`, `wreck`
   and `repair` only write; the crew steps down, and bodies come and go, once the batch is done. Debris are free objects of a type
@@ -1879,10 +1898,11 @@ event.destructionRule(new Scraps());   // RegisterSpaceEvent; event.damageRule(.
   writing its data is enough otherwise, and after an update of your mod, starting the server is. A component whose maximum
   changes keeps the share of its points it has then. One that is not in the layout takes nothing back until it is there again.
 - **A rule or a listener may do anything**: hit, repair or remove this thing or another. What it asks is done at once, and the
-  hit that was going on reads the thing again. Hits given by a rule, or by a listener of an event that asks (`SpaceDamageEvent`,
-  `SpaceDestructionEvent`, `ObjectRemoveEvent`), are inside that one, and use up the stack of Java: `damage.maxDepth` (64) go on
-  inside one another at most. `damage.maxChain` (10 000) limits all the hits one sets off, so that two mods that answer each other
-  end. A hit past either answers `CANCELLED`, and the log says which.
+  hit that was going on reads the thing again. Hits given by a rule, or by a listener of any event but `ComponentBrokenEvent` and
+  `SpaceDestroyedEvent` (`SpaceDamageEvent`, `SpaceDestructionEvent`, `ObjectRemoveEvent`, `ObjectRemovedEvent`,
+  `VesselBodyLostEvent` and `VesselType.bodyLost`, `VesselLeaveEvent`), are inside that one, and use up the stack of Java:
+  `damage.maxDepth` (64) go on inside one another at most. `damage.maxChain` (10 000) limits all the hits one sets off, so that
+  two mods that answer each other end. A hit past either answers `CANCELLED`, and the log says which.
 - **A meeting hurts if your `CollisionRule` says so**: `CollisionResponse.builder().damage(request)`.
 - **Your mod is removed, or a component is**: what is written of it is kept as it is, and counts again when it comes back.
 - **What players see.** `VesselView`, `ObjectView` and `RegionView.integrity()`, if the thing is sent to them and no

@@ -20,9 +20,11 @@ import net.minecraft.server.level.ServerLevel;
  * ne demande que {@link #find} : jamais un second corps. Un corps qu'on ne retrouve pas n'est pas tenu pour détruit :
  * le véhicule est dit sans corps ({@link Vessel#bodyMissing}) et {@link #find} est redemandé. Un véhicule ne devient une
  * épave ({@link Vessel#wrecked}) que sur une perte explicite : le fournisseur d'un mod appelle
- * {@code VesselService.bodyDestroyed} quand son corps est détruit. Perdu autrement ({@code VesselService.wreck}, des
- * composants vitaux sans points), le véhicule laisse son corps dans le monde, et {@link #find} est demandé pour savoir où il
- * est et le reprendre à la réparation. Les fournisseurs des mods sont essayés avant celui du moteur.
+ * {@code VesselService.bodyDestroyed} quand son corps est détruit, avec la clé de ce corps. Perdu autrement
+ * ({@code VesselService.wreck}, des composants vitaux sans points), le véhicule laisse son corps dans le monde, et {@link #find}
+ * est demandé pour savoir où il est et le reprendre à la réparation. La fiche de l'épave retirée, le moteur retient encore la
+ * place de ce corps, pour n'y mettre personne dans la zone de vol, jusqu'à ce que {@code bodyDestroyed} le dise détruit ou qu'un
+ * véhicule l'ait de nouveau. Les fournisseurs des mods sont essayés avant celui du moteur.
  */
 public interface VesselBodyProvider {
 
@@ -49,7 +51,7 @@ public interface VesselBodyProvider {
     /**
      * {@return le rang de ce fournisseur : le plus haut est demandé d'abord} Celui du moteur (AxionEngine) est au rang 0
      * et passe après ceux des mods du même rang ; un rang négatif ne sert que là où le moteur ne fait rien. Entre mods
-     * du même rang, l'ordre des déclarations.
+     * du même rang, l'ordre des déclarations. Demandé une fois par tick au plus.
      */
     default int priority() {
         return 0;
@@ -66,9 +68,10 @@ public interface VesselBodyProvider {
     }
 
     /**
-     * {@return le corps déjà fait de ce véhicule, s'il est chargé} Appelé seulement pour un fournisseur persistant, à chaque
-     * tick tant que le corps n'est pas là, et pour une épave aussi ; vide ne veut pas dire détruit. {@link Vessel#bodyKey} rend
-     * ce que le corps avait dit de lui. Un corps mené dans un autre monde peut être rendu aussi : le véhicule l'y suit.
+     * {@return le corps déjà fait de ce véhicule, s'il est chargé} Appelé seulement pour un fournisseur persistant, tous les
+     * {@code vessels.watchTicks} ticks tant que le corps n'est pas là, et pour une épave tant qu'elle en est une ; vide ne veut
+     * pas dire détruit. {@link Vessel#bodyKey} rend ce que le corps avait dit de lui. Un corps mené dans un autre monde peut être
+     * rendu aussi : le véhicule l'y suit.
      *
      * @param vessel le véhicule
      * @param level  le monde de sa dernière place connue
