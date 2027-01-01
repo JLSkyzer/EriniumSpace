@@ -123,6 +123,11 @@ unless the region type or a listener says otherwise (below).
 - While a parcel is emptied, each block (`CellEraseEvent.Block`, with its block entity) and each entity
   (`CellEraseEvent.Creature`) can be kept by cancelling the event; a listener may also take a chest's content first.
   What is kept stays in the parcel for whoever takes it next.
+- A parcel serves again only once it is emptied; until then a new region is given another one. Only the chunks that were
+  fully made are loaded and emptied, two per server tick by default (settings `regions.erase*`, `CONFIGURATION.md`), one
+  parcel after another, the smallest first, and never while a player stands in it. A parcel of 512 blocks (1,024 chunks)
+  nobody entered takes about ten ticks, one with a hundred chunks made about a hundred ticks, and one that is all made 512
+  ticks at least, besides the parcels before it.
 - A region may be redrawn outside its parcels if its type says `mayLeaveCells`: the parcels stay its own, and only they
   are emptied when it goes.
 

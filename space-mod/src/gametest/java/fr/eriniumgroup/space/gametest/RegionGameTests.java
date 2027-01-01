@@ -40,6 +40,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.level.BlockEvent;
+import net.minecraftforge.event.level.ChunkEvent;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -169,7 +170,7 @@ public final class RegionGameTests {
                 .thenSucceed();
     }
 
-    private static boolean awaitingErasure(RegionService regions, Region gone) {
+    static boolean awaitingErasure(RegionService regions, Region gone) {
         try {
             Method method = regions.getClass().getDeclaredMethod("awaitingErasure", Id.class, Box.class);
             method.setAccessible(true);
@@ -315,6 +316,42 @@ public final class RegionGameTests {
             space.regions().remove(kept.id());
             helper.succeed();
         });
+    }
+
+    /**
+     * Autour de chaque morceau entier, Minecraft en écrit d'autres à peine commencés, où personne n'a rien pu poser. Le vidage ne
+     * les demande pas : il les ferait fabriquer, avec d'autres autour d'eux, et ainsi de suite jusqu'au bout de la parcelle.
+     */
+    @GameTest(template = "empty", batch = "regions_erase", timeoutTicks = 6000)
+    public static void emptyingAParcelMakesNoChunk(GameTestHelper helper) {
+        RegionService regions = regions(helper);
+        Region gone = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
+        ServerLevel space = level(helper, gone.dimension());
+        Box box = gone.boxes().get(0);
+        BlockPos left = centre(gone);
+        space.getChunkAt(left);
+        space.setBlockAndUpdate(left, Blocks.GOLD_BLOCK.defaultBlockState());
+        List<ChunkPos> made = new ArrayList<>();
+        Consumer<ChunkEvent.Load> loading = event -> {
+            BlockPos at = event.getChunk().getPos().getMiddleBlockPosition(left.getY());
+            if (event.isNewChunk() && event.getLevel() == space && box.contains(at.getX(), at.getY(), at.getZ())) {
+                made.add(event.getChunk().getPos());
+            }
+        };
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(
+                        space.getChunkSource().getChunkNow(left.getX() >> 4, left.getZ() >> 4) == null, "still loaded"))
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.addListener(loading);
+                    regions.remove(gone.id());
+                })
+                .thenWaitUntil(() -> helper.assertTrue(!awaitingErasure(regions, gone), "still waiting to be emptied"))
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(loading);
+                    helper.assertTrue(made.isEmpty(), made.size() + " chunks nobody ever entered were made to be emptied");
+                    helper.assertTrue(space.getBlockState(left).isAir(), "the block survived");
+                })
+                .thenSucceed();
     }
 
     /** Les entités d'un morceau déchargé, lues après lui, partent aussi avec la parcelle rendue. */

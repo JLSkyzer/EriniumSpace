@@ -58,9 +58,11 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.chunk.ImposterProtoChunk;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.storage.ChunkSerializer;
 import net.minecraft.world.phys.AABB;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraft.world.phys.Vec3;
@@ -72,14 +74,6 @@ import net.minecraft.world.phys.Vec3;
  * <p>Une région dont le type est absent est gardée, au-delà même de sa durée ; la protection y refuse tout.
  */
 final class RegionServiceImpl implements RegionService {
-    /**
-     * Temps donné par tic à l'effacement, et morceaux vidés au plus : une parcelle de plusieurs cases couvre aussi les
-     * intervalles, soit des dizaines de milliers de morceaux presque tous jamais générés.
-     */
-    private static final long ERASE_NANOS = 2_000_000;
-    private static final int CHUNKS_CLEARED = 2;
-    /** Morceaux tenus chargés à la fois, le temps que Minecraft lise leurs entités. */
-    private static final int CHUNKS_AWAITED = 32;
     private static final TicketType<ChunkPos> ERASING =
             TicketType.create("eriniumspace_erase", Comparator.comparingLong(ChunkPos::toLong));
 
@@ -823,8 +817,8 @@ final class RegionServiceImpl implements RegionService {
     }
 
     /**
-     * Vide, quelques morceaux par tic, les parcelles rendues ; elles ne resservent qu'ensuite. Ce qu'une région
-     * couvre entre-temps est laissé, et une parcelle où quelqu'un se tient attend son départ.
+     * Vide, quelques morceaux par tic (réglages {@code regions.erase*}), les parcelles rendues ; elles ne resservent
+     * qu'ensuite. Ce qu'une région couvre entre-temps est laissé, et une parcelle où quelqu'un se tient attend son départ.
      */
     void erase() {
         // Les petites d'abord : une grande région rendue ne fait pas attendre toutes les autres.
@@ -864,10 +858,15 @@ final class RegionServiceImpl implements RegionService {
         erasure.minZ = box.minZ() >> 4;
         erasure.width = (box.maxX() >> 4) - erasure.minX + 1;
         long total = erasure.width * ((box.maxZ() >> 4) - erasure.minZ + 1);
+        int perTick = SpaceConfig.ERASE_CHUNKS_PER_TICK.get();
+        int held = SpaceConfig.ERASE_CHUNKS_HELD.get();
+        long nanos = SpaceConfig.ERASE_NANOS_PER_TICK.get();
         long start = System.nanoTime();
         int cleared = 0;
-        for (Iterator<Long> awaited = erasure.awaited.iterator(); awaited.hasNext() && cleared < CHUNKS_CLEARED
-                && System.nanoTime() - start < ERASE_NANOS; ) {
+        // Au moins un morceau demandé et un morceau à regarder par tic, si court que soit le temps : la parcelle finit.
+        boolean first = true;
+        for (Iterator<Long> awaited = erasure.awaited.iterator(); awaited.hasNext()
+                && (perTick == 0 || cleared < perTick) && (first || inTime(start, nanos)); first = false) {
             ChunkPos at = erasure.at(awaited.next());
             LevelChunk chunk = level.getChunkSource().getChunkNow(at.x, at.z);
             if (chunk != null && level.areEntitiesLoaded(at.toLong())) {
@@ -878,8 +877,9 @@ final class RegionServiceImpl implements RegionService {
                 cleared++;
             }
         }
-        while (erasure.next < total && erasure.awaited.size() < CHUNKS_AWAITED
-                && System.nanoTime() - start < ERASE_NANOS) {
+        first = true;
+        for (; erasure.next < total && (held == 0 || erasure.awaited.size() < held)
+                && (first || inTime(start, nanos)); first = false) {
             ChunkPos at = erasure.at(erasure.next);
             if (exists(level, at)) {
                 level.getChunkSource().addRegionTicket(ERASING, at, 0, at);
@@ -893,15 +893,28 @@ final class RegionServiceImpl implements RegionService {
         }
     }
 
+    private static boolean inTime(long start, long nanos) {
+        return nanos == 0 || System.nanoTime() - start < nanos;
+    }
+
     /**
-     * Vrai si ce morceau a pu recevoir des blocs : entier en mémoire, même déjà rendu et en attente d'écriture, ou écrit
+     * Vrai si ce morceau a pu recevoir des blocs : entier en mémoire, même déjà rendu et en attente d'écriture, ou entier
      * sur le disque. Un morceau jamais généré n'est pas fabriqué pour être vidé.
      */
     private static boolean exists(ServerLevel level, ChunkPos at) {
         ChunkMapAccessor map = (ChunkMapAccessor) level.getChunkSource().chunkMap;
         return held(map.eriniumspace$visible(at.toLong()))
                 || held(map.eriniumspace$pendingUnloads().get(at.toLong()))
-                || level.getChunkSource().chunkMap.read(at).join().isPresent();
+                || level.getChunkSource().chunkMap.read(at).join().filter(RegionServiceImpl::whole).isPresent();
+    }
+
+    /**
+     * Vrai si ce qui est écrit est un morceau entier. Autour de chacun, Minecraft en écrit des centaines d'à peine commencés,
+     * où personne n'a rien pu poser : demandés, ils seraient fabriqués jusqu'au bout, et le resteraient pour le vidage
+     * suivant. Ce qui ne dit pas où il en est vient d'un vieux Minecraft : dans le doute, il est entier.
+     */
+    private static boolean whole(CompoundTag saved) {
+        return !saved.contains("Status") || ChunkSerializer.getChunkTypeFromTag(saved) == ChunkStatus.ChunkType.LEVELCHUNK;
     }
 
     /**

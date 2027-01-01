@@ -139,6 +139,12 @@ public final class SpaceConfig {
     public static final Setting<Double> SECTOR_RECLAIM_HOURS;
     /** 0 : à chaque tick. */
     public static final Setting<Integer> SECTOR_RECLAIM_CHECK_SECONDS;
+    /** 0 : sans limite. */
+    public static final Setting<Integer> ERASE_NANOS_PER_TICK;
+    /** 0 : sans limite. */
+    public static final Setting<Integer> ERASE_CHUNKS_PER_TICK;
+    /** 0 : sans limite. */
+    public static final Setting<Integer> ERASE_CHUNKS_HELD;
     /** Le moteur regarde-t-il ce qui se heurte. */
     public static final Setting<Boolean> COLLISIONS_ENABLED;
     /** Ticks entre deux regards d'une chose que personne ne voit. */
@@ -397,6 +403,19 @@ public final class SpaceConfig {
                 + "reclaimUntouchedHours is on. One that a mod or anything else keeps is looked at again at the next search. "
                 + "0: at every tick.")
                 .defineInRange("reclaimCheckSeconds", 60, 0, Integer.MAX_VALUE));
+        builder.pop();
+
+        builder.comment("The parcels of removed regions are emptied before they serve again: one at a time, the smallest "
+                + "first.").push("regions");
+        ERASE_NANOS_PER_TICK = global(builder.comment("Nanoseconds of each server tick to empty parcels. At least one chunk is "
+                + "looked at per tick. 0: no limit of time; a tick still ends, with the parcel at the latest, but a parcel of "
+                + "several cells has tens of thousands of chunks to look at.")
+                .defineInRange("eraseNanosPerTick", 2_000_000, 0, Integer.MAX_VALUE));
+        ERASE_CHUNKS_PER_TICK = global(builder.comment("Chunks emptied per tick, at most. 0: no limit but the time.")
+                .defineInRange("eraseChunksPerTick", 2, 0, Integer.MAX_VALUE));
+        ERASE_CHUNKS_HELD = global(builder.comment("Chunks held loaded at once while Minecraft reads their entities, at most. 0: "
+                + "no limit, every chunk of the parcel that was ever made may be loaded at once.")
+                .defineInRange("eraseChunksHeld", 32, 0, Integer.MAX_VALUE));
         builder.pop();
 
         builder.comment("Meetings of the things of space. Nothing is looked at until a mod says that its things meet or "
