@@ -4,6 +4,7 @@ import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.RegisterSpaceEvent;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.dimensions.DimensionService;
 import fr.eriniumgroup.space.api.event.CellEraseEvent;
 import fr.eriniumgroup.space.api.event.RegionRemoveEvent;
 import fr.eriniumgroup.space.api.regions.CellRelease;
@@ -17,7 +18,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -27,7 +30,9 @@ import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.gametest.GameTestHolder;
@@ -44,6 +49,9 @@ public final class CellReleaseGameTests {
     /** En parcelles, elle ne sort pas des siennes : le défaut. */
     static final Id HOMEBODY = new Id(EriniumSpace.ID, "test_homebody_region");
     private static final Id CELLS = new Id(EriniumSpace.ID, "test");
+    /** Un espace de petites parcelles dans un monde que l'essai crée, ferme et retire. */
+    private static final Id ASIDE = new Id(EriniumSpace.ID, "test_aside");
+    private static final ResourceKey<Level> ASIDE_WORLD = Worlds.key("dim_parcels");
 
     static void declare(RegisterSpaceEvent event) {
         event.regionType(type(KEEPING));
@@ -145,6 +153,7 @@ public final class CellReleaseGameTests {
     /** Un écouteur choisit ce que l'effacement laisse ; un autre, au retrait, ce que deviennent les parcelles. */
     @GameTest(template = "empty", batch = "cell_release_erase", timeoutTicks = 6000)
     public static void listenersDecideWhatIsErased(GameTestHelper helper) {
+        Settings.reset();
         RegionService regions = regions(helper);
         Region gone = regions.request(RegionGameTests.PLAIN).inSpace(CELLS, 1, 1).create();
         Region spared = regions.request(RegionGameTests.PLAIN).inSpace(CELLS, 1, 1).create();
@@ -227,6 +236,7 @@ public final class CellReleaseGameTests {
      * le disque, seuls les réglages les retiennent.
      */
     private static void emptied(GameTestHelper helper, Pace... paces) {
+        Settings.reset();
         RegionService regions = regions(helper);
         GameTestSequence sequence = helper.startSequence();
         for (Pace pace : paces) {
@@ -274,5 +284,328 @@ public final class CellReleaseGameTests {
                     });
         }
         sequence.thenSucceed();
+    }
+
+    // Une parcelle qu'on n'arrive pas à vider
+
+    /** Ses blocs ne se lisent plus : Minecraft refait le morceau, il est vidé comme les autres, et c'est dit une fois. */
+    @GameTest(template = "empty", batch = "cell_release_unreadable", timeoutTicks = 6000)
+    public static void anUnreadableChunkDoesNotHoldTheOthersBack(GameTestHelper helper) {
+        Settings.reset();
+        RegionService regions = regions(helper);
+        Region broken = regions.request(HOMEBODY).inSpace(CELLS, 1, 1).create();
+        Region next = regions.request(HOMEBODY).inSpace(CELLS, 1, 1).create();
+        ServerLevel space = level(helper, broken);
+        // Le premier morceau de la parcelle : demander un voisin avant lui le ferait refaire par Minecraft, et se lire à nouveau.
+        List<BlockPos> left = List.of(new BlockPos(broken.boxes().get(0).minX(), 100, broken.boxes().get(0).minZ()),
+                centre(next, 0));
+        ChunkPos lost = new ChunkPos(left.get(0));
+        List<CompletableFuture<Void>> written = new ArrayList<>();
+        Logs logs = new Logs();
+        left.forEach(at -> {
+            space.getChunkAt(at);
+            space.setBlockAndUpdate(at, Blocks.GOLD_BLOCK.defaultBlockState());
+        });
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(left.stream().allMatch(at -> StoredChunk.gone(space, new ChunkPos(at))),
+                        "still loaded"))
+                .thenExecute(() -> written.add(StoredChunk.written(space)))
+                .thenWaitUntil(() -> DimensionGameTests.done(helper, written.get(0), "the writing"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    StoredChunk.damage(space, StoredChunk.BLOCKS, lost);
+                    regions.remove(broken.id());
+                    regions.remove(next.id());
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(!RegionGameTests.awaitingErasure(regions, next),
+                        "the parcel behind the unreadable one is still waiting"))
+                .thenWaitUntil(() -> helper.assertTrue(!RegionGameTests.awaitingErasure(regions, broken),
+                        "the unreadable one is still waiting"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    logs.close();
+                    helper.assertTrue(left.stream().allMatch(at -> space.getBlockState(at).isAir()), "a block survived");
+                    int said = logs.said("blocks of chunk " + lost);
+                    helper.assertTrue(said == 1, "the unreadable chunk was said " + said + " time(s)");
+                }))
+                .thenSucceed();
+    }
+
+    /**
+     * Ses entités ne se lisent plus : Minecraft les attend alors jusqu'à ce que le monde se rouvre. La parcelle est mise de
+     * côté, les autres passent, et son monde se décharge ; le fichier remis et le monde rouvert, elle est vidée.
+     */
+    @GameTest(template = "empty", batch = "cell_release_entities", timeoutTicks = 12_000)
+    public static void aParcelWhoseEntitiesCannotBeReadIsSetAsideUntilItsWorldIsOpenedAgain(GameTestHelper helper) {
+        RegionService regions = regions(helper);
+        DimensionService dimensions = SpaceApi.require(helper.getLevel().getServer()).dimensions();
+        DockingGameTests.Said check = new DockingGameTests.Said(helper.getLevel().getServer(), 4);
+        Logs logs = new Logs();
+        ServerLevel[] world = new ServerLevel[1];
+        Region[] parcels = new Region[2];
+        ChunkPos[] chunks = new ChunkPos[2];
+        UUID[] left = new UUID[1];
+        StoredChunk[] damaged = new StoredChunk[1];
+        long[] since = new long[1];
+        CompletableFuture<?>[] asked = new CompletableFuture<?>[1];
+        nothingToEmpty(helper)
+                .thenExecute(() -> asked[0] = dimensions.create(ASIDE_WORLD, DimensionGameTests.sky(helper), 60L))
+                .thenWaitUntil(() -> DimensionGameTests.done(helper, asked[0], "the creation"))
+                .thenWaitUntil(() -> noneToEmpty(helper))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    world[0] = (ServerLevel) DimensionGameTests.get(asked[0]);
+                    for (int i = 0; i < 2; i++) {
+                        parcels[i] = regions.request(HOMEBODY).inSpace(ASIDE, 1, 1).create();
+                        chunks[i] = new ChunkPos(centre(parcels[i], 0));
+                        world[0].setChunkForced(chunks[i].x, chunks[i].z, true);
+                    }
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(world[0].areEntitiesLoaded(chunks[0].toLong())
+                        && world[0].areEntitiesLoaded(chunks[1].toLong()), "not read yet"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    ArmorStand stand = new ArmorStand(world[0], centre(parcels[0], 0).getX() + 0.5, 120,
+                            centre(parcels[0], 0).getZ() + 0.5);
+                    stand.setNoGravity(true);
+                    world[0].addFreshEntity(stand);
+                    left[0] = stand.getUUID();
+                    for (int i = 0; i < 2; i++) {
+                        world[0].setBlockAndUpdate(centre(parcels[i], 0), Blocks.GOLD_BLOCK.defaultBlockState());
+                        world[0].setChunkForced(chunks[i].x, chunks[i].z, false);
+                    }
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(StoredChunk.gone(world[0], chunks[0])
+                        && StoredChunk.gone(world[0], chunks[1]), "still loaded"))
+                .thenExecute(() -> asked[0] = StoredChunk.written(world[0]))
+                .thenWaitUntil(() -> DimensionGameTests.done(helper, asked[0], "the writing"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    Settings.hold(SpaceConfig.ERASE_WAIT_SECONDS, Integer.valueOf(0));
+                    damaged[0] = StoredChunk.damage(world[0], StoredChunk.ENTITIES, chunks[0]);
+                    regions.remove(parcels[0].id());
+                    regions.remove(parcels[1].id());
+                }))
+                // Sans fin : plus longtemps que le délai qui suit.
+                .thenIdle(600)
+                .thenExecute(() -> {
+                    helper.assertTrue(RegionGameTests.awaitingErasure(regions, parcels[0])
+                            && RegionGameTests.awaitingErasure(regions, parcels[1])
+                            && logs.said(parcels[0].id().toString()) == 0, "set aside, though it may wait for ever");
+                    Settings.hold(SpaceConfig.ERASE_WAIT_SECONDS, Integer.valueOf(20));
+                    since[0] = helper.getTick();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(!RegionGameTests.awaitingErasure(regions, parcels[1]),
+                        "the parcel behind the unreadable one is still waiting"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    long took = helper.getTick() - since[0];
+                    helper.assertTrue(took < 1500, "the next parcel was emptied after " + took + " ticks, not 20 seconds");
+                    helper.assertTrue(RegionGameTests.awaitingErasure(regions, parcels[0]), "given again without being emptied");
+                    Region other = regions.request(HOMEBODY).inSpace(ASIDE, 1, 1).create();
+                    boolean given = other.boxes().equals(parcels[0].boxes());
+                    regions.remove(other.id());
+                    helper.assertTrue(!given, "the parcel set aside was given to a new region");
+                    int said = logs.said(parcels[0].id().toString());
+                    helper.assertTrue(said == 1, "the log said it " + said + " time(s)");
+                    check.run("space check");
+                    helper.assertTrue(check.said.stream().filter(line -> line.contains(parcels[0].id().toString())
+                            && line.contains(chunks[0].toString()) && line.contains("entities/r.")).count() == 1,
+                            "the check: " + check.said);
+                }))
+                // Celle qu'on vient de rendre retient encore son monde ; celle qui est de côté, non.
+                .thenWaitUntil(DimensionGameTests.guard(() -> {
+                    if (asked[0].isDone() && !Boolean.TRUE.equals(asked[0].join())) {
+                        asked[0] = dimensions.unload(ASIDE_WORLD);
+                    }
+                    helper.assertTrue(asked[0].isDone() && Boolean.TRUE.equals(asked[0].join()),
+                            "a parcel set aside keeps its world loaded");
+                }))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    damaged[0].restore();
+                    asked[0] = dimensions.load(ASIDE_WORLD);
+                }))
+                .thenWaitUntil(() -> DimensionGameTests.done(helper, asked[0], "the loading"))
+                .thenExecute(DimensionGameTests.guard(() -> world[0] = (ServerLevel) ((Optional<?>) DimensionGameTests
+                        .get(asked[0])).orElseThrow()))
+                .thenWaitUntil(() -> helper.assertTrue(!RegionGameTests.awaitingErasure(regions, parcels[0]),
+                        "not emptied once its file was put back"))
+                .thenExecute(() -> world[0].setChunkForced(chunks[0].x, chunks[0].z, true))
+                .thenWaitUntil(() -> helper.assertTrue(world[0].areEntitiesLoaded(chunks[0].toLong()), "not read back"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    logs.close();
+                    boolean survived = world[0].getEntity(left[0]) != null
+                            || !world[0].getBlockState(centre(parcels[0], 0)).isAir();
+                    world[0].setChunkForced(chunks[0].x, chunks[0].z, false);
+                    helper.assertTrue(!survived, "what was in the parcel survived");
+                    check.said.clear();
+                    check.run("space check");
+                    helper.assertTrue(check.said.stream().noneMatch(line -> line.contains(parcels[0].id().toString())),
+                            "still in the check: " + check.said);
+                    Settings.reset();
+                    asked[0] = dimensions.remove(ASIDE_WORLD);
+                }))
+                .thenWaitUntil(() -> DimensionGameTests.done(helper, asked[0], "the removal"))
+                .thenExecute(DimensionGameTests.guard(() -> DimensionGameTests.get(asked[0])))
+                .thenSucceed();
+    }
+
+    /** Une entité dont le mod échoue à la retirer : sa parcelle laisse passer les autres et se retente, dite une fois. */
+    @GameTest(template = "empty", batch = "cell_release_throwing", timeoutTicks = 12_000)
+    public static void anEntityThatCannotBeRemovedPutsItsParcelAside(GameTestHelper helper) {
+        RegionService regions = regions(helper);
+        DockingGameTests.Said check = new DockingGameTests.Said(helper.getLevel().getServer(), 4);
+        Logs logs = new Logs();
+        Region[] parcels = new Region[2];
+        Stubborn[] stubborn = new Stubborn[1];
+        int[] tries = new int[1];
+        nothingToEmpty(helper)
+                .thenExecute(() -> {
+                    Settings.hold(SpaceConfig.ERASE_RETRY_SECONDS, Integer.valueOf(0));
+                    for (int i = 0; i < 2; i++) {
+                        parcels[i] = regions.request(HOMEBODY).inSpace(CELLS, 1, 1).create();
+                        force(level(helper, parcels[i]), parcels[i], true);
+                    }
+                })
+                .thenWaitUntil(() -> helper.assertTrue(loaded(level(helper, parcels[0]), parcels[0])
+                        && loaded(level(helper, parcels[1]), parcels[1]), "not read yet"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    ServerLevel space = level(helper, parcels[0]);
+                    stubborn[0] = new Stubborn(space, centre(parcels[0], 0));
+                    space.addFreshEntity(stubborn[0]);
+                    space.setBlockAndUpdate(centre(parcels[1], 0), Blocks.GOLD_BLOCK.defaultBlockState());
+                    regions.remove(parcels[0].id());
+                    regions.remove(parcels[1].id());
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(!RegionGameTests.awaitingErasure(regions, parcels[1]),
+                        "the parcel behind it is still waiting"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    force(level(helper, parcels[1]), parcels[1], false);
+                    helper.assertTrue(RegionGameTests.awaitingErasure(regions, parcels[0]), "given again without being emptied");
+                    check.run("space check");
+                    helper.assertTrue(check.said.stream().filter(line -> line.contains(parcels[0].id().toString())
+                            && line.contains(Stubborn.WHY)).count() == 1, "the check: " + check.said);
+                    Settings.hold(SpaceConfig.ERASE_RETRY_SECONDS, Integer.valueOf(1));
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(stubborn[0].asked >= 3, "tried " + stubborn[0].asked + " time(s)"))
+                .thenExecute(() -> {
+                    Settings.hold(SpaceConfig.ERASE_RETRY_SECONDS, Integer.valueOf(0));
+                    int said = logs.said(parcels[0].id().toString());
+                    helper.assertTrue(said == 1, "the log said it " + said + " time(s) for " + stubborn[0].asked + " tries");
+                })
+                .thenIdle(40)
+                .thenExecute(() -> tries[0] = stubborn[0].asked)
+                .thenIdle(100)
+                .thenExecute(() -> {
+                    helper.assertTrue(stubborn[0].asked == tries[0], "tried again, though eraseRetrySeconds is 0");
+                    stubborn[0].goes = true;
+                    Settings.hold(SpaceConfig.ERASE_RETRY_SECONDS, Integer.valueOf(1));
+                })
+                .thenWaitUntil(() -> helper.assertTrue(!RegionGameTests.awaitingErasure(regions, parcels[0]),
+                        "not emptied once the entity lets go"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    logs.close();
+                    Settings.reset();
+                    force(level(helper, parcels[0]), parcels[0], false);
+                    helper.assertTrue(stubborn[0].isRemoved(), "the entity survived");
+                    check.said.clear();
+                    check.run("space check");
+                    helper.assertTrue(check.said.stream().noneMatch(line -> line.contains(parcels[0].id().toString())),
+                            "still in the check: " + check.said);
+                }))
+                .thenSucceed();
+    }
+
+    /** Un monde dont il ne reste qu'une parcelle mise de côté se retire : ce qu'elle porte part avec lui. */
+    @GameTest(template = "empty", batch = "cell_release_removed", timeoutTicks = 6000)
+    public static void aWorldWithOnlyAParcelSetAsideIsRemoved(GameTestHelper helper) {
+        RegionService regions = regions(helper);
+        DimensionService dimensions = SpaceApi.require(helper.getLevel().getServer()).dimensions();
+        DockingGameTests.Said check = new DockingGameTests.Said(helper.getLevel().getServer(), 4);
+        Region[] parcel = new Region[1];
+        CompletableFuture<?>[] asked = new CompletableFuture<?>[1];
+        nothingToEmpty(helper)
+                .thenExecute(() -> {
+                    Settings.hold(SpaceConfig.ERASE_RETRY_SECONDS, Integer.valueOf(0));
+                    asked[0] = dimensions.create(ASIDE_WORLD, DimensionGameTests.sky(helper), 61L);
+                })
+                .thenWaitUntil(() -> DimensionGameTests.done(helper, asked[0], "the creation"))
+                // Celle qu'un passage précédent de cet essai y a laissée.
+                .thenWaitUntil(() -> noneToEmpty(helper))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    DimensionGameTests.get(asked[0]);
+                    parcel[0] = regions.request(HOMEBODY).inSpace(ASIDE, 1, 1).create();
+                    force(level(helper, parcel[0]), parcel[0], true);
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(loaded(level(helper, parcel[0]), parcel[0]), "not read yet"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    ServerLevel space = level(helper, parcel[0]);
+                    space.addFreshEntity(new Stubborn(space, centre(parcel[0], 0)));
+                    regions.remove(parcel[0].id());
+                    asked[0] = dimensions.remove(ASIDE_WORLD);
+                }))
+                .thenWaitUntil(() -> DimensionGameTests.done(helper, asked[0], "the first removal"))
+                .thenExecute(DimensionGameTests.guard(() -> DimensionGameTests.refusedWith(helper, asked[0], "in_use")))
+                .thenWaitUntil(DimensionGameTests.guard(() -> {
+                    check.said.clear();
+                    check.run("space check");
+                    helper.assertTrue(check.said.stream().anyMatch(line -> line.contains(parcel[0].id().toString())),
+                            "not set aside yet: " + check.said);
+                }))
+                .thenExecute(() -> asked[0] = dimensions.remove(ASIDE_WORLD))
+                .thenWaitUntil(() -> DimensionGameTests.done(helper, asked[0], "the second removal"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    Settings.reset();
+                    helper.assertTrue(Boolean.TRUE.equals(DimensionGameTests.get(asked[0]))
+                            && level(helper, parcel[0]) == null, "the world is still there");
+                    helper.assertTrue(RegionGameTests.awaitingErasure(regions, parcel[0]), "given again without being emptied");
+                    check.said.clear();
+                    check.run("space check");
+                    helper.assertTrue(check.said.stream().noneMatch(line -> line.contains(parcel[0].id().toString())),
+                            "the check still names a parcel of a removed world: " + check.said);
+                }))
+                .thenSucceed();
+    }
+
+    /**
+     * Attend que tout ce que les autres essais ont rendu soit vidé : une parcelle mise de côté ne se retente que si aucune autre
+     * n'attend.
+     */
+    private static GameTestSequence nothingToEmpty(GameTestHelper helper) {
+        Settings.reset();
+        Settings.hold(SpaceConfig.ERASE_NANOS_PER_TICK, Integer.valueOf(50_000_000));
+        return helper.startSequence()
+                .thenWaitUntil(() -> noneToEmpty(helper))
+                .thenExecute(() -> Settings.release(SpaceConfig.ERASE_NANOS_PER_TICK));
+    }
+
+    private static void noneToEmpty(GameTestHelper helper) {
+        String report = DimensionGameTests.erasureReport(SpaceApi.require(helper.getLevel().getServer()));
+        helper.assertTrue(!report.contains("world loaded, not started") && !report.contains("world loaded, at chunk"),
+                "other tests left parcels to empty: " + report);
+    }
+
+    private static void force(ServerLevel level, Region region, boolean forced) {
+        ChunkPos at = new ChunkPos(centre(region, 0));
+        level.setChunkForced(at.x, at.z, forced);
+    }
+
+    private static boolean loaded(ServerLevel level, Region region) {
+        return level.areEntitiesLoaded(new ChunkPos(centre(region, 0)).toLong());
+    }
+
+    /** L'entité d'un mod en panne : la retirer lève, jusqu'à ce qu'on l'en libère. */
+    private static final class Stubborn extends ArmorStand {
+        private static final String WHY = "this entity will not go";
+        private boolean goes;
+        private int asked;
+
+        private Stubborn(ServerLevel level, BlockPos at) {
+            super(level, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+            setNoGravity(true);
+        }
+
+        @Override
+        public void remove(RemovalReason reason) {
+            asked++;
+            if (!goes) {
+                throw new IllegalStateException(WHY);
+            }
+            super.remove(reason);
+        }
     }
 }

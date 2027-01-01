@@ -476,7 +476,7 @@ final class DimensionServiceImpl implements DimensionService {
     /**
      * Ce qui retient un monde ouvert, ou {@code null} s'il peut se décharger : un joueur, un engin d'AxionEngine (ou
      * AxionEngine qui ne sait pas dire s'il y en a : dans le doute le monde reste), un passage en cours qui en part ou y
-     * arrive, une parcelle en cours d'effacement. Les prises de chunks (tâche 5) et les travaux de pose (tâche 8)
+     * arrive, une parcelle à vider (pas une mise de côté, qui le retiendrait pour toujours). Les prises de chunks (tâche 5) et les travaux de pose (tâche 8)
      * s'ajoutent ici.
      */
     @Nullable
@@ -552,6 +552,7 @@ final class DimensionServiceImpl implements DimensionService {
      * du monde s'écrit à sa sauvegarde ({@code LevelEvent.Save}).
      */
     private void closeWorld(ServerLevel level) {
+        space.regions().closing(level);
         Worlds.save(level);
         try {
             worlds.close(level);
@@ -627,6 +628,7 @@ final class DimensionServiceImpl implements DimensionService {
         LevelSeeds.forget(key);
         // Ses prises de chunks s'en vont avec lui : leurs billets étaient dans le dossier qu'on vient de mettre de côté.
         space.holds().releaseWorld(record.key());
+        space.regions().removed(record.key());
         durably(() -> registry().put(registry().get(record.key()).orElse(record).withPhase(Phase.REMOVED)));
     }
 

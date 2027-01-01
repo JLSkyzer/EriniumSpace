@@ -89,7 +89,7 @@ public final class DimensionGameTests {
     // Aides
 
     /** Un échec qui n'est pas une assertion arrêterait tout le serveur d'essai : on le rend en échec de l'essai. */
-    private static Runnable guard(Runnable step) {
+    static Runnable guard(Runnable step) {
         return () -> {
             try {
                 step.run();
@@ -102,7 +102,7 @@ public final class DimensionGameTests {
     }
 
     /** Le résultat d'une demande achevée ; son échec devient celui de l'essai. */
-    private static <T> T get(CompletableFuture<T> future) {
+    static <T> T get(CompletableFuture<T> future) {
         if (!future.isDone()) {
             throw new GameTestAssertException("the request is not done");
         }
@@ -129,7 +129,7 @@ public final class DimensionGameTests {
         return new Id(key.location().getNamespace(), key.location().getPath());
     }
 
-    private static LevelStem sky(GameTestHelper helper) {
+    static LevelStem sky(GameTestHelper helper) {
         return Worlds.stem(server(helper), SKY);
     }
 
@@ -146,7 +146,7 @@ public final class DimensionGameTests {
     }
 
     /** Vrai tant que la demande n'est pas achevée ; sert à {@code thenWaitUntil}. */
-    private static void done(GameTestHelper helper, CompletableFuture<?> future, String what) {
+    static void done(GameTestHelper helper, CompletableFuture<?> future, String what) {
         helper.assertTrue(future.isDone(), what + " is not done yet");
     }
 
@@ -164,7 +164,7 @@ public final class DimensionGameTests {
         throw new AssertionError("a failed request returned");
     }
 
-    private static void refusedWith(GameTestHelper helper, CompletableFuture<?> future, String reason) {
+    static void refusedWith(GameTestHelper helper, CompletableFuture<?> future, String reason) {
         Throwable failure = failure(helper, future);
         check(helper, failure instanceof SpaceRefusedException refused && refused.reason().path().equals(reason),
                 "expected a refusal \"" + reason + "\", got " + failure);
@@ -1520,7 +1520,7 @@ public final class DimensionGameTests {
     }
 
     /** Où en sont les parcelles rendues du service de régions : de quoi lire un blocage dans le message d'un essai. */
-    private static String erasureReport(SpaceService service) {
+    static String erasureReport(SpaceService service) {
         try {
             java.lang.reflect.Method method = service.regions().getClass().getDeclaredMethod("erasureReport");
             method.setAccessible(true);

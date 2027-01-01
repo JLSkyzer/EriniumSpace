@@ -4,6 +4,8 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.world.level.chunk.LevelChunk;
 import fr.eriniumgroup.space.mixin.ChunkMapAccessor;
+import fr.eriniumgroup.space.mixin.ServerLevelAccessor;
+import net.minecraft.world.level.entity.PersistentEntitySectionManager;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import java.util.Map;
 import java.util.ArrayList;
@@ -28,6 +30,7 @@ import fr.eriniumgroup.space.server.RegionProtection;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -130,6 +133,7 @@ public final class RegionGameTests {
     /** Les parcelles rendues sont vidées, sauf ce qu'une autre région couvre depuis. */
     @GameTest(template = "empty", batch = "regions_erase", timeoutTicks = 6000)
     public static void freedCellsAreEmptied(GameTestHelper helper) {
+        Settings.reset();
         RegionService regions = regions(helper);
         Region gone = regions.request(SHARED).inSpace(CELLS, 1, 1).create();
         ServerLevel space = level(helper, gone.dimension());
@@ -153,6 +157,7 @@ public final class RegionGameTests {
     /** Un morceau déjà sorti de la mémoire, même pas encore écrit sur le disque, est vidé lui aussi. */
     @GameTest(template = "empty", batch = "regions_erase", timeoutTicks = 6000)
     public static void freedCellsAreEmptiedOnceUnloaded(GameTestHelper helper) {
+        Settings.reset();
         RegionService regions = regions(helper);
         Region gone = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
         ServerLevel space = level(helper, gone.dimension());
@@ -324,6 +329,7 @@ public final class RegionGameTests {
      */
     @GameTest(template = "empty", batch = "regions_erase", timeoutTicks = 6000)
     public static void emptyingAParcelMakesNoChunk(GameTestHelper helper) {
+        Settings.reset();
         RegionService regions = regions(helper);
         Region gone = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
         ServerLevel space = level(helper, gone.dimension());
@@ -357,6 +363,7 @@ public final class RegionGameTests {
     /** Les entités d'un morceau déchargé, lues après lui, partent aussi avec la parcelle rendue. */
     @GameTest(template = "empty", batch = "regions_erase", timeoutTicks = 6000)
     public static void freedCellsLoseTheirEntitiesToo(GameTestHelper helper) {
+        Settings.reset();
         RegionService regions = regions(helper);
         Region gone = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
         ServerLevel space = level(helper, gone.dimension());
@@ -389,6 +396,85 @@ public final class RegionGameTests {
     }
 
     /**
+     * Une entité téléportée là où aucun morceau n'est entier y est enregistrée quand même : d'abord en mémoire ; une première
+     * sauvegarde du monde y relit ce qui était écrit, la deuxième l'écrit et l'oublie. Elle part avec la parcelle rendue, où
+     * qu'elle en soit.
+     */
+    @GameTest(template = "empty", batch = "regions_erase_unfinished", timeoutTicks = 12_000)
+    public static void entitiesInChunksNeverFinishedLeaveWithTheParcel(GameTestHelper helper) {
+        Settings.reset();
+        RegionService regions = regions(helper);
+        Region gone = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
+        ServerLevel space = level(helper, gone.dimension());
+        ChunkPos chunk = new ChunkPos(centre(gone));
+        // Le vidage finit ceux que cet essai prend : au passage suivant, il lui en faut d'autres.
+        Box box = gone.boxes().get(0);
+        List<ChunkPos> places = ChunkPos.rangeClosed(new ChunkPos(new BlockPos(box.minX(), 0, box.minZ())),
+                new ChunkPos(new BlockPos(box.maxX(), 0, box.maxZ())))
+                .filter(at -> at.getChessboardDistance(chunk) >= 6 && unfinished(space, at)).limit(3).toList();
+        ChunkPos written = places.get(0);
+        ChunkPos read = places.get(1);
+        ChunkPos held = places.get(2);
+        PersistentEntitySectionManager<?> entities = ((ServerLevelAccessor) space).eriniumspace$entities();
+        space.setChunkForced(chunk.x, chunk.z, true);
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(space.areEntitiesLoaded(chunk.toLong()), "not read yet"))
+                // Loin d'une sauvegarde du serveur (toutes les 6 000 tics) : elle les ferait toutes avancer d'un pas.
+                .thenWaitUntil(() -> helper.assertTrue(space.getServer().getTickCount() % 6000 < 4000, "a save is near"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    sent(space, chunk, written);
+                    entities.autoSave();
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(space.areEntitiesLoaded(written.toLong()), "not asked for yet"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    sent(space, chunk, read);
+                    entities.autoSave();
+                    sent(space, chunk, held);
+                    space.setChunkForced(chunk.x, chunk.z, false);
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(StoredChunk.gone(space, chunk) && StoredChunk.gone(space, written)
+                        && StoredChunk.gone(space, held) && space.areEntitiesLoaded(read.toLong()), "not in place yet"))
+                .thenExecute(DimensionGameTests.guard(() -> {
+                    helper.assertTrue(StoredChunk.entities(space).loadAsync(written).join().isPresent()
+                            && StoredChunk.entities(space).loadAsync(read).join().isEmpty()
+                            && StoredChunk.entities(space).loadAsync(held).join().isEmpty(),
+                            "one of them must be on the disk, the others in memory only");
+                    helper.assertTrue(places.stream().allMatch(at -> space.getChunkSource().getChunkNow(at.x, at.z) == null
+                            && !whole(space, at)), "the chunks must stay unfinished");
+                    regions.remove(gone.id());
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(!awaitingErasure(regions, gone), "still waiting to be emptied"))
+                .thenWaitUntil(() -> helper.assertTrue(places.stream().allMatch(at -> StoredChunk.gone(space, at)),
+                        "not written back yet"))
+                .thenExecute(() -> {
+                    List<Boolean> stayed = places.stream().map(at -> StoredChunk.hasEntities(space, at)).toList();
+                    helper.assertTrue(!stayed.contains(true), "in the freed parcel, the entity survived: on the disk "
+                            + stayed.get(0) + ", in memory after a first save " + stayed.get(1) + ", in memory " + stayed.get(2));
+                })
+                .thenSucceed();
+    }
+
+    /** Minecraft n'a jamais fini ce morceau : rien ne dit qu'il existe, ou il n'est écrit qu'à peine commencé. */
+    private static boolean unfinished(ServerLevel space, ChunkPos at) {
+        return StoredChunk.gone(space, at) && !whole(space, at);
+    }
+
+    private static boolean whole(ServerLevel space, ChunkPos at) {
+        return space.getChunkSource().chunkMap.read(at).join()
+                .filter(saved -> saved.getString("Status").contains("full")).isPresent();
+    }
+
+    /** Une entité née dans le premier morceau, et envoyée dans l'autre comme le fait {@code /tp}. */
+    private static void sent(ServerLevel space, ChunkPos from, ChunkPos to) {
+        BlockPos at = from.getMiddleBlockPosition(100);
+        ArmorStand stand = new ArmorStand(space, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+        stand.setNoGravity(true);
+        space.addFreshEntity(stand);
+        BlockPos there = to.getMiddleBlockPosition(100);
+        stand.teleportTo(space, there.getX() + 0.5, there.getY(), there.getZ() + 0.5, java.util.Set.of(), 0, 0);
+    }
+
+    /**
      * Un morceau qu'un voisin fait remonter au moment d'être déchargé garde en mémoire ses blocs et ses entités, mais
      * Minecraft rechaîne alors sa sauvegarde pendant une dizaine de tics : le vidage doit le voir quand même (il ne
      * regarde que ce que le morceau tient, en mémoire ou sur le disque). Rouge avant : un morceau pas encore écrit
@@ -397,6 +483,7 @@ public final class RegionGameTests {
      */
     @GameTest(template = "empty", batch = "regions_erase_back", timeoutTicks = 600)
     public static void aChunkBroughtBackByItsNeighbourIsStillSeenByTheErasure(GameTestHelper helper) {
+        Settings.reset();
         RegionService regions = regions(helper);
         Region[] cell = new Region[1];
         ServerLevel[] space = new ServerLevel[1];
@@ -448,9 +535,11 @@ public final class RegionGameTests {
     private static boolean chunkExists(ServerLevel level, ChunkPos chunk) {
         try {
             Method method = Class.forName("fr.eriniumgroup.space.server.RegionServiceImpl")
-                    .getDeclaredMethod("exists", ServerLevel.class, ChunkPos.class);
+                    .getDeclaredMethod("exists", ServerLevel.class, ChunkPos.class, BiConsumer.class);
             method.setAccessible(true);
-            return (boolean) method.invoke(null, level, chunk);
+            BiConsumer<String, Throwable> unread = (what, failure) -> {
+            };
+            return (boolean) method.invoke(null, level, chunk, unread);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }

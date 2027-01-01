@@ -145,6 +145,10 @@ public final class SpaceConfig {
     public static final Setting<Integer> ERASE_CHUNKS_PER_TICK;
     /** 0 : sans limite. */
     public static final Setting<Integer> ERASE_CHUNKS_HELD;
+    /** 0 : attendre sans fin. */
+    public static final Setting<Integer> ERASE_WAIT_SECONDS;
+    /** 0 : jamais avant que le serveur ou le monde se rouvre. */
+    public static final Setting<Integer> ERASE_RETRY_SECONDS;
     /** Le moteur regarde-t-il ce qui se heurte. */
     public static final Setting<Boolean> COLLISIONS_ENABLED;
     /** Ticks entre deux regards d'une chose que personne ne voit. */
@@ -418,14 +422,25 @@ public final class SpaceConfig {
         builder.comment("The parcels of removed regions are emptied before they serve again: one at a time, the smallest "
                 + "first.").push("regions");
         ERASE_NANOS_PER_TICK = global(builder.comment("Nanoseconds of each server tick to empty parcels. At least one chunk is "
-                + "looked at per tick. 0: no limit of time; a tick still ends, with the parcel at the latest, but a parcel of "
-                + "several cells has tens of thousands of chunks to look at.")
+                + "looked at per tick. 0: no limit of time, a whole parcel is looked at in one tick: a region of several cells "
+                + "covers what lies between them too, from tens of thousands of chunks (2 x 2 cells) to millions (10 x 10). "
+                + "Such a tick lasts seconds or minutes, and a dedicated server stops itself after max-tick-time (60 s), then "
+                + "starts the same parcel again. Only for a server whose regions have one cell.")
                 .defineInRange("eraseNanosPerTick", 2_000_000, 0, Integer.MAX_VALUE));
         ERASE_CHUNKS_PER_TICK = global(builder.comment("Chunks emptied per tick, at most. 0: no limit but the time.")
                 .defineInRange("eraseChunksPerTick", 2, 0, Integer.MAX_VALUE));
         ERASE_CHUNKS_HELD = global(builder.comment("Chunks held loaded at once while Minecraft reads their entities, at most. 0: "
                 + "no limit, every chunk of the parcel that was ever made may be loaded at once.")
                 .defineInRange("eraseChunksHeld", 32, 0, Integer.MAX_VALUE));
+        ERASE_WAIT_SECONDS = global(builder.comment("Seconds (of 20 server ticks) a parcel may wait for chunks that do not come, "
+                + "without anything else moving in it, before it is set aside: a damaged file, most often. The others then go "
+                + "on. A parcel set aside is given to nobody, /space check names it, and it is tried again (eraseRetrySeconds). "
+                + "0: wait for ever, and every other parcel waits too. Not measured: a starting value.")
+                .defineInRange("eraseWaitSeconds", 120, 0, Integer.MAX_VALUE));
+        ERASE_RETRY_SECONDS = global(builder.comment("Seconds (of 20 server ticks) before a parcel set aside is tried again, when "
+                + "no other one waits. 0: only when the server starts or when its world is opened again, which always try it. Not "
+                + "measured: a starting value.")
+                .defineInRange("eraseRetrySeconds", 600, 0, Integer.MAX_VALUE));
         builder.pop();
 
         builder.comment("Meetings of the things of space. Nothing is looked at until a mod says that its things meet or "

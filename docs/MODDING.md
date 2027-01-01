@@ -126,8 +126,12 @@ unless the region type or a listener says otherwise (below).
 - A parcel serves again only once it is emptied; until then a new region is given another one. Only the chunks that were
   fully made are loaded and emptied, two per server tick by default (settings `regions.erase*`, `CONFIGURATION.md`), one
   parcel after another, the smallest first, and never while a player stands in it. A parcel of 512 blocks (1,024 chunks)
-  nobody entered takes about ten ticks, one with a hundred chunks made about a hundred ticks, and one that is all made 512
-  ticks at least, besides the parcels before it.
+  nobody entered takes about twenty ticks, one with a hundred chunks made about a hundred ticks, and one that is all made 512
+  ticks at least, besides the parcels before it. A chunk that was never fully made is loaded too if entities were sent there.
+- A parcel that cannot be emptied (a file of the world is damaged, or an entity of a mod throws when it is removed) is set
+  aside: the others go on, nobody is given this one, the log and `/space check` say which and why, and it is tried again
+  (settings `regions.eraseWaitSeconds` and `regions.eraseRetrySeconds`). It does not keep its world from being unloaded or
+  removed; if that world comes back, it is still to be emptied.
 - A region may be redrawn outside its parcels if its type says `mayLeaveCells`: the parcels stay its own, and only they
   are emptied when it goes.
 
@@ -1072,11 +1076,11 @@ space.dimensions().remove(key);  // the folder is set aside, never deleted; in_u
   stays free.
 - **`unload`** answers `false`, changing nothing, while a player or an AxionEngine craft is in the world (or AxionEngine
   cannot say which craft are: when in doubt the world stays), while a passage (`TransitService`) leaves it or arrives in
-  it, while a freed parcel of it is being emptied, and while a chunk hold keeps it loaded (see *Keeping chunks loaded*). A
+  it, while a freed parcel of it is being emptied (not one set aside), and while a chunk hold keeps it loaded (see *Keeping chunks loaded*). A
   listener of `LevelEvent.Unload` that throws does not keep the files open: the world is closed, then the listener's error
   comes back through the future.
 - **`remove`**: `DimensionRemoveEvent` (cancelable). Refused with `in_use` while a region, a vehicle, a player, an
-  AxionEngine craft, a passage or a parcel being emptied is in the world (a removal resumed after a failure checks again).
+  AxionEngine craft, a passage or a parcel being emptied (not one set aside) is in the world (a removal resumed after a failure checks again).
   Chunk holds do not refuse it: they are released with the world. The folder goes to
   `<world>/eriniumspace/removed/<namespace>/<name>-<date>`; the key may be created again, from scratch.
 - **Stopped in the middle**: the engine writes the phase of each world (creating, loaded, unloaded, removing, removed)
