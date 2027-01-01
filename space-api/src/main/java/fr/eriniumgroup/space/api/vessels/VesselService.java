@@ -308,6 +308,9 @@ public interface VesselService {
      * <p>S'il a des points ({@code IntegrityService}), ses composants vitaux qui n'en avaient plus les retrouvent tous :
      * sans cela, le premier coup en referait une épave. Les autres restent comme ils sont.
      *
+     * <p>Dans un lot d'écritures, le corps neuf n'est fait que lorsque le lot est acquis, et un seul même si le véhicule y est
+     * réparé plusieurs fois.
+     *
      * @param id le véhicule
      */
     Vessel repair(UUID id);
@@ -316,7 +319,10 @@ public interface VesselService {
      * Déclare un véhicule détruit : il devient une épave, son équipage le quitte, et il ne reçoit plus de corps jusqu'à
      * {@link #repair}. C'est ce que le fournisseur de corps d'un mod appelle quand le sien est détruit, et ce que fait le
      * moteur d'un véhicule dont les composants vitaux n'ont plus de points. Un corps qui dure reste dans le monde, rendu à
-     * lui-même ; un autre disparaît. Un véhicule sans corps devient une épave aussi. Sans effet s'il en est déjà une.
+     * lui-même avec ses blocs et sa cargaison ; un autre disparaît. Un véhicule sans corps devient une épave aussi. Sans effet
+     * s'il en est déjà une.
+     *
+     * <p>En route, son trajet s'arrête là : il dérive d'où il en est, et n'arrive pas ({@code VesselArriveEvent}).
      *
      * <p>Dans un lot d'écritures, l'équipage le quitte et les mods l'apprennent quand le lot est acquis.
      *
@@ -425,7 +431,8 @@ public interface VesselService {
     List<BodyLink> links(UUID vessel);
 
     /**
-     * Retire un véhicule. L'équipage descend d'abord. Sans effet s'il n'existe pas.
+     * Retire un véhicule. L'équipage descend d'abord. Sans effet s'il n'existe pas. Dans un lot d'écritures, l'équipage ne
+     * descend et le corps ne s'en va que lorsque le lot est acquis.
      *
      * @param id le véhicule
      */

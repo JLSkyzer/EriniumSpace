@@ -10,7 +10,11 @@ import net.minecraftforge.eventbus.api.Event;
  * whose vital components are all at zero or that leaves debris: it is then the only thing that says it.
  *
  * <p>Cancelling it leaves the thing where it is, its components as the hit left them: the question comes back at its next
- * hit, not before. The thing can no longer be hit while this is sent. What comes after the destruction has its own events:
+ * hit, not before. The thing can no longer be hit while this is sent. Giving it points back here does not save it: what is
+ * decided is done all the same, unless this is cancelled.
+ *
+ * <p>To know that a thing was destroyed, listen to {@link SpaceDestroyedEvent}, sent once it is done: this one may still be
+ * cancelled by another listener, or the destruction given up. What becomes of each kind of thing has its own events too:
  * {@code ObjectRemovedEvent}, {@code VesselBodyLostEvent}.
  */
 @Cancelable

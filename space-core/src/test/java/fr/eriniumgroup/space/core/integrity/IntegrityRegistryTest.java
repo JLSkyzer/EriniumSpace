@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.core.integrity;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,7 +53,12 @@ class IntegrityRegistryTest {
     }
 
     private static IntegrityRecord hull(double points) {
-        return IntegrityRecord.INTACT.with("hull", new Part(points, 100, 10, 10));
+        return IntegrityRecord.INTACT.with("hull", new Part(points, 100, 0, 0, 10, 10));
+    }
+
+    /** Un bouclier de deux cents points, qui en reprend dix par seconde cinq secondes après un coup. */
+    private static Part shield(double points, double since, double hitAt) {
+        return new Part(points, 200, 10, 5, since, hitAt);
     }
 
     /** Le seul enregistrement de cette sauvegarde. */
@@ -82,42 +88,41 @@ class IntegrityRegistryTest {
 
     @Test
     void regenerationIsComputedFromTime() {
-        Part broken = new Part(0, 200, 1000, 1000);
-        assertEquals(0, IntegrityMath.points(broken, 200, 10, 5, 1000));
-        assertEquals(0, IntegrityMath.points(broken, 200, 10, 5, 1005));
-        assertEquals(50, IntegrityMath.points(broken, 200, 10, 5, 1010));
-        assertEquals(200, IntegrityMath.points(broken, 200, 10, 5, 1025));
-        assertEquals(200, IntegrityMath.points(broken, 200, 10, 5, 1e12), "never more than its maximum");
-        assertEquals(0, IntegrityMath.points(broken, 200, 0, 5, 1e12), "no speed: it stays as it is");
-        assertEquals(200, IntegrityMath.points(null, 200, 10, 5, 0), "nothing written: intact");
+        Part broken = shield(0, 1000, 1000);
+        assertEquals(0, IntegrityMath.points(broken, 1000));
+        assertEquals(0, IntegrityMath.points(broken, 1005));
+        assertEquals(50, IntegrityMath.points(broken, 1010));
+        assertEquals(200, IntegrityMath.points(broken, 1025));
+        assertEquals(200, IntegrityMath.points(broken, 1e12), "never more than its maximum");
+        assertEquals(0, IntegrityMath.points(new Part(0, 200, 0, 5, 1000, 1000), 1e12), "no speed: it stays as it is");
         // Réparé de 20 pendant l'attente : il attend toujours la fin du même délai.
-        assertEquals(20, IntegrityMath.points(new Part(20, 200, 1003, 1000), 200, 10, 5, 1005));
-        assertEquals(30, IntegrityMath.points(new Part(20, 200, 1003, 1000), 200, 10, 5, 1006));
+        assertEquals(20, IntegrityMath.points(shield(20, 1003, 1000), 1005));
+        assertEquals(30, IntegrityMath.points(shield(20, 1003, 1000), 1006));
         // Réglé sans coup : aucun délai.
-        assertEquals(30, IntegrityMath.points(new Part(20, 200, 1003, NEVER), 200, 10, 5, 1004));
+        assertEquals(30, IntegrityMath.points(shield(20, 1003, NEVER), 1004));
     }
 
     @Test
     void aClockSetBackNeverHurts() throws IOException {
-        Part part = new Part(40, 200, 1000, 1000);
-        assertEquals(40, IntegrityMath.points(part, 200, 10, 5, 3), "before it was written");
+        Part part = shield(40, 1000, 1000);
+        assertEquals(40, IntegrityMath.points(part, 3), "before it was written");
 
         CachedStore store = store();
         IntegrityRegistry integrity = new IntegrityRegistry(store, 1000);
         integrity.put(SHIP, IntegrityRecord.INTACT.with("shield", part));
-        integrity.put(MOON, IntegrityRecord.INTACT.with("hull", new Part(40, 200, 1000, NEVER)));
+        integrity.put(MOON, IntegrityRecord.INTACT.with("hull", shield(40, 1000, NEVER)));
         // À 1008, il a repris 30 points ; l'heure recule de 900 secondes.
         integrity.shift(-900);
         Part later = integrity.get(SHIP).parts().get("shield");
-        assertEquals(70, IntegrityMath.points(later, 200, 10, 5, 108), "what came back is neither lost nor given again");
-        assertEquals(80, IntegrityMath.points(later, 200, 10, 5, 109));
+        assertEquals(70, IntegrityMath.points(later, 108), "what came back is neither lost nor given again");
+        assertEquals(80, IntegrityMath.points(later, 109));
         assertEquals(NEVER, integrity.get(MOON).parts().get("hull").hitAt());
         assertEquals(later, reopened(store, 108).get(SHIP).parts().get("shield"));
 
         // Écrit par une heure que la sauvegarde n'a pas gardée : il repart de maintenant au lieu d'attendre.
         Part ahead = reopened(store, 50).get(SHIP).parts().get("shield");
-        assertEquals(40, IntegrityMath.points(ahead, 200, 10, 5, 50));
-        assertEquals(50, IntegrityMath.points(ahead, 200, 10, 5, 56));
+        assertEquals(40, IntegrityMath.points(ahead, 50));
+        assertEquals(50, IntegrityMath.points(ahead, 56));
     }
 
     private static Map<String, Double> taken(Object... entries) {
@@ -154,20 +159,44 @@ class IntegrityRegistryTest {
         assertEquals(taken(), IntegrityMath.spread(other, 0, null));
     }
 
+    /** Ce qu'a ce composant à l'instant où son plan change, et {@code later} secondes après. */
+    private static List<Double> changed(Part written, double max, double speed, double delay, double time, double later) {
+        Part now = IntegrityMath.follow(written, max, speed, delay, time);
+        return List.of(IntegrityMath.points(now, time), IntegrityMath.points(now, time + later));
+    }
+
     @Test
-    void aNewMaximumKeepsTheShare() {
-        Part half = new Part(50, 100, 10, 10);
-        assertEquals(100, IntegrityMath.points(half, 200, 0, 0, 20));
-        assertEquals(5, IntegrityMath.points(half, 10, 0, 0, 20));
-        assertEquals(110, IntegrityMath.points(half, 200, 1, 0, 20), "what it takes back is not scaled");
-        assertEquals(0, IntegrityMath.points(new Part(0, 100, 10, 10), 200, 0, 0, 20), "broken stays broken");
-        assertEquals(0.3, IntegrityMath.points(new Part(0.3, 0.7, 10, 10), 0.7, 0, 0, 20), "the same maximum: exact");
+    void aNewMaximumKeepsTheShareItHasNow() {
+        Part half = new Part(50, 100, 0, 0, 10, 10);
+        assertEquals(List.of(100.0, 100.0), changed(half, 200, 0, 0, 20, 10));
+        assertEquals(List.of(5.0, 5.0), changed(half, 10, 0, 0, 20, 10));
+        assertEquals(List.of(0.0, 0.0), changed(new Part(0, 100, 0, 0, 10, 10), 200, 0, 0, 20, 10), "broken stays broken");
+        assertEquals(List.of(0.3, 1.3), changed(new Part(0.3, 7, 0, 0, 10, 10), 7, 1, 0, 20, 1), "the same maximum: exact");
+        // Ce qu'il avait déjà repris compte dans sa part : revenu entier, il le reste.
+        assertEquals(List.of(1000.0, 1000.0), changed(shield(0, 0, 0), 1000, 10, 5, 25, 10), "full again, then bigger");
+        assertEquals(List.of(500.0, 510.0), changed(shield(0, 0, 0), 1000, 10, 5, 15, 1), "half way, then bigger");
+        assertEquals(List.of(10.0, 11.0), changed(shield(0, 0, 0), 20, 1, 5, 15, 1), "half way, then smaller and slower");
+    }
+
+    /** La recharge qui s'arrête, qui commence ou qui change ne refait pas le passé. */
+    @Test
+    void aNewRechargeStartsNow() {
+        Part shield = shield(0, 0, 0);
+        assertEquals(List.of(200.0, 200.0), changed(shield, 200, 0, 0, 60, 1000), "full, then without any recharge");
+        assertEquals(List.of(50.0, 50.0), changed(shield, 200, 0, 0, 10, 1000), "stopped on the way");
+        Part hull = new Part(10, 500, 0, 0, 0, 0);
+        assertEquals(List.of(10.0, 15.0), changed(hull, 500, 1, 0, 1000, 5), "hurt, and much later in a workshop");
+        // Une attente plus longue compte encore depuis le coup.
+        assertEquals(List.of(10.0, 10.0), changed(shield, 200, 10, 20, 6, 14), "it waits longer");
+        assertEquals(List.of(10.0, 20.0), changed(shield, 200, 10, 20, 6, 15), "then goes on");
+        assertEquals(List.of(0.0, 10.0), changed(shield, 200, 10, 0, 3, 1), "it waits no more");
+        assertSame(shield, IntegrityMath.follow(shield, 200, 10, 5, 60), "nothing changed: nothing to write");
     }
 
     @Test
     void aVanishedComponentIsKept() throws IOException {
         CachedStore store = store();
-        IntegrityRecord both = hull(40).with("antenna of a mod that is gone", new Part(3, 10, 10, NEVER));
+        IntegrityRecord both = hull(40).with("antenna of a mod that is gone", new Part(3, 10, 0.5, 2, 10, NEVER));
         new IntegrityRegistry(store, 10).put(SHIP, both);
         IntegrityRegistry again = reopened(store, 20);
         assertEquals(both, again.get(SHIP));

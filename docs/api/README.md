@@ -25,7 +25,7 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 | `api.bodies` | Add, change and remove bodies and systems, typed components on them | `common.AsteroidField`, `common.Looks`, `server.Commands` (moonlets) |
 | `api.client` | What this client knows, travel requests, passage veils | `client.ExampleSky`, `client.MapScreen`, `client.AtmosphereVeil`, `client.SkiffHud` |
 | `api.clock` | The rule for universe time when a server resumes | `ShapeCheck` (compile check only) |
-| `api.damage` | Points per component, hits, repairs, destruction and debris, all decided by mods (`IntegrityService`, `IntegrityLayout`, `DamageRule`, `DestructionRule`) | gametests (`IntegrityGameTests`) |
+| `api.damage` | Points per component, hits, repairs, destruction and debris, all decided by mods (`IntegrityService`, `IntegrityLayout`, `DamageRule`, `DestructionRule`); `SpaceDestructionEvent` asks before, `SpaceDestroyedEvent` tells after | gametests (`IntegrityGameTests`) |
 | `api.dimensions` | The day, the weather and the seed of each world, and worlds created during play (create, unload, load, remove, at the end of the tick): `LevelClock`, `LevelWeather`, `DimensionService` | `ShapeCheck` |
 | `api.environment` | Gravity, air, temperature, radiation at any block or point (`EnvironmentService`, `EnvironmentProvider`, the data of a body `BodyEnvironment`), sealed volumes and their own values (`VolumeService`, `AirtightRule`, `VolumeEvent`) | gametests (`EnvironmentGameTests`, `VolumeGameTests`) |
 | `api.event` | Forge events of the engine, cancelable before anything changes; `ObjectRemovedEvent` tells afterwards | `server.Shuttles`, `server.Areas`, `server.Events` |

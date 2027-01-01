@@ -68,6 +68,7 @@ import fr.eriniumgroup.space.core.internal.Refused;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.MotionContext;
 import fr.eriniumgroup.space.core.motion.MotionType;
+import fr.eriniumgroup.space.core.storage.CachedStore;
 import fr.eriniumgroup.space.core.universe.SpaceContext;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.Destination;
@@ -1201,7 +1202,8 @@ final class VesselServiceImpl implements VesselService {
     void arrived(UUID id, VesselState state, Destination at) {
         travelPlaces.remove(id);
         FleetVessel vessel = fleet.get(id).orElse(null);
-        if (vessel == null) {
+        // Perdu pendant son passage : une épave n'arrive pas.
+        if (vessel == null || isWreck(id)) {
             return;
         }
         fleet.update(vessel.withState(state));
@@ -1239,8 +1241,16 @@ final class VesselServiceImpl implements VesselService {
     }
 
     void setState(UUID id, VesselState state) {
-        fleet.get(id).filter(vessel -> !vessel.state().equals(state))
-                .ifPresent(vessel -> fleet.update(vessel.withState(state)));
+        FleetVessel vessel = fleet.get(id).orElse(null);
+        if (vessel == null) {
+            return;
+        }
+        // Une épave ne voyage pas : elle dérive d'où elle en est.
+        VesselState next = state instanceof VesselState.Travelling leg && isWreck(id)
+                ? adrift(vessel.withState(leg), leg) : state;
+        if (!vessel.state().equals(next)) {
+            fleet.update(vessel.withState(next));
+        }
     }
 
     Optional<Passage> passageNote(UUID id) {
@@ -1273,8 +1283,19 @@ final class VesselServiceImpl implements VesselService {
         }
     }
 
-    /** Ce corps, arrivé dans un autre monde, est désormais celui du véhicule. */
+    /** Ce corps, arrivé dans un autre monde, est désormais celui du véhicule ; celui d'une épave n'est plus à personne. */
     void adopt(UUID id, PilotableBody raw) {
+        if (isWreck(id)) {
+            FleetVessel wreck = require(id);
+            Embodiment link = wreck.embodiment();
+            if (!link.provider().equals(NO_BODY)) {
+                Embodiment there = new Embodiment(link.provider(), raw.key().orElse(null), raw.location(), true);
+                giveUp(wreck, there);
+                fleet.update(wreck.withBody(there));
+            }
+            letGo(id, link, raw);
+            return;
+        }
         PilotableBody body = decorated(id, raw);
         setBody(id, body);
         missing.remove(id);
@@ -1389,11 +1410,13 @@ final class VesselServiceImpl implements VesselService {
 
     /** La descente a lieu quoi qu'il arrive : véhicule retiré ou détruit, entité disparue, siège déjà quitté. */
     void forceLeave(UUID id, UUID member, @Nullable Entity entity) {
-        FleetVessel vessel = fleet.get(id).orElse(null);
-        if (vessel == null) {
-            return;
-        }
-        ModCalls.accepted(new VesselLeaveEvent(view(vessel), member, entity, true));
+        fleet.get(id).ifPresent(vessel -> forceLeave(view(vessel), member, entity));
+    }
+
+    /** @param vessel le véhicule tel qu'on le connaît : il peut ne plus être dans la flotte */
+    private void forceLeave(Vessel vessel, UUID member, @Nullable Entity entity) {
+        UUID id = vessel.id();
+        ModCalls.accepted(new VesselLeaveEvent(vessel, member, entity, true));
         if (fleet.get(id).isPresent()) {
             fleet.leave(id, member);
         }
@@ -1464,16 +1487,32 @@ final class VesselServiceImpl implements VesselService {
             space.integrity().mend(Ref.vessel(id));
             return view(vessel);
         }
-        space.simulation().store().batch(false, () -> {
+        CachedStore store = space.simulation().store();
+        store.batch(false, () -> {
             giveUp(vessel, link);
             fleet.update(vessel.withBody(null));
             // Sinon le premier coup en referait une épave.
             space.integrity().mend(Ref.vessel(id));
+            if (repaired.add(id)) {
+                store.onRollback(() -> repaired.remove(id));
+            }
+            // Un corps neuf ne se défait pas : il attend que la réparation soit acquise.
+            store.afterCommit(() -> renew(id, link));
         });
-        forget(id);
-        repaired.add(id);
-        embody(id);
         return view(require(id));
+    }
+
+    /**
+     * Un véhicule réparé reçoit un corps neuf, si sa place est là. Réparé plusieurs fois dans un lot, il n'en reçoit qu'un.
+     *
+     * @param old le lien qu'il avait avec le corps d'avant
+     */
+    private void renew(UUID id, Embodiment old) {
+        FleetVessel vessel = fleet.get(id).orElse(null);
+        if (vessel != null && vessel.embodiment() == null && repaired.contains(id)) {
+            letGo(id, old, bodies.get(id));
+            embody(id);
+        }
     }
 
     @Override
@@ -1510,6 +1549,24 @@ final class VesselServiceImpl implements VesselService {
         fleet.replace(key);
         space.simulation().store().afterCommit(() -> provider(link.provider()).ifPresent(provider -> ModCalls.tell(
                 "body provider " + provider.id(), () -> provider.replaced(view(vessel), key))));
+    }
+
+    /**
+     * Ce corps n'est plus celui du véhicule. Un qui dure reste dans le monde avec tout ce qu'il porte, et ce que le moteur y
+     * retenait est lâché ; l'autre n'était qu'une image, qui s'efface.
+     *
+     * @param link le lien qu'ils avaient, {@link #NO_BODY} pour une image
+     */
+    private void letGo(UUID id, Embodiment link, @Nullable VesselBody body) {
+        makers.remove(id);
+        forget(id);
+        if (body != null && link.provider().equals(NO_BODY)) {
+            ModCalls.tell("release of the body of vessel " + id, body::release);
+        } else if (body instanceof PilotableBody craft && valid(craft)) {
+            for (Id cause : List.of(Passages.HELD, Flights.UNMANNED)) {
+                ModCalls.tell("the body of vessel " + id, () -> craft.unhold(cause));
+            }
+        }
     }
 
     /** Oublie le corps d'un véhicule, sans le retirer du monde. */
@@ -1855,20 +1912,33 @@ final class VesselServiceImpl implements VesselService {
             return;
         }
         ModCalls.publish(new VesselRemoveEvent(view(vessel)));
-        Vessel before = view(require(id));
-        Embodiment link = require(id).embodiment();
-        List<CrewMember> crew = new ArrayList<>(require(id).crew());
-        crew.forEach(member -> forceLeave(id, member.entity(), Convert.entity(space.server(), member.entity())));
+        FleetVessel last = require(id);
+        Vessel before = view(last);
+        CachedStore store = space.simulation().store();
+        if (store.inBatch()) {
+            // Rien du monde ne se défait : tant que le lot peut être abandonné, seule la fiche s'en va.
+            space.integrity().leaving(Ref.vessel(id), () -> fleet.remove(id));
+            store.afterCommit(() -> leaveWorld(before, last));
+        } else {
+            leaveWorld(before, last);
+            space.integrity().leaving(Ref.vessel(id), () -> fleet.remove(id));
+        }
+    }
+
+    /** L'équipage d'un véhicule retiré descend, et son corps s'en va. */
+    private void leaveWorld(Vessel before, FleetVessel last) {
+        UUID id = last.id();
+        List.copyOf(last.crew()).forEach(member -> forceLeave(get(id).orElse(before), member.entity(),
+                Convert.entity(space.server(), member.entity())));
         // Le seul endroit qui retire un corps qui dure ; pas chargé, il le sera à son retour.
         discard(id);
-        if (link != null) {
-            provider(link.provider()).ifPresent(provider -> ModCalls.tell("body provider " + provider.id(),
+        if (last.embodiment() != null) {
+            provider(last.embodiment().provider()).ifPresent(provider -> ModCalls.tell("body provider " + provider.id(),
                     () -> provider.removed(before)));
         }
         forget(id);
         repaired.remove(id);
         initiated.remove(id);
-        space.integrity().leaving(Ref.vessel(id), () -> fleet.remove(id));
     }
 
     // Droits
@@ -2339,7 +2409,9 @@ final class VesselServiceImpl implements VesselService {
 
     /** La place, dans la zone de vol, où attend pendant son trajet le corps d'un véhicule en route. */
     void travelPlace(UUID id, WorldPos at) {
-        travelPlaces.put(id, at);
+        if (!isWreck(id)) {
+            travelPlaces.put(id, at);
+        }
     }
 
     /** La place d'un véhicule en route ; après un redémarrage, une case libre de la zone de son départ. */
@@ -2568,28 +2640,40 @@ final class VesselServiceImpl implements VesselService {
         if (vessel == null || vessel.embodiment() == null || vessel.embodiment().wrecked()) {
             return;
         }
-        fleet.update(vessel.withBody(vessel.embodiment().destroyed()));
+        // Son trajet s'arrête là, sans que personne puisse s'y opposer ni que son corps soit mené ailleurs.
+        FleetVessel stopped = vessel.state() instanceof VesselState.Travelling leg
+                ? vessel.withState(adrift(vessel, leg)) : vessel;
+        fleet.update(stopped.withBody(vessel.embodiment().destroyed()));
         space.simulation().store().afterCommit(() -> fallen(id));
     }
 
-    /** Ce véhicule est une épave pour de bon : il lâche son corps et son équipage, et les mods l'apprennent. */
+    private boolean isWreck(UUID id) {
+        return fleet.get(id).map(this::view).filter(Vessel::wrecked).isPresent();
+    }
+
+    /**
+     * Ce véhicule est une épave pour de bon : il lâche son corps et son équipage, et les mods l'apprennent. L'un d'eux peut
+     * le réparer ou le retirer aussitôt : ce qui suit est alors celui d'un autre, et rien n'y est plus touché.
+     */
     private void fallen(UUID id) {
-        FleetVessel vessel = fleet.get(id).orElse(null);
-        if (vessel == null || !view(vessel).wrecked()) {
+        if (!isWreck(id)) {
             return;
         }
-        // Un corps qui dure reste dans le monde, à son fournisseur ; l'autre n'est qu'une image, qui s'efface.
-        VesselBody image = vessel.embodiment().provider().equals(NO_BODY) ? bodies.get(id) : null;
-        forget(id);
+        FleetVessel vessel = require(id);
+        travelPlaces.remove(id);
+        letGo(id, vessel.embodiment(), bodies.get(id));
         EriniumSpace.LOGGER.warn("Vessel {} is destroyed: it is a wreck now", id);
         ModCalls.accepted(new VesselBodyLostEvent(view(vessel)));
+        if (!isWreck(id)) {
+            return;
+        }
         types.vesselTypes.get(vessel.type()).ifPresent(type -> ModCalls.tell("body loss rule of " + type.id(),
                 () -> type.bodyLost(space.server(), view(vessel))));
-        fleet.get(id).map(FleetVessel::crew).orElse(List.of()).forEach(
-                member -> forceLeave(id, member.entity(), Convert.entity(space.server(), member.entity())));
-        if (image != null) {
-            makers.remove(id);
-            ModCalls.tell("release of the body of vessel " + id, image::release);
+        for (CrewMember member : fleet.get(id).map(FleetVessel::crew).map(List::copyOf).orElse(List.of())) {
+            if (!isWreck(id)) {
+                return;
+            }
+            forceLeave(id, member.entity(), Convert.entity(space.server(), member.entity()));
         }
     }
 

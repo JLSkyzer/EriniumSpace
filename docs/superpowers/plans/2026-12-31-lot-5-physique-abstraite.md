@@ -782,8 +782,8 @@ Les signatures et les noms d'essais de l'énoncé sont tenus. Ce qui s'y ajoute 
 - **Ajouts publics** : `DamageContext.{scaled, towards, anywhere, pastAbsorbers, split}`, `DestructionContext.usual` (ce que le
   moteur ferait sans règle), `Destruction.leaving`, `CollisionResponse.Builder.damage`, `VisibilityFilter.thingField` (à côté de
   `thing`) et `integrity()` sur les trois vues du client.
-- **Réglage en plus** : `damage.maxChain` (256, 0 = sans limite), les frappes qu'une frappe peut entraîner. Sans lui, deux mods qui
-  ripostent l'un à l'autre arrêtent le serveur.
+- **Réglage en plus** : `damage.maxChain` (64, 0 = sans limite ; 256 avant la relecture), les frappes qu'une frappe peut
+  entraîner. Sans lui, deux mods qui ripostent l'un à l'autre arrêtent le serveur.
 - **Où vont les points** : d'abord ceux qui absorbent cette sorte, puis le composant visé (le surplus est perdu), ou sans composant
   visé le premier non brisé, puis le suivant. Un composant qui n'absorbe que d'autres sortes n'est touché que s'il est visé.
 - **Un véhicule sans corps qui dure devient aussi une épave** : `VesselService.wreck` n'avait d'effet que sur un corps durable, et un
@@ -797,3 +797,15 @@ Les signatures et les noms d'essais de l'énoncé sont tenus. Ce qui s'y ajoute 
 - **`Ranked`** remplace les deux copies du tri des règles (profils, chocs) ; `ModCalls.postOften` celle de la publication gardée.
 - **Coupure** : l'essai `destructionAndDebrisAreOneBatch` abandonne le lot en jeu ; les coupures d'écriture (`CommitHook`) sont dans
   `IntegrityRegistryTest.aCutDestructionIsAllOrNothing`, une par étape.
+
+Relecture, tour 1 :
+
+- **Un plan qui change compte à partir de là** : la part écrite garde sa vitesse et son délai de recharge (format 1, non publié).
+  Elle est réécrite avec le nouveau plan à la fin du tick où le profil est à relire, à la première lecture par le serveur si elle
+  vient avant, et juste avant un saut de l'heure. Montrer les points à un joueur n'écrit jamais.
+- **Une épave en route s'arrête dans `wreck` même** : elle dérive, n'arrive pas, et son engin reste dans le monde, libre.
+- **Rien du monde ne bouge avant que le lot soit acquis** : équipage, engin et fournisseur de corps de `remove` et `repair`
+  attendent sa sortie. Un débris dont le type lève est sauté.
+- **`SpaceDestroyedEvent`**, après la destruction : le coup, la place, et les débris vraiment posés. Le combat (tâche 10) s'en sert.
+- **`damage.maxChain` compte aussi ce qui part à la sortie d'un lot**, et vaut 64 : 177 destructions emboîtées tiennent dans la
+  pile du serveur, 193 non (mesuré le 01/01 sur le mini PC).

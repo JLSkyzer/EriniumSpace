@@ -676,8 +676,8 @@ public final class ClientView implements ClientSpace {
         double time = clock.getAsDouble();
         return data == null ? Optional.empty() : Optional.of(new Integrity(time, data.components().stream()
                 .map(part -> new Integrity.Component(part.name(),
-                        IntegrityMath.points(new Part(part.points(), part.max(), part.since(), part.hitAt()), part.max(),
-                                part.perSecond(), part.delaySeconds(), time),
+                        IntegrityMath.points(new Part(part.points(), part.max(), part.perSecond(), part.delaySeconds(),
+                                part.since(), part.hitAt()), time),
                         part.max(), part.vital(), part.perSecond(), part.delaySeconds(),
                         Double.isInfinite(part.hitAt()) ? OptionalDouble.empty() : OptionalDouble.of(part.hitAt())))
                 .toList()));

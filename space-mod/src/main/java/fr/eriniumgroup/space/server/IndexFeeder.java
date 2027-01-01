@@ -105,6 +105,10 @@ final class IndexFeeder implements LiveIndex.Source {
         if (collisions != null) {
             collisions.changed(ref, gone);
         }
+        IntegrityServiceImpl integrity = space.integrity();
+        if (integrity != null && !gone && profiles.toRead(ref)) {
+            integrity.profileChanged(ref);
+        }
     }
 
     /** Un mod a placé lui-même cette chose, sans rien en dire. */
@@ -178,6 +182,10 @@ final class IndexFeeder implements LiveIndex.Source {
             collisions.catchUp();
         }
         profiles.forget(this::exists);
+        IntegrityServiceImpl integrity = space.integrity();
+        if (integrity != null) {
+            integrity.profilesChanged();
+        }
         own.clear();
         steady.clear();
         foreign.clear();
@@ -249,6 +257,7 @@ final class IndexFeeder implements LiveIndex.Source {
         profiles.retry(ref -> {
             index.changed(ref);
             space.collisions().changed(ref, false);
+            space.integrity().profileChanged(ref);
         });
         asking(() -> {
             index.tick(now(), window(), SpaceConfig.SPATIAL_REFRESH_TICKS.get());

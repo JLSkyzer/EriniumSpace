@@ -220,6 +220,11 @@ final class Profiles {
 
     // Ce qu'on en sait
 
+    /** Vrai si l'on n'a jamais demandé ce qu'est cette chose, ou si elle a changé depuis. */
+    boolean toRead(Ref ref) {
+        return !known.containsKey(ref) || outdated(ref);
+    }
+
     /** Vrai si cette chose a changé depuis qu'on a demandé ce qu'elle est. */
     boolean outdated(Ref ref) {
         Known before = known.get(ref);

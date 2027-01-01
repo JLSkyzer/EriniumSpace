@@ -6,7 +6,11 @@ import net.minecraftforge.eventbus.api.Event;
 
 /**
  * A hit has just taken the last points of a component. Sent before the destruction is decided: what a listener repairs then
- * counts. Inside a batch of writes, it comes once the batch is done, and never if it is given up.
+ * counts.
+ *
+ * <p>Except for a hit given inside a batch of writes, as those of a meeting always are: this then comes once the batch is
+ * done, so after the destruction, and never if the batch is given up. The thing may be gone already, and repairing it is too
+ * late. To keep a thing from being destroyed, declare a {@link DestructionRule}: it is asked in time in both cases.
  *
  * <p>It is not sent for a component a mod sets to zero itself ({@link IntegrityService#set}).
  */

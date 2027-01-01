@@ -56,7 +56,7 @@ import net.minecraftforge.common.MinecraftForge;
  * l'origine de sa case, immobilise ceux que personne ne regarde et repêche les joueurs restés sans siège. Fil du serveur.
  */
 final class Flights {
-    private static final Id UNMANNED = new Id(EriniumSpace.ID, "unmanned");
+    static final Id UNMANNED = new Id(EriniumSpace.ID, "unmanned");
     /** Tient les chunks d'un engin que le moteur doit déplacer ou faire apparaître ; expire seul. */
     private static final TicketType<ChunkPos> TICKET =
             TicketType.create("eriniumspace_flight", Comparator.comparingLong(ChunkPos::toLong), 40);

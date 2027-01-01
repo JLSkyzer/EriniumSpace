@@ -174,7 +174,8 @@ public final class SpaceServer {
         this.feeder = new IndexFeeder(this, laws, RepeatedFailures.REAL_MILLIS);
         this.spatial = new SpatialServiceImpl(this, feeder);
         // Avant tout ce qui peut retirer une chose : ses points s'en vont avec elle.
-        this.integrity = new IntegrityServiceImpl(this);
+        this.integrity = new IntegrityServiceImpl(this, EriniumSpace.registrations());
+        simulation.store().carrying(work -> integrity.carried(work));
         this.transits = new Transits(server);
         this.atmospheres = new Atmospheres(this);
         this.vessels = new VesselServiceImpl(this);
@@ -601,13 +602,7 @@ public final class SpaceServer {
 
     /** Comme un redémarrage pour les points des choses : relus de la sauvegarde. */
     public void restartIntegrity() {
-        integrity = new IntegrityServiceImpl(this);
-    }
-
-    /** {@return combien de fois les points d'une chose ont été lus ou changés depuis le démarrage} Zéro sans moteur. */
-    public static long integrityWork() {
-        SpaceServer space = current;
-        return space == null ? 0 : space.integrity.work();
+        integrity = new IntegrityServiceImpl(this, EriniumSpace.registrations());
     }
 
     ZoneServiceImpl zones() {
@@ -807,6 +802,7 @@ public final class SpaceServer {
         double before = simulation.clock().time();
         // Ce qui n'était pas encore jugé l'est avec l'heure d'avant ; un lot abandonné la rend, et c'est un autre saut.
         collisions.catchUp();
+        integrity.catchUp();
         simulation.store().onRollback(() -> collisions.timeSet());
         simulation.store().batch(false, () -> {
             simulation.setTime(time, System.currentTimeMillis());
@@ -1007,6 +1003,7 @@ public final class SpaceServer {
         guard("sector states", sectors::tell);
         // Ce qu'il a trouvé sans avoir le temps de le dire : un choc connu ne s'apprend pas un tick plus tard.
         guard("meetings", () -> collisions.tell());
+        guard("points of the things", () -> integrity.tick());
         guard("client views", () -> visibility.tick(ticks));
         tickNanos += System.nanoTime() - start;
         ticks++;

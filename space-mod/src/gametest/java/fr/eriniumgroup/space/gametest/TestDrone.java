@@ -56,6 +56,9 @@ final class TestDrone implements PilotableBody {
     final List<String> docked = new ArrayList<>();
     final Set<Id> holds = new LinkedHashSet<>();
     private boolean released;
+    /** Ce que fait un mod au milieu de son changement de monde. */
+    Runnable passing = () -> {
+    };
     boolean grounded;
     /** Les échelles qu'il a reçues, par cause : mètres par bloc, puis les distances sous et au-delà desquelles. */
     final Map<Id, List<Double>> stretched = new HashMap<>();
@@ -135,7 +138,13 @@ final class TestDrone implements PilotableBody {
                 }
                 TestDrone craft = new TestDrone(at, mobile);
                 CRAFTS.put(vessel.id(), craft);
+                TestDeclarations.MADE.add(vessel.id());
                 return Optional.of(craft);
+            }
+
+            @Override
+            public void removed(Vessel vessel) {
+                TestDeclarations.REMOVED.add(vessel.id());
             }
         };
     }
@@ -187,6 +196,7 @@ final class TestDrone implements PilotableBody {
         if (!mobile || liar) {
             return Optional.empty();
         }
+        passing.run();
         location = at;
         return Optional.of(this);
     }

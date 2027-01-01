@@ -12,6 +12,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 /**
  * Les données en mémoire devant le support. Une écriture se relit aussitôt et atteint le support au prochain vidage,
@@ -38,6 +39,7 @@ public final class CachedStore implements Records {
     private final Map<ShardName, Map<String, byte[]>> cache = new HashMap<>();
     private LinkedHashMap<Key, byte[]> pending = new LinkedHashMap<>();
     private volatile Batch batch;
+    private UnaryOperator<Runnable> carried = UnaryOperator.identity();
     private final AtomicBoolean scheduled = new AtomicBoolean();
     /** Le numéro de la dernière écriture, et de la dernière que le support a reçue. */
     private long written;
@@ -218,10 +220,18 @@ public final class CachedStore implements Records {
     public void afterCommit(Runnable work) {
         Batch current = mine();
         if (current != null) {
-            current.after.add(work);
+            current.after.add(carried.apply(work));
         } else {
             run(work);
         }
+    }
+
+    /**
+     * Ce qui entoure désormais chaque suite de lot, demandé au moment où on l'inscrit : ce qu'elle fait est la suite de ce
+     * qui se passait alors, et non de ce qui se passe quand le lot finit. Rien par défaut.
+     */
+    public void carrying(UnaryOperator<Runnable> around) {
+        carried = around;
     }
 
     private void rollback(Batch from, int keep) {

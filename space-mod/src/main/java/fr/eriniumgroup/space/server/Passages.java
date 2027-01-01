@@ -955,10 +955,15 @@ final class Passages {
         ModCalls.tell("failed passage of vessel " + id, run.order.failed());
     }
 
+    /** Vrai pour un véhicule retiré, ou une épave : il n'a pas d'engin à attendre. */
+    private boolean lost(UUID id) {
+        return space.vessels().record(id).map(space.vessels()::view).filter(vessel -> !vessel.wrecked()).isEmpty();
+    }
+
     /** Une note sans passage en cours, d'avant un arrêt : l'engin dit s'il est arrivé. */
     private void resolve(UUID id, Passage note) {
         PilotableBody body = space.vessels().pilotable(id).orElse(null);
-        if (space.vessels().record(id).isEmpty()) {
+        if (lost(id)) {
             space.vessels().clearPassage(id);
             return;
         }
@@ -1000,7 +1005,7 @@ final class Passages {
         Map<UUID, Passage> notes = new LinkedHashMap<>();
         notes.put(leader, note);
         convoy.followers().forEach(id -> space.vessels().passageNote(id).ifPresent(found -> notes.put(id, found)));
-        notes.keySet().removeIf(id -> space.vessels().record(id).isEmpty());
+        notes.keySet().removeIf(this::lost);
         Map<UUID, PilotableBody> bodies = new LinkedHashMap<>();
         boolean missing = false;
         List<UUID> ids = new ArrayList<>(notes.keySet());

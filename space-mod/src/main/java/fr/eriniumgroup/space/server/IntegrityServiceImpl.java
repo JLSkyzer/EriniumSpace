@@ -17,6 +17,7 @@ import fr.eriniumgroup.space.api.damage.Integrity;
 import fr.eriniumgroup.space.api.damage.IntegrityLayout;
 import fr.eriniumgroup.space.api.damage.IntegrityService;
 import fr.eriniumgroup.space.api.damage.SpaceDamageEvent;
+import fr.eriniumgroup.space.api.damage.SpaceDestroyedEvent;
 import fr.eriniumgroup.space.api.damage.SpaceDestructionEvent;
 import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.config.SpaceConfig;
@@ -41,6 +42,7 @@ import fr.eriniumgroup.space.core.view.ViewData;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -61,33 +63,64 @@ import net.minecraft.server.level.ServerLevel;
  * de ce qu'on savait avant.
  */
 final class IntegrityServiceImpl implements IntegrityService {
+    /** Des plans relus par tick, et en combien de ticks les relire tous s'ils sont plus nombreux. */
+    private static final int AT_ONCE = 256;
+    private static final int SPREAD = 20;
     private final SpaceServer space;
-    private final Registrations types = EriniumSpace.registrations();
+    private final Registrations types;
     private final CachedStore store;
     private final IntegrityRegistry registry;
     /** Vrai si un mod peut donner des points à quelque chose : sinon, aucune chose n'est regardée. */
-    private final boolean declared = Seekers.declared(types);
-    private final List<Ranked<DamageRule>> rules = Ranked.ordered("damage rule", types.damageRules.all(), DamageRule::id,
-            DamageRule::priority, false);
-    private final List<Ranked<DestructionRule>> endings = Ranked.ordered("destruction rule", types.destructionRules.all(),
-            DestructionRule::id, DestructionRule::priority, true);
+    private final boolean declared;
+    private final List<Ranked<DamageRule>> rules;
+    private final List<Ranked<DestructionRule>> endings;
     /** Celles dont on demande si elles sont détruites : une frappe de plus ne repose pas la question. */
     private final Set<Ref> judged = new HashSet<>();
     /** Celles qu'on est en train de détruire : plus rien ne les frappe. */
     private final Set<Ref> ending = new HashSet<>();
-    /** Combien de frappes sont en cours, l'une dans l'autre, et combien la première en a entraîné. */
-    private int depth;
-    private int chain;
+    /** Les choses abîmées dont le plan a pu changer depuis qu'on l'a écrit, dans l'ordre où on l'a su. */
+    private final Set<Ref> outdated = new LinkedHashSet<>();
+    /** La frappe dont tout ce qui se passe est la suite, {@code null} s'il n'y en a pas. */
+    @Nullable
+    private Chain chain;
     private long work;
 
-    IntegrityServiceImpl(SpaceServer space) {
+    /** Combien d'autres une frappe a entraînées. */
+    private static final class Chain {
+        private int hits;
+    }
+
+    /** @param types ce que les mods ont déclaré */
+    IntegrityServiceImpl(SpaceServer space, Registrations types) {
         this.space = space;
+        this.types = types;
+        this.declared = Seekers.declared(types);
+        this.rules = Ranked.ordered("damage rule", types.damageRules.all(), DamageRule::id, DamageRule::priority, false);
+        this.endings = Ranked.ordered("destruction rule", types.destructionRules.all(), DestructionRule::id,
+                DestructionRule::priority, true);
         this.store = space.simulation().store();
         this.registry = new IntegrityRegistry(store, now());
         registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
     }
 
-    /** {@return combien de fois les points d'une chose ont été calculés} */
+    /**
+     * {@return ce travail, fait comme la suite de la frappe en cours} Ce qu'un lot ne fait qu'à sa sortie est encore ce
+     * qu'une frappe a entraîné : {@code damage.maxChain} compte tout.
+     */
+    Runnable carried(Runnable work) {
+        Chain from = chain;
+        return from == null ? work : () -> {
+            Chain before = chain;
+            chain = from;
+            try {
+                work.run();
+            } finally {
+                chain = before;
+            }
+        };
+    }
+
+    /** {@return combien de fois on a demandé à une chose si elle a des points} Zéro si aucun mod ne peut en donner. */
     long work() {
         return work;
     }
@@ -123,27 +156,95 @@ final class IntegrityServiceImpl implements IntegrityService {
     /** {@return les composants de cette chose, {@code null} si elle n'existe pas ou n'a pas de points} */
     @Nullable
     private IntegrityLayout layout(Ref ref) {
-        Profiles.Known known = declared ? space.feeder().known(ref) : null;
+        if (!declared) {
+            return null;
+        }
+        work++;
+        Profiles.Known known = space.feeder().known(ref);
         return known == null ? null : known.profile.integrity().orElse(null);
     }
 
-    /** {@return les points de cette chose, {@code null} si elle n'en a pas ou s'ils ne se lisent pas} */
+    /**
+     * {@return les points de cette chose, {@code null} si elle n'en a pas ou s'ils ne se lisent pas} Si son plan n'est plus
+     * celui qui est écrit, ce qu'elle a maintenant est écrit avec le nouveau : ce qui précède ne se recalcule plus.
+     */
     @Nullable
     private State state(Ref ref) {
+        State state = read(ref);
+        if (state != null && state.written != registry.get(ref)) {
+            registry.put(ref, state.written);
+            // Lot abandonné : l'ancien plan est de nouveau écrit, il faudra le remarquer.
+            store.onRollback(() -> outdated.add(ref));
+        }
+        return state;
+    }
+
+    /** Les mêmes, sans rien écrire. */
+    @Nullable
+    private State read(Ref ref) {
         IntegrityLayout layout = layout(ref);
         if (layout == null || registry.unknown(ref)) {
             return null;
         }
-        work++;
-        IntegrityRecord written = registry.get(ref);
         double time = now();
+        IntegrityRecord written = followed(layout, registry.get(ref), time);
         return new State(layout, written, new Integrity(time, layout.components().stream().map(component -> {
             Part part = written.parts().get(component.name());
-            return new Integrity.Component(component.name(), IntegrityMath.points(part, component.max(),
-                    component.perSecond(), component.delaySeconds(), time), component.max(), component.vital(),
-                    component.perSecond(), component.delaySeconds(), part == null || Double.isInfinite(part.hitAt())
-                            ? OptionalDouble.empty() : OptionalDouble.of(part.hitAt()));
+            return new Integrity.Component(component.name(), part == null ? component.max() : IntegrityMath.points(part, time),
+                    component.max(), component.vital(), component.perSecond(), component.delaySeconds(),
+                    part == null || Double.isInfinite(part.hitAt()) ? OptionalDouble.empty()
+                            : OptionalDouble.of(part.hitAt()));
         }).toList()));
+    }
+
+    /** {@return ce qui est écrit d'une chose, mis au plan d'aujourd'hui} Le même objet si rien n'a changé. */
+    private static IntegrityRecord followed(IntegrityLayout layout, IntegrityRecord written, double time) {
+        IntegrityRecord record = written;
+        for (IntegrityLayout.Component component : layout.components()) {
+            Part part = written.parts().get(component.name());
+            Part next = part == null ? null : IntegrityMath.follow(part, component.max(), component.perSecond(),
+                    component.delaySeconds(), time);
+            if (next != part) {
+                record = record.with(component.name(), next);
+            }
+        }
+        return record;
+    }
+
+    // Le plan qui change
+
+    /** Le profil de cette chose est à relire : si elle est abîmée, son plan a pu changer. */
+    void profileChanged(Ref ref) {
+        if (declared && registry.has(ref)) {
+            outdated.add(ref);
+        }
+    }
+
+    /** Tous les profils sont à relire. */
+    void profilesChanged() {
+        if (declared) {
+            outdated.addAll(registry.things());
+        }
+    }
+
+    /** Un tick est passé : les plans qui ont pu changer sont relus, par parts s'ils sont très nombreux. */
+    void tick() {
+        follow(Math.max(AT_ONCE, outdated.size() / SPREAD));
+    }
+
+    /** L'heure va sauter : ce qui précède le saut se compte avec le plan d'avant, ce qui le suit avec celui d'après. */
+    void catchUp() {
+        follow(outdated.size());
+    }
+
+    private void follow(int most) {
+        // Lire un profil appelle un mod, qui peut en faire relire d'autres.
+        for (Ref ref : outdated.stream().limit(most).toList()) {
+            outdated.remove(ref);
+            if (registry.has(ref)) {
+                state(ref);
+            }
+        }
     }
 
     private boolean exists(Ref ref) {
@@ -200,18 +301,19 @@ final class IntegrityServiceImpl implements IntegrityService {
 
     /**
      * {@return ce que le client d'un joueur doit savoir des points de cette chose} Ce qui est écrit, et non ce qu'elle a
-     * maintenant : la recharge ne fait rien envoyer.
+     * maintenant : la recharge ne fait rien envoyer. Montrer n'écrit rien : un plan neuf attend le tick suivant.
      */
     Optional<ViewData.IntegrityData> shown(Ref ref) {
-        State state = state(ref);
+        State state = read(ref);
+        if (state != null && state.written != registry.get(ref)) {
+            outdated.add(ref);
+        }
         return state == null ? Optional.empty() : Optional.of(new ViewData.IntegrityData(
                 state.layout.components().stream().map(component -> {
-                    Part part = state.written.parts().getOrDefault(component.name(),
-                            new Part(component.max(), component.max(), 0, Double.NEGATIVE_INFINITY));
-                    // Ses points sur le maximum d'aujourd'hui, sans ce qui est revenu depuis.
-                    return new ViewData.ComponentData(component.name(),
-                            IntegrityMath.points(part, component.max(), 0, 0, part.since()), component.max(),
-                            component.vital(), component.perSecond(), component.delaySeconds(), part.since(), part.hitAt());
+                    Part part = state.written.parts().getOrDefault(component.name(), new Part(component.max(),
+                            component.max(), component.perSecond(), component.delaySeconds(), 0, Double.NEGATIVE_INFINITY));
+                    return new ViewData.ComponentData(component.name(), part.points(), part.max(), component.vital(),
+                            part.speed(), part.delay(), part.since(), part.hitAt());
                 }).toList()));
     }
 
@@ -306,8 +408,8 @@ final class IntegrityServiceImpl implements IntegrityService {
 
     private void put(Ref ref, State state, Integrity.Component part, double points) {
         write(ref, points >= part.max() ? state.written.without((name, same) -> name.equals(part.name()))
-                : state.written.with(part.name(), new Part(points, part.max(), state.now.time(),
-                        part.lastHit().orElse(Double.NEGATIVE_INFINITY))));
+                : state.written.with(part.name(), new Part(points, part.max(), part.perSecond(), part.delaySeconds(),
+                        state.now.time(), part.lastHit().orElse(Double.NEGATIVE_INFINITY))));
     }
 
     @Override
@@ -329,14 +431,14 @@ final class IntegrityServiceImpl implements IntegrityService {
     public DamageReport damage(DamageRequest request) {
         onServerThread();
         Objects.requireNonNull(request, "request");
-        if (depth == 0) {
-            chain = 0;
+        if (chain != null) {
+            return hit(request, chain);
         }
-        depth++;
+        chain = new Chain();
         try {
-            return hit(request);
+            return hit(request, null);
         } finally {
-            depth--;
+            chain = null;
         }
     }
 
@@ -351,7 +453,8 @@ final class IntegrityServiceImpl implements IntegrityService {
         return new DamageReport(request.target(), status, asked, 0, List.of(), Optional.empty());
     }
 
-    private DamageReport hit(DamageRequest request) {
+    /** @param from la frappe dont celle-ci est la suite, {@code null} si c'est la première */
+    private DamageReport hit(DamageRequest request, @Nullable Chain from) {
         Ref ref = request.target();
         double asked = request.points().orElseGet(() -> Math.min(Double.MAX_VALUE,
                 request.joules().orElse(0) / 1e6 * SpaceConfig.DAMAGE_POINTS_PER_MEGAJOULE.get()));
@@ -360,14 +463,14 @@ final class IntegrityServiceImpl implements IntegrityService {
         if (closed != null) {
             return nothing(request, closed, asked);
         }
-        if (depth > 1) {
+        if (from != null) {
             int most = SpaceConfig.DAMAGE_MAX_CHAIN.get();
-            if (most > 0 && chain >= most) {
+            if (most > 0 && from.hits >= most) {
                 say("damage.maxChain", "one hit has set off {} others, damage.maxChain: the next ones are refused, the first "
                         + "of them on {}", most, ref);
                 return nothing(request, Status.CANCELLED, asked);
             }
-            chain++;
+            from.hits++;
         }
         SettingPlace place = place(ref);
         if (!SpaceConfig.DAMAGE_ENABLED.at(place)) {
@@ -438,7 +541,8 @@ final class IntegrityServiceImpl implements IntegrityService {
         for (Map.Entry<String, Double> share : shares.entrySet()) {
             Integrity.Component component = state.now.component(share.getKey()).orElseThrow();
             double left = Math.max(0, component.points() - share.getValue());
-            record = record.with(component.name(), new Part(left, component.max(), time, time));
+            record = record.with(component.name(), new Part(left, component.max(), component.perSecond(),
+                    component.delaySeconds(), time, time));
             reached.add(new DamageReport.Component(component.name(), share.getValue(), left,
                     left <= 0 && !component.broken()));
         }
@@ -520,24 +624,26 @@ final class IntegrityServiceImpl implements IntegrityService {
         if (chosen == null || chosen.equals(Destruction.KEEP) && usual.isEmpty()) {
             return Outcome.STAYS;
         }
+        DestructionContext last = new DestructionContext(request, state.now, usual);
         ending.add(ref);
         try {
-            boolean accepted = ModCalls.postOften(new SpaceDestructionEvent(
-                    new DestructionContext(request, state.now, usual), chosen));
-            return gone(ref, wreck) ? Outcome.GONE : accepted ? carryOut(ref, chosen, wreck) : Outcome.STAYS;
+            boolean accepted = ModCalls.postOften(new SpaceDestructionEvent(last, chosen));
+            return gone(ref, wreck) ? Outcome.GONE : accepted ? carryOut(last, chosen, wreck) : Outcome.STAYS;
         } finally {
             ending.remove(ref);
         }
     }
 
     /** La fin de la chose, celle de sa fiche et ses débris : tout, ou rien. */
-    private Outcome carryOut(Ref ref, Destruction chosen, boolean wreck) {
+    private Outcome carryOut(DestructionContext hit, Destruction chosen, boolean wreck) {
+        Ref ref = hit.target();
         // Sa place ne se demande plus une fois qu'elle n'est plus là.
         Pose at = launches().pose(ref);
         try {
             store.batch(false, () -> {
-                end(ref, chosen.fate(), at);
-                leave(ref, at, chosen.debris());
+                end(ref, chosen.fate());
+                List<UUID> debris = leave(ref, at, chosen.debris());
+                store.afterCommit(() -> ModCalls.postOften(new SpaceDestroyedEvent(hit, chosen, at, debris)));
             });
         } catch (SpaceRefusedException e) {
             EriniumSpace.LOGGER.debug("The destruction of {} is given up: {}", ref, e.getMessage());
@@ -551,31 +657,23 @@ final class IntegrityServiceImpl implements IntegrityService {
         return new Outcome(ended ? Status.DESTROYED : Status.APPLIED, Optional.of(chosen));
     }
 
-    private void end(Ref ref, Fate fate, @Nullable Pose at) {
+    private void end(Ref ref, Fate fate) {
         if (fate == Fate.REMOVE) {
             launches().remove(ref);
         } else if (fate == Fate.WRECK && ref.kind().equals(Ref.VESSEL)) {
             space.vessels().wreck(Places.uuid(ref).orElseThrow());
-            if (at != null) {
-                try {
-                    // Après : une épave n'emmène plus son corps.
-                    store.batch(false, () -> {
-                        launches().interrupt(ref, new Launches.From(at.position(), now(), now()));
-                    });
-                } catch (SpaceRefusedException e) {
-                    EriniumSpace.LOGGER.debug("{} is a wreck, and goes on with its trip: {}", ref, e.getMessage());
-                }
-            }
         }
     }
 
-    private void leave(Ref ref, @Nullable Pose at, List<Debris> debris) {
+    /** {@return les débris posés} Un qui ne peut pas l'être ne retient ni les autres, ni la fin de la chose. */
+    private List<UUID> leave(Ref ref, @Nullable Pose at, List<Debris> debris) {
+        List<UUID> left = new ArrayList<>();
         if (debris.isEmpty()) {
-            return;
+            return left;
         }
         if (at == null) {
             say("debris without a place", "{} leaves no debris: it has no place now", ref);
-            return;
+            return left;
         }
         int most = SpaceConfig.DAMAGE_MAX_DEBRIS.get();
         int count = most > 0 ? Math.min(most, debris.size()) : debris.size();
@@ -588,14 +686,18 @@ final class IntegrityServiceImpl implements IntegrityService {
                 say("the debris " + type, "no mod declares the object type {}: this debris of {} is left out", type, ref);
                 continue;
             }
-            SpacePos place = at.position().plus(at.orientation().rotate(one.offset()));
-            Vec3d velocity = at.velocity().plus(at.orientation().rotate(one.velocity()));
             try {
-                space.objects().spawn(type, launches().route(new Launches.From(place, now(), now()), velocity), one.data(),
-                        one.lifetime() == 0 ? Double.POSITIVE_INFINITY : one.lifetime());
+                SpacePos place = at.position().plus(at.orientation().rotate(one.offset()));
+                Vec3d velocity = at.velocity().plus(at.orientation().rotate(one.velocity()));
+                left.add(space.objects().spawn(type, launches().route(new Launches.From(place, now(), now()), velocity),
+                        one.data(), one.lifetime() == 0 ? Double.POSITIVE_INFINITY : one.lifetime()).id());
             } catch (SpaceRefusedException e) {
                 EriniumSpace.LOGGER.debug("A debris of {} is refused: {}", ref, e.getMessage());
+            } catch (RuntimeException e) {
+                // Rien n'en est encore écrit : poser un objet n'écrit qu'à la fin.
+                say("the debris " + type, "a debris of {} of the type {} cannot be made: it is left out", ref, type, e);
             }
         }
+        return left;
     }
 }

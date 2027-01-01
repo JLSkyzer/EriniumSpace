@@ -266,6 +266,32 @@ class CachedStoreTest {
         assertTrue(done.isEmpty());
     }
 
+    /** Une suite de lot retrouve ce qui valait quand on l'a demandée, et le rend. */
+    @Test
+    void whatFollowsABatchRemembersWhatItComesFrom() throws IOException {
+        CachedStore store = new CachedStore(RecordBackend.open(dir), SAME_THREAD);
+        String[] doing = {"nothing"};
+        List<String> seen = new ArrayList<>();
+        store.carrying(work -> {
+            String then = doing[0];
+            return () -> {
+                String now = doing[0];
+                doing[0] = then;
+                work.run();
+                doing[0] = now;
+            };
+        });
+        store.batch(false, () -> {
+            for (String each : List.of("one", "other")) {
+                doing[0] = each;
+                store.afterCommit(() -> seen.add(doing[0]));
+            }
+            doing[0] = "the rest";
+        });
+        assertEquals(List.of("one", "other"), seen);
+        assertEquals("the rest", doing[0]);
+    }
+
     @Test
     void aKeyTheFilesCannotHoldIsRefusedAndBlocksNothing() throws IOException {
         CachedStore store = new CachedStore(RecordBackend.open(dir), SAME_THREAD);

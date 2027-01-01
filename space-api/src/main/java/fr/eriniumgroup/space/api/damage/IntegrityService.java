@@ -21,10 +21,13 @@ public interface IntegrityService {
     /**
      * Hits a thing. In this order: the {@link DamageRule}s, {@code damage.multiplier}, {@link SpaceDamageEvent}, the points
      * taken from the components (see {@link DamageRequest} for which), {@link ComponentBrokenEvent}, the
-     * {@link DestructionRule}s, {@link SpaceDestructionEvent}, then the destruction and its debris, in one go.
+     * {@link DestructionRule}s, {@link SpaceDestructionEvent}, the destruction and its debris, in one go, then
+     * {@link SpaceDestroyedEvent}. Inside a batch of writes, as for the hits of a meeting, {@link ComponentBrokenEvent} and
+     * {@link SpaceDestroyedEvent} both wait for the end of the batch: the first one then comes after the destruction.
      *
-     * <p>May be called from any of those rules and listeners. If a mod stops the destruction half way (a refused removal), it
-     * is given up as if it had been cancelled.
+     * <p>May be called from any of those rules and listeners. One hit sets off {@code damage.maxChain} others at most. If a mod
+     * stops the destruction half way (a refused removal), it is given up as if it had been cancelled: the crew and the body of
+     * a vessel have not moved.
      *
      * @param request the hit
      * @return what became of it; never an exception for a thing that does not exist, has no points or is going away

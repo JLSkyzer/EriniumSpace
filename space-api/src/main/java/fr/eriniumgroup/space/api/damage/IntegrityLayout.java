@@ -25,8 +25,11 @@ import java.util.Set;
  * <p>The engine gives no meaning to the names. What others would call a shield is a component that absorbs first and takes
  * its points back; an armour is a {@link DamageRule}.
  *
- * <p>Changing a layout loses nothing: a component whose maximum changes keeps the same share of its points, and one that
- * is no longer declared has no effect, but finds its points again if it comes back.
+ * <p>Changing a layout loses nothing, and counts from the moment the engine learns of it: the points a component has then
+ * are kept, as the same share of its maximum if that changes, and come back at the new rate from there. What came back before
+ * is not counted again. The engine learns of it when the thing is written, or when a mod calls
+ * {@code SpatialService.refresh}. A component that is no longer declared has no effect, but finds its points again if it comes
+ * back.
  */
 public final class IntegrityLayout {
 

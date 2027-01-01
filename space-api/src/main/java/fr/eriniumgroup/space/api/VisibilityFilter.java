@@ -77,8 +77,9 @@ public interface VisibilityFilter {
 
     /**
      * {@return {@code true} si ce joueur peut connaître cette chose} Demandé pour un véhicule, un objet, une région ou une
-     * zone que son type montre déjà ({@code visibleTo}) : il faut les deux accords. Une chose cachée l'est entièrement, ce
-     * qui se tient à elle aussi ; si elle le devient, le client l'oublie à la mise à jour suivante.
+     * zone que son type montre déjà ({@code visibleTo}) : il faut les deux accords. Une chose cachée l'est entièrement, et un
+     * objet ou une zone qui se tient à elle l'est aussi. Un véhicule ou une région qui s'y tient reste envoyé, sans sa place :
+     * le cacher lui aussi se répond ici. Si une chose devient cachée, le client l'oublie à la mise à jour suivante.
      *
      * @param player le joueur
      * @param thing  la chose

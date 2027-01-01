@@ -70,7 +70,8 @@ public final class IntegrityRegistry {
         int count = in.readInt();
         Map<String, Part> parts = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) {
-            parts.put(Wire.text(in), new Part(in.readDouble(), in.readDouble(), in.readDouble(), in.readDouble()));
+            parts.put(Wire.text(in), new Part(in.readDouble(), in.readDouble(), in.readDouble(), in.readDouble(),
+                    in.readDouble(), in.readDouble()));
         }
         return parts;
     }
@@ -78,6 +79,11 @@ public final class IntegrityRegistry {
     /** {@return ce qui n'a pas pu être lu, une ligne par enregistrement} */
     public List<Notice> problems() {
         return new ArrayList<>(unread.values());
+    }
+
+    /** {@return les choses dont quelque chose est écrit, et se lit} */
+    public List<Ref> things() {
+        return List.copyOf(damaged.keySet());
     }
 
     /** {@return ce qui est écrit de cette chose ; intacte si rien ne l'est} */
@@ -160,6 +166,8 @@ public final class IntegrityRegistry {
                 Wire.text(out, entry.getKey());
                 out.writeDouble(part.points());
                 out.writeDouble(part.max());
+                out.writeDouble(part.speed());
+                out.writeDouble(part.delay());
                 out.writeDouble(part.since());
                 out.writeDouble(part.hitAt());
             }

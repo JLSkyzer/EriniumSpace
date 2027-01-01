@@ -32,21 +32,32 @@ public final class IntegrityMath {
 
     /**
      * {@return les points d'un composant à une heure d'univers} Rien n'est réécrit pour la recharge : elle se déduit de
-     * l'heure. Une heure d'avant ce qui est écrit n'ôte rien.
+     * l'heure, comme elle allait quand on l'a écrit. Une heure d'avant ce qui est écrit n'ôte rien.
+     */
+    public static double points(Part written, double time) {
+        double resting = time - Math.max(written.since(), written.hitAt() + written.delay());
+        return Math.min(written.max(),
+                written.speed() > 0 && resting > 0 ? written.points() + written.speed() * resting : written.points());
+    }
+
+    /**
+     * {@return ce qu'il faut écrire d'un composant dont on vient de changer le maximum ou la recharge} Ce qu'il avait à cet
+     * instant est acquis, et la suite va comme on le dit maintenant ; d'un nouveau maximum, il garde la même part. Le même
+     * objet si rien n'a changé.
      *
-     * @param written ce qui en est écrit, {@code null} s'il est intact
-     * @param max     son maximum d'aujourd'hui
+     * @param written ce qui en est écrit
+     * @param max     son maximum
      * @param speed   ce qu'il reprend par seconde
      * @param delay   ce qu'il attend après un coup avant de reprendre, en secondes
-     * @param time    l'heure d'univers
+     * @param time    l'heure d'univers où l'on voit le changement
      */
-    public static double points(Part written, double max, double speed, double delay, double time) {
-        if (written == null) {
-            return max;
+    public static Part follow(Part written, double max, double speed, double delay, double time) {
+        if (written.max() == max && written.speed() == speed && written.delay() == delay) {
+            return written;
         }
-        double base = written.max() == max ? written.points() : written.points() / written.max() * max;
-        double resting = time - Math.max(written.since(), written.hitAt() + delay);
-        return Math.min(max, speed > 0 && resting > 0 ? base + speed * resting : base);
+        double now = points(written, time);
+        double kept = written.max() == max ? now : now == written.max() ? max : now / written.max() * max;
+        return new Part(kept, max, speed, delay, time, written.hitAt());
     }
 
     /**

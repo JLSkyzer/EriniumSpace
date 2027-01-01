@@ -840,7 +840,10 @@ A `VesselType` names the AxionEngine definition of its body (`definition`), or a
   takes it back if it shows up; `repair` asks for a new one, and the old one, if it ever returns, is frozen, never
   removed. Only an explicit destruction makes a wreck: AxionEngine saying so, `VesselService.wreck` called by a mod (the one
   whose provider made the body, for instance), or vital components at zero (see "Points, hits, destruction and debris"). A
-  wreck keeps nobody aboard and does not depart; your mod may still move it with `drive`, to make it drift or tow it.
+  wreck keeps nobody aboard and does not depart; your mod may still move it with `drive`, to make it drift or tow it, unless it
+  was lost in a world (`Landed`, `Flying`): it then stays where it is, and `drive` answers `BUSY`.
+- **Wrecked on its way**, its trip ends there: it drifts from where it was, and there is no `VesselArriveEvent`. A lasting body
+  stays in its world with its blocks and its cargo, let go by the engine: it is nobody's craft now.
 - **Seats and roles**: a driver seat gives `CrewMember.PILOT` and, for a player, asks for `mayCommand`; other seats give
   `CrewMember.PASSENGER`. `VesselType.role` changes that, per seat. A role of your own, given with `board`, is kept when
   the player moves between seats or rejoins. `VesselSeatEvent.Enter`, `.Entered` and `.Leave` report the seats;
@@ -1831,21 +1834,33 @@ event.destructionRule(new Scraps());   // RegisterSpaceEvent; event.damageRule(.
   component the hit names, and what it does not have is lost. Without a name, to the first one that is not broken, then to the
   next. A component that only absorbs other kinds is hit only when it is named. The report says who took what.
 - **In which order.** The `DamageRule`s (smallest priority first, the last has the last word), `damage.multiplier`,
-  `SpaceDamageEvent` (cancelable), the points, `ComponentBrokenEvent`, then the destruction.
+  `SpaceDamageEvent` (cancelable), the points, `ComponentBrokenEvent`, then the destruction. For a hit given in a batch of
+  writes, and a meeting always is one, `ComponentBrokenEvent` comes once the batch is done, so **after** the destruction: to
+  save a thing, answer with a `DestructionRule`, which is asked in time everywhere.
 - **Destroyed** means that all the vital components are at zero. A vessel then becomes a wreck (`VesselService.repair` raises
   it, and fills its vital components that had none left), an object disappears, and a region, a zone or a body stays: it is for
   you to break its blocks, or not. A `DestructionRule` decides otherwise (the greatest priority is asked first), even for a
   thing that still has points. `SpaceDestructionEvent` is cancelable and comes before anything is done; if it is cancelled, or
-  if a rule answers `KEEP`, the thing stays at zero and the question comes back with the next hit only.
-- **All or nothing.** The end of the thing, its debris and its points are one batch of writes. Debris are free objects of a type
-  you declare: they start where the thing is, with its velocity plus yours, in its axes. `damage.maxDebris` limits them.
+  if a rule answers `KEEP`, the thing stays at zero and the question comes back with the next hit only. Giving points back while
+  it is sent does not save the thing: cancel it too.
+- **Before and after.** `SpaceDestructionEvent` asks. `SpaceDestroyedEvent` tells, once it is done for good: the hit and its
+  source, where the thing was, and the identifiers of the debris that were really made. Use it to count a kill, give a reward or
+  play an explosion. It cannot be cancelled, and is never sent for a destruction that was given up.
+- **All or nothing.** The end of the thing, its debris and its points are one batch of writes. If it is given up, nothing of the
+  world was touched: the crew is still aboard and the body is there. So inside a batch of yours, `VesselService.remove`, `wreck`
+  and `repair` only write; the crew steps down, and bodies come and go, once the batch is done. Debris are free objects of a type
+  you declare: they start where the thing is, with its velocity plus yours, in its axes. `damage.maxDebris` limits them. One that
+  cannot be made (refused, unknown type, or a type that throws) is left out, and the others are made.
 - **Points come back in universe time**, faster when it is sped up, without anything written or sent: `of(...)` and the views of
   the client compute them. `repair`, `set` and `reset` change them at once, without any event.
+- **A layout that changes** (a workshop that recharges faster, a stronger hull) counts from the moment the engine learns of it:
+  what came back before is kept as it was. Tell it with `space.spatial().refresh(thing)` when nothing else of the thing changed;
+  writing its data is enough otherwise. A component whose maximum changes keeps the share of its points it has then.
 - **A rule or a listener may do anything**: hit, repair or remove this thing or another. What it asks is done at once, and the
-  hit that was going on reads the thing again. One hit sets off `damage.maxChain` others at most.
+  hit that was going on reads the thing again. One hit sets off `damage.maxChain` others at most, those that wait for the end of
+  a batch included. A minefield longer than that stops there: give the next hits from a later tick, or raise the setting.
 - **A meeting hurts if your `CollisionRule` says so**: `CollisionResponse.builder().damage(request)`.
-- **Your mod is removed, or a component is**: what is written of it is kept, and counts again when it comes back. A component
-  whose maximum changes keeps the same share of its points.
+- **Your mod is removed, or a component is**: what is written of it is kept, and counts again when it comes back.
 - **What players see.** `VesselView`, `ObjectView` and `RegionView.integrity()`, if the thing is sent to them and no
   `VisibilityFilter` hides the field `INTEGRITY` of it (`thingField`, and `vesselField` for a vessel). `VisibilityFilter.thing`
   hides a whole thing. The points of a zone or of a body stay on the server.

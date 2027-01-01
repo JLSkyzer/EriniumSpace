@@ -18,7 +18,7 @@ import net.minecraft.nbt.CompoundTag;
  * @param offset     where, from the thing and in its axes, in metres
  * @param velocity   how fast it goes away from the thing, in its axes, in metres per second of universe time
  * @param data       the data of the object, which its type reads
- * @param lifetime   how long it lasts, in seconds of universe time; zero: for ever
+ * @param lifetime   how long it lasts, in seconds of universe time; zero or infinity: for ever
  */
 public record Debris(Id objectType, Vec3d offset, Vec3d velocity, CompoundTag data, double lifetime) {
 
@@ -29,8 +29,8 @@ public record Debris(Id objectType, Vec3d offset, Vec3d velocity, CompoundTag da
      * @param offset     where, from the thing
      * @param velocity   how fast it goes away
      * @param data       the data of the object
-     * @param lifetime   how long it lasts, zero for ever
-     * @throws IllegalArgumentException if a number is not finite, or the lifetime negative
+     * @param lifetime   how long it lasts, zero or infinity for ever
+     * @throws IllegalArgumentException if the place or the velocity is not finite, or the lifetime negative or not a number
      */
     public Debris {
         Objects.requireNonNull(objectType, "objectType");

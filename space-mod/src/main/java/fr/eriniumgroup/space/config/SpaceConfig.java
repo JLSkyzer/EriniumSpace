@@ -501,9 +501,13 @@ public final class SpaceConfig {
                 + "have spoken. 0: nothing is hurt.").defineInRange("multiplier", 1.0, 0, Double.MAX_VALUE));
         DAMAGE_MAX_DEBRIS = global(builder.comment("Debris one destroyed thing leaves, at most: the first ones the mod names. 0: "
                 + "no limit.").defineInRange("maxDebris", 32, 0, Integer.MAX_VALUE));
+        // Mesuré le 01/01 : 177 destructions emboîtées tiennent dans la pile du serveur, 193 non. 64 en prennent un tiers, et
+        // laissent le reste au code des mods.
         DAMAGE_MAX_CHAIN = global(builder.comment("Hits one hit may set off in turn, at most, when rules and listeners hit back "
                 + "or spread: the next ones are refused, and the log says so. It keeps two mods that hit each other back from "
-                + "stopping the server. 0: no limit.").defineInRange("maxChain", 256, 0, Integer.MAX_VALUE));
+                + "stopping the server. Hits set off one inside the other use up the stack of the server thread: some 180",
+                "destructions in a row, each caused by the one before, overflow it. 0: no limit, at the risk of the mods that spread.")
+                .defineInRange("maxChain", 64, 0, Integer.MAX_VALUE));
         builder.pop();
 
         builder.push("clients");
