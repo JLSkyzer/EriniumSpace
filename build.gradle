@@ -21,6 +21,47 @@ ext {
     publicCoreStorage = ['Key', 'Transaction', 'StorageBackend']
 }
 
+// Deux lancements ont une fois partagé un dossier d'essai : le second a effacé le monde sous le premier. Un jeu tient
+// world/session.lock tant qu'il tourne. S'il est pris, on refuse, avant d'effacer et même de compiler : ce jeu charge encore
+// ces classes.
+ext.refuseIfPlayed = { File world ->
+    def lock = new File(world, 'session.lock')
+    boolean played = false
+    if (lock.exists()) {
+        try {
+            def channel = java.nio.channels.FileChannel.open(lock.toPath(), java.nio.file.StandardOpenOption.WRITE)
+            try {
+                def mine = channel.tryLock()
+                played = mine == null
+                mine?.release()
+            } finally {
+                channel.close()
+            }
+        } catch (java.nio.file.NoSuchFileException ignored) {
+            // Parti entre-temps.
+        } catch (java.nio.channels.OverlappingFileLockException | IOException ignored) {
+            played = true
+        }
+    }
+    if (played) {
+        throw new GradleException("A game is running in ${world.parentFile}: its world would be erased under it, and its classes "
+                + "replaced. Nothing was done. Wait for its end, or stop it if it is yours (held file: ${lock}).")
+    }
+}
+// Essai en jeu : refuse dès que l'ordre des tâches est connu, puis encore juste avant d'effacer (compiler a pris du temps).
+ext.freshGameTestWorld = { Task task, File world ->
+    gradle.taskGraph.whenReady { graph ->
+        if (graph.hasTask(task)) {
+            refuseIfPlayed(world)
+        }
+    }
+    task.doFirst {
+        refuseIfPlayed(world)
+        // Un monde gardé d'une passe à l'autre accumule parcelles et lieux, et les essais finissent par en dépendre.
+        task.project.delete world
+    }
+}
+
 // Le code provisoire (@Temporary, dans space-core) : on le liste, et rien ne se publie tant qu'il en reste.
 def temporaryCode = {
     def found = []

@@ -139,8 +139,7 @@ tasks.matching { it.name.startsWith('prepareRun') }.configureEach {
 }
 tasks.matching { it.name == 'prepareRunGameTestServer' }.configureEach {
     dependsOn 'gametestClasses'
-    // Un monde gardé d'une passe à l'autre accumule parcelles et lieux, et les essais finissent par en dépendre.
-    doFirst { delete project.file('run/gametest/world') }
+    freshGameTestWorld(it, project.file('run/gametest/world'))
 }
 
 tasks.named('processResources', ProcessResources).configure {
