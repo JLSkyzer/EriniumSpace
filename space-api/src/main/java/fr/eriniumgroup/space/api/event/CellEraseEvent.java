@@ -75,7 +75,10 @@ public abstract class CellEraseEvent extends Event {
         }
     }
 
-    /** Une entité (jamais un joueur) qui va être retirée. */
+    /**
+     * Une entité (jamais un joueur) qui va être retirée. Ce que porte un chariot ou un bateau à coffre part avec lui, sans
+     * tomber ; ce qu'une entité fait naître en partant est retiré à son tour, et passe par cet événement.
+     */
     @Cancelable
     public static class Creature extends CellEraseEvent {
         private final Entity entity;

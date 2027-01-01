@@ -434,8 +434,9 @@ public final class SpaceConfig {
                 + "no limit, every chunk of the parcel that was ever made may be loaded at once.")
                 .defineInRange("eraseChunksHeld", 32, 0, Integer.MAX_VALUE));
         ERASE_WAIT_SECONDS = global(builder.comment("Seconds (of 20 server ticks) a parcel may wait for chunks that do not come, "
-                + "without anything else moving in it, before it is set aside: a damaged file, most often. Only its own turns "
-                + "count, and a smaller parcel passing before it does not start the count again. The others then go "
+                + "or that fill again each time they are emptied, without anything else moving in it, before it is set aside: a "
+                + "damaged file, most often. Only its own turns count, and neither a smaller parcel passing before it nor a "
+                + "player passing through it starts the count again. The others then go "
                 + "on. A parcel set aside is given to nobody, /space check names it, and it is tried again (eraseRetrySeconds). "
                 + "0: wait for ever, and every other parcel waits too. Not measured: a starting value.")
                 .defineInRange("eraseWaitSeconds", 120, 0, Integer.MAX_VALUE));

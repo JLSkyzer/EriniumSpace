@@ -235,13 +235,15 @@ final class Worlds {
      * l'écrit jamais, pour ne pas les perdre, et {@code PersistentEntitySectionManager.saveAll}, par où passent {@link #save} et
      * {@link #close}, attend ce morceau <b>sans fin</b> : ni l'une ni l'autre ne s'appellent tant qu'il en reste.
      *
-     * <p>Lit au passage tout ce que le monde avait à lire, et relit ce qui avait échoué : un fichier remis en état suffit.
+     * <p>Lit au passage tout ce que le monde avait à lire, prend ce qu'il lisait déjà, et relit ce qui avait échoué : un fichier
+     * remis en état suffit.
      */
     static List<Entity> unsavable(ServerLevel level) {
         EntitySectionManagerAccessor entities =
                 (EntitySectionManagerAccessor) ((ServerLevelAccessor) level).eriniumspace$entities();
         Map<Long, CompletableFuture<? extends ChunkEntities<?>>> reads = new HashMap<>();
         Set<Long> unread = new HashSet<>();
+        boolean came;
         do {
             reads.clear();
             for (long at : entities.eriniumspace$sections().getAllChunksWithExistingSections()) {
@@ -251,9 +253,10 @@ final class Worlds {
             }
             // Ce qui est lu se décode sur ce fil : attendre ces lectures le bloquerait, c'est cet appel qui les achève.
             entities.eriniumspace$storage().flush(false);
+            // Ce que le monde avait déjà demandé est arrivé avant : il le prend d'abord.
+            came = !entities.eriniumspace$read().isEmpty();
+            entities.eriniumspace$takeRead();
             reads.forEach((at, read) -> {
-                // Une lecture que le monde avait déjà demandée est arrivée avant celle-ci : elle passe d'abord.
-                entities.eriniumspace$takeRead();
                 if (level.areEntitiesLoaded(at)) {
                     return;
                 }
@@ -264,8 +267,8 @@ final class Worlds {
                     unread.add(at);
                 }
             });
-            // Une entité qui entre peut en faire venir d'autres ailleurs.
-        } while (!reads.isEmpty());
+            // Une entité qui entre peut se trouver dans un autre morceau que celui qui la rangeait, ou en faire venir d'autres.
+        } while (came || !reads.isEmpty());
         List<Entity> unsavable = new ArrayList<>();
         for (long at : unread) {
             entities.eriniumspace$sections().getExistingSectionsInChunk(at).flatMap(EntitySection::getEntities)

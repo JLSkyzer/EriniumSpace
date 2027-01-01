@@ -402,6 +402,7 @@
   "eriniumspace.notice.parcel.blocks": "il ne charge jamais, le journal de Minecraft dit peut-être pourquoi. Serveur arrêté, remettez %1$s de ce monde depuis une sauvegarde, ou retirez-en ce morceau avec un éditeur de monde",
   "eriniumspace.notice.parcel.entities": "ses entités ne se lisent jamais, le journal de Minecraft dit peut-être pourquoi. Serveur arrêté, remettez %1$s de ce monde depuis une sauvegarde, ou retirez-en ce morceau avec un éditeur de monde",
   "eriniumspace.notice.parcel.failed": "un de ses blocs ou une de ses entités ne se laisse pas retirer, le journal en a le détail : %1$s",
+  "eriniumspace.notice.parcel.returns": "quelque chose y apparaît chaque fois qu'on le vide, %1$s la dernière fois",
   "eriniumspace.notice.universe.invalid_motion": "mouvement invalide : %1$s",
   "eriniumspace.notice.universe.motion_loop": "son mouvement fait partie d'une boucle de références",
   "eriniumspace.notice.universe.overlap": "la surface %1$s chevauche une surface de %2$s dans %3$s",

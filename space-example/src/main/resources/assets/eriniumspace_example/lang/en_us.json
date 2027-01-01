@@ -402,6 +402,7 @@
   "eriniumspace.notice.parcel.blocks": "it never loads, the log of Minecraft may say why. With the server stopped, put %1$s of this world back from a backup, or delete this chunk from it with a world editor",
   "eriniumspace.notice.parcel.entities": "its entities never load, the log of Minecraft may say why. With the server stopped, put %1$s of this world back from a backup, or delete this chunk from it with a world editor",
   "eriniumspace.notice.parcel.failed": "a block or an entity of it cannot be removed, the log has the details: %1$s",
+  "eriniumspace.notice.parcel.returns": "something appears in it each time it is emptied, %1$s the last time",
   "eriniumspace.notice.universe.invalid_motion": "invalid motion: %1$s",
   "eriniumspace.notice.universe.motion_loop": "its motion is part of a loop of references",
   "eriniumspace.notice.universe.overlap": "surface %1$s overlaps a surface of %2$s in %3$s",

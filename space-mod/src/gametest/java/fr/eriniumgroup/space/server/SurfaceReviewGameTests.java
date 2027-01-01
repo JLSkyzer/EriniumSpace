@@ -57,6 +57,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -484,6 +485,110 @@ public final class SurfaceReviewGameTests {
                     check(!rescue[0].needed(), "the server was stuck in the saving of the world");
                     rescue[0].close();
                 }))
+                .thenSucceed();
+    }
+
+    /**
+     * Un écouteur de l'{@code Unload} d'un monde qui lève n'empêche pas sa fermeture : sa place est libre, et un second monde
+     * oisif ne part pas pour la même demande.
+     */
+    @GameTest(template = "empty", batch = "surfReviewUnloadThrows", timeoutTicks = 2400)
+    public static void aWorldClosedDespiteItsListenerIsARoomMade(GameTestHelper helper) {
+        SpaceService service = service(helper);
+        MinecraftServer server = server(helper);
+        CompletableFuture<ServerLevel>[] made = new CompletableFuture[3];
+        Consumer<LevelEvent.Unload> failing = event -> {
+            if (event.getLevel() instanceof ServerLevel level && level.dimension().equals(key("fa_a"))) {
+                throw new IllegalStateException("a listener that fails");
+            }
+        };
+        start(helper, () -> {
+            Settings.hold(SpaceConfig.MAX_LOADED, (int) SpaceServer.get().dimensions().loadedCount() + 2);
+            Settings.hold(SpaceConfig.SURFACE_EVICT_GRACE_SECONDS, 0);
+        })
+                .thenExecute(guard(() -> {
+                    service.bodies().put(List.of(body("fa_a"), body("fa_b"), body("fa_c")));
+                    made[0] = service.surfaces().prepare(rock("fa_a"), Surface.MAIN);
+                    made[1] = service.surfaces().prepare(rock("fa_b"), Surface.MAIN);
+                }))
+                .thenWaitUntil(guard(() -> {
+                    done(made[0], "the first preparation");
+                    done(made[1], "the second preparation");
+                }))
+                .thenIdle(30)
+                // Oisifs depuis le même tic : c'est a, le premier par son nom, que le moteur choisit d'abord.
+                .thenExecute(guard(() -> {
+                    MinecraftForge.EVENT_BUS.addListener(failing);
+                    made[2] = service.surfaces().prepare(rock("fa_c"), Surface.MAIN);
+                }))
+                .thenWaitUntil(guard(() -> done(made[2], "the third preparation")))
+                .thenExecute(guard(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(failing);
+                    boolean first = server.getLevel(key("fa_a")) != null;
+                    boolean second = server.getLevel(key("fa_b")) != null;
+                    boolean third = server.getLevel(key("fa_c")) != null;
+                    clean(service, "fa_a");
+                    clean(service, "fa_b");
+                    clean(service, "fa_c");
+                    Settings.reset();
+                    check(third, "the new world is not the server's");
+                    check(!first, "the world whose listener failed is still there");
+                    check(second, "two worlds were unloaded to make room for one");
+                }))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
+    /**
+     * Un monde oisif dont la sauvegarde lève reste ouvert ; il est redemandé après une autre période d'oisiveté, pas à chaque
+     * regard, et le journal dit pourquoi. Une fois la cause passée, il part.
+     */
+    @GameTest(template = "empty", batch = "surfReviewSaveThrows", timeoutTicks = 2400)
+    public static void anIdleWorldThatCannotBeSavedIsAskedAgainOnlyLater(GameTestHelper helper) {
+        SpaceService service = service(helper);
+        MinecraftServer server = server(helper);
+        CompletableFuture<ServerLevel>[] made = new CompletableFuture[1];
+        Logs[] logs = new Logs[1];
+        int[] asked = new int[1];
+        Consumer<LevelEvent.Save> failing = event -> {
+            // La sauvegarde de notre déchargement seulement : celle du serveur, elle, l'arrêterait.
+            if (event.getLevel() instanceof ServerLevel level && level.dimension().equals(key("sv_a")) && StackWalker
+                    .getInstance().walk(calls -> calls.anyMatch(call -> call.getClassName().equals(Worlds.class.getName())))) {
+                asked[0]++;
+                throw new IllegalStateException("a full disk");
+            }
+        };
+        GameTestSequence sequence = start(helper, () -> {
+        })
+                .thenExecute(guard(() -> {
+                    service.bodies().put(List.of(body("sv_a")));
+                    made[0] = service.surfaces().prepare(rock("sv_a"), Surface.MAIN);
+                }))
+                .thenWaitUntil(guard(() -> done(made[0], "the preparation")))
+                .thenExecute(guard(() -> {
+                    get(made[0]);
+                    logs[0] = new Logs();
+                    MinecraftForge.EVENT_BUS.addListener(failing);
+                }));
+        change(sequence, () -> {
+            Settings.hold(SpaceConfig.SURFACE_WATCH_TICKS, 1);
+            Settings.hold(SpaceConfig.UNLOAD_IDLE_SECONDS, 5);
+        })
+                .thenIdle(350)
+                .thenExecute(guard(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(failing);
+                    logs[0].close();
+                    check(server.getLevel(key("sv_a")) != null, "the world was closed without being saved");
+                    check(asked[0] >= 1 && asked[0] <= 4, "asked to close " + asked[0] + " time(s) in 350 ticks, every 100 at most");
+                    int said = logs[0].said("a full disk");
+                    check(said == asked[0], "it failed " + asked[0] + " time(s), the log said it " + said);
+                }))
+                .thenWaitUntil(guard(() -> check(server.getLevel(key("sv_a")) == null, "not unloaded once it can be saved")))
+                .thenExecute(guard(() -> {
+                    clean(service, "sv_a");
+                    Settings.reset();
+                }))
+                .thenIdle(3)
                 .thenSucceed();
     }
 

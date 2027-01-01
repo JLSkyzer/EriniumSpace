@@ -51,10 +51,10 @@ public final class CellReleaseGameTests {
     static final Id RESERVING = new Id(EriniumSpace.ID, "test_reserving_region");
     /** En parcelles, elle ne sort pas des siennes : le défaut. */
     static final Id HOMEBODY = new Id(EriniumSpace.ID, "test_homebody_region");
-    private static final Id CELLS = new Id(EriniumSpace.ID, "test");
+    static final Id CELLS = new Id(EriniumSpace.ID, "test");
     /** Un espace de petites parcelles dans un monde que l'essai crée, ferme et retire. */
-    private static final Id ASIDE = new Id(EriniumSpace.ID, "test_aside");
-    private static final ResourceKey<Level> ASIDE_WORLD = Worlds.key("dim_parcels");
+    static final Id ASIDE = new Id(EriniumSpace.ID, "test_aside");
+    static final ResourceKey<Level> ASIDE_WORLD = Worlds.key("dim_parcels");
 
     static void declare(RegisterSpaceEvent event) {
         event.regionType(type(KEEPING));
@@ -82,16 +82,16 @@ public final class CellReleaseGameTests {
         };
     }
 
-    private static RegionService regions(GameTestHelper helper) {
+    static RegionService regions(GameTestHelper helper) {
         return SpaceApi.require(helper.getLevel().getServer()).regions();
     }
 
-    private static ServerLevel level(GameTestHelper helper, Region region) {
+    static ServerLevel level(GameTestHelper helper, Region region) {
         return helper.getLevel().getServer().getLevel(ResourceKey.create(Registries.DIMENSION,
                 ResourceLocation.fromNamespaceAndPath(region.dimension().namespace(), region.dimension().path())));
     }
 
-    private static BlockPos centre(Region region, int up) {
+    static BlockPos centre(Region region, int up) {
         Box box = region.boxes().get(0);
         return new BlockPos((box.minX() + box.maxX()) / 2, 120 + up, (box.minZ() + box.maxZ()) / 2);
     }
@@ -760,7 +760,7 @@ public final class CellReleaseGameTests {
      * Attend que tout ce que les autres essais ont rendu soit vidé : une parcelle mise de côté ne se retente que si aucune autre
      * n'attend.
      */
-    private static GameTestSequence nothingToEmpty(GameTestHelper helper) {
+    static GameTestSequence nothingToEmpty(GameTestHelper helper) {
         Settings.reset();
         Settings.hold(SpaceConfig.ERASE_NANOS_PER_TICK, Integer.valueOf(50_000_000));
         return helper.startSequence()
@@ -768,34 +768,34 @@ public final class CellReleaseGameTests {
                 .thenExecute(() -> Settings.release(SpaceConfig.ERASE_NANOS_PER_TICK));
     }
 
-    private static void noneToEmpty(GameTestHelper helper) {
+    static void noneToEmpty(GameTestHelper helper) {
         String report = DimensionGameTests.erasureReport(SpaceApi.require(helper.getLevel().getServer()));
         helper.assertTrue(!report.contains("world loaded, not started") && !report.contains("world loaded, at chunk"),
                 "other tests left parcels to empty: " + report);
     }
 
-    private static void force(ServerLevel level, Region region, boolean forced) {
+    static void force(ServerLevel level, Region region, boolean forced) {
         force(level, centre(region, 0), forced);
     }
 
-    private static void force(ServerLevel level, BlockPos block, boolean forced) {
+    static void force(ServerLevel level, BlockPos block, boolean forced) {
         ChunkPos at = new ChunkPos(block);
         level.setChunkForced(at.x, at.z, forced);
     }
 
     /** Une place du premier morceau de la parcelle, celui par lequel le vidage commence. */
-    private static BlockPos first(Region region) {
+    static BlockPos first(Region region) {
         return new BlockPos(region.boxes().get(0).minX(), 120, region.boxes().get(0).minZ());
     }
 
-    private static ArmorStand stand(ServerLevel level, BlockPos at) {
+    static ArmorStand stand(ServerLevel level, BlockPos at) {
         ArmorStand stand = new ArmorStand(level, at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
         stand.setNoGravity(true);
         level.addFreshEntity(stand);
         return stand;
     }
 
-    private static boolean loaded(ServerLevel level, Region region) {
+    static boolean loaded(ServerLevel level, Region region) {
         return level.areEntitiesLoaded(new ChunkPos(centre(region, 0)).toLong());
     }
 

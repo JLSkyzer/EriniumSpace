@@ -69,6 +69,8 @@ import net.minecraft.world.level.storage.LevelResource;
  */
 final class DimensionServiceImpl implements DimensionService {
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss");
+    /** Ce qui est encore revenu après autant de retraits de suite reviendrait toujours : on cesse de le retirer. */
+    private static final int CLEARINGS = 10;
 
     private final SpaceServer space;
     private final MinecraftServer server;
@@ -556,11 +558,15 @@ final class DimensionServiceImpl implements DimensionService {
         return true;
     }
 
-    /** Ce que Minecraft ne saura pas écrire de ce monde ({@link Worlds#unsavable}), une fois vidé ce qui devait l'être. */
+    /**
+     * Ce que Minecraft ne saura pas écrire de ce monde ({@link Worlds#unsavable}), une fois vidé ce qui devait l'être. Une entité
+     * qu'on retire peut en laisser d'autres au même endroit : on recompte après chaque retrait, {@link #CLEARINGS} fois au plus.
+     */
     private List<Entity> unsavable(ServerLevel level) {
         List<Entity> unsavable = Worlds.unsavable(level);
-        space.regions().eraseEntities(level, unsavable);
-        unsavable.removeIf(Entity::isRemoved);
+        for (int clearing = 0; clearing < CLEARINGS && space.regions().eraseEntities(level, unsavable); clearing++) {
+            unsavable = Worlds.unsavable(level);
+        }
         return unsavable;
     }
 
@@ -591,14 +597,22 @@ final class DimensionServiceImpl implements DimensionService {
     /**
      * Ferme un monde qu'on retire, avec ou sans ce que Minecraft ne sait pas écrire : ce monde s'en va de toute façon. Son
      * fichier illisible reste tel quel dans le dossier mis de côté.
+     *
+     * @throws IllegalStateException si un mod y fait revenir une entité chaque fois qu'on en sort une : le monde reste ouvert,
+     *                               le fermer figerait le serveur
      */
     private void closeRemoved(ServerLevel level) {
         List<Entity> unsavable = unsavable(level);
-        if (!unsavable.isEmpty()) {
+        for (int clearing = 0; !unsavable.isEmpty(); clearing++) {
+            if (clearing == CLEARINGS) {
+                throw new IllegalStateException("world " + level.dimension().location() + " cannot be closed: each time the "
+                        + "entities Minecraft cannot write are taken out of it, others appear: " + named(unsavable));
+            }
             EriniumSpace.LOGGER.warn("World {} is removed without these entities, which Minecraft cannot write, because those "
                     + "stored in the same chunk cannot be read: {}", level.dimension().location(), named(unsavable));
-            // Comme Minecraft d'un morceau qui se décharge : aucun mod ne peut s'y opposer.
+            // Comme Minecraft d'un morceau qui se décharge : rien ne tombe, et aucun mod ne peut s'y opposer.
             unsavable.forEach(entity -> entity.setRemoved(Entity.RemovalReason.UNLOADED_TO_CHUNK));
+            unsavable = Worlds.unsavable(level);
         }
         closeWorld(level);
     }

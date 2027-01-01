@@ -23,6 +23,8 @@ import fr.eriniumgroup.space.core.dimensions.Origin;
 import fr.eriniumgroup.space.core.dimensions.Phase;
 import fr.eriniumgroup.space.core.storage.CachedStore;
 import fr.eriniumgroup.space.core.storage.Key;
+import fr.eriniumgroup.space.mixin.EntitySectionManagerAccessor;
+import fr.eriniumgroup.space.mixin.ServerLevelAccessor;
 import fr.eriniumgroup.space.server.LevelSeeds;
 import fr.eriniumgroup.space.server.SpaceServer;
 import java.lang.ref.WeakReference;
@@ -49,16 +51,21 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.entity.ChunkEntities;
+import net.minecraft.world.level.entity.EntityPersistentStorage;
+import net.minecraft.world.level.entity.PersistentEntitySectionManager;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
@@ -1615,6 +1622,63 @@ public final class DimensionGameTests {
                 }))
                 .thenWaitUntil(guard(() -> done(helper, made.asked, "the removal")))
                 .thenSucceed();
+    }
+
+    /**
+     * Une entité que le monde est encore en train de lire, et qui se trouve dans le morceau d'à côté, lui illisible (le passager
+     * d'un bateau au bord du sien) : elle aurait figé la fermeture, une fois lue.
+     */
+    @GameTest(template = "empty", batch = "dimUnreadComing", timeoutTicks = 12_000)
+    public static void anEntityStillBeingReadIsSeenBeforeTheWorldCloses(GameTestHelper helper) {
+        ResourceKey<Level> key = key("unread_coming");
+        DimensionService dimensions = service(helper).dimensions();
+        CompletableFuture<ServerLevel> created = dimensions.create(key, sky(helper), 72L);
+        // Deux morceaux voisins, chacun dans son fichier.
+        ChunkPos home = new ChunkPos(1023, 1000);
+        ChunkPos unreadable = new ChunkPos(1024, 1000);
+        Unread made = new Unread();
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenExecute(guard(() -> {
+                    made.level = get(created);
+                    // Un morceau lu : sans lui, la sauvegarde n'aurait rien à écrire et ne prendrait pas ce qui arrive.
+                    made.level.setChunkForced(FAR.x, FAR.z, true);
+                }))
+                .thenWaitUntil(guard(() -> check(helper, made.level.areEntitiesLoaded(FAR.toLong()), "not read yet")))
+                .thenExecute(guard(() -> {
+                    StoredChunk.scribble(made.level, unreadable);
+                    made.present = new ArmorStand(made.level, unreadable.getMinBlockX() + 0.5, 100, unreadable.getMinBlockZ() + 0.5);
+                    made.stored = made.present.getUUID();
+                    PersistentEntitySectionManager<Entity> entities = ((ServerLevelAccessor) made.level).eriniumspace$entities();
+                    write(entities, home, made.present);
+                    made.rescue = new Rescue(made.level, unreadable);
+                    // Les deux s'ouvrent, et le monde se ferme à la fin de ce tic, avant d'avoir pris ce qu'il y lit.
+                    entities.updateChunkStatus(unreadable, FullChunkStatus.FULL);
+                    entities.updateChunkStatus(home, FullChunkStatus.FULL);
+                    made.asked = dimensions.unload(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, made.asked, "the unloading")))
+                .thenExecute(guard(() -> {
+                    check(helper, !made.rescue.needed(), "the server was stuck in the saving of the world for "
+                            + Rescue.SECONDS + " s, and would have stayed there");
+                    check(helper, !get(made.asked) && server(helper).getLevel(key) == made.level
+                            && made.level.getEntity(made.stored) != null, "the world was closed over an entity it could not write");
+                    made.level.getEntity(made.stored).discard();
+                    made.asked = dimensions.remove(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, made.asked, "the removal")))
+                .thenExecute(guard(() -> {
+                    check(helper, get(made.asked), "the world is still there");
+                    made.rescue.close();
+                }))
+                .thenSucceed();
+    }
+
+    /** Écrit cette entité dans le fichier de ce morceau, où qu'elle se trouve. */
+    @SuppressWarnings("unchecked")
+    private static void write(PersistentEntitySectionManager<Entity> entities, ChunkPos at, Entity entity) {
+        ((EntityPersistentStorage<Entity>) ((EntitySectionManagerAccessor) entities).eriniumspace$storage())
+                .storeEntities(new ChunkEntities<>(at, List.of(entity)));
     }
 
     /** Un monde qu'on retire part même ainsi : le journal dit qui manque à son dossier, où le fichier abîmé reste tel quel. */

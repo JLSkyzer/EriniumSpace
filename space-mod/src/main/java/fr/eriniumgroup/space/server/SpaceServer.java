@@ -65,6 +65,7 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.world.ForgeChunkManager;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.EntityEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.event.entity.living.LivingBreatheEvent;
@@ -1259,6 +1260,14 @@ public final class SpaceServer {
             }
             if (current != null && !event.getLevel().isClientSide()) {
                 guard("falling entities", () -> current.effects.joined(event.getEntity()));
+                guard("cell erasing", () -> current.regions.arrived(event.getEntity()));
+            }
+        }
+
+        @SubscribeEvent
+        public void changedChunk(EntityEvent.EnteringSection event) {
+            if (current != null && event.didChunkChange() && !event.getEntity().level().isClientSide()) {
+                guard("cell erasing", () -> current.regions.arrived(event.getEntity()));
             }
         }
 

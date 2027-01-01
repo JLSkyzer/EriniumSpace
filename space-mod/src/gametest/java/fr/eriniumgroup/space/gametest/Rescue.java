@@ -27,7 +27,7 @@ public final class Rescue implements AutoCloseable {
         Thread server = level.getServer().getRunningThread();
         Thread watch = new Thread(() -> {
             int looks = 0;
-            while (!closed && looks < SECONDS * 10) {
+            while (!closed) {
                 try {
                     Thread.sleep(100);
                 } catch (InterruptedException e) {
@@ -35,13 +35,15 @@ public final class Rescue implements AutoCloseable {
                 }
                 looks = Stream.of(server.getStackTrace()).anyMatch(call -> call.getMethodName().equals("saveAll")
                         && call.getClassName().equals(PersistentEntitySectionManager.class.getName())) ? looks + 1 : 0;
-            }
-            if (!closed) {
-                needed = true;
-                // L'essai le dira aussi, mais un journal d'essai ne garde que son dernier échec.
-                EriniumSpace.LOGGER.error("Test rescue: the server stayed {} s in the full save of {}, it is freed by hand", SECONDS,
-                        level.dimension().location());
-                answer(level, at);
+                if (looks >= SECONDS * 10) {
+                    looks = 0;
+                    needed = true;
+                    // L'essai le dira aussi, mais un journal d'essai ne garde que son dernier échec.
+                    EriniumSpace.LOGGER.error("Test rescue: the server stayed {} s in the full save of {}, it is freed by hand",
+                            SECONDS, level.dimension().location());
+                    // Le veilleur reste : une entité qui renaît peut l'y remettre.
+                    answer(level, at);
+                }
             }
         }, "eriniumspace test rescue");
         watch.setDaemon(true);

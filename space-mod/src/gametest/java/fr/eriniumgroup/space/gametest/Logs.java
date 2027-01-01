@@ -3,6 +3,7 @@ package fr.eriniumgroup.space.gametest;
 import fr.eriniumgroup.space.EriniumSpace;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -24,7 +25,7 @@ public final class Logs extends AbstractAppender implements AutoCloseable {
     private final List<String> messages = new ArrayList<>();
 
     public Logs() {
-        super("eriniumspace_test", null, null, true, Property.EMPTY_ARRAY);
+        super("eriniumspace_test_" + UUID.randomUUID(), null, null, true, Property.EMPTY_ARRAY);
         start();
         journal.addAppender(this, Level.WARN, null);
     }

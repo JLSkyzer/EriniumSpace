@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import javax.annotation.Nullable;
@@ -721,8 +722,14 @@ final class Surfaces implements SurfaceService {
             long last = lastBusy.computeIfAbsent(dimension, unused -> now);
             if (idle > 0 && now - last >= idle * 20L && !unloading.contains(dimension)) {
                 EriniumSpace.LOGGER.info("Space surfaces: world {} was not used for {} s, unloading it", dimension, idle);
-                unloadLater(dimension, level).thenAccept(done -> {
-                    if (Boolean.TRUE.equals(done)) {
+                unloadLater(dimension, level).whenComplete((done, failure) -> {
+                    Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
+                    // Annulé : le serveur s'arrête.
+                    if (cause != null && !(cause instanceof CancellationException)) {
+                        EriniumSpace.LOGGER.warn("Space surfaces: unloading idle world {} failed: {}", dimension,
+                                cause.getMessage(), cause);
+                    }
+                    if (server.getLevel(level.dimension()) == null) {
                         lastBusy.remove(dimension);
                     } else {
                         // Quelque chose le retient, le journal dit quoi : on y revient après une autre période, pas à chaque regard.
@@ -780,8 +787,14 @@ final class Surfaces implements SurfaceService {
                 return true;
             }
         } catch (RuntimeException e) {
+            if (server.getLevel(chosen.dimension()) == null) {
+                EriniumSpace.LOGGER.warn("Space surfaces: world {} was unloaded to make room, but not cleanly: {}", dimension,
+                        e.getMessage(), e);
+                lastBusy.remove(dimension);
+                return true;
+            }
             EriniumSpace.LOGGER.warn("Space surfaces: world {} could not be unloaded to make room: {}", dimension,
-                    e.getMessage());
+                    e.getMessage(), e);
         }
         // Celui-là ne part pas : compté comme occupé, il laisse la place au suivant.
         lastBusy.put(dimension, now);

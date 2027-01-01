@@ -285,12 +285,12 @@ public final class RegionGameTests {
         });
     }
 
-    private static void teleport(ServerPlayer player, ServerLevel level, BlockPos to) {
+    static void teleport(ServerPlayer player, ServerLevel level, BlockPos to) {
         level.getChunkAt(to);
         player.teleportTo(level, to.getX() + 0.5, to.getY(), to.getZ() + 0.5, 0, 0);
     }
 
-    private static void leave(GameTestHelper helper, ServerPlayer... players) {
+    static void leave(GameTestHelper helper, ServerPlayer... players) {
         for (ServerPlayer player : players) {
             helper.getLevel().getServer().getPlayerList().remove(player);
         }

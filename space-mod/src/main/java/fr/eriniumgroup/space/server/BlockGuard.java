@@ -125,6 +125,10 @@ public final class BlockGuard {
     /** Faux pour refuser ce changement. Appelé par le mixin des sections. */
     public static boolean allows(ServerLevel level, int x, int y, int z, BlockState before, BlockState after) {
         SpaceServer space = SpaceServer.get();
+        // Ce qui se pose dans une parcelle qu'on vide est à retirer aussi, même si rien ne surveille les changements.
+        if (space != null && before.isAir() && level.getServer().isSameThread()) {
+            space.regions().placed(level, x, y, z, after);
+        }
         if (space == null || !armed && space.structureLocks().isEmpty() || judging || trusted > 0 || before == after
                 || !level.getServer().isSameThread() || !SpaceConfig.GUARD_DIRECT_CHANGES.get()) {
             return true;

@@ -245,12 +245,12 @@ public interface DimensionService {
      * d'apparition) sont rendus tels quels. Ses régions et ses véhicules posés restent à leur place, le monde étant
      * absent.
      *
-     * <p>Le futur rend {@code false}, sans rien changer, si le monde ne peut pas se décharger : un joueur y est, un
+     * <p>Le futur rend {@code false}, et le monde reste ouvert, s'il ne peut pas se décharger : un joueur y est, un
      * engin d'AxionEngine y est (ou AxionEngine ne sait pas dire s'il y en a : dans le doute, le monde reste), un passage
      * ({@code TransitService}) part du monde ou y arrive, une parcelle rendue y est en train d'être vidée, une entité s'y
      * trouve là où celles du disque ne se lisent pas (Minecraft n'écrit jamais ce morceau et l'attendrait sans fin ; le journal
-     * la nomme), la clé est inconnue ou celle d'un monde de data pack (jamais déchargé). Il rend
-     * {@code true} si le monde est déchargé après l'appel, y compris s'il l'était déjà.
+     * la nomme ; celles d'une parcelle rendue sont d'abord retirées), la clé est inconnue ou celle d'un monde de data pack
+     * (jamais déchargé). Il rend {@code true} si le monde est déchargé après l'appel, y compris s'il l'était déjà.
      *
      * <p><b>Mémoire.</b> Décharger un monde l'ôte de la liste des mondes de Minecraft, et le moteur retire tout ce qu'il y
      * avait ajouté. Avec AxionEngine du 25/12 ou plus récent, le monde est libéré par le ramasse-miettes dans la seconde
@@ -278,6 +278,8 @@ public interface DimensionService {
      * comptent pas), ou avec {@code CANCELLED} si un écouteur annule. Un retrait repris après un
      * échec (sauvegarde, déplacement du dossier) refait ces vérifications : le monde est resté ouvert entre-temps. Une
      * entité que Minecraft ne sait pas écrire ({@link #unload}) n'empêche rien : elle manque au dossier, et le journal le dit.
+     * Sauf si un mod en fait revenir une chaque fois qu'on en sort une : le futur échoue alors avec une
+     * {@link IllegalStateException}, le monde reste ouvert, et le retrait s'achève à la prochaine demande ou au démarrage.
      *
      * @param key sa clé
      * @return un futur qui s'achève à la fin du tick
