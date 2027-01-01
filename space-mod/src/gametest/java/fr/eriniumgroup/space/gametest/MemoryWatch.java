@@ -35,6 +35,7 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.level.ChunkEvent;
 import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -56,6 +57,8 @@ import net.minecraftforge.fml.common.Mod;
  * <p>{@code -Pdump=<lot>} ou {@code -Pdump=<Mio>} ({@code eriniumspace.dump}) : vide le tas dans {@code memory/heap.hprof}, à la
  * fin de ce lot, ou la première fois que la mémoire vivante passe ce nombre. À supprimer une fois lu.
  *
+ * <p>Chacune des trois suffit à mettre le suivi en marche ; les histogrammes ne viennent qu'avec {@code -Pmemory}.
+ *
  * <p>Sans aucune propriété, une seule chose : un lot qui tient plus de {@link #MANY} chunks est dit au journal, une fois. Une
  * passe morte par manque de mémoire nomme ainsi le lot qui l'a remplie.
  */
@@ -64,6 +67,7 @@ public final class MemoryWatch {
     private static final int EVERY = Integer.getInteger("eriniumspace.memory", 0);
     private static final long SECONDS = Long.getLong("eriniumspace.memory.seconds", 0);
     private static final String DUMP = System.getProperty("eriniumspace.dump", "");
+    private static final boolean WATCHING = EVERY > 0 || SECONDS > 0 || !DUMP.isEmpty();
     /** Les chunks tenus à la fois au-delà desquels un lot est dit : 1,3 Gio environ dans un monde haut de 2416 blocs. */
     private static final int MANY = 15_000;
     private static final Path FOLDER = Path.of("memory");
@@ -82,21 +86,21 @@ public final class MemoryWatch {
 
     @SubscribeEvent
     public static void level(LevelEvent.Load event) {
-        if (EVERY > 0 && event.getLevel() instanceof ServerLevel level) {
+        if (WATCHING && event.getLevel() instanceof ServerLevel level) {
             LEVELS.add(new WeakReference<>(level));
         }
     }
 
     @SubscribeEvent
     public static void entity(EntityJoinLevelEvent event) {
-        if (EVERY > 0 && !event.getLevel().isClientSide) {
+        if (WATCHING && !event.getLevel().isClientSide) {
             (event.getEntity() instanceof ServerPlayer ? PLAYERS : ENTITIES).add(new WeakReference<>(event.getEntity()));
         }
     }
 
     @SubscribeEvent
     public static void chunk(ChunkEvent.Load event) {
-        if (EVERY > 0 && event.getChunk() instanceof LevelChunk chunk && !event.getLevel().isClientSide()) {
+        if (WATCHING && event.getChunk() instanceof LevelChunk chunk && !event.getLevel().isClientSide()) {
             // Ce rendez-vous peut venir d'un autre fil que celui du serveur.
             synchronized (CHUNKS) {
                 CHUNKS.add(new WeakReference<>(chunk));
@@ -111,7 +115,7 @@ public final class MemoryWatch {
         }
         String now = playing();
         crowd(event.getServer(), now);
-        if (EVERY <= 0) {
+        if (!WATCHING) {
             return;
         }
         boolean inside = now.equals(batch) && SECONDS > 0 && System.nanoTime() - last > SECONDS * 1_000_000_000;
@@ -120,14 +124,27 @@ public final class MemoryWatch {
         }
         String done = batch.isEmpty() ? "(start)" : inside ? batch + "..." : batch;
         batch = now;
+        note(event.getServer(), done);
+        last = System.nanoTime();
+    }
+
+    /** Après le dernier lot, plus aucun ne commence : le sien s'écrit ici. */
+    @SubscribeEvent
+    public static void stopping(ServerStoppingEvent event) {
+        if (WATCHING && !batch.isEmpty()) {
+            note(event.getServer(), batch);
+            batch = "";
+        }
+    }
+
+    private static void note(MinecraftServer server, String done) {
         try {
-            write(event.getServer(), done);
+            write(server, done);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (JMException | ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
-        last = System.nanoTime();
     }
 
     private static void crowd(MinecraftServer server, String now) {
@@ -207,7 +224,7 @@ public final class MemoryWatch {
                 held(ENTITIES, Entity::isRemoved), worlds.toString().strip(), pipeline.toString().strip(),
                 tickets.toString().strip());
         Files.writeString(file, line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        if (batches % EVERY == 0) {
+        if (EVERY > 0 && batches % EVERY == 0) {
             String histogram = (String) ManagementFactory.getPlatformMBeanServer().invoke(
                     new ObjectName("com.sun.management:type=DiagnosticCommand"), "gcClassHistogram",
                     new Object[] {new String[0]}, new String[] {String[].class.getName()});
