@@ -843,7 +843,9 @@ A `VesselType` names the AxionEngine definition of its body (`definition`), or a
   wreck keeps nobody aboard and does not depart; your mod may still move it with `drive`, to make it drift or tow it, unless it
   was lost in a world (`Landed`, `Flying`): it then stays where it is, and `drive` answers `BUSY`.
 - **Wrecked on its way**, its trip ends there: it drifts from where it was, and there is no `VesselArriveEvent`. A lasting body
-  stays in its world with its blocks and its cargo, let go by the engine: it is nobody's craft now.
+  stays in its world with its blocks and its cargo, let go by the engine: it is nobody's craft now. A craft of AxionEngine whose
+  vessel was wrecked by `wreck` or by its points comes back held (`eriniumspace:replaced`) once its chunks have been unloaded,
+  and is never removed.
 - **Seats and roles**: a driver seat gives `CrewMember.PILOT` and, for a player, asks for `mayCommand`; other seats give
   `CrewMember.PASSENGER`. `VesselType.role` changes that, per seat. A role of your own, given with `board`, is kept when
   the player moves between seats or rejoins. `VesselSeatEvent.Enter`, `.Entered` and `.Leave` report the seats;
