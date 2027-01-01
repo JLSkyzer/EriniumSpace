@@ -4,6 +4,8 @@ import static fr.eriniumgroup.space.gametest.CellReleaseGameTests.ASIDE;
 import static fr.eriniumgroup.space.gametest.CellReleaseGameTests.ASIDE_WORLD;
 import static fr.eriniumgroup.space.gametest.CellReleaseGameTests.CELLS;
 import static fr.eriniumgroup.space.gametest.CellReleaseGameTests.HOMEBODY;
+import static fr.eriniumgroup.space.gametest.CellReleaseGameTests.NARROW;
+import static fr.eriniumgroup.space.gametest.CellReleaseGameTests.RESERVING;
 import static fr.eriniumgroup.space.gametest.CellReleaseGameTests.centre;
 import static fr.eriniumgroup.space.gametest.CellReleaseGameTests.first;
 import static fr.eriniumgroup.space.gametest.CellReleaseGameTests.force;
@@ -16,6 +18,7 @@ import static fr.eriniumgroup.space.gametest.CellReleaseGameTests.stand;
 import static fr.eriniumgroup.space.gametest.DimensionGameTests.done;
 import static fr.eriniumgroup.space.gametest.DimensionGameTests.get;
 import static fr.eriniumgroup.space.gametest.DimensionGameTests.guard;
+import static fr.eriniumgroup.space.gametest.RegionGameTests.SHARED;
 import static fr.eriniumgroup.space.gametest.RegionGameTests.awaitingErasure;
 
 import fr.eriniumgroup.space.EriniumSpace;
@@ -25,6 +28,8 @@ import fr.eriniumgroup.space.api.event.CellEraseEvent;
 import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.regions.RegionService;
 import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.coordinates.Box;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -422,8 +427,8 @@ public final class CellLeftoverGameTests {
 
     /** Une région du monde de l'essai, avec un morceau qui n'arrive pas : le vidage y avance, mais ne peut pas y finir. */
     private record Held(Region region, ChunkPos silent) {
-        private static Held of(GameTestHelper helper, int width) {
-            Region region = regions(helper).request(HOMEBODY).inSpace(ASIDE, width, 1).create();
+        private static Held of(GameTestHelper helper, Id type, Id space, int width) {
+            Region region = regions(helper).request(type).inSpace(space, width, 1).create();
             BlockPos last = new BlockPos(region.boxes().get(0).maxX(), 120, region.boxes().get(0).maxZ());
             force(level(helper, region), first(region), true);
             force(level(helper, region), last, true);
@@ -449,6 +454,11 @@ public final class CellLeftoverGameTests {
 
     /** Un monde neuf et ses parcelles, de ces largeurs, prêtes à être rendues. */
     private static GameTestSequence parcels(GameTestHelper helper, ServerLevel[] world, Held[] made, int... widths) {
+        return parcels(helper, world, made, HOMEBODY, ASIDE, widths);
+    }
+
+    private static GameTestSequence parcels(GameTestHelper helper, ServerLevel[] world, Held[] made, Id type, Id space,
+            int... widths) {
         DimensionService dimensions = SpaceApi.require(helper.getLevel().getServer()).dimensions();
         CompletableFuture<?>[] asked = new CompletableFuture<?>[1];
         return nothingToEmpty(helper)
@@ -459,7 +469,7 @@ public final class CellLeftoverGameTests {
                     world[0] = (ServerLevel) get(asked[0]);
                     Settings.hold(SpaceConfig.ERASE_NANOS_PER_TICK, Integer.valueOf(50_000_000));
                     for (int i = 0; i < widths.length; i++) {
-                        made[i] = Held.of(helper, widths[i]);
+                        made[i] = Held.of(helper, type, space, widths[i]);
                     }
                 }))
                 .thenWaitUntil(guard(() -> helper.assertTrue(Stream.of(made).allMatch(held -> held.loaded(world[0])),
@@ -655,5 +665,214 @@ public final class CellLeftoverGameTests {
                 }))
                 .thenWaitUntil(guard(() -> helper.assertTrue(!awaitingErasure(regions, held[0].region()),
                         "not emptied once its entities are read"))));
+    }
+
+    /** Un morceau qui tarde, mais arrive chaque fois, n'est pas en faute, même si des joueurs reviennent sans cesse avant la fin. */
+    @GameTest(template = "empty", batch = "cell_left_slow", timeoutTicks = 12_000)
+    public static void aChunkThatComesAtLastIsNotBlamed(GameTestHelper helper) {
+        RegionService regions = regions(helper);
+        Logs logs = new Logs();
+        ServerLevel[] world = new ServerLevel[1];
+        Held[] held = new Held[1];
+        ServerPlayer[] player = new ServerPlayer[1];
+        int[] ticks = new int[1];
+        finished(helper, parcels(helper, world, held, 1)
+                .thenExecute(guard(() -> {
+                    Settings.hold(SpaceConfig.ERASE_WAIT_SECONDS, Integer.valueOf(1));
+                    Settings.hold(SpaceConfig.ERASE_RETRY_SECONDS, Integer.valueOf(0));
+                    player[0] = TestPlayers.connected(helper);
+                    held[0].free(helper, world[0]);
+                }))
+                .thenWaitUntil(guard(() -> {
+                    // Quinze tics sans lui : moins que la seconde du réglage, mais plus en deux fois.
+                    int step = ++ticks[0] % 30;
+                    BlockPos at = first(held[0].region());
+                    if (step == 15) {
+                        Rescue.answer(world[0], held[0].silent());
+                        RegionGameTests.teleport(player[0], world[0], at);
+                    } else if (step == 0 && ticks[0] < 150) {
+                        Rescue.silence(world[0], held[0].silent());
+                        RegionGameTests.teleport(player[0], world[0], at.offset(0, 0, 600));
+                    }
+                    helper.assertTrue(ticks[0] >= 150, "a few more passages");
+                }))
+                .thenExecute(guard(() -> RegionGameTests.leave(helper, player[0])))
+                .thenWaitUntil(guard(() -> helper.assertTrue(logs.said(held[0].region().id().toString()) > 0
+                        || !awaitingErasure(regions, held[0].region()), "not emptied once they stay away")))
+                .thenExecute(guard(() -> {
+                    logs.close();
+                    helper.assertTrue(logs.said(held[0].region().id().toString()) == 0, "set aside for a chunk that always came");
+                })));
+    }
+
+    // Le bord d'une parcelle
+
+    /**
+     * Ce qui est dans la parcelle d'à côté y reste, même dans un morceau commun aux deux.
+     *
+     * @param type  ce que devient la parcelle d'à côté
+     * @param above vrai si la chose est au-dessus de la hauteur de construction, où aucune région ne monte
+     */
+    private static void beside(GameTestHelper helper, Id type, boolean above) {
+        RegionService regions = regions(helper);
+        ServerLevel[] world = new ServerLevel[1];
+        Held[] held = new Held[1];
+        Region[] neighbour = new Region[1];
+        BlockPos[] common = new BlockPos[1];
+        ArmorStand[] own = new ArmorStand[1];
+        finished(helper, parcels(helper, world, held, HOMEBODY, NARROW, 1)
+                .thenExecute(guard(() -> {
+                    neighbour[0] = regions.request(type).inSpace(NARROW, 1, 1).create();
+                    Box ours = held[0].region().boxes().get(0);
+                    Box theirs = neighbour[0].boxes().get(0);
+                    common[0] = BlockPos.betweenClosedStream(theirs.minX(), 120, theirs.minZ(), theirs.maxX(), 120, theirs.maxZ())
+                            .filter(pos -> ours.intersects(new Box(pos.getX() & -16, 120, pos.getZ() & -16, pos.getX() | 15, 120,
+                                    pos.getZ() | 15))).findFirst()
+                            .orElseThrow(() -> new IllegalStateException("no common chunk: " + ours + ", " + theirs)).immutable();
+                    force(world[0], common[0], true);
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(world[0].areEntitiesLoaded(new ChunkPos(common[0]).toLong()),
+                        "not read yet")))
+                .thenExecute(guard(() -> {
+                    own[0] = stand(world[0], above ? common[0].atY(world[0].getMaxBuildHeight() + 3) : common[0]);
+                    if (type.equals(RESERVING)) {
+                        regions.remove(neighbour[0].id());
+                    }
+                    regions.remove(held[0].region().id());
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(!awaitingErasure(regions, held[0].region()), "not emptied yet")))
+                .thenExecute(guard(() -> {
+                    boolean gone = own[0].isRemoved();
+                    own[0].discard();
+                    if (!regions.freeReserved(neighbour[0].id(), false)) {
+                        regions.remove(neighbour[0].id());
+                    }
+                    helper.assertTrue(!gone, "an entity of the parcel next to it was removed");
+                }))
+                .thenWaitUntil(guard(() -> noneToEmpty(helper))));
+    }
+
+    @GameTest(template = "empty", batch = "cell_left_beside_above", timeoutTicks = 12_000)
+    public static void anEntityOfTheRegionNextToItStaysAboveTheWorld(GameTestHelper helper) {
+        beside(helper, HOMEBODY, true);
+    }
+
+    @GameTest(template = "empty", batch = "cell_left_beside_reserved", timeoutTicks = 12_000)
+    public static void anEntityOfTheReservedParcelNextToItStays(GameTestHelper helper) {
+        beside(helper, RESERVING, false);
+    }
+
+    /**
+     * Ce qui entre dans la parcelle sans changer de morceau ne se voit pas entrer : ses bords sont revus avant qu'on la rende.
+     *
+     * @param covered vrai s'il sort d'une région qui couvre une partie de la parcelle, faux s'il en franchit le bord
+     */
+    private static void slipping(GameTestHelper helper, boolean covered) {
+        RegionService regions = regions(helper);
+        ServerLevel[] world = new ServerLevel[1];
+        Held[] held = new Held[1];
+        Region[] over = new Region[1];
+        ArmorStand[] walker = new ArmorStand[1];
+        BlockPos[] inside = new BlockPos[1];
+        finished(helper, parcels(helper, world, held, covered ? SHARED : HOMEBODY, covered ? ASIDE : NARROW, 1)
+                .thenExecute(guard(() -> {
+                    Settings.hold(SpaceConfig.ERASE_WAIT_SECONDS, Integer.valueOf(0));
+                    Box box = held[0].region().boxes().get(0);
+                    // Ni le premier morceau, ni celui qui n'arrive pas.
+                    inside[0] = new BlockPos(box.maxX(), 120, box.minZ());
+                    force(world[0], inside[0], true);
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(world[0].areEntitiesLoaded(new ChunkPos(inside[0]).toLong()),
+                        "not read yet")))
+                .thenExecute(guard(() -> {
+                    BlockPos outside = covered ? inside[0].west(4) : inside[0].east();
+                    helper.assertTrue(new ChunkPos(outside).equals(new ChunkPos(inside[0])), "not in the same chunk");
+                    if (covered) {
+                        over[0] = regions.request(SHARED).at(held[0].region().dimension(), List.of(new Box(outside.getX(), 118,
+                                outside.getZ(), outside.getX(), 124, outside.getZ()))).create();
+                    }
+                    walker[0] = stand(world[0], outside);
+                    world[0].setBlockAndUpdate(inside[0].above(4), Blocks.GOLD_BLOCK.defaultBlockState());
+                    held[0].free(helper, world[0]);
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(world[0].getBlockState(inside[0].above(4)).isAir(),
+                        "its chunk is not emptied yet")))
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(!walker[0].isRemoved(), "an entity that was not in the parcel was removed");
+                    walker[0].setPos(inside[0].getX() + 0.5, inside[0].getY(), inside[0].getZ() + 0.5);
+                }))
+                .thenIdle(5)
+                .thenExecute(guard(() -> Rescue.answer(world[0], held[0].silent())))
+                .thenWaitUntil(guard(() -> helper.assertTrue(!awaitingErasure(regions, held[0].region()),
+                        "not emptied once its entities are read")))
+                .thenExecute(guard(() -> {
+                    boolean gone = walker[0].isRemoved();
+                    walker[0].discard();
+                    if (covered) {
+                        regions.remove(over[0].id());
+                    }
+                    helper.assertTrue(gone, "an entity came into the parcel within a chunk, and was given to the next region");
+                })));
+    }
+
+    @GameTest(template = "empty", batch = "cell_left_edge", timeoutTicks = 12_000)
+    public static void whatCrossesTheEdgeWithinAChunkGoesToo(GameTestHelper helper) {
+        slipping(helper, false);
+    }
+
+    @GameTest(template = "empty", batch = "cell_left_edge_region", timeoutTicks = 12_000)
+    public static void whatLeavesARegionWithinAChunkGoesToo(GameTestHelper helper) {
+        slipping(helper, true);
+    }
+
+    /** Une région qui couvrait une partie de la parcelle s'en va pendant le vidage : ce qu'elle y gardait part aussi. */
+    private static void uncovered(GameTestHelper helper, BiFunction<RegionService, Region, Boolean> leaving) {
+        RegionService regions = regions(helper);
+        ServerLevel[] world = new ServerLevel[1];
+        Held[] held = new Held[1];
+        Region[] over = new Region[1];
+        finished(helper, parcels(helper, world, held, SHARED, ASIDE, 1)
+                .thenExecute(guard(() -> {
+                    Settings.hold(SpaceConfig.ERASE_WAIT_SECONDS, Integer.valueOf(0));
+                    BlockPos kept = first(held[0].region()).east(4);
+                    over[0] = regions.request(SHARED).at(held[0].region().dimension(), List.of(new Box(kept.getX(), 118,
+                            kept.getZ(), kept.getX(), 124, kept.getZ()))).create();
+                    world[0].setBlockAndUpdate(kept, Blocks.GOLD_BLOCK.defaultBlockState());
+                    held[0].free(helper, world[0]);
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(held[0].begun(world[0]), "the first chunk is not emptied yet")))
+                .thenExecute(guard(() -> {
+                    helper.assertTrue(!world[0].getBlockState(first(held[0].region()).east(4)).isAir(), "the region lost a block");
+                    boolean still = leaving.apply(regions, over[0]);
+                    Rescue.answer(world[0], held[0].silent());
+                    over[0] = still ? over[0] : null;
+                }))
+                .thenWaitUntil(guard(() -> helper.assertTrue(!awaitingErasure(regions, held[0].region()),
+                        "not emptied once its entities are read")))
+                .thenExecute(guard(() -> {
+                    boolean block = !world[0].getBlockState(first(held[0].region()).east(4)).isAir();
+                    if (over[0] != null) {
+                        regions.remove(over[0].id());
+                    }
+                    helper.assertTrue(!block, "a block of the region that left is given to the next one");
+                })));
+    }
+
+    @GameTest(template = "empty", batch = "cell_left_uncovered", timeoutTicks = 12_000)
+    public static void whatARemovedRegionKeptInTheParcelGoesToo(GameTestHelper helper) {
+        uncovered(helper, (regions, over) -> {
+            regions.remove(over.id());
+            return false;
+        });
+    }
+
+    @GameTest(template = "empty", batch = "cell_left_redrawn", timeoutTicks = 12_000)
+    public static void whatARedrawnRegionKeptInTheParcelGoesToo(GameTestHelper helper) {
+        uncovered(helper, (regions, over) -> {
+            Box box = over.boxes().get(0);
+            regions.setBoxes(over.id(), List.of(new Box(box.minX(), box.minY(), box.minZ() + 1000, box.maxX(), box.maxY(),
+                    box.maxZ() + 1000)));
+            return true;
+        });
     }
 }

@@ -67,6 +67,7 @@ import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.vehicle.ContainerEntity;
@@ -120,6 +121,10 @@ final class RegionServiceImpl implements RegionService {
         private final Set<Long> touched = new LinkedHashSet<>();
         /** Parmi ceux qui sont demandés, ceux qui l'ont déjà été : les revider n'est pas avancer. */
         private final Set<Long> again = new HashSet<>();
+        /** Jusqu'où on a cherché, en dernier, ceux qui ne sont pas tout entiers à la parcelle : on les revide avant de la rendre. */
+        private long last;
+        /** Vrai si une région a cessé de couvrir une partie de la parcelle : ce qu'elle y gardait est à vider. */
+        private boolean uncovered;
         /** La sorte de la dernière chose arrivée dans un morceau vidé. */
         private String arrived = "";
         /** Combien de morceaux ont été vidés depuis le premier. */
@@ -129,8 +134,10 @@ final class RegionServiceImpl implements RegionService {
         private long most;
         /** Ce qui n'a pas pu être lu et l'a déjà été dit. */
         private final Set<String> unread = new HashSet<>();
-        /** Depuis combien de ses tics cet essai n'avance pas, des morceaux demandés n'arrivant pas ou se remplissant toujours. */
-        private long stalled;
+        /** Depuis combien de ses tics, rien d'autre n'avançant, chaque morceau demandé se fait attendre. Arrivé, il en sort. */
+        private final Map<Long, Integer> waits = new HashMap<>();
+        /** Depuis combien de ses tics cet essai n'avance pas, des morceaux se remplissant toujours. */
+        private int refilled;
         private ResourceKey<Level> world;
         private Box box;
         /** Le monde où les morceaux sont demandés ; aucun pendant une pause. */
@@ -173,14 +180,16 @@ final class RegionServiceImpl implements RegionService {
             }
         }
 
-        /** Quelqu'un est passé : tout est à revoir, du premier morceau. L'attente, elle, continue de compter. */
+        /** Quelqu'un est passé : tout est à revoir, du premier morceau. Les attentes, elles, continuent de compter. */
         private void revisit() {
             pause();
             awaited.clear();
             touched.clear();
             again.clear();
             next = 0;
+            last = 0;
             cleared = 0;
+            uncovered = false;
         }
 
         /** Fin de l'essai. Le suivant repart du premier morceau : rien n'empêche d'y avoir posé quelque chose d'ici là. */
@@ -188,7 +197,8 @@ final class RegionServiceImpl implements RegionService {
             revisit();
             furthest = 0;
             most = 0;
-            stalled = 0;
+            waits.clear();
+            refilled = 0;
         }
 
         /** Vrai si cet essai est allé plus loin que jamais. */
@@ -598,7 +608,19 @@ final class RegionServiceImpl implements RegionService {
             changed.boxes().stream().filter(box -> region.boxes().stream().noneMatch(old -> within(box, old)))
                     .forEach(box -> checkKept(region.dimension(), box));
         }
-        return view(registry.update(changed));
+        Region redrawn = view(registry.update(changed));
+        uncovered(region.dimension(), region.boxes().stream()
+                .filter(old -> changed.boxes().stream().noneMatch(box -> within(old, box))).toList());
+        return redrawn;
+    }
+
+    /** Une région ne couvre plus ces places : si on y vide une parcelle, ce que le vidage lui laissait est à revoir. */
+    private void uncovered(Id dimension, List<Box> places) {
+        for (Erasure erasure : erasures.values()) {
+            // Retenu seulement : un écouteur du vidage lui-même peut retirer une région.
+            erasure.uncovered |= Convert.id(erasure.world.location()).equals(dimension)
+                    && places.stream().anyMatch(columns(erasure.box)::intersects);
+        }
     }
 
     @Override
@@ -741,6 +763,7 @@ final class RegionServiceImpl implements RegionService {
         // Les chunks tenus pour elle, avec elle (registre et billets).
         space.holds().releaseAll(region.id());
         space.integrity().leaving(Ref.region(region.id()), () -> registry.remove(region.id()));
+        uncovered(region.dimension(), region.boxes());
         // La copie n'est pas dans le lot : elle ne part que s'il aboutit.
         space.simulation().store().afterCommit(() -> space.mirrors().delete(region.id()));
     }
@@ -932,7 +955,7 @@ final class RegionServiceImpl implements RegionService {
             Box box = box(geometry, parcel, level);
             for (Entity entity : entities) {
                 BlockPos at = entity.blockPosition();
-                if (box.containsColumn(at.getX(), at.getZ()) && !covered(dimension, at)) {
+                if (box.containsColumn(at.getX(), at.getZ()) && !covered(level, at)) {
                     SpaceServer.guard("erasure of entity " + entity.getUUID(), () -> erase(freed, level, entity));
                 }
             }
@@ -958,16 +981,36 @@ final class RegionServiceImpl implements RegionService {
         for (Erasure erasure : erasures.values()) {
             long index = erasure.emptied(level.dimension(), pos);
             // Ce qui vit dans une région qui couvre la parcelle y est chez soi.
-            if (index >= 0 && !covered(Convert.dimension(level), pos)) {
+            if (index >= 0 && !covered(level, pos)) {
                 erasure.touched.add(index);
                 erasure.arrived = what.get();
             }
         }
     }
 
-    /** Vrai si une région est là : le vidage n'y touche pas. */
-    private boolean covered(Id dimension, BlockPos at) {
-        return !registry.at(dimension, at.getX(), at.getY(), at.getZ()).isEmpty();
+    /**
+     * Vrai si une région est là : le vidage n'y touche pas. Ce qui flotte au-dessus du monde, ou dessous, est à celle qui couvre
+     * la dernière hauteur constructible de sa colonne.
+     */
+    private boolean covered(Level level, BlockPos at) {
+        Id dimension = Convert.dimension(level);
+        int inWorld = Mth.clamp(at.getY(), level.getMinBuildHeight(), level.getMaxBuildHeight() - 1);
+        return !registry.at(dimension, at.getX(), at.getY(), at.getZ()).isEmpty()
+                || inWorld != at.getY() && !registry.at(dimension, at.getX(), inWorld, at.getZ()).isEmpty();
+    }
+
+    /** Les colonnes de ce pavé, sur toute la hauteur qu'une région peut avoir. */
+    private static Box columns(Box box) {
+        return new Box(box.minX(), Box.WORLD.minY(), box.minZ(), box.maxX(), Box.WORLD.maxY(), box.maxZ());
+    }
+
+    /** Vrai si ce morceau n'est pas tout entier à la parcelle : il en dépasse, ou une de ces régions en couvre une partie. */
+    private static boolean shared(ChunkPos at, Box box, List<RegionImpl> regions) {
+        return !box.containsColumn(at.getMinBlockX(), at.getMinBlockZ())
+                || !box.containsColumn(at.getMaxBlockX(), at.getMaxBlockZ())
+                || regions.stream().flatMap(region -> region.boxes().stream()).anyMatch(other ->
+                        other.minX() <= at.getMaxBlockX() && other.maxX() >= at.getMinBlockX()
+                                && other.minZ() <= at.getMaxBlockZ() && other.maxZ() >= at.getMinBlockZ());
     }
 
     /**
@@ -1012,7 +1055,12 @@ final class RegionServiceImpl implements RegionService {
         // Même celles qui attendent derrière une autre : on n'y repassera pas avant leur tour.
         erasures.values().forEach(erasure -> {
             ServerLevel level = space.server().getLevel(erasure.world);
-            if (level != null && visited(level, erasure.box)) {
+            boolean visited = level != null && visited(level, erasure.box);
+            if (visited) {
+                // Celui qu'on attendait et qui est venu n'est plus en faute, même si on doit le redemander.
+                erasure.waits.keySet().removeIf(index -> ready(level, erasure.at(index)));
+            }
+            if (visited || erasure.uncovered) {
                 erasure.revisit();
             }
         });
@@ -1088,10 +1136,11 @@ final class RegionServiceImpl implements RegionService {
             long index = awaited.next();
             ChunkPos at = erasure.at(index);
             if (ready(level, at)) {
+                erasure.waits.remove(index);
                 // D'abord : ce qui y naît pendant qu'on le vide le fera revider.
                 awaited.remove();
                 try {
-                    clear(freed, level, level.getChunkSource().getChunkNow(at.x, at.z), box, pos -> covered(dimension, pos));
+                    clear(freed, level, level.getChunkSource().getChunkNow(at.x, at.z), box, pos -> covered(level, pos));
                 } catch (RuntimeException e) {
                     setAside(freed, erasure, dimension, box, at, Notice.of("parcel.failed",
                             "a block or an entity of it cannot be removed, the log has the details: %1$s", e), e);
@@ -1114,7 +1163,21 @@ final class RegionServiceImpl implements RegionService {
                 erasure.awaited.add(erasure.next);
             }
         }
-        if (erasure.next >= total && erasure.awaited.isEmpty() && erasure.touched.isEmpty()) {
+        long last = erasure.last;
+        if (erasure.next >= total && (last > 0 || erasure.awaited.isEmpty() && erasure.touched.isEmpty())) {
+            // Ce qui y est entré sans changer de morceau, par le bord ou en sortant d'une région, ne s'est pas vu entrer.
+            List<RegionImpl> regions = registry.overlapping(dimension, List.of(columns(box)));
+            for (; erasure.last < total && (held == 0 || erasure.awaited.size() < held)
+                    && (erasure.last == last || inTime(start, nanos)); erasure.last++) {
+                ChunkPos at = erasure.at(erasure.last);
+                if (shared(at, box, regions) && exists(level, at,
+                        (what, failure) -> unread(freed, erasure, dimension, what + " of chunk " + at, failure))) {
+                    level.getChunkSource().addRegionTicket(ERASING, at, 0, at);
+                    erasure.awaited.add(erasure.last);
+                }
+            }
+        }
+        if (erasure.last >= total && erasure.awaited.isEmpty() && erasure.touched.isEmpty() && !erasure.uncovered) {
             erasures.remove(freed);
             cells.erased(freed);
             if (aside.remove(freed) != null) {
@@ -1123,19 +1186,20 @@ final class RegionServiceImpl implements RegionService {
             return;
         }
         if (erasure.further()) {
-            erasure.stalled = 0;
+            erasure.waits.clear();
+            erasure.refilled = 0;
             return;
         }
-        if (erasure.next > before || erasure.cleared > done) {
+        if (erasure.next > before || erasure.last > last || erasure.cleared > done) {
             // Il refait ce qu'il avait fait avant que quelqu'un passe : ni avancer, ni attendre.
             return;
         }
-        erasure.stalled++;
+        // Celui qu'on revide est déjà venu : s'il n'est pas là, c'est qu'il s'est déchargé depuis, et il revient.
+        Optional<Long> missing = erasure.awaited.stream()
+                .filter(index -> !erasure.again.contains(index) && !ready(level, erasure.at(index))).findFirst();
+        int stalled = missing.isPresent() ? erasure.waits.merge(missing.get(), 1, Integer::sum) : ++erasure.refilled;
         int wait = SpaceConfig.ERASE_WAIT_SECONDS.get();
-        if (wait > 0 && erasure.stalled >= wait * 20L) {
-            // Celui qu'on revide est déjà venu : s'il n'est pas là, c'est qu'il s'est déchargé depuis, et il revient.
-            Optional<ChunkPos> missing = erasure.awaited.stream().filter(index -> !erasure.again.contains(index))
-                    .map(erasure::at).filter(at -> !ready(level, at)).findFirst();
+        if (wait > 0 && stalled >= wait * 20L) {
             if (missing.isEmpty()) {
                 // Tout est venu et rien n'avance : des morceaux se remplissent aussi vite qu'on les vide.
                 ChunkPos at = erasure.at(Stream.concat(erasure.touched.stream(), erasure.awaited.stream()).findFirst().orElseThrow());
@@ -1143,7 +1207,7 @@ final class RegionServiceImpl implements RegionService {
                         + "is emptied, %1$s the last time", erasure.arrived), null);
                 return;
             }
-            ChunkPos at = missing.get();
+            ChunkPos at = erasure.at(missing.get());
             boolean blocks = level.getChunkSource().getChunkNow(at.x, at.z) == null;
             setAside(freed, erasure, dimension, box, at, Notice.of(blocks ? "parcel.blocks" : "parcel.entities",
                     (blocks ? "it never loads" : "its entities never load") + ", the log of Minecraft may say why. With the "
@@ -1279,8 +1343,9 @@ final class RegionServiceImpl implements RegionService {
         // Au-dessus du monde aussi : ce qui s'y trouve tombera dedans.
         AABB area = new AABB(chunk.getPos().getMinBlockX(), Level.MIN_ENTITY_SPAWN_Y, chunk.getPos().getMinBlockZ(),
                 chunk.getPos().getMaxBlockX() + 1, Level.MAX_ENTITY_SPAWN_Y, chunk.getPos().getMaxBlockZ() + 1);
-        level.getEntities((Entity) null, area,
-                entity -> !(entity instanceof ServerPlayer) && !kept.test(entity.blockPosition()))
+        // Mais pas à côté : un morceau au bord de la parcelle est aussi à ses voisines.
+        level.getEntities((Entity) null, area, entity -> !(entity instanceof ServerPlayer)
+                && box.containsColumn(entity.getBlockX(), entity.getBlockZ()) && !kept.test(entity.blockPosition()))
                 .forEach(entity -> erase(region, level, entity));
     }
 

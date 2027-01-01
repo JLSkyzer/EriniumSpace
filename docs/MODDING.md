@@ -123,16 +123,28 @@ unless the region type or a listener says otherwise (below).
 - While a parcel is emptied, each block (`CellEraseEvent.Block`, with its block entity) and each entity
   (`CellEraseEvent.Creature`) can be kept by cancelling the event; a listener may also take the content of a chest, of a
   chest minecart or of a chest boat first: otherwise it goes with it, nothing falls.
-  What is kept stays in the parcel for whoever takes it next.
+  What is kept stays in the parcel for whoever takes it next. **It is offered again** each time its chunk is emptied again
+  (below), and after a player has passed: a listener that keeps a chest and copies what is in it elsewhere must remember
+  that it did, or it copies it twice.
 - A parcel serves again only once it is emptied; until then a new region is given another one. Only the chunks that were
   fully made are loaded and emptied, two per server tick by default (settings `regions.erase*`, `CONFIGURATION.md`), one
   parcel after another, the smallest first, and never while a player is in it or above it. A parcel of 512 blocks (1,024 chunks)
   nobody entered takes about twenty ticks, one with a hundred chunks made about a hundred ticks, and one that is all made 512
   ticks at least, besides the parcels before it. A chunk that was never fully made is loaded too if entities were sent there.
-- What arrives in a parcel while it is being emptied goes too. A player has been in it: all of it is gone over again, from its
-  first chunk. An entity or a block appears in a chunk already emptied, whatever put it there (what an entity leaves when it is
-  removed, a mod, somebody reaching in from outside): that chunk is emptied again. Players who keep coming and going therefore
-  delay a parcel for as long as they do, without a limit; the chunks that never come are still counted meanwhile.
+- What arrives in a parcel while it is being emptied goes too. A player has been in it, or a region that covered a part of it
+  goes or is redrawn elsewhere: all of it is gone over again, from its first chunk. An entity comes into a chunk already
+  emptied, or a block is placed there where there was air (by what an entity leaves when it is removed, a mod, somebody
+  reaching in from outside): that chunk is emptied again. What comes in without leaving its chunk is not seen: the chunks across
+  the edge of the parcel, and those a region covers in part, are emptied once more just before the parcel is given.
+- Three things are not seen, and go to the next region with the parcel: a whole section of a chunk replaced from outside while
+  no player is in the parcel (as some building tools do, without a word to the world); a block that replaces one your listener
+  kept (only what replaces air is seen); and what a region made of boxes covers, if that region goes only once the rest of the
+  parcel is emptied (the parcel is given to nobody before that, but it is not gone over again).
+- Players who keep coming and going delay a parcel for as long as they do, without a limit. Looking at all of it, without anyone
+  passing, takes a few seconds for one cell of 512 blocks, one to five minutes for 2 x 2 and **1 h 20 to 5 h 20 for 10 x 10**
+  (computed, not timed: the 5.5 million chunks and the 34 to 140 microseconds each of `CONFIGURATION.md`, at 2 ms a tick), and
+  the chunks to empty come on top. A chunk that never comes is counted from one visit to the next, as long as there is time to
+  reach it in between; once it comes, its count starts from zero again.
 - A parcel that cannot be emptied (a file of the world is damaged, an entity of a mod throws when it is removed, or something
   comes back in it each time it is emptied) is set aside: the others go on, nobody is given this one, the log and
   `/space check` say which and why, and it is tried again from its first chunk, so what was put in it meanwhile goes too
@@ -1112,14 +1124,17 @@ space.dimensions().remove(key);  // the folder is set aside, never deleted; in_u
   it, while a freed parcel of it is being emptied (not one set aside), while a chunk hold keeps it loaded (see *Keeping chunks
   loaded*), and while an entity is where the ones on the disk cannot be read: Minecraft cannot write that chunk, and would
   wait for it for ever (the log names the entity; `CONFIGURATION.md` says what to do). Entities of that kind in a freed parcel
-  are removed first, with what they leave, even if others then keep the world. A
-  listener of `LevelEvent.Unload` that throws does not keep the files open: the world is closed, then the listener's error
-  comes back through the future.
+  are removed first, with what they leave, even if others then keep the world. What they leave may leave something in turn: this
+  is done ten times in a row at most, then the answer is `false`, and asking again goes on from there. A
+  listener of `LevelEvent.Unload` that throws does not keep the files open: the world is closed and written as unloaded, then
+  the listener's error comes back through the future.
 - **`remove`**: `DimensionRemoveEvent` (cancelable). Refused with `in_use` while a region, a vehicle, a player, an
   AxionEngine craft, a passage or a parcel being emptied (not one set aside) is in the world (a removal resumed after a failure checks again).
   Chunk holds do not refuse it: they are released with the world. Nor does an entity Minecraft cannot write: the log says it
-  is not in the folder. Only if a mod makes another one appear each time one is taken out does the removal fail: the world
-  stays open, and the removal is finished when it is asked again or when the server starts. The folder goes to
+  is not in the folder. Only if a mod makes another one appear each time one is taken out, ten times in a row, does the removal
+  fail: the world stays open, and the removal goes on from there when it is asked again or when the server starts. A listener of
+  `LevelEvent.Unload` that throws does not stop it: the world is removed, then the listener's error comes back through the
+  future (`info(key)` says `REMOVED`). The folder goes to
   `<world>/eriniumspace/removed/<namespace>/<name>-<date>`; the key may be created again, from scratch.
 - **Stopped in the middle**: the engine writes the phase of each world (creating, loaded, unloaded, removing, removed)
   to disk **before** the step it announces. At the next start a world that was loaded is opened again, a creation that

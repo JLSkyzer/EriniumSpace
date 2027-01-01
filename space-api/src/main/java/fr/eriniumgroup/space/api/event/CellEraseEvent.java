@@ -14,6 +14,11 @@ import net.minecraftforge.eventbus.api.Event;
  * Ce que l'effacement d'une parcelle rendue va retirer, un à la fois, sur le fil du serveur. Annulé, la chose reste, et
  * la région qui reprendra la parcelle la trouvera. Un écouteur peut aussi emporter ce qu'elle contient avant qu'elle
  * disparaisse (l'inventaire d'un coffre, un animal).
+ *
+ * <p><b>Une chose gardée est proposée plusieurs fois</b> : un morceau se revide quand quelque chose y arrive, et une dernière
+ * fois s'il est au bord de la parcelle ou sous une région ; toute la parcelle se revide quand un joueur y est passé ou qu'une
+ * région cesse d'en couvrir une partie. Un écouteur qui garde un coffre et en copie le contenu ailleurs doit retenir qu'il l'a
+ * fait.
  */
 public abstract class CellEraseEvent extends Event {
     private final UUID region;

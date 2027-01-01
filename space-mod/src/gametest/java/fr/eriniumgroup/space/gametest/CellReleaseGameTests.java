@@ -54,6 +54,8 @@ public final class CellReleaseGameTests {
     static final Id CELLS = new Id(EriniumSpace.ID, "test");
     /** Un espace de petites parcelles dans un monde que l'essai crée, ferme et retire. */
     static final Id ASIDE = new Id(EriniumSpace.ID, "test_aside");
+    /** Dans le même monde, des parcelles de 24 blocs qui se touchent : deux voisines ont un morceau en commun. */
+    static final Id NARROW = new Id(EriniumSpace.ID, "test_narrow");
     static final ResourceKey<Level> ASIDE_WORLD = Worlds.key("dim_parcels");
 
     static void declare(RegisterSpaceEvent event) {
