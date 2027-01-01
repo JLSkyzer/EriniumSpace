@@ -11,6 +11,8 @@ import fr.eriniumgroup.space.core.storage.Transaction;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -115,6 +117,53 @@ class SpaceSimulationTest {
         SpaceSimulation simulation = open(5);
         assertEquals(0, simulation.clock().time());
         assertFalse(simulation.problems().isEmpty());
+    }
+
+    /** Abîmé pendant que le serveur tourne, et lu plus tard : dit une fois, et nommé par le contrôle. */
+    @Test
+    void aFileDamagedWhileRunningIsSaidOnceAndNamedByTheCheck() throws IOException {
+        Key dose = new Key("doses", "near", "a");
+        RecordStore.open(dir.resolve("data")).commit(new Transaction().put(dose, new byte[] {1})
+                .put(new Key("universe", "state", "clock"), new byte[] {9}));
+        SpaceSimulation simulation = open(5);
+        List<String> said = new ArrayList<>();
+        simulation.onProblem(problem -> said.add(problem.text()));
+        assertEquals(1, said.size(), "the clock, found while opening: " + said);
+
+        Files.write(dir.resolve("data/t_doses/s_near.esr"), new byte[] {1, 2, 3});
+        assertTrue(simulation.store().get(dose).isEmpty());
+        assertEquals(2, said.size(), "a file read after the opening: " + said);
+        assertTrue(said.get(1).contains("s_near.esr"), said.toString());
+        for (String when : List.of("the check", "a second check")) {
+            List<String> found = simulation.verify().stream().map(Notice::text).toList();
+            assertEquals(2, found.size(), when + ": " + found);
+            assertTrue(found.containsAll(said), when + ": " + found);
+        }
+        assertEquals(2, said.size(), "said again: " + said);
+    }
+
+    /** Une sauvegarde relue pour y reprendre une région peut être abîmée aussi : elle dit laquelle. */
+    @Test
+    void aDamagedBackupIsSaidToo() throws IOException {
+        SpaceSimulation simulation = open(0);
+        UUID station = UUID.randomUUID();
+        short[] blocks = new short[4096];
+        blocks[0] = 1;
+        simulation.mirror().save(station, java.util.Map.of(new fr.eriniumgroup.space.core.mirror.BlockMirror.CellPos(0, 0, 0),
+                new fr.eriniumgroup.space.core.mirror.MirrorCell(List.of("minecraft:air", "minecraft:stone"), blocks,
+                        java.util.Map.of())));
+        simulation.backup(5_000);
+        List<String> said = new ArrayList<>();
+        simulation.onProblem(problem -> said.add(problem.text()));
+        String backup = simulation.backups().get(0);
+        try (var walk = Files.walk(dir.resolve("backups").resolve(backup))) {
+            for (Path file : walk.filter(Files::isRegularFile).toList()) {
+                Files.write(file, new byte[] {1, 2, 3});
+            }
+        }
+        assertTrue(simulation.mirrorOf(backup).load(station, new ArrayList<>()).isEmpty());
+        assertFalse(said.isEmpty(), "nothing said of a damaged backup");
+        assertTrue(said.stream().allMatch(text -> text.contains(backup)), said.toString());
     }
 
     @Test

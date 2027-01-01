@@ -1072,7 +1072,9 @@ public final class SpaceServer {
             Id id = Id.parse(chosen);
             if (Registrations.isFiles(id)) {
                 try {
-                    return RecordBackend.open(directory.resolve("data"));
+                    RecordBackend files = RecordBackend.open(directory.resolve("data"));
+                    files.onProblem(Events::damaged);
+                    return files;
                 } catch (IOException | RuntimeException e) {
                     EriniumSpace.LOGGER.error("Space features are off: cannot open {}", directory, e);
                     return null;
@@ -1087,6 +1089,10 @@ public final class SpaceServer {
                 throw new UncheckedIOException(e);
             }
             return Objects.requireNonNull(factory.open(server, directory), "storage backend " + chosen);
+        }
+
+        private static void damaged(Notice problem) {
+            EriniumSpace.LOGGER.error("Space data: {}", problem);
         }
 
         @SubscribeEvent
@@ -1106,7 +1112,7 @@ public final class SpaceServer {
             try {
                 SpaceSimulation simulation = SpaceSimulation.open(directory, settings(), System.currentTimeMillis(),
                         opened, background);
-                simulation.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
+                simulation.onProblem(Events::damaged);
                 simulation.onWriteFailure((failure, count) -> EriniumSpace.LOGGER.error(
                         "Space data could not be written ({} failure(s) so far), it is kept and retried", count,
                         failure));

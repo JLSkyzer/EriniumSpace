@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /** Le support fourni : des fichiers, par {@link RecordStore}. */
 public final class RecordBackend implements StorageBackend {
@@ -47,11 +48,17 @@ public final class RecordBackend implements StorageBackend {
         return store.problems();
     }
 
+    /** À qui dire chaque fichier trouvé abîmé, une seule fois ; ceux que personne n'a entendus sont dits aussitôt. */
+    public void onProblem(Consumer<Notice> listener) {
+        store.onProblem(listener);
+    }
+
     /** Combien de fichiers abîmés, mis de côté cette fois ou une autre, sont encore là. */
     public int damaged() {
         return store.damaged();
     }
 
+    /** Relit tout, et rend ce qu'il y a à dire de chaque fichier abîmé encore là. */
     public List<Notice> verify() {
         return store.verify();
     }

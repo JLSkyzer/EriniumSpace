@@ -1151,7 +1151,7 @@ public final class DockingGameTests {
     }
 
     /** Une source de commande qui garde ce qu'on lui dit. */
-    private static final class Said implements CommandSource {
+    static final class Said implements CommandSource {
         final List<String> said = new ArrayList<>();
         private final MinecraftServer server;
         private final int level;

@@ -165,6 +165,76 @@ class RecordStoreTest {
         assertEquals(0, RecordStore.open(dir).damaged());
     }
 
+    private static final Key NEAR = new Key("doses", "near", "a");
+    private static final Key FAR = new Key("doses", "far", "b");
+
+    private void damage(Key key) throws IOException {
+        Files.write(dir.resolve("t_" + key.table()).resolve("s_" + key.shard() + ".esr"), bytes("not a shard at all"));
+    }
+
+    private List<Path> aside() throws IOException {
+        return files().stream().filter(path -> path.getFileName().toString().contains(".corrupt-")).toList();
+    }
+
+    /** Trouvé à l'ouverture, avant que quelqu'un écoute, par une lecture ou par une écriture : il se dit, une fois. */
+    @Test
+    void aDamagedFileIsSaidOnceWheneverItIsFound() throws IOException {
+        RecordStore.open(dir).commit(new Transaction().put(NEAR, bytes("one")).put(FAR, bytes("two")).put(A, bytes("a")));
+        Files.write(dir.resolve("journal.esj"), bytes("garbage"));
+        RecordStore store = RecordStore.open(dir);
+        damage(NEAR);
+        assertEquals(null, read(store, NEAR));
+        List<String> said = new ArrayList<>();
+        store.onProblem(problem -> said.add(problem.text()));
+        assertEquals(2, said.size(), "found before anyone listened: " + said);
+        assertTrue(said.get(0).contains("journal.esj") && said.get(1).contains("s_near"), said.toString());
+
+        damage(FAR);
+        assertEquals(null, read(store, FAR));
+        assertEquals(3, said.size(), "found by a read: " + said);
+        assertTrue(said.get(2).contains("s_far"), said.toString());
+        damage(NEAR);
+        store.commit(new Transaction().put(NEAR, bytes("again")));
+        assertEquals(4, said.size(), "found by a write: " + said);
+
+        read(store, NEAR);
+        read(store, FAR);
+        store.verify();
+        List<String> late = new ArrayList<>();
+        store.onProblem(problem -> late.add(problem.text()));
+        assertEquals(4, said.size(), "said again: " + said);
+        assertEquals(List.of(), late, "already said to another");
+    }
+
+    /** Ce que le contrôle rend : chaque fichier mis de côté, une fois, par cette ouverture ou une autre, tant qu'il est là. */
+    @Test
+    void theCheckNamesWhatIsSetAsideUntilItIsRemoved() throws IOException {
+        RecordStore.open(dir).commit(new Transaction().put(NEAR, bytes("one")).put(FAR, bytes("two")));
+        RecordStore store = RecordStore.open(dir);
+        damage(NEAR);
+        read(store, NEAR);
+        named(store, 1, "found before the check");
+        named(store, 1, "a second check");
+        damage(FAR);
+        named(store, 2, "found by the check");
+        RecordStore again = RecordStore.open(dir);
+        named(again, 2, "after a restart");
+        Files.delete(aside().get(0));
+        named(again, 1, "one removed");
+        named(store, 1, "one removed, for who found it");
+        Files.delete(aside().get(0));
+        named(again, 0, "all removed");
+    }
+
+    private void named(RecordStore store, int expected, String when) throws IOException {
+        List<String> found = store.verify().stream().map(Object::toString).toList();
+        assertEquals(expected, found.size(), when + ": " + found);
+        for (Path aside : aside()) {
+            assertEquals(1, found.stream().filter(text -> text.contains(aside.getFileName().toString())).count(),
+                    when + ": " + aside + " in " + found);
+        }
+    }
+
     @Test
     void hostileNamesStayInsideTheFolder() throws IOException {
         Path root = dir.resolve("root");

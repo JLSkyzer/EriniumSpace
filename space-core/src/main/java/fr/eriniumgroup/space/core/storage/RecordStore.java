@@ -18,9 +18,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.TreeMap;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.function.Consumer;
 import java.util.zip.CRC32;
 
 /**
@@ -38,7 +38,11 @@ public final class RecordStore implements Records {
     private final Path root;
     private final CommitHook hook;
     private final List<Notice> problems = new ArrayList<>();
-    private final Set<Path> setAside = ConcurrentHashMap.newKeySet();
+    /** Chaque fichier mis de côté, et ce qu'il y a à en dire. */
+    private final Map<Path, Notice> setAside = new ConcurrentSkipListMap<>();
+    /** À qui dire un problème, et combien ont déjà été dits. */
+    private Consumer<Notice> onProblem;
+    private int told;
 
     private record ShardName(String table, String shard) {
     }
@@ -113,24 +117,50 @@ public final class RecordStore implements Records {
     }
 
     /**
+     * À qui dire chaque problème : une seule fois, dès qu'il est trouvé, du fil qui lisait ou écrivait. Ceux que personne n'a
+     * encore entendus sont dits aussitôt.
+     */
+    public synchronized void onProblem(Consumer<Notice> listener) {
+        onProblem = listener;
+        tell();
+    }
+
+    private void tell() {
+        while (onProblem != null && told < problems.size()) {
+            onProblem.accept(problems.get(told++));
+        }
+    }
+
+    private void report(Path aside, Notice problem) {
+        setAside.put(aside, problem);
+        problems.add(problem);
+        tell();
+    }
+
+    /**
      * {@return combien de fichiers abîmés, mis de côté par cette ouverture ou par une autre, sont encore là} Ce qu'ils
      * ont perdu ne se sait qu'en les regardant : ils comptent tant que personne ne les a retirés. N'attend pas une
      * écriture en cours.
      */
     public int damaged() {
-        setAside.removeIf(Files::notExists);
+        setAside.keySet().removeIf(Files::notExists);
         return setAside.size();
     }
 
-    /** Relit tous les fichiers et rend les problèmes découverts par cette passe. */
+    /**
+     * Relit tous les fichiers.
+     *
+     * @return ce qu'il y a à dire de chaque fichier abîmé qui est encore là, trouvé maintenant ou avant
+     */
     public synchronized List<Notice> verify() {
-        int before = problems.size();
         for (String table : tables()) {
             for (String shard : shards(table)) {
                 readShard(table, shard);
             }
         }
-        return List.copyOf(problems.subList(before, problems.size()));
+        // Ceux que quelqu'un a retirés ne comptent plus.
+        damaged();
+        return List.copyOf(setAside.values());
     }
 
     /** Copie datée du dossier. La copie tient le verrou : aucune écriture n'y est à moitié faite. */
@@ -221,13 +251,18 @@ public final class RecordStore implements Records {
             // Copié de côté, pas déplacé : si la réécriture échoue, l'original reste là et sera retraité.
             Path aside = asideName(file);
             DurableFiles.replace(aside, content);
-            setAside.add(aside);
+            setAside.put(aside, left(aside));
             hook.at("salvage");
             write(file, decoded.records());
-            problems.add(Notice.of("data.file", "%1$s: %2$s; original kept as %3$s, %4$s record(s) recovered",
+            report(aside, Notice.of("data.file", "%1$s: %2$s; original kept as %3$s, %4$s record(s) recovered",
                     root.relativize(file), decoded.damaged(), aside.getFileName(), decoded.records().size()));
         }
         return decoded.records();
+    }
+
+    /** Ce qu'on dit d'un fichier mis de côté sans savoir ce qui en a été repris : il l'a été avant cette ouverture. */
+    private Notice left(Path aside) {
+        return Notice.of("data.set_aside", "%1$s: a damaged file set aside, still there", root.relativize(aside));
     }
 
     private static Path asideName(Path file) {
@@ -250,7 +285,7 @@ public final class RecordStore implements Records {
                 if (name.endsWith(".tmp")) {
                     Files.delete(path);
                 } else if (name.contains(ASIDE)) {
-                    setAside.add(path);
+                    setAside.put(path, left(path));
                 }
             }
         }
@@ -269,8 +304,7 @@ public final class RecordStore implements Records {
         if (ops == null) {
             Path aside = asideName(journal);
             DurableFiles.rename(journal, aside);
-            setAside.add(aside);
-            problems.add(Notice.of("data.journal", "%1$s is unreadable; kept as %2$s and not applied", JOURNAL,
+            report(aside, Notice.of("data.journal", "%1$s is unreadable; kept as %2$s and not applied", JOURNAL,
                     aside.getFileName()));
             return;
         }

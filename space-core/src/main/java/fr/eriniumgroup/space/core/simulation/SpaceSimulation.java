@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 
 /**
@@ -64,6 +65,8 @@ public final class SpaceSimulation {
     private String lastFailure;
     private final Throttle failureLog = new Throttle(60_000);
     private volatile ObjLongConsumer<RuntimeException> onWriteFailure = (failure, count) -> {
+    };
+    private volatile Consumer<Notice> onProblem = problem -> {
     };
 
     private SpaceSimulation(Path directory, Settings settings, long nowMillis, StorageBackend backend,
@@ -109,6 +112,18 @@ public final class SpaceSimulation {
      */
     public void onWriteFailure(ObjLongConsumer<RuntimeException> listener) {
         onWriteFailure = listener;
+    }
+
+    /**
+     * À qui dire ce qui se trouve abîmé dans les données, chaque chose une fois : aussitôt ce que l'ouverture a trouvé, puis
+     * le reste au fil des lectures, du fil qui lit. Un support fourni par un mod dit les siens comme il veut.
+     */
+    public void onProblem(Consumer<Notice> listener) {
+        onProblem = listener;
+        problems.forEach(listener);
+        if (backend instanceof RecordBackend files) {
+            files.onProblem(listener);
+        }
     }
 
     /** Les données, pour les services du moteur et des mods. */
@@ -267,12 +282,18 @@ public final class SpaceSimulation {
         if (!backups().contains(backup)) {
             throw new IllegalArgumentException("No backup named " + backup);
         }
-        return new BlockMirror(Records.direct(RecordBackend.open(directory.resolve("backups").resolve(backup))));
+        RecordBackend files = RecordBackend.open(directory.resolve("backups").resolve(backup));
+        files.onProblem(problem -> onProblem.accept(Notice.of("data.backup", "backup %1$s: %2$s", backup, problem)));
+        return new BlockMirror(Records.direct(files));
     }
 
-    /** Écrit ce qui attend puis relit tous les fichiers ; un support qui refuse est rendu comme un problème. */
+    /**
+     * Écrit ce qui attend puis relit tous les fichiers ; un support qui refuse est rendu comme un problème.
+     *
+     * @return ce qui a été trouvé depuis l'ouverture, et chaque fichier abîmé tant que personne ne l'a retiré
+     */
     public List<Notice> verify() {
-        List<Notice> found = new ArrayList<>();
+        List<Notice> found = new ArrayList<>(problems);
         try {
             store.flush();
         } catch (RuntimeException e) {

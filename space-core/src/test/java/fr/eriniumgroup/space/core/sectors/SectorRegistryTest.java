@@ -266,6 +266,45 @@ class SectorRegistryTest {
         assertEquals(adopted, reopened(store, 90).get(HERE).orElseThrow(), "after a restart");
     }
 
+    /**
+     * Le remède de CONFIGURATION.md. Toutes les fiches sont perdues et le réglage n'a plus l'arête de ce monde : les secteurs
+     * sont repris à la mauvaise. La table retirée et l'arête remise, serveur arrêté, ils le sont à la bonne.
+     */
+    @Test
+    void sectorsTakenBackAtTheWrongEdgeAreTakenBackAgainOnceTheirTableIsRemoved() throws IOException {
+        CachedStore store = store();
+        new ObjectRegistry(store, LAWS).add(rock(HERE, 1));
+        new SectorRegistry(store, 0).fill(HERE, ROCKS, 512);
+        store.flush();
+        Path table = dir.resolve("t_sectors");
+        try (var files = Files.list(table)) {
+            for (Path file : files.toList()) {
+                Files.write(file, new byte[] {1, 2, 3});
+            }
+        }
+        CachedStore wrong = store();
+        SectorRegistry lost = new SectorRegistry(wrong, 0);
+        assertEquals(OptionalInt.empty(), lost.size(), "nothing tells the edge any more");
+        assertTrue(lost.adopt(HERE, Set.of(ROCKS), 1024, 0));
+        assertEquals(OptionalInt.of(1024), reopened(wrong, 0).size(), "the wrong edge stays");
+
+        try (var files = Files.list(table)) {
+            for (Path file : files.toList()) {
+                Files.delete(file);
+            }
+        }
+        Files.delete(table);
+        CachedStore right = store();
+        SectorRegistry again = new SectorRegistry(right, 0);
+        assertTrue(again.isEmpty());
+        FreeObject left = new ObjectRegistry(right, LAWS).all().iterator().next();
+        assertEquals(HERE, left.origin().sector(), "what it contains still tells where it comes from");
+        assertTrue(again.adopt(left.origin().sector(), Set.of(left.origin().filler()), 512, 0));
+        SectorRegistry restarted = reopened(right, 0);
+        assertEquals(OptionalInt.of(512), restarted.size());
+        assertEquals(Set.of(ROCKS), restarted.get(HERE).orElseThrow().filledBy());
+    }
+
     /** Un enregistrement qu'on ne sait pas lire n'est pas perdu : il n'est pas remplacé. */
     @Test
     void aSectorItCannotReadIsNotAdopted() throws IOException {

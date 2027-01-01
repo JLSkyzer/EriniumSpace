@@ -16,6 +16,7 @@ import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.StarSystem;
 import fr.eriniumgroup.space.core.coordinates.GalacticPos;
 import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.server.SpaceServer;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -222,6 +223,52 @@ public final class ServiceGameTests {
         player.connection.disconnect(Component.literal("done"));
         delete(file);
         helper.succeed();
+    }
+
+    /**
+     * Un fichier abîmé pendant que le serveur tourne, et lu longtemps après l'ouverture : le journal le dit, une fois, et
+     * le contrôle le nomme tant que personne ne l'a retiré. Tout tient dans un tick : laissé là, un fichier mis de côté
+     * suspendrait la reprise des secteurs des autres essais.
+     */
+    @GameTest(template = "empty", batch = "damaged_data")
+    public static void aDamagedFileIsSaidAndStaysInTheCheck(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        Path table = server.getWorldPath(new LevelResource("eriniumspace")).resolve("data").resolve("t_test_damaged");
+        DockingGameTests.Said check = new DockingGameTests.Said(server, 4);
+        try (Logs logs = new Logs()) {
+            write(table.resolve("s_all.esr"), "not a shard at all");
+            check.run("space check");
+            SpaceServer.get().simulation().store().readShard("test_damaged", "all");
+            check.run("space check");
+            List<Path> aside;
+            try (var files = Files.list(table)) {
+                aside = files.toList();
+            }
+            helper.assertTrue(aside.size() == 1, "set aside: " + aside);
+            String name = aside.get(0).getFileName().toString();
+            helper.assertTrue(logs.said(name) == 1, "said " + logs.said(name) + " time(s) in the log");
+            helper.assertTrue(check.said.stream().filter(line -> line.contains(name)).count() == 2
+                    && check.said.stream().noneMatch(line -> line.contains("no problem found")), "checked: " + check.said);
+            Files.delete(aside.get(0));
+            check.said.clear();
+            check.run("space check");
+            helper.assertTrue(!check.said.isEmpty() && check.said.stream().noneMatch(line -> line.contains(name)),
+                    "checked once it is removed: " + check.said);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } finally {
+            deleteAll(table);
+        }
+        helper.succeed();
+    }
+
+    private static void deleteAll(Path folder) {
+        try (var files = Files.list(folder)) {
+            files.forEach(ServiceGameTests::delete);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        delete(folder);
     }
 
     private static void keys(UnmodifiableConfig values, List<String> into) {
