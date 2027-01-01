@@ -296,6 +296,10 @@ public final class EnvironmentApplyGameTests {
             if (player != null && player.server.getPlayerList().getPlayer(player.getUUID()) == player) {
                 player.server.getPlayerList().remove(player);
             }
+            if (player != null) {
+                // Ce que la règle d'essai a vu garde le joueur lui-même : cent joueurs partis pesaient 250 Mio.
+                RULED_SUBJECTS.remove(player.getUUID());
+            }
         }
     }
 
