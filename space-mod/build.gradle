@@ -79,6 +79,21 @@ minecraft {
             if (project.hasProperty('measure')) {
                 property 'eriniumspace.measure', project.property('measure')
             }
+            // -Pmemory=<n> : la mémoire vivante à chaque lot, un histogramme tous les n lots ; -PmemorySeconds=<s> : aussi
+            // toutes les s secondes ; -Pdump=<lot ou Mio> : le tas à la fin de ce lot, ou passé ces Mio (voir MemoryWatch).
+            // -Pxmx=<taille> : la mémoire du jeu, par exemple 4G.
+            if (project.hasProperty('memory')) {
+                property 'eriniumspace.memory', project.property('memory')
+            }
+            if (project.hasProperty('memorySeconds')) {
+                property 'eriniumspace.memory.seconds', project.property('memorySeconds')
+            }
+            if (project.hasProperty('dump')) {
+                property 'eriniumspace.dump', project.property('dump')
+            }
+            if (project.hasProperty('xmx')) {
+                jvmArgs "-Xmx${project.property('xmx')}".toString()
+            }
             // -PaxionOff : AxionEngine chargé mais désactivé, comme sans sa bibliothèque native.
             if (project.hasProperty('axionOff')) {
                 property 'axion.general.enabled', 'false'
