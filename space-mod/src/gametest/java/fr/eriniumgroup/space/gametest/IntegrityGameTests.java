@@ -281,7 +281,11 @@ public final class IntegrityGameTests {
             space.bodies().putSystems(List.of(StarSystem.builder(system).build()));
             left.add(() -> space.bodies().removeSystem(system));
             this.before = objects();
-            left.add(() -> debris().forEach(object -> space.objects().remove(object.id())));
+            left.add(this::sweep);
+        }
+
+        private void sweep() {
+            debris().forEach(object -> space.objects().remove(object.id()));
         }
 
         IntegrityService integrity() {
@@ -362,7 +366,11 @@ public final class IntegrityGameTests {
                     .motion(Motion.fixed(x, 0, 0));
             space.bodies().put(settings.isEmpty() ? body.build()
                     : BodySettings.KEY.set(body, new BodySettings(settings)).build());
-            left.add(() -> space.bodies().remove(id, RemovalPolicy.REFUSE));
+            left.add(() -> {
+                // Tant qu'un débris tourne autour, le moteur refuse : l'astre restait alors pour toute la passe.
+                sweep();
+                space.bodies().remove(id, RemovalPolicy.REFUSE);
+            });
             return Ref.body(id);
         }
 
@@ -502,6 +510,9 @@ public final class IntegrityGameTests {
         } finally {
             site.close();
         }
+        // Un astre laissé là fausse un essai joué des centaines de lots plus tard.
+        helper.assertTrue(site.space.universe().bodies().stream().noneMatch(body -> body.system().equals(site.system)),
+                "a body was left in " + site.system);
         helper.succeed();
     }
 
