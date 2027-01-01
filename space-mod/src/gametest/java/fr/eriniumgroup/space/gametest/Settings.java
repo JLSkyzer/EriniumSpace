@@ -67,7 +67,7 @@ public final class Settings {
             SpaceConfig.COLLISIONS_MAX_BOUNCES, SpaceConfig.COLLISIONS_PATH_TOLERANCE, SpaceConfig.COLLISIONS_AXION_MIN_SPEED, SpaceConfig.COLLISIONS_AXION_MIN_IMPULSE,
             SpaceConfig.COLLISIONS_AXION_REARM_TICKS, SpaceConfig.PROXIMITY_EXIT_MARGIN, SpaceConfig.DAMAGE_ENABLED,
             SpaceConfig.DAMAGE_POINTS_PER_MEGAJOULE, SpaceConfig.DAMAGE_MULTIPLIER, SpaceConfig.DAMAGE_MAX_DEBRIS,
-            SpaceConfig.DAMAGE_MAX_CHAIN);
+            SpaceConfig.DAMAGE_MAX_CHAIN, SpaceConfig.DAMAGE_MAX_DEPTH);
     private static final Map<Setting<?>, Object> WANTED = new LinkedHashMap<>();
     private static boolean detached;
 

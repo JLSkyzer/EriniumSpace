@@ -364,7 +364,8 @@ public final class Fleet {
         if (vessel != null) {
             vessel.crew().forEach(member -> aboard.remove(member.entity()));
             Transaction changes = new Transaction().remove(key(id));
-            UUID body = vessel.bodyLink().map(Embodiment::key).orElse(null);
+            // Celui d'une épave est à lui-même : il ne s'en va pas avec elle.
+            UUID body = vessel.bodyLink().filter(link -> !link.wrecked()).map(Embodiment::key).orElse(null);
             if (body != null && abandoned.add(body)) {
                 store.onRollback(() -> abandoned.remove(body));
                 changes.put(new Key(ABANDONED, body.toString().substring(0, 1), body.toString()), new byte[0]);

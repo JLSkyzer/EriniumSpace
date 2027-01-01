@@ -106,7 +106,7 @@ final class IndexFeeder implements LiveIndex.Source {
             collisions.changed(ref, gone);
         }
         IntegrityServiceImpl integrity = space.integrity();
-        if (integrity != null && !gone && profiles.toRead(ref)) {
+        if (integrity != null && !gone && integrity.damaged(ref) && profiles.toRead(ref)) {
             integrity.profileChanged(ref);
         }
     }

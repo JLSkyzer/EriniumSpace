@@ -19,9 +19,10 @@ import net.minecraft.server.level.ServerLevel;
  * se recrée pas. Le moteur ne le retire ({@code release}) que quand le véhicule est retiré, et tant qu'il est noté il
  * ne demande que {@link #find} : jamais un second corps. Un corps qu'on ne retrouve pas n'est pas tenu pour détruit :
  * le véhicule est dit sans corps ({@link Vessel#bodyMissing}) et {@link #find} est redemandé. Un véhicule ne devient une
- * épave ({@link Vessel#wrecked}) que sur une destruction explicite : le fournisseur d'un mod appelle
- * {@code VesselService.wreck} quand son corps est détruit. Les fournisseurs des mods sont essayés avant celui du
- * moteur.
+ * épave ({@link Vessel#wrecked}) que sur une perte explicite : le fournisseur d'un mod appelle
+ * {@code VesselService.bodyDestroyed} quand son corps est détruit. Perdu autrement ({@code VesselService.wreck}, des
+ * composants vitaux sans points), le véhicule laisse son corps dans le monde, et {@link #find} est demandé pour savoir où il
+ * est et le reprendre à la réparation. Les fournisseurs des mods sont essayés avant celui du moteur.
  */
 public interface VesselBodyProvider {
 
@@ -65,8 +66,9 @@ public interface VesselBodyProvider {
     }
 
     /**
-     * {@return le corps déjà fait de ce véhicule, s'il est chargé dans ce monde} Appelé seulement pour un fournisseur
-     * persistant ; vide ne veut pas dire détruit. {@link Vessel#bodyKey} rend ce que le corps avait dit de lui.
+     * {@return le corps déjà fait de ce véhicule, s'il est chargé} Appelé seulement pour un fournisseur persistant, à chaque
+     * tick tant que le corps n'est pas là, et pour une épave aussi ; vide ne veut pas dire détruit. {@link Vessel#bodyKey} rend
+     * ce que le corps avait dit de lui. Un corps mené dans un autre monde peut être rendu aussi : le véhicule l'y suit.
      *
      * @param vessel le véhicule
      * @param level  le monde de sa dernière place connue
@@ -89,7 +91,7 @@ public interface VesselBodyProvider {
     /**
      * Le véhicule d'un corps persistant de ce fournisseur est retiré. Appelé que le corps soit chargé ou non, après son
      * {@code release} quand il l'est : un fournisseur qui garde quelque chose hors du monde, ou un corps déchargé, s'en
-     * débarrasse ici ou à son retour.
+     * débarrasse ici ou à son retour. Pas appelé pour une épave : le corps qu'elle a laissé n'est plus à elle, et reste.
      *
      * @param vessel le véhicule tel qu'il était ; {@link Vessel#bodyKey} rend ce que son corps avait dit de lui
      */
@@ -97,9 +99,8 @@ public interface VesselBodyProvider {
     }
 
     /**
-     * Ce corps n'est plus celui du véhicule : {@code VesselService.repair} en redemande un neuf, ou
-     * {@code VesselService.wreck} l'a déclaré perdu. S'il reparaît, l'immobiliser, ne pas le détruire : il peut encore
-     * porter quelque chose.
+     * Ce corps, qu'on ne retrouvait pas, n'est plus celui du véhicule : {@code VesselService.repair} en redemande un neuf. S'il
+     * reparaît, l'immobiliser, ne pas le détruire : il peut encore porter quelque chose.
      *
      * @param vessel le véhicule
      * @param key    ce que l'ancien corps avait dit de lui

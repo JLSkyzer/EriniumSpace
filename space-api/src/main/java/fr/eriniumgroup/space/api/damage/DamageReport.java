@@ -27,8 +27,8 @@ public record DamageReport(Ref target, Status status, double requested, double r
          */
         APPLIED,
         /**
-         * Nothing was done: a listener cancelled it, {@code damage.enabled} is false there, or one hit had already set off
-         * {@code damage.maxChain} others.
+         * Nothing was done: a listener cancelled it, {@code damage.enabled} is false there, or a limit was reached:
+         * {@code damage.maxChain} hits set off by one, or {@code damage.maxDepth} inside one another. The log says which.
          */
         CANCELLED,
         /** The thing has no points: no mod gave it any, or those written by a newer engine cannot be read. */

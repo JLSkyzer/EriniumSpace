@@ -404,8 +404,8 @@ public final class AxionBodyGameTests {
                     helper.assertTrue(site.vessels.bodyOf(site.id).isEmpty(), "a wreck keeps a body");
                     MinecraftForge.EVENT_BUS.unregister(listener);
                     site.close();
-                    helper.assertTrue(TestDeclarations.REMOVED.contains(site.id),
-                            "the provider was not told of the removal");
+                    helper.assertTrue(!TestDeclarations.REMOVED.contains(site.id),
+                            "the provider was told to remove the body of a wreck");
                 })
                 .thenSucceed();
     }

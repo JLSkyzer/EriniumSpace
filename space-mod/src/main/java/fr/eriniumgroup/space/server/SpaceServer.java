@@ -104,7 +104,7 @@ public final class SpaceServer {
     private IntegrityServiceImpl integrity;
     private long spatialNanos;
     private final Transits transits;
-    private final VesselServiceImpl vessels;
+    private VesselServiceImpl vessels;
     private final Atmospheres atmospheres;
     private final RegionServiceImpl regions;
     private EventServiceImpl events;
@@ -461,6 +461,11 @@ public final class SpaceServer {
      */
     public static void registerChunkValidation() {
         ForgeChunkManager.setForcedChunkLoadingCallback(EriniumSpace.ID, ChunkHolds::validate);
+    }
+
+    /** Comme un redémarrage pour les véhicules : relus de la sauvegarde, sans corps en mémoire. Pour les essais. */
+    public void restartVessels() {
+        vessels = new VesselServiceImpl(this);
     }
 
     /** Repart de zéro pour les véhicules en vol, comme après un redémarrage : ce qui est tenu en mémoire est oublié. */

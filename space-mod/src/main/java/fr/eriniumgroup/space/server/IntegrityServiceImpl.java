@@ -39,7 +39,9 @@ import fr.eriniumgroup.space.core.objects.FreeObject;
 import fr.eriniumgroup.space.core.storage.CachedStore;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.core.view.ViewData;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -54,6 +56,7 @@ import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraftforge.eventbus.api.Event;
 
 /**
  * Les points des choses : ce que dit leur profil, ce qui en est écrit, et ce qu'une frappe en fait. Fil du serveur
@@ -83,6 +86,12 @@ final class IntegrityServiceImpl implements IntegrityService {
     /** La frappe dont tout ce qui se passe est la suite, {@code null} s'il n'y en a pas. */
     @Nullable
     private Chain chain;
+    /** Combien de frappes sont en cours l'une au milieu de l'autre : c'est elles qui emplissent la pile. */
+    private int depth;
+    /** Ce qui est fait et que les mods n'ont pas encore appris, dans l'ordre des faits. */
+    private final Deque<Runnable> untold = new ArrayDeque<>();
+    /** Vrai pendant qu'ils apprennent l'un de ces faits. */
+    private boolean telling;
     private long work;
 
     /** Combien d'autres une frappe a entraînées. */
@@ -101,6 +110,8 @@ final class IntegrityServiceImpl implements IntegrityService {
         this.store = space.simulation().store();
         this.registry = new IntegrityRegistry(store, now());
         registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
+        // Un mod a pu être mis à jour pendant l'arrêt.
+        profilesChanged();
     }
 
     /**
@@ -118,6 +129,25 @@ final class IntegrityServiceImpl implements IntegrityService {
                 chain = before;
             }
         };
+    }
+
+    /**
+     * Dit un fait aux mods, une fois qu'ils ont tous appris les précédents : ce qu'un écouteur entraîne se dit après ce qu'il
+     * est en train d'apprendre, et non au milieu. Aucune suite de faits n'emplit donc la pile, aussi longue soit-elle.
+     */
+    private void tell(Event fact) {
+        untold.add(carried(() -> ModCalls.postOften(fact)));
+        if (telling) {
+            return;
+        }
+        telling = true;
+        try {
+            for (Runnable next = untold.poll(); next != null; next = untold.poll()) {
+                next.run();
+            }
+        } finally {
+            telling = false;
+        }
     }
 
     /** {@return combien de fois on a demandé à une chose si elle a des points} Zéro si aucun mod ne peut en donner. */
@@ -170,24 +200,18 @@ final class IntegrityServiceImpl implements IntegrityService {
      */
     @Nullable
     private State state(Ref ref) {
-        State state = read(ref);
-        if (state != null && state.written != registry.get(ref)) {
-            registry.put(ref, state.written);
+        IntegrityLayout layout = layout(ref);
+        double time = now();
+        IntegrityRecord before = registry.get(ref);
+        IntegrityRecord written = followed(layout, before, time);
+        if (written != before) {
+            registry.put(ref, written);
             // Lot abandonné : l'ancien plan est de nouveau écrit, il faudra le remarquer.
             store.onRollback(() -> outdated.add(ref));
         }
-        return state;
-    }
-
-    /** Les mêmes, sans rien écrire. */
-    @Nullable
-    private State read(Ref ref) {
-        IntegrityLayout layout = layout(ref);
         if (layout == null || registry.unknown(ref)) {
             return null;
         }
-        double time = now();
-        IntegrityRecord written = followed(layout, registry.get(ref), time);
         return new State(layout, written, new Integrity(time, layout.components().stream().map(component -> {
             Part part = written.parts().get(component.name());
             return new Integrity.Component(component.name(), part == null ? component.max() : IntegrityMath.points(part, time),
@@ -197,15 +221,21 @@ final class IntegrityServiceImpl implements IntegrityService {
         }).toList()));
     }
 
-    /** {@return ce qui est écrit d'une chose, mis au plan d'aujourd'hui} Le même objet si rien n'a changé. */
-    private static IntegrityRecord followed(IntegrityLayout layout, IntegrityRecord written, double time) {
+    /**
+     * {@return ce qui est écrit d'une chose, mis au plan d'aujourd'hui} Le même objet si rien n'a changé. Un composant que le
+     * plan n'a pas, ou plus, ne reprend rien : il attend d'y revenir.
+     *
+     * @param layout son plan, {@code null} si aucun mod ne lui en donne
+     */
+    private static IntegrityRecord followed(@Nullable IntegrityLayout layout, IntegrityRecord written, double time) {
         IntegrityRecord record = written;
-        for (IntegrityLayout.Component component : layout.components()) {
-            Part part = written.parts().get(component.name());
-            Part next = part == null ? null : IntegrityMath.follow(part, component.max(), component.perSecond(),
-                    component.delaySeconds(), time);
+        for (Map.Entry<String, Part> entry : written.parts().entrySet()) {
+            Part part = entry.getValue();
+            IntegrityLayout.Component component = layout == null ? null : layout.component(entry.getKey()).orElse(null);
+            Part next = component == null ? IntegrityMath.follow(part, part.max(), 0, part.delay(), time)
+                    : IntegrityMath.follow(part, component.max(), component.perSecond(), component.delaySeconds(), time);
             if (next != part) {
-                record = record.with(component.name(), next);
+                record = record.with(entry.getKey(), next);
             }
         }
         return record;
@@ -213,18 +243,21 @@ final class IntegrityServiceImpl implements IntegrityService {
 
     // Le plan qui change
 
+    /** Vrai si cette chose est abîmée : d'une autre, le plan peut changer sans qu'on ait rien à y faire. */
+    boolean damaged(Ref ref) {
+        return registry.has(ref);
+    }
+
     /** Le profil de cette chose est à relire : si elle est abîmée, son plan a pu changer. */
     void profileChanged(Ref ref) {
-        if (declared && registry.has(ref)) {
+        if (damaged(ref)) {
             outdated.add(ref);
         }
     }
 
     /** Tous les profils sont à relire. */
     void profilesChanged() {
-        if (declared) {
-            outdated.addAll(registry.things());
-        }
+        outdated.addAll(registry.things());
     }
 
     /** Un tick est passé : les plans qui ont pu changer sont relus, par parts s'ils sont très nombreux. */
@@ -304,13 +337,18 @@ final class IntegrityServiceImpl implements IntegrityService {
      * maintenant : la recharge ne fait rien envoyer. Montrer n'écrit rien : un plan neuf attend le tick suivant.
      */
     Optional<ViewData.IntegrityData> shown(Ref ref) {
-        State state = read(ref);
-        if (state != null && state.written != registry.get(ref)) {
+        IntegrityLayout layout = layout(ref);
+        if (layout == null || registry.unknown(ref)) {
+            return Optional.empty();
+        }
+        IntegrityRecord before = registry.get(ref);
+        IntegrityRecord written = followed(layout, before, now());
+        if (written != before) {
             outdated.add(ref);
         }
-        return state == null ? Optional.empty() : Optional.of(new ViewData.IntegrityData(
-                state.layout.components().stream().map(component -> {
-                    Part part = state.written.parts().getOrDefault(component.name(), new Part(component.max(),
+        return Optional.of(new ViewData.IntegrityData(
+                layout.components().stream().map(component -> {
+                    Part part = written.parts().getOrDefault(component.name(), new Part(component.max(),
                             component.max(), component.perSecond(), component.delaySeconds(), 0, Double.NEGATIVE_INFINITY));
                     return new ViewData.ComponentData(component.name(), part.points(), part.max(), component.vital(),
                             part.speed(), part.delay(), part.since(), part.hitAt());
@@ -431,14 +469,16 @@ final class IntegrityServiceImpl implements IntegrityService {
     public DamageReport damage(DamageRequest request) {
         onServerThread();
         Objects.requireNonNull(request, "request");
-        if (chain != null) {
-            return hit(request, chain);
+        Chain from = chain;
+        if (from == null) {
+            chain = new Chain();
         }
-        chain = new Chain();
+        depth++;
         try {
-            return hit(request, null);
+            return hit(request, from);
         } finally {
-            chain = null;
+            depth--;
+            chain = from;
         }
     }
 
@@ -464,6 +504,12 @@ final class IntegrityServiceImpl implements IntegrityService {
             return nothing(request, closed, asked);
         }
         if (from != null) {
+            int deepest = SpaceConfig.DAMAGE_MAX_DEPTH.get();
+            if (deepest > 0 && depth > deepest + 1) {
+                say("damage.maxDepth", "{} hits are going on one inside the other, damage.maxDepth: a further one is refused, "
+                        + "on {}", deepest, ref);
+                return nothing(request, Status.CANCELLED, asked);
+            }
             int most = SpaceConfig.DAMAGE_MAX_CHAIN.get();
             if (most > 0 && from.hits >= most) {
                 say("damage.maxChain", "one hit has set off {} others, damage.maxChain: the next ones are refused, the first "
@@ -550,7 +596,7 @@ final class IntegrityServiceImpl implements IntegrityService {
             write(hit.target(), record);
         }
         reached.stream().filter(DamageReport.Component::broken).forEach(component -> store.afterCommit(
-                () -> ModCalls.postOften(new ComponentBrokenEvent(hit.request(), component.name(), time))));
+                () -> tell(new ComponentBrokenEvent(hit.request(), component.name(), time))));
         return reached;
     }
 
@@ -643,7 +689,7 @@ final class IntegrityServiceImpl implements IntegrityService {
             store.batch(false, () -> {
                 end(ref, chosen.fate());
                 List<UUID> debris = leave(ref, at, chosen.debris());
-                store.afterCommit(() -> ModCalls.postOften(new SpaceDestroyedEvent(hit, chosen, at, debris)));
+                store.afterCommit(() -> tell(new SpaceDestroyedEvent(hit, chosen, at, debris)));
             });
         } catch (SpaceRefusedException e) {
             EriniumSpace.LOGGER.debug("The destruction of {} is given up: {}", ref, e.getMessage());

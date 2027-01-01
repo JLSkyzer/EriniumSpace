@@ -808,4 +808,24 @@ Relecture, tour 1 :
   attendent sa sortie. Un débris dont le type lève est sauté.
 - **`SpaceDestroyedEvent`**, après la destruction : le coup, la place, et les débris vraiment posés. Le combat (tâche 10) s'en sert.
 - **`damage.maxChain` compte aussi ce qui part à la sortie d'un lot**, et vaut 64 : 177 destructions emboîtées tiennent dans la
-  pile du serveur, 193 non (mesuré le 01/01 sur le mini PC).
+  pile du serveur, 193 non (mesuré le 01/01 sur le mini PC). Le tour 2 en fait deux réglages.
+
+Relecture, tour 2 :
+
+- **Une épave garde le lien vers son engin** sans le tenir ni le mener : il est libre, le reste après un rechargement, et `repair` le
+  reprend, chargé ou non. Un corps neuf seulement s'il n'en reste pas. Ni l'un ni l'autre ne retire l'engin : retirer la fiche
+  d'une épave le laisse là. Le lien `eriniumspace:none` ne dit plus que « il n'en reste rien ».
+- **Ajout public** : `VesselService.bodyDestroyed`, pour le fournisseur de corps d'un mod dont le corps est détruit. `wreck` ne dit
+  plus que « perdu » : sans cette différence, `repair` chercherait pendant quelques secondes un corps qui n'est plus.
+- **Le véhicule réparé est là où est son engin**, que quelqu'un a pu mener ailleurs : posé, ou à la dérive dans la zone de vol. Qui y
+  est assis est jugé comme s'il y montait.
+- **Un engin d'épave pris par un autre véhicule est à celui-ci** : l'épave n'a plus rien à reprendre.
+- **Une épave amarrée ne suit personne** dans un autre monde, et sa case de la zone de vol est comptée.
+- **Une place de trajet ne vaut que pour son trajet**, et compte parmi les cases prises : un véhicule pouvait être mis au même point
+  qu'un autre, en route avec un corps qui ne dure pas (défaut d'avant ce lot, trouvé en corrigeant N8).
+- **Les événements d'après se donnent l'un après l'autre** : `ComponentBrokenEvent` et `SpaceDestroyedEvent` passent par une file. Un
+  coup donné par l'un de leurs écouteurs voit donc sa destruction décidée avant que sa casse soit dite.
+- **Deux réglages** : `damage.maxChain` (10 000) compte tous les coups entraînés, `damage.maxDepth` (64) ceux qui sont l'un dans
+  l'autre. Mesuré le 01/01 sur le mini PC : 10 000 coups qui se répondent en 0,16 à 0,65 s, 1 000 destructions à la suite en 0,05 à
+  0,11 s.
+- **Un composant absent du plan ne se recharge pas**, et les plans des choses abîmées sont relus une fois au démarrage.

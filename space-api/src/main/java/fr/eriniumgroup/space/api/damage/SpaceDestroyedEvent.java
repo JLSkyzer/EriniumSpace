@@ -15,6 +15,9 @@ import net.minecraftforge.eventbus.api.Event;
  *
  * <p>Sent for {@code KEEP} too, as the question is: {@link #destruction()} says what became of the thing. Inside a batch of
  * writes, it comes once the batch is done, and never if it is given up.
+ *
+ * <p>A listener may destroy other things, which spread in turn: their events come one after the other, never inside this one,
+ * so that a chain of any length goes to its end, within {@code damage.maxChain}.
  */
 public class SpaceDestroyedEvent extends Event {
     private final DestructionContext hit;

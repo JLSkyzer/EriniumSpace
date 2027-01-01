@@ -42,8 +42,14 @@ final class TestDrone implements PilotableBody {
     /** Les mètres d'un de ses blocs. */
     static final double FACTOR = 10;
     static final Map<UUID, TestDrone> CRAFTS = new HashMap<>();
+    /** Les corps déjà faits que les fournisseurs donnent à ces véhicules, au lieu d'en faire un. */
+    static final Map<UUID, TestDrone> GIVEN = new HashMap<>();
 
     WorldPos location;
+    /** Ce qu'il dit de lui, {@code null} s'il n'en dit rien. */
+    UUID key;
+    /** Vrai pour un corps déchargé : ni valide, ni trouvé. */
+    boolean asleep;
     Vec3d velocity = Vec3d.ZERO;
     Vec3d spin = Vec3d.ZERO;
     /** Faux pour un corps qui ne redéfinit pas {@code changeWorld} ni {@code canChangeWorld}. */
@@ -77,6 +83,13 @@ final class TestDrone implements PilotableBody {
     private TestDrone(WorldPos at, boolean mobile) {
         location = at;
         this.mobile = mobile;
+    }
+
+    /** Un corps déjà là, qui dure et change de monde, avec de quoi se faire reconnaître. */
+    static TestDrone keyed(WorldPos at) {
+        TestDrone drone = new TestDrone(at, true);
+        drone.key = UUID.randomUUID();
+        return drone;
     }
 
     /** Un tick de sa propre physique : en blocs, sa vitesse divisée par l'échelle. */
@@ -136,10 +149,17 @@ final class TestDrone implements PilotableBody {
                 if (!vessel.type().equals(id)) {
                     return Optional.empty();
                 }
-                TestDrone craft = new TestDrone(at, mobile);
+                TestDrone given = GIVEN.remove(vessel.id());
+                TestDrone craft = given == null ? new TestDrone(at, mobile) : given;
                 CRAFTS.put(vessel.id(), craft);
                 TestDeclarations.MADE.add(vessel.id());
                 return Optional.of(craft);
+            }
+
+            @Override
+            public Optional<VesselBody> find(Vessel vessel, ServerLevel level) {
+                return Optional.<VesselBody>ofNullable(CRAFTS.get(vessel.id()))
+                        .filter(craft -> vessel.type().equals(id) && craft.valid());
             }
 
             @Override
@@ -242,7 +262,12 @@ final class TestDrone implements PilotableBody {
 
     @Override
     public boolean valid() {
-        return !released;
+        return !released && !asleep;
+    }
+
+    @Override
+    public Optional<UUID> key() {
+        return Optional.ofNullable(key);
     }
 
     @Override

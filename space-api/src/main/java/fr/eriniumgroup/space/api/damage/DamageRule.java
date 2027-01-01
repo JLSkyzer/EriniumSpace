@@ -18,7 +18,9 @@ import fr.eriniumgroup.space.core.Id;
  * a minute.
  *
  * <p>A rule may act by itself, on the thing that is hit too: hurt it, repair it, remove it, hurt what hits it. A hit it asks
- * for is done at once, and this one goes on with what is left. One hit sets off {@code damage.maxChain} others at most.
+ * for is done at once, inside this one, which goes on with what is left. Two rules that answer each other without end are
+ * stopped by {@code damage.maxDepth}. To spread a hit to many things, or along a chain of any length, listen to
+ * {@link SpaceDestroyedEvent} instead: what it sets off is not inside anything.
  */
 public interface DamageRule {
 

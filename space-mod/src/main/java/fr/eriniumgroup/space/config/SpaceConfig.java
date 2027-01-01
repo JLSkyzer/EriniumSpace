@@ -176,6 +176,7 @@ public final class SpaceConfig {
     public static final Setting<Integer> DAMAGE_MAX_DEBRIS;
     /** Frappes qu'une frappe peut entraîner à son tour, au plus ; zéro : sans limite. */
     public static final Setting<Integer> DAMAGE_MAX_CHAIN;
+    public static final Setting<Integer> DAMAGE_MAX_DEPTH;
     public static final Setting<Integer> SYNC_INTERVAL_TICKS;
     public static final Setting<Integer> REQUESTS_PER_SECOND;
     public static final Setting<Integer> DESTINATION_LISTS_PER_SECOND;
@@ -502,13 +503,17 @@ public final class SpaceConfig {
                 + "have spoken. 0: nothing is hurt.").defineInRange("multiplier", 1.0, 0, Double.MAX_VALUE));
         DAMAGE_MAX_DEBRIS = global(builder.comment("Debris one destroyed thing leaves, at most: the first ones the mod names. 0: "
                 + "no limit.").defineInRange("maxDebris", 32, 0, Integer.MAX_VALUE));
+        DAMAGE_MAX_CHAIN = global(builder.comment("Hits one hit may set off in turn, at most, side by side or one after the "
+                + "other: the next ones are refused, and the log says so. It keeps two mods that hit each other back without "
+                + "end from stopping the server. 0: no limit.")
+                .defineInRange("maxChain", 10_000, 0, Integer.MAX_VALUE));
         // Mesuré le 01/01 : 177 destructions emboîtées tiennent dans la pile du serveur, 193 non. 64 en prennent un tiers, et
         // laissent le reste au code des mods.
-        DAMAGE_MAX_CHAIN = global(builder.comment("Hits one hit may set off in turn, at most, when rules and listeners hit back "
-                + "or spread: the next ones are refused, and the log says so. It keeps two mods that hit each other back from "
-                + "stopping the server. Hits set off one inside the other use up the stack of the server thread: some 180",
-                "destructions in a row, each caused by the one before, overflow it. 0: no limit, at the risk of the mods that spread.")
-                .defineInRange("maxChain", 64, 0, Integer.MAX_VALUE));
+        DAMAGE_MAX_DEPTH = global(builder.comment("Hits going on one inside the other, at most, past the first one: when a rule "
+                + "or a listener asked before something is done hits in turn. A further one is refused, and the log says so. Each "
+                + "uses up the stack of the server thread: some 180 destructions inside one another overflow it. What mods do",
+                "once they are told of a break or a destruction is not inside it, and is not counted. 0: no limit.")
+                .defineInRange("maxDepth", 64, 0, Integer.MAX_VALUE));
         builder.pop();
 
         builder.push("clients");

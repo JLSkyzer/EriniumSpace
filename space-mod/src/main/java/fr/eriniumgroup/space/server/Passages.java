@@ -705,11 +705,9 @@ final class Passages {
                 space.vessels().adopt(member.id, member.copy);
             }
             space.vessels().setState(member.id, member.arrival);
+            space.vessels().travelPlace(member.id, member.target);
             if (member.copy == null) {
                 // Un corps qui ne dure pas : retiré ici, refait là-bas.
-                if (member.arrival instanceof VesselState.Travelling) {
-                    space.vessels().travelPlace(member.id, member.target);
-                }
                 space.vessels().rebody(member.id);
             }
         }

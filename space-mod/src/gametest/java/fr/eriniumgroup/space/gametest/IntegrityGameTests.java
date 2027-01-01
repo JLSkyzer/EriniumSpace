@@ -258,7 +258,7 @@ public final class IntegrityGameTests {
     }
 
     /** Un système vide, ce que l'essai y pose, et ce qu'on lui en dit. */
-    private static final class Site {
+    static final class Site {
         final GameTestHelper helper;
         final SpaceService space;
         final Id system;
@@ -708,13 +708,14 @@ public final class IntegrityGameTests {
         });
     }
 
-    /** Deux choses qui se rendent leurs coups sans fin, et une qui en répand beaucoup d'un coup. */
+    /** Deux règles qui se répondent sans fin, chacune au milieu du coup de l'autre : c'est l'emboîtement qui s'arrête. */
     @GameTest(template = "empty", batch = "integrity_chain")
-    public static void hitsThatSetOffHitsEnd(GameTestHelper helper) {
+    public static void rulesThatAnswerEachOtherEnd(GameTestHelper helper) {
         on(helper, "chain", site -> {
             SpaceServer.get().restartSpatial();
             Ref one = site.object(0, 0, 0);
             Ref other = site.object(10, 0, 0);
+            Supplier<Double> lost = () -> 2e6 - site.points(one, "hull") - site.points(other, "hull");
             site.dress(one, plain(1e6));
             site.dress(other, plain(1e6));
             FIRST.put(one, hit -> {
@@ -727,16 +728,136 @@ public final class IntegrityGameTests {
             });
             try (Logs logs = new Logs()) {
                 site.same(Status.APPLIED, site.hit(one, 1).status(), "the first hit");
-                site.near(1 + SpaceConfig.DAMAGE_MAX_CHAIN.get(), 2e6 - site.points(one, "hull") - site.points(other, "hull"),
-                        "one hit, and those it set off");
+                site.near(1 + SpaceConfig.DAMAGE_MAX_DEPTH.get(), lost.get(), "one hit, and those it set off");
                 site.hit(one, 1);
-                site.same(1, logs.said("damage.maxChain"), "times it was said");
+                site.same(1, logs.said("damage.maxDepth"), "times the depth was said to be too great");
+                site.same(0, logs.said("damage.maxChain"), "times their number was said to be too great");
             }
-            Settings.hold(SpaceConfig.DAMAGE_MAX_CHAIN, 3);
-            site.integrity().reset(one);
-            site.integrity().reset(other);
-            site.hit(one, 1);
-            site.near(4, 2e6 - site.points(one, "hull") - site.points(other, "hull"), "three at most");
+            for (int most : new int[] {3, 0}) {
+                Settings.hold(SpaceConfig.DAMAGE_MAX_DEPTH, most);
+                // Sans limite de profondeur, c'est leur nombre qui les arrête.
+                Settings.hold(SpaceConfig.DAMAGE_MAX_CHAIN, most == 0 ? 100 : 0);
+                site.integrity().reset(one);
+                site.integrity().reset(other);
+                site.hit(one, 1);
+                site.near(most == 0 ? 101 : 4, lost.get(), "hits with a depth of " + most);
+            }
+        });
+    }
+
+    /** Deux écouteurs qui se répondent sans fin : la pile n'y est pour rien, c'est leur nombre qui s'arrête. */
+    @GameTest(template = "empty", batch = "integrity_answers")
+    public static void listenersThatAnswerEachOtherEnd(GameTestHelper helper) {
+        on(helper, "answers", site -> {
+            SpaceServer.get().restartSpatial();
+            Ref one = site.object(0, 0, 0);
+            Ref other = site.object(10, 0, 0);
+            IntegrityLayout layout = IntegrityLayout.builder().component("shield", 10).build();
+            site.dress(one, layout);
+            site.dress(other, layout);
+            int[] broken = new int[1];
+            site.listen(ComponentBrokenEvent.class, event -> {
+                Ref struck = event.target();
+                if (struck.equals(one) || struck.equals(other)) {
+                    broken[0]++;
+                    site.integrity().reset(struck);
+                    site.hit(struck.equals(one) ? other : one, 10);
+                }
+            });
+            int most = SpaceConfig.DAMAGE_MAX_CHAIN.get();
+            try (Logs logs = new Logs()) {
+                long start = System.nanoTime();
+                site.hit(one, 10);
+                EriniumSpace.LOGGER.info("[integrity] {} hits that answer each other: {} ms", most,
+                        (System.nanoTime() - start) / 1_000_000);
+                site.same(1 + most, broken[0], "shields broken by one hit and those it set off");
+                site.same(1, logs.said("damage.maxChain"), "times their number was said to be too great");
+                site.same(0, logs.said("damage.maxDepth"), "times the depth was said to be too great");
+            }
+        });
+    }
+
+    /** Une explosion qui touche deux cents choses les touche toutes. */
+    @GameTest(template = "empty", batch = "integrity_blast")
+    public static void aBlastReachesEverythingAroundIt(GameTestHelper helper) {
+        on(helper, "blast", site -> {
+            SpaceServer.get().restartSpatial();
+            List<Ref> mines = mines(site, 201);
+            site.listen(SpaceDestroyedEvent.class, event -> {
+                if (event.target().equals(mines.get(0))) {
+                    mines.stream().skip(1).forEach(mine -> site.hit(mine, 100));
+                }
+            });
+            site.hit(mines.get(0), 100);
+            site.same(0L, standing(site, mines), "mines left by a blast that reaches them all");
+        });
+    }
+
+    /** Chaque destruction apprise en entraîne une autre : aucune longueur n'emplit la pile. */
+    @GameTest(template = "empty", batch = "integrity_long_chain")
+    public static void aChainOfAThousandDestructionsGoesToItsEnd(GameTestHelper helper) {
+        on(helper, "long_chain", site -> {
+            SpaceServer.get().restartSpatial();
+            Settings.hold(SpaceConfig.DAMAGE_MAX_CHAIN, 0);
+            List<Ref> mines = mines(site, 1001);
+            List<Ref> told = new ArrayList<>();
+            site.listen(SpaceDestroyedEvent.class, event -> {
+                int next = mines.indexOf(event.target()) + 1;
+                if (next > 0) {
+                    told.add(event.target());
+                    if (next < mines.size()) {
+                        site.same(Status.DESTROYED, site.hit(mines.get(next), 100).status(), "the next one");
+                    }
+                }
+            });
+            try {
+                long start = System.nanoTime();
+                site.hit(mines.get(0), 100);
+                EriniumSpace.LOGGER.info("[integrity] 1000 destructions, each caused by the one before: {} ms",
+                        (System.nanoTime() - start) / 1_000_000);
+            } catch (StackOverflowError | LinkageError e) {
+                // Une classe qui ne se charge pas faute de pile en est une aussi.
+                helper.fail("the chain filled the stack after " + told.size() + " destructions: " + e.getClass().getSimpleName());
+            }
+            site.same(0L, standing(site, mines), "mines left");
+            site.same(mines, told, "what was told, in this order");
+        });
+    }
+
+    /** Ce qu'un écouteur entraîne se dit après ce qu'il est en train d'entendre : les suivants l'entendent d'abord. */
+    @GameTest(template = "empty", batch = "integrity_order")
+    public static void whatAnEventSetsOffIsToldAfterIt(GameTestHelper helper) {
+        on(helper, "order", site -> {
+            List<Ref> mines = mines(site, 3);
+            List<String> told = new ArrayList<>();
+            Consumer<String> listener = name -> {
+                site.listen(ComponentBrokenEvent.class, event -> {
+                    int mine = mines.indexOf(event.target());
+                    if (mine >= 0) {
+                        told.add(name + " broken " + mine);
+                    }
+                });
+                site.listen(SpaceDestroyedEvent.class, event -> {
+                    int mine = mines.indexOf(event.target());
+                    if (mine >= 0) {
+                        told.add(name + " destroyed " + mine);
+                    }
+                    if (name.equals("first") && mine == 0) {
+                        site.hit(mines.get(1), 100);
+                        site.batch(() -> site.hit(mines.get(2), 100));
+                    }
+                });
+            };
+            listener.accept("first");
+            listener.accept("second");
+            site.hit(mines.get(0), 100);
+            List<String> expected = new ArrayList<>();
+            for (int mine = 0; mine < 3; mine++) {
+                for (String what : List.of("broken", "destroyed")) {
+                    expected.addAll(List.of("first " + what + " " + mine, "second " + what + " " + mine));
+                }
+            }
+            site.same(expected, told, "what was told");
         });
     }
 
@@ -783,14 +904,14 @@ public final class IntegrityGameTests {
     }
 
     /**
-     * Au réglage de départ, chaque mine détruit la suivante au milieu de sa propre destruction : c'est la suite qui prend le
-     * plus de pile, et à 256 elle n'y tenait pas.
+     * Au réglage de départ, chaque mine détruit la suivante au milieu de sa propre destruction : c'est l'emboîtement qui
+     * prend le plus de pile, et à 256 il n'y tenait pas.
      */
     @GameTest(template = "empty", batch = "integrity_minefield")
     public static void aMinefieldBlowsUpUpToTheLimit(GameTestHelper helper) {
         on(helper, "minefield", site -> {
             SpaceServer.get().restartSpatial();
-            int most = SpaceConfig.DAMAGE_MAX_CHAIN.get();
+            int most = SpaceConfig.DAMAGE_MAX_DEPTH.get();
             site.check(most > 0, "no limit at all by default");
             List<Ref> mines = mines(site, most + 20);
             site.listen(ObjectRemoveEvent.class, event -> {
@@ -1193,7 +1314,7 @@ public final class IntegrityGameTests {
     // Les véhicules à corps
 
     /** Un véhicule de cent points dont le corps vient d'un mod, avec un équipier. */
-    private static final class Manned {
+    static final class Manned {
         final Site site;
         final UUID id;
         final Ref ref;
@@ -1383,7 +1504,7 @@ public final class IntegrityGameTests {
                 .thenExecute(site::close).thenSucceed();
     }
 
-    /** Une réparation abandonnée ne fait pas de corps ; refaite, elle en fait un, et un seul, qu'il dure ou non. */
+    /** Une réparation abandonnée ne fait pas de corps ; refaite, elle reprend celui qui dure, et refait l'image une fois. */
     @GameTest(template = "empty", batch = "integrity_batch_repair", timeoutTicks = 400)
     public static void aRepairGivenUpMakesNoBody(GameTestHelper helper) {
         Site site = new Site(helper, "batch_repair");
@@ -1404,16 +1525,18 @@ public final class IntegrityGameTests {
                         UUID id = ground.landAt(type, ids.size() * 4);
                         ids.add(id);
                         site.left.add(() -> ground.vessels.remove(id));
-                        repairInBatches(site, id);
+                        repairInBatches(site, id, type.equals(TestDeclarations.LASTING) ? 0 : 1);
                     }
                 }))
                 .thenIdle(5)
-                .thenExecute(site.step(() -> site.same(List.of(BodyCause.REPLACED, BodyCause.REPLACED), attached,
+                // Celui qui dure n'avait pas encore été dit : il est toujours neuf pour les mods.
+                .thenExecute(site.step(() -> site.same(List.of(BodyCause.CREATED, BodyCause.REPLACED), attached,
                         "the bodies that were told")))
                 .thenExecute(site::close).thenSucceed();
     }
 
-    private static void repairInBatches(Site site, UUID id) {
+    /** @param renewed combien de corps fait une réparation */
+    private static void repairInBatches(Site site, UUID id, long renewed) {
         VesselService vessels = site.space.vessels();
         Runnable embodied = () -> site.check(!vessels.get(id).orElseThrow().wrecked() && vessels.bodyOf(id).isPresent(),
                 "no body");
@@ -1425,7 +1548,7 @@ public final class IntegrityGameTests {
         site.check(vessels.bodyOf(id).isEmpty(), "a wreck has a body");
         vessels.repair(id);
         embodied.run();
-        site.same(2L, made(id), "bodies made");
+        site.same(1 + renewed, made(id), "bodies made");
         TestDrone image = TestDrone.CRAFTS.get(id);
         // Détruit et réparé dans le même lot, deux fois.
         site.batch(() -> {
@@ -1433,10 +1556,10 @@ public final class IntegrityGameTests {
                 vessels.wreck(id);
                 vessels.repair(id);
             }
-            site.same(2L, made(id), "bodies made before the batch is done");
+            site.same(1 + renewed, made(id), "bodies made before the batch is done");
         });
         embodied.run();
-        site.same(3L, made(id), "bodies made by a batch that repairs twice");
+        site.same(1 + 2 * renewed, made(id), "bodies made by a batch that repairs twice");
         site.check(image == null || !image.valid() && TestDrone.CRAFTS.get(id).valid(), "the image before it is still there");
     }
 
@@ -1747,6 +1870,66 @@ public final class IntegrityGameTests {
             site.space.setTime(start + 1005);
             site.near(15, site.points(target, "hull"), "five seconds later");
         });
+    }
+
+    /** Un bouclier ôté du plan pendant une heure : il ne s'y recharge pas, et reprend d'où il en était. */
+    @GameTest(template = "empty", batch = "integrity_recharge_out")
+    public static void aComponentOutOfThePlanDoesNotRecharge(GameTestHelper helper) {
+        on(helper, "recharge_out", site -> {
+            site.stopTime();
+            double start = site.space.time();
+            Ref target = site.object(0, 0, 0);
+            site.dress(target, shielded(100, 2));
+            site.hit(target, 100, "shield");
+            site.space.setTime(start + 15);
+            site.dress(target, plain(100));
+            site.space.setTime(start + 3600);
+            site.dress(target, shielded(100, 2));
+            site.near(20, site.points(target, "shield"), "a shield taken off for an hour");
+            site.space.setTime(start + 3605);
+            site.near(30, site.points(target, "shield"), "five seconds after it was put back");
+        });
+    }
+
+    /**
+     * Un plan changé pendant que le serveur était arrêté compte du redémarrage, que quelqu'un lise les points ou non : plus
+     * de choses abîmées qu'un tick n'en relit. Un lot abandonné remet la chose dans la file.
+     */
+    @GameTest(template = "empty", batch = "integrity_plan_restart", timeoutTicks = 200)
+    public static void aPlanChangedByAnUpdateCountsFromTheStart(GameTestHelper helper) {
+        Site site = new Site(helper, "plan_restart");
+        List<Ref> targets = new ArrayList<>();
+        helper.startSequence()
+                .thenExecute(site.step(() -> {
+                    site.stopTime();
+                    for (int i = 0; i < 300; i++) {
+                        targets.add(site.object(i * 10, 0, 0));
+                        site.dress(targets.get(i), plain(500));
+                        site.hit(targets.get(i), 490);
+                    }
+                    site.space.setTime(site.space.time() + 1000);
+                    // Sans le dire à personne : le mod a été mis à jour.
+                    targets.forEach(target -> PROFILES.put(target, PhysicalProfile.builder().integrity(mending(500)).build()));
+                    SpaceServer.get().restartSpatial();
+                    SpaceServer.get().restartIntegrity();
+                }))
+                .thenIdle(4)
+                .thenExecute(site.step(() -> {
+                    site.space.setTime(site.space.time() + 5);
+                    for (Ref target : targets) {
+                        site.near(15, site.points(target, "hull"), "five seconds after the start");
+                    }
+                    Ref target = targets.get(0);
+                    site.dress(target, plain(500));
+                    // Une heure donnée fait relire la file : ici dans un lot qu'on abandonne.
+                    site.givingUp(() -> site.space.setTime(site.space.time()));
+                }))
+                .thenIdle(4)
+                .thenExecute(site.step(() -> {
+                    site.space.setTime(site.space.time() + 100);
+                    site.near(15, site.points(targets.get(0), "hull"), "a hull out of its workshop for a hundred seconds");
+                }))
+                .thenExecute(site::close).thenSucceed();
     }
 
     /** Un maximum qui change après une recharge : c'est la part d'aujourd'hui qui est gardée, pas celle du dernier coup. */

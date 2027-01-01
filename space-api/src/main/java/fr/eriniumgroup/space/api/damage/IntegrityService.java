@@ -25,9 +25,13 @@ public interface IntegrityService {
      * {@link SpaceDestroyedEvent}. Inside a batch of writes, as for the hits of a meeting, {@link ComponentBrokenEvent} and
      * {@link SpaceDestroyedEvent} both wait for the end of the batch: the first one then comes after the destruction.
      *
-     * <p>May be called from any of those rules and listeners. One hit sets off {@code damage.maxChain} others at most. If a mod
-     * stops the destruction half way (a refused removal), it is given up as if it had been cancelled: the crew and the body of
-     * a vessel have not moved.
+     * <p>May be called from any of those rules and listeners. {@link ComponentBrokenEvent} and {@link SpaceDestroyedEvent} are
+     * told one after the other, in the order of the facts: for a hit given by a listener of one of them, they come once every
+     * listener has heard the current one, so after that hit has returned. A chain built on them may be of any length. One hit
+     * sets off {@code damage.maxChain} others at most, and {@code damage.maxDepth} go on inside one another.
+     *
+     * <p>If a mod stops the destruction half way (a refused removal), it is given up as if it had been cancelled: the crew and
+     * the body of a vessel have not moved.
      *
      * @param request the hit
      * @return what became of it; never an exception for a thing that does not exist, has no points or is going away

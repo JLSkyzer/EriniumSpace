@@ -355,6 +355,14 @@ class FleetTest {
     }
 
     @Test
+    void theBodyOfARemovedWreckIsLeftAlone() throws IOException {
+        Fleet fleet = new Fleet(store(), rules(0));
+        FleetVessel wreck = fleet.add(ship(ALICE, parked()).withBody(link(true)), -1);
+        fleet.remove(wreck.id());
+        assertFalse(fleet.abandoned(link(true).key()), "the craft of a removed wreck is one to remove");
+    }
+
+    @Test
     void aReplacedBodyIsRememberedApartFromAbandonedOnes() throws IOException {
         CachedStore store = store();
         Fleet fleet = new Fleet(store, rules(0));

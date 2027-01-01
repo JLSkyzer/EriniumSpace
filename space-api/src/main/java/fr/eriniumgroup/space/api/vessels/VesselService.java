@@ -301,26 +301,33 @@ public interface VesselService {
     Vessel retype(UUID id, Id type);
 
     /**
-     * {@return le véhicule, dont le corps détruit ou introuvable est remplacé : il recevra un corps neuf à sa place ;
-     * inchangé s'il n'est ni une épave ni sans corps ({@link Vessel#bodyMissing})} Ne coûte rien et ne vérifie aucun
-     * droit. L'ancien corps, s'il reparaît, est immobilisé, jamais retiré.
+     * {@return le véhicule, qui n'est plus une épave ; inchangé s'il n'en est pas une et que son corps n'est pas introuvable
+     * ({@link Vessel#bodyMissing})} Ne coûte rien et ne vérifie aucun droit.
+     *
+     * <p>Une épave reprend le corps qui dure qu'elle avait laissé dans le monde, avec ses blocs et sa cargaison : tout de suite
+     * s'il est chargé, sinon quand il le sera. Le véhicule est alors là où est ce corps, que quelqu'un a pu mener ailleurs, et
+     * ceux qui y sont assis sont jugés comme s'ils y montaient : de l'équipage s'ils en ont le droit, relevés sinon. Il reçoit
+     * un corps neuf si le sien est détruit, n'était pas de ceux qui durent, a été pris par un autre véhicule, ou ne se retrouve
+     * pas à sa dernière place.
+     *
+     * <p>Un corps introuvable est remplacé par un neuf. L'ancien, s'il reparaît, est immobilisé, jamais retiré.
      *
      * <p>S'il a des points ({@code IntegrityService}), ses composants vitaux qui n'en avaient plus les retrouvent tous :
      * sans cela, le premier coup en referait une épave. Les autres restent comme ils sont.
      *
-     * <p>Dans un lot d'écritures, le corps neuf n'est fait que lorsque le lot est acquis, et un seul même si le véhicule y est
-     * réparé plusieurs fois.
+     * <p>Dans un lot d'écritures, le corps n'est repris ou fait que lorsque le lot est acquis, et un seul même si le véhicule y
+     * est réparé plusieurs fois.
      *
      * @param id le véhicule
      */
     Vessel repair(UUID id);
 
     /**
-     * Déclare un véhicule détruit : il devient une épave, son équipage le quitte, et il ne reçoit plus de corps jusqu'à
-     * {@link #repair}. C'est ce que le fournisseur de corps d'un mod appelle quand le sien est détruit, et ce que fait le
-     * moteur d'un véhicule dont les composants vitaux n'ont plus de points. Un corps qui dure reste dans le monde, rendu à
-     * lui-même avec ses blocs et sa cargaison ; un autre disparaît. Un véhicule sans corps devient une épave aussi. Sans effet
-     * s'il en est déjà une.
+     * Déclare un véhicule perdu : il devient une épave, son équipage le quitte, et il n'a plus de corps jusqu'à
+     * {@link #repair}. C'est ce que fait le moteur d'un véhicule dont les composants vitaux n'ont plus de points. Un corps qui
+     * dure reste dans le monde avec ses blocs et sa cargaison, rendu à lui-même : le moteur ne le tient ni ne le mène plus, et
+     * n'importe qui peut s'y asseoir. Un autre disparaît. Un véhicule sans corps devient une épave aussi. Sans effet s'il en est
+     * déjà une.
      *
      * <p>En route, son trajet s'arrête là : il dérive d'où il en est, et n'arrive pas ({@code VesselArriveEvent}).
      *
@@ -330,6 +337,16 @@ public interface VesselService {
      * @return le véhicule
      */
     Vessel wreck(UUID id);
+
+    /**
+     * Comme {@link #wreck}, d'un véhicule dont le corps n'est plus : le fournisseur de corps d'un mod l'appelle quand le sien
+     * est détruit, et le moteur pour ceux d'AxionEngine. {@link #repair} en fait alors un neuf, sans chercher l'ancien. Vaut
+     * aussi pour le corps qu'une épave avait laissé dans le monde.
+     *
+     * @param id le véhicule
+     * @return le véhicule
+     */
+    Vessel bodyDestroyed(UUID id);
 
     /**
      * {@return le résultat de l'amarrage des deux véhicules par leurs corps} Ne vérifie aucun droit.
@@ -431,8 +448,9 @@ public interface VesselService {
     List<BodyLink> links(UUID vessel);
 
     /**
-     * Retire un véhicule. L'équipage descend d'abord. Sans effet s'il n'existe pas. Dans un lot d'écritures, l'équipage ne
-     * descend et le corps ne s'en va que lorsque le lot est acquis.
+     * Retire un véhicule et son corps. L'équipage descend d'abord. Le corps qu'une épave avait laissé dans le monde y reste :
+     * il n'est plus à elle. Sans effet s'il n'existe pas. Dans un lot d'écritures, l'équipage ne descend et le corps ne s'en va
+     * que lorsque le lot est acquis.
      *
      * @param id le véhicule
      */

@@ -49,7 +49,7 @@ public interface Vessel {
 
     /**
      * {@return ce que son corps qui dure a dit de lui ({@link VesselBody#key}) ; vide s'il n'en a pas ou qu'il n'en dit
-     * rien}
+     * rien} Pour une épave, celui qu'elle a laissé dans le monde et que sa réparation reprendra.
      */
     default Optional<UUID> bodyKey() {
         return Optional.empty();

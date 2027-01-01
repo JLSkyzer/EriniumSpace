@@ -7,9 +7,9 @@ import java.util.Objects;
 public final class BodyCause {
     /** Un corps neuf, fait pour ce véhicule. */
     public static final BodyCause CREATED = engine("created");
-    /** Son corps qui dure, retrouvé : chunk rechargé, redémarrage, corps reparu. */
+    /** Son corps qui dure, retrouvé : chunk rechargé, redémarrage, corps reparu, épave réparée qui reprend le sien. */
     public static final BodyCause LOADED = engine("loaded");
-    /** Un corps neuf, à la place d'un corps détruit ou introuvable : {@code VesselService.repair}. */
+    /** Un corps neuf, à la place d'un corps détruit, effacé ou introuvable : {@code VesselService.repair}. */
     public static final BodyCause REPLACED = engine("replaced");
 
     private final Id id;

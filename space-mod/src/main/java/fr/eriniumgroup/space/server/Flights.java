@@ -19,6 +19,7 @@ import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.fleet.Embodiment;
 import fr.eriniumgroup.space.core.fleet.FleetVessel;
 import fr.eriniumgroup.space.core.flight.FlightGrid;
 import fr.eriniumgroup.space.api.layouts.FlightArrangement;
@@ -30,6 +31,7 @@ import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.vessels.CrewMember;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -343,18 +345,26 @@ final class Flights {
         });
     }
 
-    /** Une case de la zone qu'aucun véhicule n'occupe ni ne va occuper. */
+    /** Une case de la zone qu'aucun véhicule n'occupe ni ne va occuper, ni l'engin qu'une épave y a laissé. */
     FlightGrid.Cell freeCell(FlightZone zone) {
         Set<FlightGrid.Cell> used = new HashSet<>();
         for (FleetVessel vessel : space.vessels().records()) {
-            WorldPos at = vessel.state() instanceof VesselState.Flying state ? state.at()
-                    : vessel.bodyLink().map(link -> link.at()).orElse(null);
-            if (at != null && at.dimension().equals(zone.dimension())) {
-                used.add(FlightGrid.at(zone, at.position()));
+            WorldPos flying = vessel.state() instanceof VesselState.Flying state ? state.at() : null;
+            WorldPos body = vessel.bodyLink().map(Embodiment::at).orElse(null);
+            for (WorldPos at : Arrays.asList(flying, body)) {
+                if (at != null && at.dimension().equals(zone.dimension())) {
+                    used.add(FlightGrid.at(zone, at.position()));
+                }
             }
         }
         space.passages().heading(zone.dimension()).forEach(at -> used.add(FlightGrid.at(zone, at)));
+        space.vessels().travelPlaces(zone.dimension()).forEach(at -> used.add(FlightGrid.at(zone, at)));
         return FlightGrid.free(used);
+    }
+
+    /** Le moteur ne mène plus ce corps : s'il le reprend, il le voit pour la première fois. */
+    void letGo(UUID vessel) {
+        seen.remove(vessel);
     }
 
     /** Ce véhicule vient de partir en vol : ses chunks sont tenus le temps qu'il reçoive un corps. */
