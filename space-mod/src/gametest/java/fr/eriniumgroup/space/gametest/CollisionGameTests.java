@@ -3159,6 +3159,9 @@ public final class CollisionGameTests {
         Vec3d[] carried = new Vec3d[4];
         helper.startSequence().thenIdle(3)
                 .thenExecute(air.step(() -> {
+                    // Garé, il tourne autour de son quai : visé d'où il était il y a trois ticks, il serait touché de côté.
+                    Vec3d now = air.at(parked);
+                    air.space.objects().move(id(shots.get(0)), air.fixed(now.x() - 1000, now.y(), now.z()));
                     for (int i = 0; i < 4; i++) {
                         carried[i] = air.velocity(targets.get(i));
                         Vec3d to = carried[i].plus(new Vec3d(20_000, 0, 0));
