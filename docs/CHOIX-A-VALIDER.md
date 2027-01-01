@@ -29,3 +29,6 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 92 | Quand personne ne peut voir une chose, le moteur ne la regarde qu'une fois par seconde (réglable) : un choc y est dit un peu plus tard, mais avec sa vraie heure, et rien n'est oublié | la regarder à chaque tick, partout |
 | 93 | Quand un mod déplace lui-même une chose, le moteur devine d'après sa vitesse si c'est un trajet ou un saut ; le mod peut le dire lui-même | tout déplacement écrit par un mod est un saut |
 | 94 | Un fichier de données abîmé est mis de côté et signalé au journal, puis dans `/space check` tant que sa copie `.corrupt-*` n'a pas été retirée | garder l'avertissement jusqu'à ce qu'un administrateur le coche |
+| 95 | Un véhicule sans corps dans un monde, ou en voyage, peut être détruit : il devient une épave, son trajet s'arrête là où il est, et un mod peut encore la déplacer | qu'il reste intouchable tant qu'il n'a pas de corps dans un monde |
+| 96 | Un coup peut en entraîner d'autres, 256 au plus (`damage.maxChain`, `0` = sans limite) : au-delà ils sont refusés et le journal le dit | aucune limite au départ : deux mods qui se ripostent sans fin arrêteraient le serveur |
+| 97 | Une protection qui n'arrête que certaines sortes de dégâts est ignorée par les autres, sauf si on la vise | qu'elle encaisse aussi les autres, à son tour |
