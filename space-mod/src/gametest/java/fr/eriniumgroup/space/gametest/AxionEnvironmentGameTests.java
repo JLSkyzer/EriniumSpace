@@ -43,6 +43,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
@@ -1375,20 +1376,32 @@ public final class AxionEnvironmentGameTests {
             drones.add(sky.craft(TestDrone.TYPE));
         }
         long[] before = new long[3];
-        helper.startSequence()
-                .thenExecute(world.step(() -> {
-                    for (int i = 0; i < 10; i++) {
-                        sky.fly(piloted.get(i), new Vec3d(i * 200, 13_000, 0));
-                        sky.fly(frozen.get(i), new Vec3d(i * 200, 13_000, 200));
-                        sky.fly(drones.get(i), new Vec3d(i * 200, 13_000, 400));
-                    }
-                }))
-                .thenWaitUntil(() -> {
-                    piloted.forEach(sky::ready);
-                    frozen.forEach(sky::ready);
-                    drones.forEach(one -> helper.assertTrue(world.space.vessels().bodyOf(one).isPresent(), "no drone"));
-                })
-                .thenExecute(world.step(() -> {
+        GameTestSequence steps = helper.startSequence();
+        // Trois par trois, chaque fois que les précédents ont rejoint la case du premier. Un véhicule qui part en vol reçoit
+        // une case à lui et y tient 31 x 31 chunks, d'un monde haut de 2416 blocs : trente à la fois en tenaient 28 830,
+        // 2,4 Gio avant même les joueurs, et la passe complète en mourait.
+        for (int i = 0; i < 10; i++) {
+            List<UUID> three = List.of(piloted.get(i), frozen.get(i), drones.get(i));
+            int flown = i + 1;
+            int east = i * 40;
+            steps.thenExecute(world.step(() -> {
+                        for (int j = 0; j < 3; j++) {
+                            sky.fly(three.get(j), new Vec3d(east, 13_000, j * 40));
+                        }
+                    }))
+                    .thenWaitUntil(() -> {
+                        sky.ready(three.get(0));
+                        sky.ready(three.get(1));
+                        helper.assertTrue(world.space.vessels().bodyOf(three.get(2)).isPresent(), "no drone");
+                        three.forEach(one -> helper.assertTrue(sky.origin(one).equals(sky.origin(piloted.get(0))),
+                                "not in the cell of the others yet"));
+                    })
+                    .thenExecute(world.step(() -> {
+                        sky.unforce();
+                        List.of(piloted, frozen, drones).forEach(kind -> kind.subList(0, flown).forEach(sky::force));
+                    }));
+        }
+        steps.thenExecute(world.step(() -> {
                     piloted.forEach(one -> sky.pilot(one, GameType.CREATIVE));
                     frozen.forEach(one -> sky.body(one).hold(new Id(EriniumSpace.ID, "test_cost")));
                 }))
