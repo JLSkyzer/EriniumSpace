@@ -76,7 +76,7 @@ final class Chunks {
         }
     }
 
-    private static Object read(Class<?> type, Object from, String name) throws ReflectiveOperationException {
+    static Object read(Class<?> type, Object from, String name) throws ReflectiveOperationException {
         Field field = type.getDeclaredField(name);
         field.setAccessible(true);
         return field.get(from);

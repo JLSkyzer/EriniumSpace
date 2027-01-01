@@ -27,6 +27,8 @@ import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import fr.eriniumgroup.space.api.surfaces.SurfaceLifecycle;
 import fr.eriniumgroup.space.api.vessels.Vessel;
+import fr.eriniumgroup.space.gametest.Logs;
+import fr.eriniumgroup.space.gametest.Rescue;
 import fr.eriniumgroup.space.gametest.Settings;
 import fr.eriniumgroup.space.gametest.TestPlayers;
 import java.lang.reflect.Method;
@@ -50,6 +52,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.common.MinecraftForge;
@@ -417,6 +420,70 @@ public final class SurfaceReviewGameTests {
                     Settings.reset();
                 }))
                 .thenIdle(3)
+                .thenSucceed();
+    }
+
+    /**
+     * Un monde oisif qui ne se ferme pas (une entité que Minecraft ne sait pas écrire) laisse partir le suivant, et n'est pas
+     * redemandé à chaque regard : seulement après une autre période d'oisiveté.
+     */
+    @GameTest(template = "empty", batch = "surfReviewUnsavable", timeoutTicks = 2400)
+    public static void anIdleWorldThatCannotCloseLetsTheNextOneGo(GameTestHelper helper) {
+        SpaceService service = service(helper);
+        MinecraftServer server = server(helper);
+        CompletableFuture<ServerLevel>[] made = new CompletableFuture[3];
+        ArmorStand[] stuck = new ArmorStand[1];
+        Rescue[] rescue = new Rescue[1];
+        Logs[] logs = new Logs[1];
+        GameTestSequence sequence = start(helper, () -> {
+            Settings.hold(SpaceConfig.MAX_LOADED, (int) SpaceServer.get().dimensions().loadedCount() + 2);
+            Settings.hold(SpaceConfig.SURFACE_EVICT_GRACE_SECONDS, 0);
+        })
+                .thenExecute(guard(() -> {
+                    service.bodies().put(List.of(body("un_a"), body("un_b"), body("un_c")));
+                    made[0] = service.surfaces().prepare(rock("un_a"), Surface.MAIN);
+                    made[1] = service.surfaces().prepare(rock("un_b"), Surface.MAIN);
+                }))
+                .thenWaitUntil(guard(() -> {
+                    done(made[0], "the first preparation");
+                    done(made[1], "the second preparation");
+                }))
+                .thenExecute(guard(() -> {
+                    ChunkPos far = new ChunkPos(1000, 1000);
+                    stuck[0] = Rescue.strand(get(made[0]), far);
+                    rescue[0] = new Rescue(get(made[0]), far);
+                }))
+                .thenIdle(30)
+                // Oisifs depuis le même tic : c'est a, le premier par son nom, que le moteur choisit d'abord.
+                .thenExecute(guard(() -> made[2] = service.surfaces().prepare(rock("un_c"), Surface.MAIN)))
+                .thenWaitUntil(guard(() -> done(made[2], "the third preparation")))
+                .thenExecute(guard(() -> {
+                    check(!rescue[0].needed(), "the server was stuck in the saving of the world");
+                    check(server.getLevel(key("un_c")) == get(made[2]), "the new world is not the server's");
+                    check(server.getLevel(key("un_a")) != null, "the world was closed over an entity it could not write");
+                    check(server.getLevel(key("un_b")) == null, "the next idle world was not unloaded");
+                    logs[0] = new Logs();
+                }));
+        change(sequence, () -> {
+            Settings.hold(SpaceConfig.SURFACE_WATCH_TICKS, 1);
+            Settings.hold(SpaceConfig.UNLOAD_IDLE_SECONDS, 5);
+        })
+                .thenIdle(350)
+                .thenExecute(guard(() -> {
+                    logs[0].close();
+                    int said = logs[0].said(world("un_a") + " stays loaded");
+                    check(said >= 1 && said <= 4, "asked to close " + said + " time(s) in 350 ticks, every 100 at most");
+                    stuck[0].discard();
+                    clean(service, "un_a");
+                    clean(service, "un_b");
+                    clean(service, "un_c");
+                    Settings.reset();
+                }))
+                .thenIdle(3)
+                .thenExecute(guard(() -> {
+                    check(!rescue[0].needed(), "the server was stuck in the saving of the world");
+                    rescue[0].close();
+                }))
                 .thenSucceed();
     }
 

@@ -952,7 +952,7 @@ public final class SpaceCommands {
         ResourceKey<Level> key = worldKey(context);
         answer(context, space.dimensions().unload(key), done -> done
                 ? Say.of("world.unloaded", "World %1$s is unloaded", key.location())
-                : Say.of("world.stays", "World %1$s stays: a player or a craft is in it, or it is not a created world",
+                : Say.of("world.stays", "World %1$s stays: the log of the server says what keeps it, or it is not a created world",
                         key.location()));
         return 1;
     }

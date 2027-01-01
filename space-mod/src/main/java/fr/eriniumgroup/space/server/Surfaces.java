@@ -724,6 +724,9 @@ final class Surfaces implements SurfaceService {
                 unloadLater(dimension, level).thenAccept(done -> {
                     if (Boolean.TRUE.equals(done)) {
                         lastBusy.remove(dimension);
+                    } else {
+                        // Quelque chose le retient, le journal dit quoi : on y revient après une autre période, pas à chaque regard.
+                        lastBusy.put(dimension, (long) server.getTickCount());
                     }
                 });
             }
@@ -780,7 +783,9 @@ final class Surfaces implements SurfaceService {
             EriniumSpace.LOGGER.warn("Space surfaces: world {} could not be unloaded to make room: {}", dimension,
                     e.getMessage());
         }
-        return false;
+        // Celui-là ne part pas : compté comme occupé, il laisse la place au suivant.
+        lastBusy.put(dimension, now);
+        return makeRoom();
     }
 
     /**

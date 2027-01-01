@@ -121,7 +121,7 @@
   "eriniumspace.command.world.loaded": "Le monde %1$s est chargé",
   "eriniumspace.command.world.nothing_to_load": "Aucun monde %1$s à charger",
   "eriniumspace.command.world.unloaded": "Le monde %1$s est déchargé",
-  "eriniumspace.command.world.stays": "Le monde %1$s reste : un joueur ou un engin s'y trouve, ou ce n'est pas un monde créé en jeu",
+  "eriniumspace.command.world.stays": "Le monde %1$s reste : le journal du serveur dit ce qui le retient, ou ce n'est pas un monde créé en jeu",
   "eriniumspace.command.world.removed": "Le monde %1$s est retiré ; son dossier est mis de côté sous eriniumspace/removed",
   "eriniumspace.command.world.nothing_to_remove": "Aucun monde créé %1$s à retirer",
   "eriniumspace.command.surface.world": "Le monde de %1$s %2$s est %3$s",

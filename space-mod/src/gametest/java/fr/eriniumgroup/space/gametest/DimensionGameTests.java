@@ -44,6 +44,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -53,6 +54,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -1516,6 +1518,126 @@ public final class DimensionGameTests {
                     service.dimensions().remove(key);
                 }))
                 .thenIdle(3)
+                .thenSucceed();
+    }
+
+    /** Le morceau, loin du point d'apparition, dont ces essais abîment les entités. */
+    private static final ChunkPos FAR = new ChunkPos(40, 40);
+
+    /** Un monde où une entité se trouve là où celles que le disque garde ne se lisent plus. */
+    private static final class Unread {
+        private ServerLevel level;
+        private UUID stored;
+        private ArmorStand present;
+        private StoredChunk damaged;
+        private Rescue rescue;
+        private CompletableFuture<Boolean> asked;
+    }
+
+    private static GameTestSequence unread(GameTestHelper helper, ResourceKey<Level> key, Unread made) {
+        CompletableFuture<ServerLevel> created = service(helper).dimensions().create(key, sky(helper), 70L);
+        CompletableFuture<?>[] written = new CompletableFuture<?>[1];
+        return helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenExecute(guard(() -> {
+                    made.level = get(created);
+                    made.level.setChunkForced(FAR.x, FAR.z, true);
+                }))
+                .thenWaitUntil(guard(() -> check(helper, made.level.areEntitiesLoaded(FAR.toLong()), "not read yet")))
+                .thenExecute(guard(() -> {
+                    made.stored = stand(made.level, 100).getUUID();
+                    made.level.setChunkForced(FAR.x, FAR.z, false);
+                }))
+                .thenWaitUntil(guard(() -> check(helper, StoredChunk.gone(made.level, FAR), "still loaded")))
+                .thenExecute(guard(() -> written[0] = StoredChunk.written(made.level)))
+                .thenWaitUntil(guard(() -> done(helper, written[0], "the writing")))
+                .thenExecute(guard(() -> {
+                    made.damaged = StoredChunk.damage(made.level, StoredChunk.ENTITIES, FAR);
+                    made.level.setChunkForced(FAR.x, FAR.z, true);
+                }))
+                .thenWaitUntil(guard(() -> check(helper, Chunks.loaded(made.level, FAR), "not loaded again")))
+                .thenIdle(40)
+                .thenExecute(guard(() -> {
+                    check(helper, !made.level.areEntitiesLoaded(FAR.toLong()), "the damaged entities were read");
+                    made.present = stand(made.level, 110);
+                    made.rescue = new Rescue(made.level, FAR);
+                }));
+    }
+
+    private static ArmorStand stand(ServerLevel level, int y) {
+        ArmorStand stand = new ArmorStand(level, FAR.getMiddleBlockX() + 0.5, y, FAR.getMiddleBlockZ() + 0.5);
+        stand.setNoGravity(true);
+        level.addFreshEntity(stand);
+        return stand;
+    }
+
+    /**
+     * Minecraft n'écrit jamais un morceau dont les entités du disque ne se lisent pas, et sa sauvegarde complète l'attend sans
+     * fin dès qu'une entité y est en mémoire. Le monde reste donc ouvert, l'entité avec lui ; le fichier remis, il se ferme et
+     * revient avec les deux.
+     */
+    @GameTest(template = "empty", batch = "dimUnread", timeoutTicks = 12_000)
+    public static void aWorldWithAnEntityMinecraftCannotWriteStaysOpen(GameTestHelper helper) {
+        ResourceKey<Level> key = key("unread");
+        DimensionService dimensions = service(helper).dimensions();
+        Unread made = new Unread();
+        Logs logs = new Logs();
+        CompletableFuture<Optional<ServerLevel>>[] reopened = new CompletableFuture[1];
+        unread(helper, key, made)
+                .thenExecute(guard(() -> made.asked = dimensions.unload(key)))
+                .thenWaitUntil(guard(() -> done(helper, made.asked, "the unloading")))
+                .thenExecute(guard(() -> {
+                    check(helper, !made.rescue.needed(), "the server was stuck in the saving of the world for "
+                            + Rescue.SECONDS + " s, and would have stayed there");
+                    check(helper, !get(made.asked) && server(helper).getLevel(key) == made.level && !made.present.isRemoved(),
+                            "the world was closed over an entity it could not write");
+                    int said = logs.said(key.location() + " stays loaded");
+                    check(helper, said == 1 && logs.said(made.present.getUUID().toString()) == 1, "the log said it " + said
+                            + " time(s)");
+                    made.damaged.restore();
+                    made.asked = dimensions.unload(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, made.asked, "the second unloading")))
+                .thenExecute(guard(() -> {
+                    check(helper, !made.rescue.needed(), "the server was stuck in the saving of the world");
+                    check(helper, get(made.asked), "still open once the file was put back");
+                    made.rescue.close();
+                    logs.close();
+                    reopened[0] = dimensions.load(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, reopened[0], "the opening")))
+                .thenExecute(guard(() -> made.level = need(get(reopened[0]), "world")))
+                .thenWaitUntil(guard(() -> check(helper, made.level.areEntitiesLoaded(FAR.toLong()), "not read back")))
+                .thenExecute(guard(() -> {
+                    check(helper, made.level.getEntity(made.stored) != null, "the entity of the file is lost");
+                    check(helper, made.level.getEntity(made.present.getUUID()) != null, "the entity that was there is lost");
+                    made.asked = dimensions.remove(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, made.asked, "the removal")))
+                .thenSucceed();
+    }
+
+    /** Un monde qu'on retire part même ainsi : le journal dit qui manque à son dossier, où le fichier abîmé reste tel quel. */
+    @GameTest(template = "empty", batch = "dimUnreadRemoved", timeoutTicks = 12_000)
+    public static void aWorldWithAnEntityMinecraftCannotWriteIsRemoved(GameTestHelper helper) {
+        ResourceKey<Level> key = key("unread_removed");
+        MinecraftServer server = server(helper);
+        Unread made = new Unread();
+        Logs logs = new Logs();
+        unread(helper, key, made)
+                .thenExecute(guard(() -> made.asked = service(helper).dimensions().remove(key)))
+                .thenWaitUntil(guard(() -> done(helper, made.asked, "the removal")))
+                .thenExecute(guard(() -> {
+                    check(helper, !made.rescue.needed(), "the server was stuck in the saving of the world for "
+                            + Rescue.SECONDS + " s, and would have stayed there");
+                    check(helper, get(made.asked) && server.getLevel(key) == null, "the world is still there");
+                    made.rescue.close();
+                    check(helper, logs.said(made.present.getUUID().toString()) == 1, "the log does not say who was left out");
+                    logs.close();
+                    Path removed = server.getWorldPath(LevelResource.ROOT).resolve(record(key).aside());
+                    check(helper, made.damaged.stillDamaged(removed.resolve(folderOf(server, key).relativize(made.damaged.file()))),
+                            "the damaged file was written over");
+                }))
                 .thenSucceed();
     }
 

@@ -233,12 +233,14 @@ public final class ServiceGameTests {
     @GameTest(template = "empty", batch = "damaged_data")
     public static void aDamagedFileIsSaidAndStaysInTheCheck(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
-        Path table = server.getWorldPath(new LevelResource("eriniumspace")).resolve("data").resolve("t_test_damaged");
+        // Une table neuve à chaque passage : ce qui a été lu une fois reste en mémoire, même retiré du disque.
+        String name = "test_damaged_" + Long.toHexString(System.nanoTime());
+        Path table = server.getWorldPath(new LevelResource("eriniumspace")).resolve("data").resolve("t_" + name);
         DockingGameTests.Said check = new DockingGameTests.Said(server, 4);
         try (Logs logs = new Logs()) {
             write(table.resolve("s_all.esr"), "not a shard at all");
             // Une lecture ordinaire d'abord : le contrôle, lui, relit tout.
-            SpaceServer.get().simulation().store().readShard("test_damaged", "all");
+            SpaceServer.get().simulation().store().readShard(name, "all");
             helper.assertTrue(logs.said(".corrupt-") == 1, "an ordinary read said it " + logs.said(".corrupt-") + " time(s)");
             check.run("space check");
             check.run("space check");
@@ -247,14 +249,14 @@ public final class ServiceGameTests {
                 aside = files.toList();
             }
             helper.assertTrue(aside.size() == 1, "set aside: " + aside);
-            String name = aside.get(0).getFileName().toString();
-            helper.assertTrue(logs.said(name) == 1, "said " + logs.said(name) + " time(s) in the log");
-            helper.assertTrue(check.said.stream().filter(line -> line.contains(name)).count() == 2
+            String file = aside.get(0).getFileName().toString();
+            helper.assertTrue(logs.said(file) == 1, "said " + logs.said(file) + " time(s) in the log");
+            helper.assertTrue(check.said.stream().filter(line -> line.contains(file)).count() == 2
                     && check.said.stream().noneMatch(line -> line.contains("no problem found")), "checked: " + check.said);
             Files.delete(aside.get(0));
             check.said.clear();
             check.run("space check");
-            helper.assertTrue(!check.said.isEmpty() && check.said.stream().noneMatch(line -> line.contains(name)),
+            helper.assertTrue(!check.said.isEmpty() && check.said.stream().noneMatch(line -> line.contains(file)),
                     "checked once it is removed: " + check.said);
         } catch (IOException e) {
             throw new UncheckedIOException(e);

@@ -77,8 +77,8 @@ Every other setting is the same for the whole server.
 | `regions.eraseNanosPerTick` | `2000000` | Nanoseconds of each server tick to empty the parcels of removed regions, one parcel at a time, the smallest first. What does not fit waits for the next tick, and at least one chunk is looked at per tick. `0`: no limit of time: a whole parcel is looked at in one tick. One of several cells covers what lies between them too: with cells of 512 blocks every 4,096 (as in the example), 1,024 chunks for one cell, 83,000 for 2 x 2, 157,000 for 3 x 2, 5.5 million for 10 x 10 and 261 million for 64 x 64, at 34 to 140 microseconds each (measured on one machine over 35 parcels of one cell, the least where almost nothing had been written). Such a tick thus lasts about 3 seconds at best for 2 x 2, 3 minutes for 10 x 10; a dedicated server stops itself after `max-tick-time` (60 s by default) and would start the same parcel again. Only for a server whose regions have one cell |
 | `regions.eraseChunksPerTick` | `2` | Chunks emptied per tick, at most. `0`: no limit but `regions.eraseNanosPerTick` |
 | `regions.eraseChunksHeld` | `32` | Chunks held loaded at once while Minecraft reads their entities, at most. `0`: no limit: every chunk of the parcel somebody has been in may be loaded at once |
-| `regions.eraseWaitSeconds` | `120` | Seconds (of 20 server ticks, not of the universe) a parcel may wait for chunks that do not come, nothing else moving in it, before it is set aside: most often, a damaged file of the world. The parcels behind it then go on. One set aside is given to nobody; the log says once which, where, which chunk and what can be done, and `/space check` names it as long as it lasts. `0`: wait for ever, and every other parcel waits too. A starting value, not measured |
-| `regions.eraseRetrySeconds` | `600` | Seconds (of 20 server ticks) before a parcel set aside is tried again, when no other one waits. `0`: only when the server starts or when its world is opened again, which always try it. Minecraft reads the entities of a chunk once: if their file was damaged, only these two can succeed. A starting value, not measured |
+| `regions.eraseWaitSeconds` | `120` | Seconds (of 20 server ticks, not of the universe) a parcel may wait for chunks that do not come, nothing else moving in it, before it is set aside: most often, a damaged file of the world. Only its own turns count, and a smaller parcel passing before it does not start the count again. The parcels behind it then go on. One set aside is given to nobody; the log says once which, where, which chunk and what can be done, and `/space check` names it as long as it lasts. `0`: wait for ever, and every other parcel waits too. A starting value, not measured |
+| `regions.eraseRetrySeconds` | `600` | Seconds (of 20 server ticks) before a parcel set aside is tried again, from its first chunk, when no other one waits; of several, the one tried longest ago goes first. `0`: only when the server starts or when its world is opened again, which always try it. Minecraft reads the entities of a chunk once: if their file was damaged, only these two can succeed. A starting value, not measured |
 | `collisions.enabled` | `true` | Tell the mods when two things of space meet. `false`: nothing meets anything; the approaches (proximity) are still told. Nothing is looked at either until a mod says that its things meet or watch for others |
 | `collisions.idleTicks` | `20` | Ticks between two looks of a thing nobody can see. Each look covers all the time since the last: nothing is missed, only told later, with its real moment. A thing in an active sector and a craft with a body look at every tick. `0` or `1`: all do |
 | `collisions.maxStepSeconds` | `60.0` | Seconds of the universe a look takes at once, at most: during them a thing goes in a straight line. A longer look (time sped up) is cut in pieces. `0`: never cut |
@@ -181,6 +181,12 @@ still being emptied (a parcel of an unloaded world waits for the world to be loa
 `regions.eraseWaitSeconds`, does not keep its world). A world where AxionEngine cannot
 say which craft are inside (a version that does not list them) is never unloaded nor removed: the engine does not guess.
 
+**An entity where the stored ones cannot be read** (a damaged file under `entities/`) also keeps its world loaded. Minecraft
+never writes such a chunk, and its full save waits for it for ever: unloading the world would freeze the server. The log names
+these entities: move them out of the chunk or kill them, and the world can go. Those in a freed parcel are removed, as when it is
+emptied. `remove` goes on without them and says so; the damaged file stays as it is in the folder set aside. **The stop of the
+server, and `/save-all flush`, are Minecraft's own and do freeze on such an entity**, in any world, with or without this engine.
+
 **Known limit, not fixed: the folders set aside are never purged and not counted.** `remove` moves the folder of a world to
 `eriniumspace/removed/<namespace>/<name>-<date>` and never deletes it. Nothing counts these folders, and
 `dimensions.maxCreated` counts the worlds that are not removed, so a mod that creates and removes worlds in a loop grows
@@ -200,7 +206,8 @@ whose world does not exist), when a player or a mod runs `/space surface prepare
 (`surfaces.evictWhenFull`). With `dimensions.maxCreated` reached, it removes a surface world nobody visited or changed
 (`surfaces.reclaimUnvisited`, off by default). In both cases the candidate is judged again at the moment it is taken.
 
-An idle world is unloaded after `dimensions.unloadIdleSeconds` (see above); `SurfaceService.unload` and
+An idle world is unloaded after `dimensions.unloadIdleSeconds` (see above), and one that cannot be (an entity Minecraft cannot
+write) is asked again after as long, and lets the next one make room; `SurfaceService.unload` and
 `/space surface unload <body> <surface>` unload at once if nothing holds it. A world holding chunk holds, a player, a craft
 or a vehicle is never unloaded (the log of the world service says why). A surface where a player placed or broke a block, or
 that a mod declared with `SurfaceService.markModified`, is `MODIFIED`: the engine never removes nor regenerates its world;

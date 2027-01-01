@@ -2,11 +2,18 @@ package fr.eriniumgroup.space.server;
 
 import com.google.common.collect.ImmutableList;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.mixin.EntitySectionManagerAccessor;
+import fr.eriniumgroup.space.mixin.ServerLevelAccessor;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.Util;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
@@ -16,6 +23,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.progress.ChunkProgressListener;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ForcedChunksSavedData;
 import net.minecraft.world.level.Level;
@@ -23,6 +31,8 @@ import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.border.BorderChangeListener;
 import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.entity.ChunkEntities;
+import net.minecraft.world.level.entity.EntitySection;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.ServerLevelData;
 import net.minecraftforge.common.MinecraftForge;
@@ -220,7 +230,54 @@ final class Worlds {
 
     // Fermer
 
-    /** Sauvegarde le monde. À faire d'abord, seule : si elle lève, le monde reste ouvert et rien n'est perdu. */
+    /**
+     * Les entités que Minecraft ne saura pas écrire : en mémoire dans un morceau dont celles du disque ne se lisent pas. Il ne
+     * l'écrit jamais, pour ne pas les perdre, et {@code PersistentEntitySectionManager.saveAll}, par où passent {@link #save} et
+     * {@link #close}, attend ce morceau <b>sans fin</b> : ni l'une ni l'autre ne s'appellent tant qu'il en reste.
+     *
+     * <p>Lit au passage tout ce que le monde avait à lire, et relit ce qui avait échoué : un fichier remis en état suffit.
+     */
+    static List<Entity> unsavable(ServerLevel level) {
+        EntitySectionManagerAccessor entities =
+                (EntitySectionManagerAccessor) ((ServerLevelAccessor) level).eriniumspace$entities();
+        Map<Long, CompletableFuture<? extends ChunkEntities<?>>> reads = new HashMap<>();
+        Set<Long> unread = new HashSet<>();
+        do {
+            reads.clear();
+            for (long at : entities.eriniumspace$sections().getAllChunksWithExistingSections()) {
+                if (!level.areEntitiesLoaded(at) && !unread.contains(at)) {
+                    reads.put(at, entities.eriniumspace$storage().loadEntities(new ChunkPos(at)));
+                }
+            }
+            // Ce qui est lu se décode sur ce fil : attendre ces lectures le bloquerait, c'est cet appel qui les achève.
+            entities.eriniumspace$storage().flush(false);
+            reads.forEach((at, read) -> {
+                // Une lecture que le monde avait déjà demandée est arrivée avant celle-ci : elle passe d'abord.
+                entities.eriniumspace$takeRead();
+                if (level.areEntitiesLoaded(at)) {
+                    return;
+                }
+                if (read.isDone() && !read.isCompletedExceptionally()) {
+                    entities.eriniumspace$read().add(read.join());
+                    entities.eriniumspace$takeRead();
+                } else {
+                    unread.add(at);
+                }
+            });
+            // Une entité qui entre peut en faire venir d'autres ailleurs.
+        } while (!reads.isEmpty());
+        List<Entity> unsavable = new ArrayList<>();
+        for (long at : unread) {
+            entities.eriniumspace$sections().getExistingSectionsInChunk(at).flatMap(EntitySection::getEntities)
+                    .forEach(entity -> unsavable.add((Entity) entity));
+        }
+        return unsavable;
+    }
+
+    /**
+     * Sauvegarde le monde. À faire d'abord, seule : si elle lève, le monde reste ouvert et rien n'est perdu. Il ne doit y rester
+     * rien d'{@linkplain #unsavable impossible à écrire}.
+     */
     static void save(ServerLevel level) {
         level.save(null, true, false);
     }

@@ -407,37 +407,43 @@ public final class RegionGameTests {
         Region gone = regions.request(PLAIN).inSpace(CELLS, 1, 1).create();
         ServerLevel space = level(helper, gone.dimension());
         ChunkPos chunk = new ChunkPos(centre(gone));
-        // Le vidage finit ceux que cet essai prend : au passage suivant, il lui en faut d'autres.
         Box box = gone.boxes().get(0);
-        List<ChunkPos> places = ChunkPos.rangeClosed(new ChunkPos(new BlockPos(box.minX(), 0, box.minZ())),
-                new ChunkPos(new BlockPos(box.maxX(), 0, box.maxZ())))
-                .filter(at -> at.getChessboardDistance(chunk) >= 6 && unfinished(space, at)).limit(3).toList();
-        ChunkPos written = places.get(0);
-        ChunkPos read = places.get(1);
-        ChunkPos held = places.get(2);
+        // Dans l'ordre : l'entité écrite, la relue, celle qui n'est qu'en mémoire.
+        List<ChunkPos> places = new ArrayList<>();
         PersistentEntitySectionManager<?> entities = ((ServerLevelAccessor) space).eriniumspace$entities();
-        space.setChunkForced(chunk.x, chunk.z, true);
         helper.startSequence()
+                // Le vidage finit ceux que cet essai prend : au passage suivant, il lui en faut d'autres. Et une parcelle que
+                // l'essai d'avant vient de rendre tient encore tous ses morceaux en mémoire.
+                .thenWaitUntil(DimensionGameTests.guard(() -> {
+                    places.clear();
+                    ChunkPos.rangeClosed(new ChunkPos(new BlockPos(box.minX(), 0, box.minZ())),
+                            new ChunkPos(new BlockPos(box.maxX(), 0, box.maxZ())))
+                            .filter(at -> at.getChessboardDistance(chunk) >= 6 && unfinished(space, at)).limit(3)
+                            .forEach(places::add);
+                    helper.assertTrue(places.size() == 3, "no unfinished chunk to put an entity in");
+                }))
+                .thenExecute(() -> space.setChunkForced(chunk.x, chunk.z, true))
                 .thenWaitUntil(() -> helper.assertTrue(space.areEntitiesLoaded(chunk.toLong()), "not read yet"))
                 // Loin d'une sauvegarde du serveur (toutes les 6 000 tics) : elle les ferait toutes avancer d'un pas.
                 .thenWaitUntil(() -> helper.assertTrue(space.getServer().getTickCount() % 6000 < 4000, "a save is near"))
                 .thenExecute(DimensionGameTests.guard(() -> {
-                    sent(space, chunk, written);
+                    sent(space, chunk, places.get(0));
                     entities.autoSave();
                 }))
-                .thenWaitUntil(() -> helper.assertTrue(space.areEntitiesLoaded(written.toLong()), "not asked for yet"))
+                .thenWaitUntil(() -> helper.assertTrue(space.areEntitiesLoaded(places.get(0).toLong()), "not asked for yet"))
                 .thenExecute(DimensionGameTests.guard(() -> {
-                    sent(space, chunk, read);
+                    sent(space, chunk, places.get(1));
                     entities.autoSave();
-                    sent(space, chunk, held);
+                    sent(space, chunk, places.get(2));
                     space.setChunkForced(chunk.x, chunk.z, false);
                 }))
-                .thenWaitUntil(() -> helper.assertTrue(StoredChunk.gone(space, chunk) && StoredChunk.gone(space, written)
-                        && StoredChunk.gone(space, held) && space.areEntitiesLoaded(read.toLong()), "not in place yet"))
+                .thenWaitUntil(() -> helper.assertTrue(StoredChunk.gone(space, chunk) && StoredChunk.gone(space, places.get(0))
+                        && StoredChunk.gone(space, places.get(2)) && space.areEntitiesLoaded(places.get(1).toLong()),
+                        "not in place yet"))
                 .thenExecute(DimensionGameTests.guard(() -> {
-                    helper.assertTrue(StoredChunk.entities(space).loadAsync(written).join().isPresent()
-                            && StoredChunk.entities(space).loadAsync(read).join().isEmpty()
-                            && StoredChunk.entities(space).loadAsync(held).join().isEmpty(),
+                    helper.assertTrue(StoredChunk.entities(space).loadAsync(places.get(0)).join().isPresent()
+                            && StoredChunk.entities(space).loadAsync(places.get(1)).join().isEmpty()
+                            && StoredChunk.entities(space).loadAsync(places.get(2)).join().isEmpty(),
                             "one of them must be on the disk, the others in memory only");
                     helper.assertTrue(places.stream().allMatch(at -> space.getChunkSource().getChunkNow(at.x, at.z) == null
                             && !whole(space, at)), "the chunks must stay unfinished");

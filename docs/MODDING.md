@@ -130,8 +130,9 @@ unless the region type or a listener says otherwise (below).
   ticks at least, besides the parcels before it. A chunk that was never fully made is loaded too if entities were sent there.
 - A parcel that cannot be emptied (a file of the world is damaged, or an entity of a mod throws when it is removed) is set
   aside: the others go on, nobody is given this one, the log and `/space check` say which and why, and it is tried again
-  (settings `regions.eraseWaitSeconds` and `regions.eraseRetrySeconds`). It does not keep its world from being unloaded or
-  removed; if that world comes back, it is still to be emptied.
+  from its first chunk, so what was put in it meanwhile goes too (settings `regions.eraseWaitSeconds` and
+  `regions.eraseRetrySeconds`). It does not keep its world from being unloaded or removed; if that world comes back, it is
+  still to be emptied.
 - A region may be redrawn outside its parcels if its type says `mayLeaveCells`: the parcels stay its own, and only they
   are emptied when it goes.
 
@@ -1081,12 +1082,15 @@ space.dimensions().remove(key);  // the folder is set aside, never deleted; in_u
   stays free.
 - **`unload`** answers `false`, changing nothing, while a player or an AxionEngine craft is in the world (or AxionEngine
   cannot say which craft are: when in doubt the world stays), while a passage (`TransitService`) leaves it or arrives in
-  it, while a freed parcel of it is being emptied (not one set aside), and while a chunk hold keeps it loaded (see *Keeping chunks loaded*). A
+  it, while a freed parcel of it is being emptied (not one set aside), while a chunk hold keeps it loaded (see *Keeping chunks
+  loaded*), and while an entity is where the ones on the disk cannot be read: Minecraft cannot write that chunk, and would
+  wait for it for ever (the log names the entity; `CONFIGURATION.md` says what to do). A
   listener of `LevelEvent.Unload` that throws does not keep the files open: the world is closed, then the listener's error
   comes back through the future.
 - **`remove`**: `DimensionRemoveEvent` (cancelable). Refused with `in_use` while a region, a vehicle, a player, an
   AxionEngine craft, a passage or a parcel being emptied (not one set aside) is in the world (a removal resumed after a failure checks again).
-  Chunk holds do not refuse it: they are released with the world. The folder goes to
+  Chunk holds do not refuse it: they are released with the world. Nor does an entity Minecraft cannot write: the log says it
+  is not in the folder. The folder goes to
   `<world>/eriniumspace/removed/<namespace>/<name>-<date>`; the key may be created again, from scratch.
 - **Stopped in the middle**: the engine writes the phase of each world (creating, loaded, unloaded, removing, removed)
   to disk **before** the step it announces. At the next start a world that was loaded is opened again, a creation that

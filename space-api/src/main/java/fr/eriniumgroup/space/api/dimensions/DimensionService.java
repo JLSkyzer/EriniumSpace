@@ -247,8 +247,9 @@ public interface DimensionService {
      *
      * <p>Le futur rend {@code false}, sans rien changer, si le monde ne peut pas se décharger : un joueur y est, un
      * engin d'AxionEngine y est (ou AxionEngine ne sait pas dire s'il y en a : dans le doute, le monde reste), un passage
-     * ({@code TransitService}) part du monde ou y arrive, une parcelle rendue y est en train d'être vidée, la clé est
-     * inconnue ou celle d'un monde de data pack (jamais déchargé). Il rend
+     * ({@code TransitService}) part du monde ou y arrive, une parcelle rendue y est en train d'être vidée, une entité s'y
+     * trouve là où celles du disque ne se lisent pas (Minecraft n'écrit jamais ce morceau et l'attendrait sans fin ; le journal
+     * la nomme), la clé est inconnue ou celle d'un monde de data pack (jamais déchargé). Il rend
      * {@code true} si le monde est déchargé après l'appel, y compris s'il l'était déjà.
      *
      * <p><b>Mémoire.</b> Décharger un monde l'ôte de la liste des mondes de Minecraft, et le moteur retire tout ce qu'il y
@@ -275,7 +276,8 @@ public interface DimensionService {
      * d'AxionEngine (ou AxionEngine qui ne sait pas dire s'il y en a), un passage en cours, une parcelle en train d'être
      * vidée, une zone créée en jeu ou un volume pressurisé y est (rien n'est alors changé ; les zones des data packs ne
      * comptent pas), ou avec {@code CANCELLED} si un écouteur annule. Un retrait repris après un
-     * échec (sauvegarde, déplacement du dossier) refait ces vérifications : le monde est resté ouvert entre-temps.
+     * échec (sauvegarde, déplacement du dossier) refait ces vérifications : le monde est resté ouvert entre-temps. Une
+     * entité que Minecraft ne sait pas écrire ({@link #unload}) n'empêche rien : elle manque au dossier, et le journal le dit.
      *
      * @param key sa clé
      * @return un futur qui s'achève à la fin du tick

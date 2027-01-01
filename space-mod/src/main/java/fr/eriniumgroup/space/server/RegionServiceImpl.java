@@ -103,14 +103,16 @@ final class RegionServiceImpl implements RegionService {
     private record Inside(UUID region, Id dimension, Vec3 at) {
     }
 
-    /** Le balayage d'une parcelle rendue : le prochain morceau à regarder, et ceux qu'on a demandés. */
+    /** Un essai de vider une parcelle rendue : le prochain morceau à regarder, et ceux qu'on a trouvés à vider. */
     private static final class Erasure {
         private long next;
         private final List<Long> awaited = new ArrayList<>();
         /** Ce qui n'a pas pu être lu et l'a déjà été dit. */
         private final Set<String> unread = new HashSet<>();
-        /** Depuis combien de tics rien n'avance, des morceaux demandés n'arrivant pas. */
+        /** Depuis combien de ses tics cet essai n'avance pas, des morceaux demandés n'arrivant pas. */
         private long stalled;
+        /** Le monde où les morceaux sont demandés ; aucun pendant une pause. */
+        @Nullable
         private ServerLevel level;
         private int minX;
         private int minZ;
@@ -120,16 +122,32 @@ final class RegionServiceImpl implements RegionService {
             return new ChunkPos((int) (minX + index % width), (int) (minZ + index / width));
         }
 
-        /** Lâche les morceaux demandés, et leur monde : ils seront redemandés. */
-        private void pause() {
-            for (long index : awaited) {
-                ChunkPos at = at(index);
-                level.getChunkSource().removeRegionTicket(ERASING, at, 0, at);
-                next = Math.min(next, index);
+        /** Redemande les morceaux qu'une pause a lâchés. */
+        private void resume(ServerLevel in) {
+            if (level == null) {
+                level = in;
+                for (long index : awaited) {
+                    level.getChunkSource().addRegionTicket(ERASING, at(index), 0, at(index));
+                }
             }
+        }
+
+        /** Lâche les morceaux demandés, et leur monde, le temps qu'une autre parcelle passe. L'essai reprendra où il en est. */
+        private void pause() {
+            if (level != null) {
+                for (long index : awaited) {
+                    level.getChunkSource().removeRegionTicket(ERASING, at(index), 0, at(index));
+                }
+                level = null;
+            }
+        }
+
+        /** Fin de l'essai. Le suivant repart du premier morceau : rien n'empêche d'y avoir posé quelque chose d'ici là. */
+        private void restart() {
+            pause();
             awaited.clear();
+            next = 0;
             stalled = 0;
-            level = null;
         }
     }
 
@@ -140,7 +158,7 @@ final class RegionServiceImpl implements RegionService {
      * @param since le tic du vidage où elle l'a été, ou {@link #AT_ONCE}
      */
     private record Aside(Notice why, long since) {
-        /** Son monde s'est refermé : rouvert, il relira tout, elle est donc retentée aussitôt. */
+        /** Son monde s'est refermé : rouvert, il relira tout, elle est donc retentée aussitôt, avant les autres. */
         private static final long AT_ONCE = -1;
 
         private boolean due(long turn) {
@@ -836,9 +854,41 @@ final class RegionServiceImpl implements RegionService {
         return cells.frozen(parcel.space()).filter(geometry -> geometry.dimension().equals(dimension)).isPresent();
     }
 
-    /** Ce monde va se fermer : le vidage y lâche les morceaux d'une parcelle mise de côté qu'il retentait. */
+    /** Ce monde va se fermer : le vidage y lâche ses morceaux, et retentera aussitôt rouvertes les parcelles mises de côté. */
     void closing(ServerLevel level) {
-        erasures.values().stream().filter(erasure -> erasure.level == level).forEach(Erasure::pause);
+        Id dimension = Convert.dimension(level);
+        cells.toErase().forEach((freed, parcel) -> {
+            if (isIn(parcel, dimension)) {
+                Erasure erasure = erasures.get(freed);
+                if (erasure != null) {
+                    erasure.restart();
+                }
+                aside.computeIfPresent(freed, (id, put) -> new Aside(put.why(), Aside.AT_ONCE));
+            }
+        });
+    }
+
+    /** Retire, comme le vidage, celles de ces entités qui sont dans une parcelle rendue. Une qui s'y refuse reste, et c'est dit. */
+    void eraseEntities(ServerLevel level, List<Entity> entities) {
+        Id dimension = Convert.dimension(level);
+        cells.toErase().forEach((freed, parcel) -> {
+            CellSpace geometry = cells.frozen(parcel.space()).orElse(null);
+            if (geometry == null || !geometry.dimension().equals(dimension)) {
+                return;
+            }
+            Box box = box(geometry, parcel, level);
+            for (Entity entity : entities) {
+                BlockPos at = entity.blockPosition();
+                if (box.contains(at.getX(), at.getY(), at.getZ()) && !covered(dimension, at)) {
+                    SpaceServer.guard("erasure of entity " + entity.getUUID(), () -> erase(freed, level, entity));
+                }
+            }
+        });
+    }
+
+    /** Vrai si une région est là : le vidage n'y touche pas. */
+    private boolean covered(Id dimension, BlockPos at) {
+        return !registry.at(dimension, at.getX(), at.getY(), at.getZ()).isEmpty();
     }
 
     /**
@@ -879,16 +929,18 @@ final class RegionServiceImpl implements RegionService {
      */
     void erase() {
         turn++;
-        // Les petites d'abord : une grande région rendue ne fait pas attendre toutes les autres.
+        // Les petites d'abord : une grande région rendue ne fait pas attendre toutes les autres. Puis celles de côté, l'essai
+        // le plus ancien d'abord : sinon une petite, retentée sans cesse, les ferait toutes attendre.
         List<Map.Entry<UUID, Cells>> queue = new ArrayList<>(cells.toErase().entrySet());
-        queue.sort(Comparator.comparing((Map.Entry<UUID, Cells> entry) -> aside.containsKey(entry.getKey()))
-                .thenComparingLong(entry -> (long) entry.getValue().width() * entry.getValue().depth()));
+        queue.sort(Comparator.comparingLong((Map.Entry<UUID, Cells> entry) -> {
+            Aside put = aside.get(entry.getKey());
+            return put == null ? Long.MIN_VALUE : put.since();
+        }).thenComparingLong(entry -> (long) entry.getValue().width() * entry.getValue().depth()));
         for (Map.Entry<UUID, Cells> waiting : queue) {
             Cells freed = waiting.getValue();
             CellSpace geometry = cells.frozen(freed.space()).orElse(null);
             ServerLevel level = geometry == null ? null : Convert.level(space.server(), geometry.dimension());
             if (level == null) {
-                aside.computeIfPresent(waiting.getKey(), (id, parcel) -> new Aside(parcel.why(), Aside.AT_ONCE));
                 continue;
             }
             Aside put = aside.get(waiting.getKey());
@@ -917,10 +969,10 @@ final class RegionServiceImpl implements RegionService {
      */
     private void erase(UUID freed, Id dimension, ServerLevel level, Box box) {
         Erasure erasure = erasures.computeIfAbsent(freed, id -> new Erasure());
-        erasure.level = level;
         erasure.minX = box.minX() >> 4;
         erasure.minZ = box.minZ() >> 4;
         erasure.width = (box.maxX() >> 4) - erasure.minX + 1;
+        erasure.resume(level);
         long total = erasure.width * ((box.maxZ() >> 4) - erasure.minZ + 1);
         int perTick = SpaceConfig.ERASE_CHUNKS_PER_TICK.get();
         int held = SpaceConfig.ERASE_CHUNKS_HELD.get();
@@ -935,8 +987,7 @@ final class RegionServiceImpl implements RegionService {
             LevelChunk chunk = level.getChunkSource().getChunkNow(at.x, at.z);
             if (chunk != null && entitiesShown(level, at)) {
                 try {
-                    clear(freed, level, chunk, box, pos -> !registry
-                            .at(dimension, pos.getX(), pos.getY(), pos.getZ()).isEmpty());
+                    clear(freed, level, chunk, box, pos -> covered(dimension, pos));
                 } catch (RuntimeException e) {
                     setAside(freed, erasure, dimension, box, at, Notice.of("parcel.failed",
                             "a block or an entity of it cannot be removed, the log has the details: %1$s", e), e);
@@ -979,13 +1030,13 @@ final class RegionServiceImpl implements RegionService {
     }
 
     /**
-     * On n'arrive pas à vider cette parcelle : elle laisse passer les autres et on y reviendra (réglage
+     * On n'arrive pas à vider cette parcelle : elle laisse passer les autres et on y reviendra, depuis le début (réglage
      * {@code regions.eraseRetrySeconds}). Elle reste à vider, donc n'est donnée à personne. Dite une fois, tant que c'est pour
      * la même raison.
      */
     private void setAside(UUID freed, Erasure erasure, Id dimension, Box box, ChunkPos at, Notice reason,
             @Nullable RuntimeException failure) {
-        erasure.pause();
+        erasure.restart();
         Notice why = Notice.of("data.parcel_aside", "the parcel of removed region %1$s (x %2$s to %3$s, z %4$s to %5$s in "
                 + "%6$s) cannot be emptied: it is set aside, given to nobody, and will be tried again. Chunk %7$s: %8$s",
                 freed, box.minX(), box.maxX(), box.minZ(), box.maxZ(), dimension, at, reason);
@@ -995,7 +1046,7 @@ final class RegionServiceImpl implements RegionService {
         }
     }
 
-    /** Dit une fois ce qui ne se lit pas, même si une pause y fait repasser. */
+    /** Dit une fois ce qui ne se lit pas, même si un autre essai y repasse. */
     private static void unread(UUID freed, Erasure erasure, Id dimension, String what, Throwable failure) {
         if (erasure.unread.add(what)) {
             EriniumSpace.LOGGER.error("Space data: the {} in {} cannot be read; the chunk is asked for all the same, to empty "
@@ -1098,13 +1149,15 @@ final class RegionServiceImpl implements RegionService {
         }
         AABB area = new AABB(chunk.getPos().getMinBlockX(), box.minY(), chunk.getPos().getMinBlockZ(),
                 chunk.getPos().getMaxBlockX() + 1, box.maxY() + 1, chunk.getPos().getMaxBlockZ() + 1);
-        level.getEntities((net.minecraft.world.entity.Entity) null, area,
+        level.getEntities((Entity) null, area,
                 entity -> !(entity instanceof ServerPlayer) && !kept.test(entity.blockPosition()))
-                .forEach(entity -> {
-                    if (erases(new CellEraseEvent.Creature(region, level, entity))) {
-                        entity.discard();
-                    }
-                });
+                .forEach(entity -> erase(region, level, entity));
+    }
+
+    private static void erase(UUID region, ServerLevel level, Entity entity) {
+        if (erases(new CellEraseEvent.Creature(region, level, entity))) {
+            entity.discard();
+        }
     }
 
     /** Vrai si aucun écouteur ne garde cette chose ; un écouteur qui échoue la garde. */

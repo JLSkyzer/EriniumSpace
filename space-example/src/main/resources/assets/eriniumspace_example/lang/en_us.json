@@ -121,7 +121,7 @@
   "eriniumspace.command.world.loaded": "World %1$s is loaded",
   "eriniumspace.command.world.nothing_to_load": "No world %1$s to load",
   "eriniumspace.command.world.unloaded": "World %1$s is unloaded",
-  "eriniumspace.command.world.stays": "World %1$s stays: a player or a craft is in it, or it is not a created world",
+  "eriniumspace.command.world.stays": "World %1$s stays: the log of the server says what keeps it, or it is not a created world",
   "eriniumspace.command.world.removed": "World %1$s is removed; its folder is set aside under eriniumspace/removed",
   "eriniumspace.command.world.nothing_to_remove": "No created world %1$s to remove",
   "eriniumspace.command.surface.world": "The world of %1$s %2$s is %3$s",

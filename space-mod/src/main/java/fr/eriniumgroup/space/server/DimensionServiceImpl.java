@@ -29,11 +29,14 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.nbt.CompoundTag;
@@ -541,15 +544,37 @@ final class DimensionServiceImpl implements DimensionService {
             EriniumSpace.LOGGER.info("World {} stays loaded: it is needed again", key.location());
             return false;
         }
+        List<Entity> unsavable = unsavable(level);
+        if (!unsavable.isEmpty()) {
+            EriniumSpace.LOGGER.warn("World {} stays loaded: it has entities in a chunk whose stored entities cannot be read. "
+                    + "Minecraft never writes such a chunk, and would wait for it for ever when it saves the whole world (at the "
+                    + "stop of the server too). Move them elsewhere or kill them: {}", key.location(), named(unsavable));
+            return false;
+        }
         closeWorld(level);
         registry().get(id).ifPresent(now -> registry().put(now.withPhase(Phase.UNLOADED)));
         return true;
     }
 
+    /** Ce que Minecraft ne saura pas écrire de ce monde ({@link Worlds#unsavable}), une fois vidé ce qui devait l'être. */
+    private List<Entity> unsavable(ServerLevel level) {
+        List<Entity> unsavable = Worlds.unsavable(level);
+        space.regions().eraseEntities(level, unsavable);
+        unsavable.removeIf(Entity::isRemoved);
+        return unsavable;
+    }
+
+    private static String named(List<Entity> entities) {
+        String named = entities.stream().limit(10).map(entity -> EntityType.getKey(entity.getType()) + " " + entity.getUUID()
+                + " in chunk " + entity.chunkPosition()).collect(Collectors.joining(", "));
+        return entities.size() <= 10 ? named : named + " and " + (entities.size() - 10) + " more";
+    }
+
     /**
      * Sauvegarde puis ferme. Si la sauvegarde échoue le monde reste ouvert ; si la fermeture échoue il est retiré quand
      * même et l'échec est rendu. Le monde est sauvegardé <i>avant</i> que son enregistrement change de phase : l'état propre
-     * du monde s'écrit à sa sauvegarde ({@code LevelEvent.Save}).
+     * du monde s'écrit à sa sauvegarde ({@code LevelEvent.Save}). Rien ne doit y rester d'{@linkplain #unsavable impossible à
+     * écrire}.
      */
     private void closeWorld(ServerLevel level) {
         space.regions().closing(level);
@@ -562,6 +587,21 @@ final class DimensionServiceImpl implements DimensionService {
     }
 
     // Retirer
+
+    /**
+     * Ferme un monde qu'on retire, avec ou sans ce que Minecraft ne sait pas écrire : ce monde s'en va de toute façon. Son
+     * fichier illisible reste tel quel dans le dossier mis de côté.
+     */
+    private void closeRemoved(ServerLevel level) {
+        List<Entity> unsavable = unsavable(level);
+        if (!unsavable.isEmpty()) {
+            EriniumSpace.LOGGER.warn("World {} is removed without these entities, which Minecraft cannot write, because those "
+                    + "stored in the same chunk cannot be read: {}", level.dimension().location(), named(unsavable));
+            // Comme Minecraft d'un morceau qui se décharge : aucun mod ne peut s'y opposer.
+            unsavable.forEach(entity -> entity.setRemoved(Entity.RemovalReason.UNLOADED_TO_CHUNK));
+        }
+        closeWorld(level);
+    }
 
     private boolean removeNow(ResourceKey<Level> key) {
         return removeNow(key, () -> true);
@@ -605,7 +645,7 @@ final class DimensionServiceImpl implements DimensionService {
             record = removing;
         }
         if (level != null) {
-            closeWorld(level);
+            closeRemoved(level);
         }
         finishRemoval(registry().get(id).orElse(record));
         return true;
@@ -681,7 +721,7 @@ final class DimensionServiceImpl implements DimensionService {
                         EriniumSpace.LOGGER.info("World {} is being removed (interrupted): finishing", record.key());
                         ServerLevel level = server.getLevel(Convert.levelKey(record.key()));
                         if (level != null) {
-                            closeWorld(level);
+                            closeRemoved(level);
                         }
                         finishRemoval(record);
                     }
