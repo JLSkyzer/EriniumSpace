@@ -883,20 +883,28 @@ A `VesselType` names the AxionEngine definition of its body (`definition`), or a
   new body has replaced it (`eriniumspace:replaced`), or it is not sure whose it is (`eriniumspace:duplicate`), because its vehicle
   has another one, because another copy has the same key, or because something of the save cannot be read (the record of a vehicle,
   or a damaged file set aside) and its vehicle may be in it. The engine removes a craft in a single case: the record of a healthy
-  vehicle was removed, and its craft goes with it, unless another vehicle has it.
+  vehicle was removed, and its craft goes with it, unless another vehicle has it. One that is not loaded then goes when it comes
+  back, in the world where it was last seen: in any other world it is a second copy, frozen and listed.
   - `VesselService.leftBodies()` lists them: key, place, what holds them, whether they are loaded. `freeBody(key, world)` frees
     one for good, loaded or not: it stays free once it has reloaded, and after a restart. `forgetBody(key, world)` is for one that
     vanished without being destroyed (region files deleted by hand): the engine may use its place again. It refuses one that is
     loaded. Nothing tells a craft that vanished from one that is only unloaded; an AxionEngine craft forgotten by mistake is noted
-    again when it reloads. A body given to a vehicle by a provider leaves the list, and nothing of this holds it any more.
+    again when it reloads, if it carries the name of a vehicle, and freed if it does not (one a provider had given to a vehicle).
+    Once forgotten, the second copy of the craft of a healthy vehicle may become its body, if it reloads while the vehicle's own is
+    not loaded: the other one is then frozen when it comes back, and nothing is lost. A body given to a vehicle by a provider leaves
+    the list, and nothing of this holds it any more.
   - **The same craft in two worlds.** After a hard stop a craft may be in a world other than the one the engine knows: a stale copy,
     or the real one, which had just changed world. Nothing tells which, so the one that is not where it is known to be is frozen,
     and changes nothing to what the engine knows. Look, then free it: if the known one is not loaded in its world, a wreck (or a
     repair that waits) now takes back the one you freed. The old place stays in the list, free, until `forgetBody`. If both are
     there, both stay, each with its cargo. A vehicle that waits for its craft, and has not found it where it was last seen once that
     place has been loaded for `vessels.bodySearchTicks`, takes the other one by itself if it is loaded.
-  - The body of a mod whose vehicle has no record any more is not followed once it is unloaded, nor after a restart: its place is
-    the last one known.
+  - **The bodies of your mod.** One whose vehicle has no record any more is not followed once it is unloaded, nor after a restart:
+    its place is the last one known, and forgotten by mistake it is not noted again. Your provider says what the engine cannot see:
+    `loaded(key, level)`, `true` while that body is there, which `LeftBody.loaded` repeats and which keeps it from being forgotten.
+    And your provider freezes it, since `replaced` asked it to: `freed(key, world)` tells it to stop, now or when that body comes
+    back. The engine does not remember which provider made a body: both go to every provider of a mod, for every craft of the list,
+    those of AxionEngine included. For a key you do not know, do nothing and answer `false`. By default that is what they do.
 - **The body of your mod is destroyed**: call `bodyDestroyed` with the vehicle it was made for and the key it gave
   (`VesselBody.key`, `null` if it has none). If it is still the body of that vehicle, or the one its wreck left, the vehicle is a
   wreck with nothing to take back. If another vehicle has taken it, or the record is gone, no vehicle changes and it answers

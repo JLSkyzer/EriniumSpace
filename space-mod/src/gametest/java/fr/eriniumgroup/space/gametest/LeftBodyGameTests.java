@@ -92,6 +92,11 @@ public final class LeftBodyGameTests {
      * @param back ce qu'on vérifie à son retour
      */
     private static void unknown(Site site, int number, Step here, Step away, Step back) {
+        alone(site, number, true, here, away, back);
+    }
+
+    /** @param marked faux pour un engin qui ne dit être à personne, comme ceux que les mods donnent à leurs véhicules */
+    private static void alone(Site site, int number, boolean marked, Step here, Step away, Step back) {
         GameTestHelper helper = site.helper;
         AxionBodyGameTests.Site ground = ground(site, number);
         UUID[] key = new UUID[1];
@@ -102,7 +107,9 @@ public final class LeftBodyGameTests {
                     WorldPos at = ground.at(0);
                     Assembly craft = AxionApi.get().assemblies().spawn(ground.level, AxionBodyGameTests.BUGGY,
                             new Vec3(at.position().x(), at.position().y(), at.position().z()), new Quaternionf());
-                    craft.customData().put(EriniumSpace.ID, UUID.randomUUID().toString().getBytes(StandardCharsets.UTF_8));
+                    if (marked) {
+                        craft.customData().put(EriniumSpace.ID, UUID.randomUUID().toString().getBytes(StandardCharsets.UTF_8));
+                    }
                     key[0] = craft.id();
                     site.left.add(() -> craft(key[0]).ifPresent(Assembly::remove));
                 }))
@@ -283,6 +290,95 @@ public final class LeftBodyGameTests {
                 .thenExecute(site::close).thenSucceed();
     }
 
+    /** Oublié à tort, un engin qui n'est au nom de personne n'est pas noté de nouveau : rien ne doit donc plus le tenir. */
+    @GameTest(template = "empty", batch = "left_unmarked", timeoutTicks = 2000)
+    public static void anUnmarkedCraftForgottenTooEarlyIsHeldByNothing(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        alone(new Site(helper, "left_unmarked"), 139, false, (site, ground, key) -> {
+            // L'ancien corps du véhicule d'un mod, remplacé, puis revenu : sa cause est dans sa propre sauvegarde.
+            craft(key).orElseThrow().freeze(DUPLICATE.toString());
+            craft(key).orElseThrow().freeze(REPLACED.toString());
+            Fleets.kept().putAside(key, new Stray(ground.at(0), REPLACED));
+            SpaceServer.get().restartVessels();
+            listed(site, key, OVERWORLD, Optional.of(REPLACED), true, "a craft that was replaced");
+            site.same(Set.of(DUPLICATE.toString(), REPLACED.toString()), Set.copyOf(causes(key)), "what holds it");
+        }, (site, ground, key) -> {
+            site.check(vessels(helper).forgetBody(key, OVERWORLD), "it was not forgotten");
+        }, (site, ground, key) -> {
+            site.same(List.of(), causes(key), "what holds it once it is back");
+            site.check(left(helper, key, OVERWORLD).isEmpty(), "a craft in the name of nobody is among those left behind");
+        });
+    }
+
+    // Le corps d'un mod
+
+    /** Le corps d'un mod, introuvable puis remplacé par la réparation de son véhicule : il est à personne, tenu par son mod. */
+    private static void replaced(Site site, int number, Step then) {
+        GameTestHelper helper = site.helper;
+        AxionBodyGameTests.Site ground = ground(site, number);
+        UUID[] key = new UUID[1];
+        helper.startSequence()
+                .thenWaitUntil(ground::loaded)
+                .thenExecute(site.step(() -> ground.land(TestDeclarations.LASTING)))
+                .thenWaitUntil(() -> helper.assertTrue(ground.vessels.bodyOf(ground.id).isPresent(), "no body yet"))
+                .thenExecute(site.step(() -> {
+                    key[0] = ground.vessel().bodyKey().orElseThrow();
+                    TestDeclarations.LOST.add(ground.id);
+                    site.left.add(() -> {
+                        TestDeclarations.LOST.remove(ground.id);
+                        TestDeclarations.BACK.remove(key[0]);
+                        TestDeclarations.failing = null;
+                        vessels(helper).forgetBody(key[0], OVERWORLD);
+                    });
+                }))
+                .thenWaitUntil(() -> helper.assertTrue(ground.vessel().bodyMissing(), "still waiting for it"))
+                .thenExecute(site.step(() -> {
+                    TestDeclarations.LOST.remove(ground.id);
+                    ground.vessels.repair(ground.id);
+                    site.check(TestDeclarations.REPLACED.contains(key[0]), "its provider was not told that it is replaced");
+                    listed(site, key[0], OVERWORLD, Optional.of(REPLACED), false, "once it is replaced");
+                    then.run(site, ground, key[0]);
+                }))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    /** Le mod immobilise l'ancien corps à son retour, comme on le lui a demandé : libéré, il doit l'apprendre pour le lâcher. */
+    @GameTest(template = "empty", batch = "left_mod_freed", timeoutTicks = 1200)
+    public static void theProviderOfAFreedBodyIsTold(GameTestHelper helper) {
+        replaced(new Site(helper, "left_mod_freed"), 137, (site, ground, key) -> {
+            // Ceux qui lèvent n'empêchent ni de libérer, ni de le dire aux autres.
+            TestDeclarations.failing = key;
+            site.givingUp(() -> vessels(helper).freeBody(key, OVERWORLD));
+            site.check(!TestDeclarations.FREED.containsKey(key), "its provider was told, and the batch was given up");
+            site.batch(() -> {
+                site.check(vessels(helper).freeBody(key, OVERWORLD), "it was not freed");
+                site.check(!TestDeclarations.FREED.containsKey(key), "its provider was told before the batch was done");
+            });
+            site.same(Optional.of(OVERWORLD), Optional.ofNullable(TestDeclarations.FREED.get(key)),
+                    "where its provider knows that it is free");
+            listed(site, key, OVERWORLD, Optional.empty(), false, "once it is freed");
+        });
+    }
+
+    /** Seul son fournisseur sait que le corps d'un mod est revenu : il est dit là, et n'est pas oublié. */
+    @GameTest(template = "empty", batch = "left_mod_there", timeoutTicks = 1200)
+    public static void theBodyOfAModThatIsThereIsNotForgotten(GameTestHelper helper) {
+        replaced(new Site(helper, "left_mod_there"), 138, (site, ground, key) -> {
+            TestDeclarations.failing = key;
+            TestDeclarations.BACK.put(key, OVERWORLD);
+            listed(site, key, OVERWORLD, Optional.of(REPLACED), true, "once it is back");
+            site.check(!vessels(helper).forgetBody(key, OVERWORLD), "a body that is there was forgotten");
+            listed(site, key, OVERWORLD, Optional.of(REPLACED), true, "once it was asked to be forgotten");
+            TestDeclarations.BACK.put(key, ZONE);
+            listed(site, key, OVERWORLD, Optional.of(REPLACED), false, "once it is in another world");
+            TestDeclarations.BACK.remove(key);
+            site.check(vessels(helper).forgetBody(key, OVERWORLD), "it was not forgotten once it is gone");
+            site.check(left(helper, key, OVERWORLD).isEmpty(), "it is still among the craft left behind");
+        });
+    }
+
     // La commande
 
     private static boolean heard(Said source, String... words) {
@@ -433,6 +529,13 @@ public final class LeftBodyGameTests {
 
         Embodiment link() {
             return Fleets.kept().get(vessel).orElseThrow().embodiment();
+        }
+
+        /** Le second exemplaire est là, gardé comme un engin dont on ne sait pas à qui il est. */
+        void kept(String when) {
+            site.check(copy.isAlive() && !copy.isRemoved(), when + ", the second copy was erased");
+            listed(site, key, ZONE, Optional.of(DUPLICATE), true, when);
+            site.same(List.of("eriniumspace:duplicate"), WreckGameTests.held(copy), when + ", what holds the second copy");
         }
     }
 
@@ -626,6 +729,89 @@ public final class LeftBodyGameTests {
                     vessels(helper).remove(twins.vessel);
                     site.check(twins.copy.isAlive() && !twins.copy.isRemoved(), "the copy went with the vessel");
                     listed(site, twins.key, ZONE, Optional.empty(), true, "the second copy, once the vessel is removed");
+                })));
+    }
+
+    /**
+     * L'engin d'un véhicule retiré s'en va avec lui, mais pas le second exemplaire, que rien n'y rattache plus une fois oublié :
+     * il revient avec sa cargaison, et se note de nouveau.
+     */
+    @GameTest(template = "empty", batch = "left_twin_forgotten", timeoutTicks = 2400)
+    public static void aForgottenCopyOfARemovedVesselIsNotErased(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Twins twins = new Twins(helper, "left_twin_forgotten", 135);
+        Site site = twins.site;
+        twins.finish(twins.start()
+                .thenExecute(site.step(twins::show))
+                .thenIdle(25)
+                .thenExecute(site.step(() -> {
+                    site.check(vessels(helper).freeBody(twins.key, ZONE), "it was not freed");
+                    vessels(helper).remove(twins.vessel);
+                    twins.hide();
+                }))
+                .thenIdle(12)
+                .thenExecute(site.step(() -> {
+                    site.check(vessels(helper).forgetBody(twins.key, ZONE), "it was not forgotten");
+                    twins.show();
+                }))
+                .thenIdle(25)
+                .thenExecute(site.step(() -> twins.kept("once it is back"))));
+    }
+
+    /** De même s'il se montre pour la première fois après le retrait. L'engin du véhicule, lui, s'en va à son retour. */
+    @GameTest(template = "empty", batch = "left_twin_late", timeoutTicks = 2400)
+    public static void aCopyFirstSeenOnceItsVesselIsRemovedIsNotErased(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Twins twins = new Twins(helper, "left_twin_late", 136);
+        Site site = twins.site;
+        twins.finish(twins.unloaded(twins.start())
+                .thenExecute(site.step(() -> {
+                    vessels(helper).remove(twins.vessel);
+                    SpaceServer.get().restartVessels();
+                    twins.show();
+                }))
+                .thenIdle(25)
+                .thenExecute(site.step(() -> {
+                    twins.kept("when it shows up");
+                    twins.ground.force();
+                }))
+                .thenWaitUntil(twins.ground::loaded)
+                .thenIdle(60)
+                .thenExecute(site.step(() -> {
+                    site.check(twins.ground.level.getEntity(twins.key) == null, "the craft of the removed vessel stayed");
+                    twins.kept("once the craft of the vessel is removed");
+                })));
+    }
+
+    /**
+     * Réparé puis libéré dans le même lot, l'engin est déjà celui de son véhicule, qui dérive dans la zone de vol : ce qui l'y
+     * tient n'est pas au moteur de le lever parce qu'on l'a libéré.
+     */
+    @GameTest(template = "empty", batch = "left_twin_adrift", timeoutTicks = 2400)
+    public static void aCraftItsVesselTookBackInTheSameBatchStaysHeldOnItsWay(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        Twins twins = new Twins(helper, "left_twin_adrift", 140);
+        Site site = twins.site;
+        twins.finish(twins.unloaded(twins.start().thenExecute(site.step(() -> vessels(helper).wreck(twins.vessel))))
+                .thenExecute(site.step(() -> {
+                    twins.show();
+                    SpaceServer.get().restartVessels();
+                }))
+                .thenIdle(25)
+                .thenExecute(site.step(() -> {
+                    site.batch(() -> {
+                        vessels(helper).repair(twins.vessel);
+                        site.check(vessels(helper).freeBody(twins.key, ZONE), "it was not freed");
+                    });
+                    site.same(Optional.of(ZONE), vessels(helper).bodyOf(twins.vessel).map(body -> body.location().dimension()),
+                            "where its body is once it is repaired");
+                    site.same(List.of("eriniumspace:passage"), held(twins.copy), "what holds the craft of a vessel adrift");
                 })));
     }
 

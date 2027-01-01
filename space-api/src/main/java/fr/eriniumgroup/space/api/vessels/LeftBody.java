@@ -31,7 +31,8 @@ public interface LeftBody {
 
     /**
      * {@return {@code true} s'il est là en ce moment} {@code false} : ses chunks ne sont pas chargés, ou il a disparu sans que
-     * rien ne l'ait dit.
+     * rien ne l'ait dit. D'un corps de mod que le moteur ne suit plus, c'est son fournisseur qui le dit
+     * ({@link VesselBodyProvider#loaded}).
      */
     boolean loaded();
 }

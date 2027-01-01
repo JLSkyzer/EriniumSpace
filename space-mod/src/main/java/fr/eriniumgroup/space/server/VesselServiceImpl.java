@@ -1689,7 +1689,17 @@ final class VesselServiceImpl implements VesselService {
     }
 
     private LeftBody left(UUID key, Stray stray) {
-        return new Left(key, stray.at(), Optional.ofNullable(stray.heldBy()), present(key, stray.at().dimension()).isPresent());
+        return new Left(key, stray.at(), Optional.ofNullable(stray.heldBy()), there(key, stray.at().dimension()));
+    }
+
+    /** Vrai si ce corps que personne ne mène est là, dans ce monde. De celui d'un mod, seul son fournisseur peut le dire. */
+    private boolean there(UUID key, Id world) {
+        if (present(key, world).isPresent()) {
+            return true;
+        }
+        ServerLevel level = Convert.level(space.server(), world);
+        return level != null && types.bodyProviders.all().stream().anyMatch(provider -> ModCalls.askOften(
+                "body provider " + provider.id(), false, () -> provider.loaded(key, level)));
     }
 
     /** {@return ce qu'on sait de ce corps que personne ne mène, dans ce monde} */
@@ -1727,6 +1737,11 @@ final class VesselServiceImpl implements VesselService {
     private void freed(UUID key, Id dimension) {
         EriniumSpace.LOGGER.info("Craft {} in {} is freed: nothing of the engine holds it any more", key, dimension);
         present(key, dimension).ifPresent(body -> {
+            if (led(key, dimension)) {
+                // Un véhicule l'a pris dans le même lot : ce qui le retient en trajet, c'est à son trajet de le lever.
+                assured(body);
+                return;
+            }
             free(body);
             // Un véhicule qui attend celui-ci le reprend à sa prochaine recherche, et un second exemplaire n'est suivi par personne.
             if (fleet.copy(key, dimension).isEmpty()
@@ -1734,6 +1749,15 @@ final class VesselServiceImpl implements VesselService {
                 loose.put(key, body);
             }
         });
+        // Le moteur ne tient que les engins d'AxionEngine : les autres, c'est leur fournisseur, et rien ne dit lequel.
+        types.bodyProviders.all().forEach(provider -> ModCalls.tell("body provider " + provider.id(),
+                () -> provider.freed(key, dimension)));
+    }
+
+    /** Vrai si l'engin de cette clé qui est dans ce monde est celui qu'un véhicule mène en ce moment. */
+    private boolean led(UUID key, Id world) {
+        return linked(key).filter(holder -> !holder.embodiment().wrecked()).map(holder -> bodies.get(holder.id()))
+                .filter(body -> valid(body) && in(body, world)).isPresent();
     }
 
     /** Vrai si ce véhicule attend son engin et qu'il n'est pas chargé là où on le sait : épave, réparé, ou introuvable. */
@@ -1747,7 +1771,7 @@ final class VesselServiceImpl implements VesselService {
     public boolean forgetBody(UUID key, Id dimension) {
         onServerThread();
         Objects.requireNonNull(dimension, "dimension");
-        if (left(Objects.requireNonNull(key, "key"), dimension).isEmpty() || present(key, dimension).isPresent()) {
+        if (left(Objects.requireNonNull(key, "key"), dimension).isEmpty() || there(key, dimension)) {
             return false;
         }
         if (fleet.copy(key, dimension).isPresent()) {
@@ -3344,9 +3368,16 @@ final class VesselServiceImpl implements VesselService {
                 return;
             }
             if (fleet.abandoned(key)) {
-                // Le seul engin qu'on retire : la fiche d'un véhicule sain est partie, et il s'en allait avec elle.
-                EriniumSpace.LOGGER.warn("Removing a craft left by a removed vessel");
-                body.release();
+                Id world = body.location().dimension();
+                if (fleet.abandoned(key, world)) {
+                    // Le seul engin qu'on retire : la fiche d'un véhicule sain est partie, et il s'en allait avec elle.
+                    EriniumSpace.LOGGER.warn("Removing a craft left by a removed vessel");
+                    body.release();
+                } else {
+                    EriniumSpace.LOGGER.warn("Craft {} of a removed vessel is found in {}, where it was not known to be: held, "
+                            + "not removed", key, world);
+                    aside(key, body);
+                }
                 return;
             }
             // Ce que dit la flotte passe avant la marque : un autre véhicule a pu le prendre depuis.
@@ -3360,7 +3391,12 @@ final class VesselServiceImpl implements VesselService {
                 nobodys(stray, key, body, loaded);
                 return;
             }
-            if (mark.isEmpty() || engine.isEmpty()) {
+            if (mark.isEmpty()) {
+                // Ce qui le tenait est peut-être dans sa propre sauvegarde, et sa note a été oubliée : plus rien ne le lèverait.
+                assured(body);
+                return;
+            }
+            if (engine.isEmpty()) {
                 return;
             }
             UUID id = mark.get();

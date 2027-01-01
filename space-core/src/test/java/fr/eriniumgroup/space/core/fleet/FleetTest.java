@@ -436,6 +436,90 @@ class FleetTest {
         assertTrue(new Fleet(store(), rules(0)).abandoned(key), "after a restart");
     }
 
+    /** L'engin d'un véhicule retiré n'est à retirer que là où il était : ailleurs, c'est un second exemplaire. */
+    @Test
+    void theBodyOfARemovedVesselIsOnlyToBeRemovedWhereItWas() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        UUID key = link(false).key();
+        Id away = Id.parse("t:other");
+        FleetVessel embodied = fleet.add(ship(ALICE, parked()).withBody(link(false)), -1);
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            fleet.remove(embodied.id());
+            throw new IllegalStateException("not paid");
+        }));
+        assertFalse(fleet.abandoned(key, ZONE), "its vessel was not removed");
+        fleet.remove(embodied.id());
+        assertTrue(fleet.abandoned(key, ZONE));
+        assertFalse(fleet.abandoned(key, away), "a craft in another world is one to remove");
+        store.flush();
+        Fleet again = new Fleet(store(), rules(0));
+        assertTrue(again.abandoned(key, ZONE), "forgotten after a restart");
+        assertFalse(again.abandoned(key, away), "a craft in another world is one to remove after a restart");
+        assertEquals(List.of(), again.problems());
+    }
+
+    /** Une note d'avant, sans monde, garde son sens : il est à retirer où qu'il reparaisse. */
+    @Test
+    void anOldNoteOfARemovedVesselStandsForEveryWorld() throws IOException {
+        CachedStore store = store();
+        UUID key = link(false).key();
+        store.commit(new Transaction().put(new Key("fleet_abandoned", key.toString().substring(0, 1), key.toString()), new byte[0]));
+        Fleet fleet = new Fleet(store, rules(0));
+        assertTrue(fleet.abandoned(key, ZONE));
+        assertTrue(fleet.abandoned(key, Id.parse("t:other")));
+        assertEquals(List.of(), fleet.problems());
+    }
+
+    /** Un second exemplaire qu'on garde, arrivé là où était l'engin du véhicule retiré, n'est pas celui-ci, même oublié ensuite. */
+    @Test
+    void aCopyKeptWhereTheRemovedVesselWasIsNotToBeRemoved() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        UUID key = link(false).key();
+        WorldPos there = new WorldPos(Id.parse("t:other"), new Vec3d(4, 5, 6), Quat.IDENTITY);
+        fleet.putCopy(key, new Stray(there, null));
+        fleet.remove(fleet.add(ship(ALICE, parked()).withBody(link(false)), -1).id());
+        fleet.putCopy(key, new Stray(there, HELD));
+        assertTrue(fleet.abandoned(key, ZONE), "a copy in another world changes nothing to it");
+        Runnable arrival = () -> {
+            fleet.forgetCopy(key, there.dimension());
+            fleet.putCopy(key, new Stray(link(false).at(), null));
+        };
+        assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+            arrival.run();
+            throw new IllegalStateException("not paid");
+        }));
+        assertTrue(fleet.abandoned(key, ZONE), "the copy did not come there");
+        arrival.run();
+        assertFalse(fleet.abandoned(key, ZONE), "a copy that is kept is one to remove");
+        fleet.forgetCopy(key, ZONE);
+        store.flush();
+        assertFalse(new Fleet(store(), rules(0)).abandoned(key), "once it is forgotten, after a restart");
+    }
+
+    /** Une fiche qui ne se lisait pas se lit de nouveau : son corps, noté entre-temps comme celui de personne, est à elle. */
+    @Test
+    void aBodyThatARecordNamesAgainIsNobodysNoMore() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        UUID key = link(false).key();
+        Stray away = new Stray(new WorldPos(Id.parse("t:other"), new Vec3d(4, 5, 6), Quat.IDENTITY), HELD);
+        for (boolean wrecked : new boolean[] {false, true}) {
+            FleetVessel vessel = fleet.add(ship(ALICE, parked()).withBody(link(wrecked)), -1);
+            fleet.putAside(key, new Stray(link(false).at(), HELD));
+            fleet.putCopy(key, new Stray(link(false).at(), HELD));
+            fleet.putCopy(key, away);
+            store.flush();
+            Fleet again = new Fleet(store(), rules(0));
+            assertEquals(Optional.empty(), again.stray(key), "a vessel has it, and it is nobody's");
+            assertEquals(Map.of(key, Map.of(away.at().dimension(), away)), again.copies(), "the only second copy is the other one");
+            assertEquals(Optional.of(link(wrecked)), again.get(vessel.id()).orElseThrow().bodyLink());
+            fleet.forget(key);
+            fleet.remove(vessel.id());
+        }
+    }
+
     /** Un second exemplaire est noté dans son monde, à côté de celui qu'on connaît, que celui-ci soit à un véhicule ou non. */
     @Test
     void aSecondCopyIsKnownInItsOwnWorld() throws IOException {

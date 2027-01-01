@@ -89,6 +89,11 @@ public final class TestDeclarations {
     /** Les anciens corps que leur fournisseur a appris remplacés, et les véhicules qu'il a appris retirés. */
     static final List<UUID> REPLACED = new ArrayList<>();
     static final List<UUID> REMOVED = new ArrayList<>();
+    /** Les anciens corps que leur fournisseur a appris libérés, et dans quel monde ; ceux qui sont de retour, et dans lequel. */
+    static final Map<UUID, Id> FREED = new HashMap<>();
+    static final Map<UUID, Id> BACK = new HashMap<>();
+    /** Le corps dont on ne peut rien demander ni rien dire aux fournisseurs de {@link TestDrone} sans qu'ils lèvent. */
+    static UUID failing;
     static final int CREW = 2;
     /** Les objets dont le type a appris la fin. */
     static final Set<UUID> EXPIRED = new HashSet<>();
@@ -450,6 +455,16 @@ public final class TestDeclarations {
             @Override
             public void replaced(Vessel vessel, UUID key) {
                 REPLACED.add(key);
+            }
+
+            @Override
+            public void freed(UUID key, Id world) {
+                FREED.put(key, world);
+            }
+
+            @Override
+            public boolean loaded(UUID key, ServerLevel level) {
+                return Id.parse(level.dimension().location().toString()).equals(BACK.get(key));
             }
 
             @Override

@@ -385,7 +385,7 @@ public interface VesselService {
      * que {@link #freeBody} ne l'en sort, sauf un véhicule qui le prend.
      *
      * <p>La liste survit aux redémarrages. Le corps d'un mod qui n'est pas chargé n'y est pas suivi : sa place est la dernière
-     * connue.
+     * connue, et seul son fournisseur sait s'il est là ({@link VesselBodyProvider#loaded}).
      */
     List<LeftBody> leftBodies();
 
@@ -400,6 +400,9 @@ public interface VesselService {
      * (ou un véhicule réparé qui attend son engin) le connaît ailleurs et qu'il n'y est pas chargé, celui qu'on libère devient
      * celui qu'elle reprendra ; l'ancienne place reste dans la liste, libre, jusqu'à {@link #forgetBody}.
      *
+     * <p>Le corps d'un mod, c'est son fournisseur qui l'immobilise, comme {@link VesselBodyProvider#replaced} le lui demande : il
+     * apprend par {@link VesselBodyProvider#freed} qu'il est libre, et c'est à lui de le lâcher.
+     *
      * <p>Dans un lot d'écritures, il n'est lâché que lorsque le lot est acquis.
      *
      * @param key       ce par quoi il se reconnaît ({@link LeftBody#key})
@@ -413,13 +416,17 @@ public interface VesselService {
      * chunks refaits. Le moteur peut de nouveau mettre un véhicule à sa place. Ne retire rien d'un monde et ne vérifie aucun
      * droit. Un corps dont on sait la fin, lui, se dit par {@link #bodyDestroyed}.
      *
-     * <p>Rien ne distingue un corps disparu d'un corps déchargé. Oublié à tort, il n'est pas perdu : un engin d'AxionEngine est
-     * noté de nouveau quand il se recharge, libre ou immobilisé selon les règles de {@link #leftBodies}. D'ici là, un véhicule
-     * peut recevoir sa case de la zone de vol.
+     * <p>Rien ne distingue un corps disparu d'un corps déchargé. Oublié à tort, il n'est pas perdu : un engin d'AxionEngine au nom
+     * d'un véhicule est noté de nouveau quand il se recharge, libre ou immobilisé selon les règles de {@link #leftBodies} ; un
+     * engin au nom de personne, qu'un mod avait donné à un véhicule, est alors lâché. Le corps d'un mod, lui, n'est pas noté de
+     * nouveau. D'ici là, un véhicule peut recevoir sa case de la zone de vol.
+     *
+     * <p>Oublié, le second exemplaire de l'engin d'un véhicule sain peut devenir son corps, s'il se recharge alors que le vrai ne
+     * l'est pas : c'est l'autre qui est immobilisé à son retour.
      *
      * @param key       ce par quoi il se reconnaît ({@link LeftBody#key})
      * @param dimension le monde où il était ({@link LeftBody#at})
-     * @return faux s'il n'est pas dans {@link #leftBodies}, ou s'il est là : chargé, il n'a pas disparu
+     * @return faux s'il n'est pas dans {@link #leftBodies}, ou s'il est là ({@link LeftBody#loaded}) : chargé, il n'a pas disparu
      */
     boolean forgetBody(UUID key, Id dimension);
 

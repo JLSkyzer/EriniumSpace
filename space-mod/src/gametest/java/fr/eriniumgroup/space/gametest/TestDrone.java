@@ -174,6 +174,23 @@ final class TestDrone implements PilotableBody {
             public void removed(Vessel vessel) {
                 TestDeclarations.REMOVED.add(vessel.id());
             }
+
+            @Override
+            public void freed(UUID key, Id world) {
+                failing(key);
+            }
+
+            @Override
+            public boolean loaded(UUID key, ServerLevel level) {
+                failing(key);
+                return false;
+            }
+
+            private void failing(UUID key) {
+                if (key.equals(TestDeclarations.failing)) {
+                    throw new IllegalStateException("this provider fails on purpose");
+                }
+            }
         };
     }
 

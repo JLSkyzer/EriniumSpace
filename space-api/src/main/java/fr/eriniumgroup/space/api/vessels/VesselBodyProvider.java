@@ -95,7 +95,9 @@ public interface VesselBodyProvider {
      * Le véhicule d'un corps persistant de ce fournisseur est retiré. Appelé que le corps soit chargé ou non, après son
      * {@code release} quand il l'est : un fournisseur qui garde quelque chose hors du monde, ou un corps déchargé, s'en
      * débarrasse ici ou à son retour. Pas appelé pour une épave : le corps qu'elle a laissé n'est plus à elle, et reste. Ni si
-     * un autre véhicule a ce corps (la même clé, ou le même objet) : il est à lui, et reste aussi.
+     * un autre véhicule a ce corps (la même clé, ou le même objet) : il est à lui, et reste aussi. Ce qu'on gardait hors du monde
+     * pour le véhicule retiré, on s'en défait alors sur {@code VesselRemoveEvent}, publié avant chaque retrait, et qu'un autre mod
+     * peut encore annuler.
      *
      * @param vessel le véhicule tel qu'il était ; {@link Vessel#bodyKey} rend ce que son corps avait dit de lui
      */
@@ -104,11 +106,38 @@ public interface VesselBodyProvider {
 
     /**
      * Ce corps, qu'on ne retrouvait pas, n'est plus celui du véhicule : {@code VesselService.repair} en redemande un neuf. S'il
-     * reparaît, l'immobiliser, ne pas le détruire : il peut encore porter quelque chose.
+     * reparaît, l'immobiliser, ne pas le détruire : il peut encore porter quelque chose. Il le reste jusqu'à {@link #freed}, ou
+     * jusqu'à ce qu'un véhicule le prenne.
      *
      * @param vessel le véhicule
      * @param key    ce que l'ancien corps avait dit de lui
      */
     default void replaced(Vessel vessel, UUID key) {
+    }
+
+    /**
+     * Ce corps, que plus aucun véhicule ne mène, est libéré ({@link VesselService#freeBody}) : ne plus l'immobiliser, maintenant
+     * s'il est là, et à son retour sinon, redémarrage compris. Appelé une fois les écritures acquises.
+     *
+     * <p>Le moteur ne retient pas qui a donné un corps, et ne reconnaît pas un engin d'AxionEngine qui n'est pas chargé : il le
+     * dit à tous les fournisseurs des mods, pour tout corps libéré. <strong>Une clé qu'on ne connaît pas : ne rien faire.</strong>
+     *
+     * @param key   ce que ce corps avait dit de lui ; s'il n'en disait rien, l'identifiant du véhicule qui l'avait
+     * @param world le monde où il a été vu pour la dernière fois
+     */
+    default void freed(UUID key, Id world) {
+    }
+
+    /**
+     * {@return vrai si ce corps, que plus aucun véhicule ne mène, est là en ce moment, dans ce monde} {@code false} par défaut,
+     * et pour une clé qu'on ne connaît pas. C'est ce que dit {@link LeftBody#loaded} du corps d'un mod, et ce qui empêche
+     * {@link VesselService#forgetBody} d'oublier un corps qui est là : lui seul peut le dire, le moteur ne suit plus ce corps.
+     * Demandé à tous les fournisseurs des mods, pour chaque corps de {@link VesselService#leftBodies} que le moteur ne voit pas.
+     *
+     * @param key   ce que ce corps avait dit de lui ; s'il n'en disait rien, l'identifiant du véhicule qui l'avait
+     * @param level le monde où il a été vu pour la dernière fois
+     */
+    default boolean loaded(UUID key, ServerLevel level) {
+        return false;
     }
 }
