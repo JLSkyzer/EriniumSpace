@@ -1816,11 +1816,11 @@ event.collisionRule(new Hulls());   // RegisterSpaceEvent
   nobody is), and what was still waiting when the server stops.
 - **Nothing is invented.** A jump is not a way: time that is set, a thing a mod puts elsewhere, a body that leaves its orbit, a
   batch of writes that is given up. What is made or put against something has not met it.
-- **Once each.** Two surfaces 1 mm from each other touch, and the same two meet again after they have been apart, by 1 cm (more
-  very far from the middle of a system, where a position is less exact: 10 cm at a thousand million kilometres). A hollow shape
-  is met by each of its walls, 16 times per step at most: the last one is then `coarse`. Two craft that have a body at the same
-  place of the same world are left to AxionEngine (`Source.AXION`), all the others are seen by the engine (`Source.ENGINE`),
-  never both.
+- **Once each.** Two surfaces 1 mm from each other touch (so what bounces in a room travels 2 mm less than its width each time),
+  and the same two meet again after they have been apart, by 1 cm (more very far from the middle of a system, where a position
+  is less exact: 10 cm at a thousand million kilometres). A hollow shape is met by each of its walls, 16 times per step at most:
+  the last one is then `coarse`. Two craft that have a body at the same place of the same world are left to AxionEngine
+  (`Source.AXION`), all the others are seen by the engine (`Source.ENGINE`), never both.
 - **Never with what holds it.** Things attached to each other (parked, landed, docked, an object anchored to a vessel) do not
   meet, nor does a vessel on a trip meet what it leaves and where it goes.
 - **The answer counts from the moment of the meeting**, even when it is told later: a thing that bounces has already gone back,

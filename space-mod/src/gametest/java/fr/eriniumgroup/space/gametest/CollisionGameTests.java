@@ -82,6 +82,8 @@ public final class CollisionGameTests {
     private static final ResourceKey<Level> ZONE = ResourceKey.create(Registries.DIMENSION,
             ResourceLocation.fromNamespaceAndPath(EriniumSpace.ID, "test_zone"));
     private static final double TICK = 0.05;
+    /** En mètres : deux surfaces aussi proches se touchent (PairJudge.SKIN, dit dans MODDING.md). */
+    private static final double TOUCH = 1e-3;
     /** La loi d'un astre qui tourne sur lui-même autour de l'axe {@code y}, à cette vitesse, en radians par seconde. */
     private static final Id SPINNING = new Id(EriniumSpace.ID, "test_spinning");
     private static final double TURNING = 2 * Math.PI / 10;
@@ -664,11 +666,11 @@ public final class CollisionGameTests {
                             stage.hits.size() + " bounces" + with);
                     return;
                 }
-                stage.same((int) Math.floor((passed * speed + 10) / 20), stage.hits.size(), "bounces" + with);
+                stage.same(bounces(10, passed * speed), stage.hits.size(), "bounces" + with);
                 for (int i = 0; i < stage.hits.size(); i++) {
                     CollisionEvent hit = stage.hits.get(i);
                     stage.check(hit.involves(i % 2 == 0 ? east : west), "bounce " + i + " on the wrong wall" + with);
-                    stage.near(start[0] + (10 + 20 * i) / speed, hit.time(), 1e-3, "time of bounce " + i + with);
+                    stage.near(start[0] + way(10, i) / speed, hit.time(), 1e-3, "time of bounce " + i + with);
                 }
             }));
         }
@@ -1706,7 +1708,7 @@ public final class CollisionGameTests {
             })).thenIdle(30).thenExecute(stage.step(() -> {
                 double passed = end[which] - start[which];
                 stage.check(passed >= 0.5, "it did not end: " + passed);
-                int expected = (int) Math.floor((passed * 10_000 + 99) / 198);
+                int expected = bounces(99, passed * 10_000);
                 stage.check(expected > 20, "too few bounces to prove anything: " + expected);
                 stage.same(expected, stage.of(shots[which]).size(), "bounces with a limit of " + most[which]);
             }));
@@ -1762,13 +1764,15 @@ public final class CollisionGameTests {
                     for (int i = 0; i < 2; i++) {
                         double passed = end[i] - start[0];
                         stage.check(passed >= 0.5 && passed < 1, "number " + i + " ended after " + passed);
-                        int expected = (int) Math.floor((passed * 10_000 + 99) / 198);
+                        int expected = bounces(99, passed * 10_000);
                         // Reparti du mur qui a fini, il va encore toucher l'autre.
                         int after = i == 1 ? expected % 2 : 0;
                         List<CollisionEvent> met = stage.of(shots[i]);
                         stage.same(expected + after, met.size(), "bounces of number " + i);
                         for (int j = 0; j < met.size(); j++) {
-                            stage.near(start[0] + (99 + 198 * j) / 1e4, met.get(j).time(), 1e-5, "time of bounce " + j);
+                            // L'heure de l'univers s'arrondit à chaque rebond, d'autant plus qu'elle est grande.
+                            stage.near(start[0] + way(99, j) / 1e4, met.get(j).time(),
+                                    1e-7 + 2 * (j + 1) * Math.ulp(start[0]), "time of bounce " + j);
                         }
                     }
                     stage.near(start[0] + 98 / 1e4, stage.only(shots[2], veil).time(), 1e-5, "time of the veil");
@@ -2252,14 +2256,31 @@ public final class CollisionGameTests {
                 .thenExecute(stage.step(() -> {
                     double passed = stage.space.time() - start[0];
                     stage.check(Math.abs(stage.at(shot).x()) < 100, "it got out: " + stage.at(shot));
-                    stage.same((int) Math.floor((passed * 300 + 99) / 198), stage.hits.size(), "bounces");
+                    stage.same(bounces(99, passed * 300), stage.hits.size(), "bounces");
                     for (int i = 0; i < stage.hits.size(); i++) {
                         CollisionEvent hit = stage.hits.get(i);
-                        stage.near(start[0] + (99 + 198 * i) / 300.0, hit.time(), 1e-3, "time of bounce " + i);
+                        stage.near(start[0] + way(99, i) / 300, hit.time(), 1e-3, "time of bounce " + i);
                         stage.check(!hit.coarse(), "bounce " + i + " is coarse");
                     }
                 }))
                 .thenExecute(stage::close).thenSucceed();
+    }
+
+    /**
+     * {@return le chemin fait à ce rebond, le premier étant 0, par ce qui part du milieu de deux murs} Il s'arrête à
+     * {@link #TOUCH} de chacun : une traversée est plus courte que la place, toujours d'autant. Sans en tenir compte, l'heure
+     * attendue s'écarte de deux dix-millionièmes de seconde par rebond à 10 km/s, et un essai tombe quand un serveur
+     * chargé en laisse passer cinquante.
+     *
+     * @param half la place qu'il a de chaque côté, en mètres
+     */
+    private static double way(double half, int bounce) {
+        return (half - TOUCH) * (2 * bounce + 1);
+    }
+
+    /** {@return combien de rebonds il a faits après ce chemin} */
+    private static int bounces(double half, double way) {
+        return (int) Math.floor((way / (half - TOUCH) + 1) / 2);
     }
 
     /** Une région faite de deux murs, à cent mètres de part et d'autre de là, et qui heurte ces couches. */
