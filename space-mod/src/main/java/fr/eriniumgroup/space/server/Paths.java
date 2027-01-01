@@ -7,6 +7,7 @@ import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.collisions.Course;
+import fr.eriniumgroup.space.core.collisions.PairWatch.Pair;
 import fr.eriniumgroup.space.core.coordinates.Pose;
 import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
@@ -126,6 +127,9 @@ final class Paths {
         /** Combien de réponses de suite l'ont fait repartir du passé, et l'heure où la dernière a été donnée. */
         int answers;
         double answered = Double.NEGATIVE_INFINITY;
+        /** L'heure passée d'où la dernière l'a fait repartir, et les paires pour lesquelles c'était de cette heure-là. */
+        private double departed = Double.NaN;
+        private Set<Pair<Ref>> departures = Set.of();
         /** L'heure où l'on a donné une vitesse à son corps, en vol : sa route n'en dit rien. Indéfinie : jamais. */
         double pushed = Double.NaN;
         boolean gone;
@@ -134,6 +138,23 @@ final class Paths {
             this.ref = ref;
             this.course = new Course<>(birth, stand);
             this.placed = now;
+        }
+
+        /** Une réponse au choc de cette paire la fait repartir de cette heure passée. */
+        void leave(Pair<Ref> pair, double time) {
+            if (time != departed) {
+                departures = new HashSet<>();
+                departed = time;
+            }
+            departures.add(pair);
+        }
+
+        /**
+         * Vrai si elle est déjà repartie de cette heure exacte pour cette même paire : elles se sont quittées puis
+         * retrouvées en moins de temps que l'heure ne sait en compter.
+         */
+        boolean left(Pair<Ref> pair, double time) {
+            return time == departed && departures.contains(pair);
         }
 
         /** {@return depuis quand on peut juger sa route telle qu'elle est} */
@@ -554,12 +575,6 @@ final class Paths {
         }
     }
 
-    /** Vrai si l'on a donné une vitesse au corps de cet engin à cette heure, ou depuis. */
-    boolean pushedSince(Ref ref, double time) {
-        Track track = tracks.get(ref);
-        return track != null && time <= track.pushed;
-    }
-
     /** Un tick commence : ce que les mods placent eux-mêmes est relevé. */
     void sample() {
         contexts.clear();
@@ -598,6 +613,7 @@ final class Paths {
             track.placed = now();
             track.fresh = Double.NEGATIVE_INFINITY;
             track.answered = Double.NEGATIVE_INFINITY;
+            track.departed = Double.NaN;
             track.pushed = Double.NaN;
             track.revisedFrom = Double.POSITIVE_INFINITY;
             track.revised = 0;
@@ -931,16 +947,15 @@ final class Paths {
 
     /**
      * Vrai si cette chose, ou ce qui la porte, n'est plus sur la route qu'elle suivait à cette heure : on l'a écrite ailleurs,
-     * ou une réponse l'a fait repartir. Un engin qui vole, ou qu'un mod conduit, y est encore tant qu'il n'a pas sauté :
-     * voir aussi {@link #pushedSince}.
+     * ou une réponse l'a fait repartir. Un engin qui vole, ou qu'un mod conduit, y est encore tant qu'il n'a pas sauté, et
+     * qu'on n'a pas donné de vitesse à son corps à cette heure ou depuis.
      *
      * @param before vrai pour ce qui précède une écriture de cette même heure
      */
     boolean strayed(Ref ref, double time, boolean before) {
         boolean[] strayed = {false};
-        if (!restless.isEmpty() || !driven.isEmpty()) {
-            chain(ref, time, before, true, track -> strayed[0] |= waits(track) || strayed(track.course, time, before));
-        }
+        chain(ref, time, before, true, track -> strayed[0] |= time <= track.pushed || waits(track)
+                || strayed(track.course, time, before));
         return strayed[0];
     }
 

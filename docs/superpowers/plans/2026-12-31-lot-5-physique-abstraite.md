@@ -761,6 +761,12 @@ Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
   - une région qui expire est jugée jusqu'à sa fin, comme un objet (`regions::tick` passe après `collisions.tick()`) ; seule
     `collisions.maxBounces` borne les rebonds d'une chose qui finit ;
   - ce qui avait changé avant que quelqu'un ne guette est mesuré de nouveau au réveil.
+- **Relecture, tour 3** (mineurs) :
+  - ce que renvoie une chose qui finit est suivi comme elle : une station creuse à durée limitée dit tous les rebonds ;
+  - « du choc ou de maintenant » ne dépend plus de l'action : `collisions.maxBounces` tient quand une réponse agit deux
+    fois sur la même chose ; et une paire qui se retrouve à l'heure exacte d'où elle est repartie repart de maintenant, ce
+    qui borne aussi `maxBounces` = 0 ;
+  - ce que porte un engin à qui l'on a donné une vitesse est tardif comme lui.
 - **`Collisions` découpé en trois** : `Collisions` (quand regarder chacun, et qui il a pu approcher), `Seekers` (qui heurte ou
   guette quoi : profils et surveillances) et `PairJudge` (ce que deux choses se sont fait). Les tâches 7 et 10 peuvent appeler
   `PairJudge.along` sans passer par un regard.

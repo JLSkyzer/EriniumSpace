@@ -30,6 +30,7 @@ import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 
 /**
@@ -178,34 +179,37 @@ final class Collisions {
 
     /**
      * Ces choses vont finir : ce qu'elles ont touché jusqu'à maintenant se juge et se dit tant qu'elles existent. Une
-     * réponse a pu en faire repartir une : elle se regarde encore, tant que {@code collisions.maxBounces} la laisse
-     * repartir du passé.
+     * réponse a pu faire repartir l'une d'elles, ou ce qu'elle a touché et qui y reviendra peut-être : on le suit comme
+     * elles, tant que {@code collisions.maxBounces} le laisse repartir du passé.
      */
     void ending(Collection<Ref> refs) {
         if (seekers.isEmpty() || asking()) {
             return;
         }
-        Set<Ref> urgent = Set.copyOf(refs);
-        urgent.forEach(this::last);
+        Set<Ref> followed = new LinkedHashSet<>(refs);
+        followed.forEach(this::last);
         List<Ref> again;
         do {
-            tell(urgent);
-            again = urgent.stream().filter(revised::contains).toList();
-            again.forEach(this::lookAgain);
+            tell(followed);
+            again = Stream.concat(followed.stream(), refs.stream().flatMap(ref -> judge.partners(ref).stream()))
+                    .filter(revised::contains).distinct().toList();
+            // Une chose suivie seulement maintenant n'a peut-être pas encore regardé ce qui précède.
+            again.forEach(ref -> lookAgain(ref, followed.add(ref)));
         } while (!again.isEmpty());
-        for (Ref ref : urgent) {
+        for (Ref ref : followed) {
             Track track = paths.track(ref);
             if (track != null) {
-                // Celle que quelqu'un prolonge n'est pas à juger deux fois.
+                // Tout en est jugé : celle qui reste, ou que quelqu'un prolonge, ne l'est pas deux fois.
                 track.fresh = now();
             }
         }
     }
 
-    private void lookAgain(Ref ref) {
+    /** @param whole vrai pour regarder toute sa route qui reste à juger, et pas seulement ce qui en a été récrit */
+    private void lookAgain(Ref ref, boolean whole) {
         Track track = paths.track(ref);
         if (revised.remove(ref) && track != null) {
-            look(ref, track.revisedFrom);
+            look(ref, whole ? oldest : track.revisedFrom);
             track.revised = 0;
             track.revisedFrom = Double.POSITIVE_INFINITY;
         }

@@ -1768,7 +1768,7 @@ or a watch, nothing is searched and AxionEngine is not listened to.
   they may be is `collisions.pathTolerance`; seen from the body it is near, so the speed of a planet does not count. For a thing
   that moves for long, a law of motion (`linear`, `kepler`, yours) or `setVelocity` is lighter than a write at each tick.
 - One that bounces more than `collisions.maxBounces` times in a single look (20) goes on from the last one, from now: it loses the
-  time it was late, never its place.
+  time it was late, never its place. So does one whose next bounce comes too soon for the clock to count.
 - A vessel that has landed meets nothing: the world it stands in does that.
 - The speed of a meeting seen by AxionEngine is in metres per real second, the one of the engine in metres per second of the
   universe: they differ while time is sped up.

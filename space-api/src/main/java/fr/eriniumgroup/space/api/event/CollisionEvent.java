@@ -175,7 +175,9 @@ public class CollisionEvent extends Event {
      * made it bounce. A vessel that flies, or that its mod drives along, is still on its way until an answer or
      * {@code SpatialService.setVelocity} gives its body a velocity. One that you give to the body itself, or through
      * AxionEngine, is not seen here. A touch that AxionEngine sees is told one tick after: for a vessel that is given a
-     * velocity by {@code setVelocity} at every tick, it is always late.
+     * velocity by {@code setVelocity} at every tick, it is always late. The engine only knows the tick of such a velocity:
+     * given in the very tick of a meeting, it may be missed here, and a touch AxionEngine sees just after it may be told
+     * as late.
      *
      * <p>Two meetings of a thing at the same moment are both answered, if they are told in the same tick. Told later, because
      * two others watched for it and did not look at the same tick, the second one is late.

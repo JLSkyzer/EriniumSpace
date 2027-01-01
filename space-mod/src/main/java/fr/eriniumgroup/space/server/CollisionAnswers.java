@@ -259,7 +259,7 @@ final class CollisionAnswers {
         }
         boolean current = one.era == collisions.era();
         double time = current ? one.time : Double.NEGATIVE_INFINITY;
-        return paths.pushedSince(ref, time) || paths.strayed(ref, time, current && one.contact.before);
+        return paths.strayed(ref, time, current && one.contact.before);
     }
 
     /** Vrai si les deux étaient encore sur leur route ; ce qui arrive à l'instant même où elles la quittent en est. */
@@ -394,6 +394,7 @@ final class CollisionAnswers {
                 Track track = paths.track(ref);
                 track.answers = since >= track.answered ? 1 : track.answers + 1;
                 track.answered = now();
+                track.leave(one.pair, since);
                 collisions.revise(ref, since);
             }
         });
@@ -448,14 +449,18 @@ final class CollisionAnswers {
                 Pose at = launches.pose(ref);
                 return at == null ? null : new Launches.From(at.position(), now(), now());
             }
-            Track track = paths.track(ref);
+            return new Launches.From(side.place, of.time, onward(paths.track(ref)) ? now() : of.time);
+        }
+
+        /**
+         * Vrai si elle repart de maintenant, et non du choc : l'heure a sauté depuis, elle est déjà repartie du passé
+         * autant de fois qu'elle le peut, ou l'heure n'avance plus d'un choc au suivant. La réponse n'y change rien tant
+         * qu'elle n'est pas faite : toutes ses actions sur une même chose partent du même instant.
+         */
+        private boolean onward(@Nullable Track track) {
             int most = SpaceConfig.COLLISIONS_MAX_BOUNCES.get();
-            boolean onward = of.era != collisions.era() || track == null
-                    || most > 0 && track.answers >= most && of.time < track.answered;
-            if (onward && track != null) {
-                track.answers = 0;
-            }
-            return new Launches.From(side.place, of.time, onward ? now() : of.time);
+            return track == null || of.era != collisions.era()
+                    || most > 0 && track.answers >= most && of.time < track.answered || track.left(of.pair, of.time);
         }
 
         /** Vrai si cette chose du choc a changé de route depuis : on la laisse là où on l'a mise. */
