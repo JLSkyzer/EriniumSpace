@@ -553,8 +553,14 @@ final class DimensionServiceImpl implements DimensionService {
                     + "stop of the server too). Move them elsewhere or kill them: {}", key.location(), named(unsavable));
             return false;
         }
-        closeWorld(level);
-        registry().get(id).ifPresent(now -> registry().put(now.withPhase(Phase.UNLOADED)));
+        try {
+            closeWorld(level);
+        } finally {
+            // Une fermeture qui échoue retire quand même le monde : c'est lui qui dit sa phase, pas la fermeture.
+            if (server.getLevel(key) == null) {
+                registry().get(id).ifPresent(now -> registry().put(now.withPhase(Phase.UNLOADED)));
+            }
+        }
         return true;
     }
 
@@ -658,11 +664,34 @@ final class DimensionServiceImpl implements DimensionService {
             durably(() -> registry().put(removing));
             record = removing;
         }
-        if (level != null) {
-            closeRemoved(level);
-        }
-        finishRemoval(registry().get(id).orElse(record));
+        closeAndFinish(level, registry().get(id).orElse(record));
         return true;
+    }
+
+    /** Ferme ce monde s'il est ouvert, puis achève son retrait : une fermeture qui échoue l'a retiré quand même, et est rendue. */
+    private void closeAndFinish(@Nullable ServerLevel level, DimensionRecord record) {
+        RuntimeException failure = null;
+        if (level != null) {
+            try {
+                closeRemoved(level);
+            } catch (RuntimeException e) {
+                if (server.getLevel(level.dimension()) != null) {
+                    throw e;
+                }
+                failure = e;
+            }
+        }
+        try {
+            finishRemoval(registry().get(record.key()).orElse(record));
+        } catch (RuntimeException e) {
+            if (failure != null) {
+                e.addSuppressed(failure);
+            }
+            throw e;
+        }
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     /** Met le dossier de côté s'il est là, puis écrit le monde retiré. */
@@ -734,11 +763,7 @@ final class DimensionServiceImpl implements DimensionService {
                     }
                     case REMOVING -> {
                         EriniumSpace.LOGGER.info("World {} is being removed (interrupted): finishing", record.key());
-                        ServerLevel level = server.getLevel(Convert.levelKey(record.key()));
-                        if (level != null) {
-                            closeRemoved(level);
-                        }
-                        finishRemoval(record);
+                        closeAndFinish(server.getLevel(Convert.levelKey(record.key())), record);
                     }
                     case UNLOADED, REMOVED -> {
                     }

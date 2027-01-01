@@ -1806,7 +1806,9 @@ public final class DimensionGameTests {
                     check(helper, borderListeners(server) == borders, "border listeners of the Overworld: " + borders
                             + " before, " + borderListeners(server) + " after");
                     check(helper, LevelSeeds.of(key).isEmpty(), "the seed of the closed world is still there");
+                    Phase phase = record(key).phase();
                     removed[0] = service.dimensions().remove(key);
+                    check(helper, phase == Phase.UNLOADED, "the world is closed, but its record says " + phase);
                     check(helper, closed, "the files of the world were not closed: the listener's error skipped level.close()");
                 }))
                 .thenWaitUntil(guard(() -> done(helper, removed[0], "the removal")))
@@ -1815,6 +1817,42 @@ public final class DimensionGameTests {
                     check(helper, record(key).phase() == Phase.REMOVED, "the record says " + record(key).phase());
                     check(helper, !Files.isDirectory(folderOf(server, key)), "the folder could not be set aside");
                 }))
+                .thenSucceed();
+    }
+
+    /** La même au retrait : il s'achève, et l'erreur de l'écouteur arrive par le futur. */
+    @GameTest(template = "empty", batch = "dimRemoveThrows", timeoutTicks = 1500)
+    public static void anUnloadListenerThatThrowsDoesNotLeaveARemovalUnfinished(GameTestHelper helper) {
+        MinecraftServer server = server(helper);
+        SpaceService service = service(helper);
+        ResourceKey<Level> key = key("remove_throws");
+        Consumer<LevelEvent.Unload> explode = event -> {
+            if (event.getLevel() instanceof ServerLevel level && level.dimension() == key) {
+                throw new IllegalStateException("test listener of LevelEvent.Unload that fails");
+            }
+        };
+        CompletableFuture<ServerLevel> created = service.dimensions().create(key, sky(helper), 54L);
+        CompletableFuture<Boolean>[] removed = new CompletableFuture[1];
+        helper.startSequence()
+                .thenWaitUntil(guard(() -> done(helper, created, "the creation")))
+                .thenExecute(guard(() -> {
+                    get(created);
+                    MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, LevelEvent.Unload.class, explode);
+                    removed[0] = service.dimensions().remove(key);
+                }))
+                .thenWaitUntil(guard(() -> done(helper, removed[0], "the removal")))
+                .thenExecute(guard(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(explode);
+                    Throwable failure = failure(helper, removed[0]);
+                    Phase phase = record(key).phase();
+                    // Rien à faire de plus s'il est retiré.
+                    service.dimensions().remove(key);
+                    check(helper, String.valueOf(failure.getMessage()).contains("LevelEvent.Unload"),
+                            "the error of the listener did not come back: " + failure);
+                    check(helper, server.getLevel(key) == null, "the world is still in the server's list");
+                    check(helper, phase == Phase.REMOVED, "the world is closed, but its record says " + phase);
+                }))
+                .thenIdle(3)
                 .thenSucceed();
     }
 

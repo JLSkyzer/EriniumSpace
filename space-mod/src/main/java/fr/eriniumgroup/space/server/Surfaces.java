@@ -826,19 +826,31 @@ final class Surfaces implements SurfaceService {
             List<Found> sharing = surfacesIn(dimension);
             try {
                 if (space.dimensions().removeNow(Convert.levelKey(dimension), () -> reclaimable(dimension))) {
-                    sharing.forEach(found -> states.forget(found.body().id(), found.surface().id()));
-                    lastBusy.remove(dimension);
+                    reclaimed(dimension, sharing);
                     EriniumSpace.LOGGER.info("Space surfaces: world {} was never visited nor changed: removed to make room "
                             + "(dimensions.maxCreated {}), its folder is set aside", dimension, SpaceConfig.MAX_CREATED.get());
                     return true;
                 }
-            } catch (SpaceRefusedException e) {
-                // Une région, un véhicule : ce monde-là n'est pas à reprendre, on essaie le suivant.
             } catch (RuntimeException e) {
-                EriniumSpace.LOGGER.warn("Space surfaces: world {} could not be reclaimed: {}", dimension, e.getMessage());
+                if (space.levels().registry().get(dimension).filter(record -> record.phase() == Phase.REMOVED).isPresent()) {
+                    EriniumSpace.LOGGER.warn("Space surfaces: world {} was removed to make room, but not cleanly: {}", dimension,
+                            e.getMessage(), e);
+                    reclaimed(dimension, sharing);
+                    return true;
+                }
+                // Refusé : une région, un véhicule. Ce monde-là n'est pas à reprendre, on essaie le suivant.
+                if (!(e instanceof SpaceRefusedException)) {
+                    EriniumSpace.LOGGER.warn("Space surfaces: world {} could not be reclaimed: {}", dimension, e.getMessage(), e);
+                }
             }
         }
         return false;
+    }
+
+    /** Ce monde est retiré : ses surfaces redeviennent à générer. */
+    private void reclaimed(Id dimension, List<Found> sharing) {
+        sharing.forEach(found -> states.forget(found.body().id(), found.surface().id()));
+        lastBusy.remove(dimension);
     }
 
     /**

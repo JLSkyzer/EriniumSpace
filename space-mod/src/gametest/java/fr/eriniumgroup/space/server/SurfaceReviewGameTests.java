@@ -676,6 +676,60 @@ public final class SurfaceReviewGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * Le même écouteur qui lève, à la reprise d'un monde jamais visité : il est retiré pour de bon, sa place est libre, et un
+     * second ne part pas pour la même demande.
+     */
+    @GameTest(template = "empty", batch = "surfReviewReclaimThrows", timeoutTicks = 2400)
+    public static void aWorldReclaimedDespiteItsListenerIsARoomMade(GameTestHelper helper) {
+        SpaceService service = service(helper);
+        MinecraftServer server = server(helper);
+        CompletableFuture<ServerLevel>[] made = new CompletableFuture[3];
+        Consumer<LevelEvent.Unload> failing = event -> {
+            if (event.getLevel() instanceof ServerLevel level && level.dimension().equals(key("rt_a"))) {
+                throw new IllegalStateException("a listener that fails");
+            }
+        };
+        start(helper, () -> {
+            Settings.hold(SpaceConfig.MAX_CREATED, (int) SpaceServer.get().dimensions().createdCount() + 2);
+            Settings.hold(SpaceConfig.SURFACE_EVICT_GRACE_SECONDS, 0);
+            Settings.hold(SpaceConfig.SURFACE_RECLAIM_UNVISITED, true);
+        })
+                .thenExecute(guard(() -> {
+                    service.bodies().put(List.of(body("rt_a"), body("rt_b"), body("rt_c")));
+                    made[0] = service.surfaces().prepare(rock("rt_a"), Surface.MAIN);
+                    made[1] = service.surfaces().prepare(rock("rt_b"), Surface.MAIN);
+                }))
+                .thenWaitUntil(guard(() -> {
+                    done(made[0], "the first preparation");
+                    done(made[1], "the second preparation");
+                }))
+                .thenIdle(30)
+                // Oisifs depuis le même tic : c'est a, le premier par son nom, que le moteur choisit d'abord.
+                .thenExecute(guard(() -> {
+                    MinecraftForge.EVENT_BUS.addListener(failing);
+                    made[2] = service.surfaces().prepare(rock("rt_c"), Surface.MAIN);
+                }))
+                .thenWaitUntil(guard(() -> done(made[2], "the third preparation")))
+                .thenExecute(guard(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(failing);
+                    Optional<Phase> first = SpaceServer.get().dimensionRecords().get(world("rt_a")).map(DimensionRecord::phase);
+                    SurfaceLifecycle surface = service.surfaces().state(rock("rt_a"), Surface.MAIN).lifecycle();
+                    boolean second = server.getLevel(key("rt_b")) != null;
+                    boolean third = server.getLevel(key("rt_c")) != null;
+                    clean(service, "rt_a");
+                    clean(service, "rt_b");
+                    clean(service, "rt_c");
+                    Settings.reset();
+                    check(first.equals(Optional.of(Phase.REMOVED)), "the world whose listener failed is " + first);
+                    check(surface == SurfaceLifecycle.GENERABLE, "its surface is " + surface);
+                    check(second, "two worlds were removed to make room for one");
+                    check(third, "the new world is not the server's");
+                }))
+                .thenIdle(3)
+                .thenSucceed();
+    }
+
     // I4 : un déchargement rejugé à son exécution
 
     /** Un véhicule posé dans le tick où le déchargement a été accepté : à la fin du tick le monde est rejugé, il reste. */
