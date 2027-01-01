@@ -1163,6 +1163,45 @@ public final class IntegrityGameTests {
         });
     }
 
+    /**
+     * Ce qui part tourne autour des astres de maintenant, même quand l'heure a sauté avant leur venue : sans personne qui
+     * guette un choc, puis avec, l'heure reculant alors d'où l'astre n'était pas encore là.
+     */
+    @GameTest(template = "empty", batch = "integrity_debris_time", timeoutTicks = 200)
+    public static void debrisKnowTheBodiesOfNowAfterATimeJump(GameTestHelper helper) {
+        Site site = new Site(helper, "debris_time");
+        helper.startSequence()
+                .thenExecute(site.step(() -> {
+                    site.stopTime();
+                    site.same(0L, SpaceServer.get().collisionCounts()[0], "things that look for a meeting");
+                    site.space.setTime(site.space.time() + 10);
+                    Ref planet = site.body("planet", 0, Map.of());
+                    site.same(planet, wreckNear(site, 1, 9000), "what it goes around, with nobody looking");
+                    Ref seeker = site.object(0, 1e6, 0);
+                    PROFILES.put(seeker, PhysicalProfile.builder().shape(SpaceShapes.sphere(1)).mass(1).hits(Ref.REGION)
+                            .build());
+                    site.space.spatial().refresh(seeker);
+                }))
+                .thenIdle(3)
+                .thenExecute(site.step(() -> {
+                    site.check(SpaceServer.get().collisionCounts()[0] > 0, "nothing looks for a meeting");
+                    Ref moon = site.body("moon", 1e7, Map.of());
+                    site.space.setTime(site.space.time() - 5);
+                    site.same(moon, wreckNear(site, 2, 1e7 + 9000), "what it goes around, in the past");
+                }))
+                .thenExecute(site::close).thenSucceed();
+    }
+
+    /** {@return autour de quoi tourne le débris que laisse un véhicule détruit là} */
+    private static Ref wreckNear(Site site, int number, double x) {
+        Ref ship = site.ship(x, 30);
+        site.dress(ship, plain(10));
+        DECIDES.put(ship, hit -> Destruction.WRECK.leaving(scrap(number, Vec3d.ZERO, Vec3d.ZERO, 0)));
+        site.hit(ship, 10);
+        return site.debris().stream().filter(one -> one.data().getInt("N") == number).findFirst().orElseThrow()
+                .anchor().around();
+    }
+
     @GameTest(template = "empty", batch = "integrity_debris_limit")
     public static void debrisStopAtTheLimitOfTheServer(GameTestHelper helper) {
         on(helper, "debris_limit", site -> {

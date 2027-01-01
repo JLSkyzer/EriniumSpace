@@ -618,9 +618,12 @@ final class Paths {
             track.revisedFrom = Double.POSITIVE_INFINITY;
             track.revised = 0;
         }
-        Universe universe = universe(now(), false);
+        // Si personne ne guette, rien n'est retenu : personne ne dirait ensuite que l'univers a changé, et ce qui part
+        // tournerait autour d'astres disparus.
         skies.clear();
-        skies.add(new Sky(Double.NEGATIVE_INFINITY, universe));
+        if (awake) {
+            skies.add(new Sky(Double.NEGATIVE_INFINITY, space.universe().universe()));
+        }
     }
 
     /** Tout a pu changer sans être dit : chaque chose est relue. {@return celles qui n'existent plus} */
