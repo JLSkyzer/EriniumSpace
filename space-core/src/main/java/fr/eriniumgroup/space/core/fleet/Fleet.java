@@ -42,6 +42,8 @@ public final class Fleet {
     private static final String ABANDONED = "fleet_abandoned";
     /** Les corps que plus aucun véhicule n'a, et que le moteur n'efface pas. */
     private static final String STRAYS = "fleet_strays";
+    /** Les seconds exemplaires d'un engin qu'on connaît ailleurs : un enregistrement par engin, ses exemplaires à la suite. */
+    private static final String COPIES = "fleet_copies";
     /** Les passages d'un monde à l'autre pas encore terminés. */
     private static final String PASSAGES = "fleet_passages";
     private static final String CONVOYS = "fleet_convoys";
@@ -68,6 +70,8 @@ public final class Fleet {
     private final Map<UUID, UUID> aboard = new HashMap<>();
     private final Set<UUID> abandoned = new HashSet<>();
     private final Map<UUID, Stray> strays = new HashMap<>();
+    /** Par engin, puis par monde. Une entrée n'est jamais vide, ni changée sur place. */
+    private final Map<UUID, Map<Id, Stray>> copies = new HashMap<>();
     private final Map<UUID, Passage> passages = new HashMap<>();
     /** Les passages dont un lieu est écrit sous une clé qu'on ne sait pas lire. */
     private final Set<UUID> vague = new HashSet<>();
@@ -96,8 +100,19 @@ public final class Fleet {
             store.readShard(ABANDONED, shard).keySet().forEach(id -> body(ABANDONED, id, () -> abandoned.add(UUID.fromString(id))));
         }
         for (String shard : store.shards(STRAYS)) {
-            store.readShard(STRAYS, shard).forEach((id, bytes) -> body(STRAYS, id, () -> strays.put(UUID.fromString(id),
-                    Wire.read(bytes, in -> new Stray(Wire.worldPos(in), in.readBoolean() ? Wire.id(in) : null)))));
+            store.readShard(STRAYS, shard).forEach((id, bytes) -> body(STRAYS, id,
+                    () -> strays.put(UUID.fromString(id), Wire.read(bytes, Fleet::stray))));
+        }
+        for (String shard : store.shards(COPIES)) {
+            store.readShard(COPIES, shard).forEach((id, bytes) -> body(COPIES, id, () -> copies.put(UUID.fromString(id),
+                    Wire.read(bytes, in -> {
+                        Map<Id, Stray> found = new HashMap<>();
+                        for (int i = in.readInt(); i > 0; i--) {
+                            Stray copy = stray(in);
+                            found.put(copy.at().dimension(), copy);
+                        }
+                        return Map.copyOf(found);
+                    }))));
         }
         for (String shard : store.shards(PASSAGES)) {
             store.readShard(PASSAGES, shard).forEach((id, bytes) -> {
@@ -294,7 +309,7 @@ public final class Fleet {
 
     /**
      * Retient un corps que plus aucun véhicule n'a, ou ce qu'il devient. Le jour où la fiche d'un véhicule le nomme de nouveau,
-     * il n'y est plus.
+     * il n'y est plus. Un second exemplaire noté dans le même monde ({@link #copies}) n'en est plus un : c'est lui.
      *
      * @param body ce par quoi il se reconnaît
      */
@@ -304,13 +319,20 @@ public final class Fleet {
         }
         rememberStray(body);
         strays.put(body, stray);
-        store.commit(new Transaction().put(bodyKey(STRAYS, body), Wire.bytes(out -> {
-            Wire.worldPos(out, stray.at());
-            out.writeBoolean(stray.heldBy() != null);
-            if (stray.heldBy() != null) {
-                Wire.id(out, stray.heldBy());
-            }
-        })));
+        store.commit(new Transaction().put(bodyKey(STRAYS, body), Wire.bytes(out -> write(out, stray))));
+        forgetCopy(body, stray.at().dimension());
+    }
+
+    private static void write(DataOutputStream out, Stray stray) throws IOException {
+        Wire.worldPos(out, stray.at());
+        out.writeBoolean(stray.heldBy() != null);
+        if (stray.heldBy() != null) {
+            Wire.id(out, stray.heldBy());
+        }
+    }
+
+    private static Stray stray(DataInputStream in) throws IOException {
+        return new Stray(Wire.worldPos(in), in.readBoolean() ? Wire.id(in) : null);
     }
 
     /** Ce corps n'est plus dans aucun monde. Sans effet s'il n'est pas de ceux que plus aucun véhicule n'a. */
@@ -329,6 +351,61 @@ public final class Fleet {
                 forget(body);
             }
         });
+        copies().keySet().forEach(body -> forgetCopy(body, dimension));
+    }
+
+    /**
+     * {@return les seconds exemplaires d'un engin, nés d'un arrêt brutal entre la sauvegarde de deux mondes, par ce par quoi il
+     * se reconnaît puis par monde} Celui qu'on connaît, à un véhicule ({@link Embodiment}) ou à personne ({@link #strays}), n'y
+     * est pas.
+     */
+    public Map<UUID, Map<Id, Stray>> copies() {
+        return Map.copyOf(copies);
+    }
+
+    public Optional<Stray> copy(UUID body, Id world) {
+        return Optional.ofNullable(copies.getOrDefault(body, Map.of()).get(world));
+    }
+
+    /** Retient un second exemplaire dans le monde où il est, ou ce qu'il devient. Celui qu'on connaît arrivé là, il n'y est plus. */
+    public void putCopy(UUID body, Stray copy) {
+        if (!copy.equals(copy(body, copy.at().dimension()).orElse(null))) {
+            Map<Id, Stray> now = new HashMap<>(copies.getOrDefault(body, Map.of()));
+            now.put(copy.at().dimension(), copy);
+            writeCopies(body, now);
+        }
+    }
+
+    /** Il n'y a plus de second exemplaire de ce corps dans ce monde. Sans effet s'il n'y en avait pas. */
+    public void forgetCopy(UUID body, Id world) {
+        if (copy(body, world).isPresent()) {
+            Map<Id, Stray> now = new HashMap<>(copies.get(body));
+            now.remove(world);
+            writeCopies(body, now);
+        }
+    }
+
+    private void writeCopies(UUID body, Map<Id, Stray> now) {
+        Map<Id, Stray> before = copies.get(body);
+        store.onRollback(() -> {
+            if (before == null) {
+                copies.remove(body);
+            } else {
+                copies.put(body, before);
+            }
+        });
+        if (now.isEmpty()) {
+            copies.remove(body);
+            store.commit(new Transaction().remove(bodyKey(COPIES, body)));
+            return;
+        }
+        copies.put(body, Map.copyOf(now));
+        store.commit(new Transaction().put(bodyKey(COPIES, body), Wire.bytes(out -> {
+            out.writeInt(now.size());
+            for (Stray copy : new TreeMap<>(now).values()) {
+                write(out, copy);
+            }
+        })));
     }
 
     private void rememberStray(UUID body) {
@@ -418,10 +495,13 @@ public final class Fleet {
             vessel.crew().forEach(member -> aboard.remove(member.entity()));
             Transaction changes = new Transaction().remove(key(id));
             Embodiment link = vessel.embodiment();
-            if (link != null && link.leftBehind()) {
+            // Un mod a donné ce corps à un autre véhicule : il est à lui, et ne s'en va pas avec cette fiche.
+            boolean shared = link != null && link.key() != null && vessels.values().stream().map(FleetVessel::embodiment)
+                    .anyMatch(other -> other != null && link.key().equals(other.key()));
+            if (link != null && link.leftBehind() && !shared) {
                 // Celui d'une épave est à lui-même : il ne s'en va pas avec elle.
                 putAside(link.handle(id), new Stray(link.at(), null));
-            } else if (link != null && !link.wrecked() && link.key() != null && abandoned.add(link.key())) {
+            } else if (link != null && !link.wrecked() && link.key() != null && !shared && abandoned.add(link.key())) {
                 store.onRollback(() -> abandoned.remove(link.key()));
                 changes.put(bodyKey(ABANDONED, link.key()), new byte[0]);
             }
@@ -483,6 +563,7 @@ public final class Fleet {
     private FleetVessel write(FleetVessel vessel) {
         store.commit(new Transaction().put(key(vessel.id()), Wire.bytes(out -> encode(out, vessel))));
         vessel.bodyLink().flatMap(Embodiment::keyIfAny).ifPresent(this::owned);
+        arrived(vessels.get(vessel.id()), vessel.embodiment());
         remember(vessel.id());
         index(vessel);
         onChange.accept(vessel.id());
@@ -495,6 +576,15 @@ public final class Fleet {
         if (abandoned.remove(body)) {
             store.onRollback(() -> abandoned.add(body));
             store.commit(new Transaction().remove(bodyKey(ABANDONED, body)));
+        }
+    }
+
+    /** Le corps d'un véhicule arrivé dans un monde n'y est plus un second exemplaire de lui-même. */
+    private void arrived(FleetVessel before, Embodiment link) {
+        Embodiment had = before == null ? null : before.embodiment();
+        if (link != null && link.key() != null && (had == null || !link.key().equals(had.key())
+                || !link.at().dimension().equals(had.at().dimension()))) {
+            forgetCopy(link.key(), link.at().dimension());
         }
     }
 

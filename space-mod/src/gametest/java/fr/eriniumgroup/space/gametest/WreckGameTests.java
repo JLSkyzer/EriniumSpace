@@ -92,22 +92,22 @@ public final class WreckGameTests {
         return one.location().position().minus(other.location().position()).length();
     }
 
-    private static Optional<Assembly> craft(UUID key) {
+    static Optional<Assembly> craft(UUID key) {
         return AxionApi.get().assemblies().byId(key).filter(Assembly::isValid);
     }
 
-    private static List<String> causes(UUID key) {
+    static List<String> causes(UUID key) {
         return craft(key).orElseThrow(() -> new GameTestAssertException("the craft is gone")).freezeCauses();
     }
 
     /** Un coin du monde à soi, rendu avec l'essai. */
-    private static AxionBodyGameTests.Site ground(Site site, int number) {
+    static AxionBodyGameTests.Site ground(Site site, int number) {
         AxionBodyGameTests.Site ground = new AxionBodyGameTests.Site(site.helper, number);
         site.left.add(ground::close);
         return ground;
     }
 
-    private static FlightGameTests.Sky sky(Site site, int slot) {
+    static FlightGameTests.Sky sky(Site site, int slot) {
         FlightGameTests.Sky sky = new FlightGameTests.Sky(site.helper, slot);
         site.left.add(sky::close);
         return sky;
@@ -748,7 +748,7 @@ public final class WreckGameTests {
                 .thenExecute(site::close).thenSucceed();
     }
 
-    private static VesselService vessels(GameTestHelper helper) {
+    static VesselService vessels(GameTestHelper helper) {
         return SpaceApi.require(helper.getLevel().getServer()).vessels();
     }
 
@@ -846,7 +846,7 @@ public final class WreckGameTests {
     // Une fois que plus aucune fiche ne parle de l'engin
 
     /** La place où un véhicule de plus est mis dans la zone de vol, à cet instant. */
-    private static WorldPos cell(FlightGameTests.Sky sky) {
+    static WorldPos cell(FlightGameTests.Sky sky) {
         UUID next = sky.craft(TestDrone.KEPT);
         sky.fly(next, sky.offset(900_000));
         WorldPos at = sky.state(next).at();
@@ -855,7 +855,7 @@ public final class WreckGameTests {
     }
 
     /** {@return la place d'un véhicule de plus, qui n'est pas là où est cet engin} */
-    private static WorldPos apart(Site site, FlightGameTests.Sky sky, WorldPos craft, String when) {
+    static WorldPos apart(Site site, FlightGameTests.Sky sky, WorldPos craft, String when) {
         WorldPos at = cell(sky);
         double away = at.position().minus(craft.position()).length();
         site.check(away > 1000, when + ", a vessel was put " + away + " blocks from the craft of a wreck");
@@ -1371,7 +1371,7 @@ public final class WreckGameTests {
                 .thenExecute(site::close).thenSucceed();
     }
 
-    private static List<String> held(Entity craft) {
+    static List<String> held(Entity craft) {
         return AxionApi.get().assemblies().byEntity(craft).map(Assembly::freezeCauses)
                 .orElseThrow(() -> new GameTestAssertException("no craft: " + craft));
     }

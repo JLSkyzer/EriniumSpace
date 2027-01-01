@@ -342,9 +342,9 @@ final class AxionBody implements PilotableBody {
         }
     }
 
-    /** {@return le corps d'AxionEngine qui porte cette clé, s'il est chargé} */
-    static Optional<PilotableBody> loose(UUID key) {
-        return AxionApi.get().assemblies().byId(key).map(found -> new AxionBody(found, () -> null, to -> {
+    /** {@return le corps de cet engin, qui n'est mené par aucun véhicule} */
+    static Optional<PilotableBody> loose(Optional<Assembly> craft) {
+        return craft.map(found -> new AxionBody(found, () -> null, to -> {
         }));
     }
 

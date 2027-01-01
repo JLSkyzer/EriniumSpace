@@ -365,7 +365,16 @@ public final class AxionBridge {
 
     /** {@return l'engin d'AxionEngine de cette clé, véhicule ou non, s'il est chargé} */
     public static Optional<PilotableBody> loose(UUID key) {
-        return ready() ? AxionBody.loose(key) : Optional.empty();
+        return ready() ? AxionBody.loose(AxionApi.get().assemblies().byId(key)) : Optional.empty();
+    }
+
+    /**
+     * {@return l'engin d'AxionEngine de cette clé, véhicule ou non, s'il est chargé dans ce monde-là} Un autre monde peut en
+     * avoir un second exemplaire, que la recherche d'AxionEngine rendrait aussi bien.
+     */
+    public static Optional<PilotableBody> loose(ServerLevel level, UUID key) {
+        return ready() ? AxionBody.loose(Optional.ofNullable(level.getEntity(key))
+                .flatMap(AxionApi.get().assemblies()::byEntity).filter(Assembly::isValid)) : Optional.empty();
     }
 
     /** Le corps sous les habillages des mods : c'est lui que le moteur reconnaît comme sien. */

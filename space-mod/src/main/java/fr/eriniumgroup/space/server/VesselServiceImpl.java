@@ -36,6 +36,8 @@ import java.util.Set;
 import java.util.HashSet;
 import fr.eriniumgroup.space.bridge.axion.SeatRules;
 import fr.eriniumgroup.space.bridge.axion.AxionBridge;
+import fr.eriniumgroup.space.api.vessels.ForwardingPilotableBody;
+import fr.eriniumgroup.space.api.vessels.LeftBody;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.PilotableBodyDecorator;
 import fr.eriniumgroup.space.api.event.VesselBodyLostEvent;
@@ -93,6 +95,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.UUID;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -105,7 +108,7 @@ import net.minecraft.world.entity.Entity;
  * dans les mondes. Les règles d'enregistrement sont celles de {@link Fleet}. Fil du serveur seulement.
  */
 final class VesselServiceImpl implements VesselService {
-    /** Ce qui retient un engin dont on ne sait pas à qui il est, ou qui en est un second exemplaire. */
+    /** Ce qui retient un engin dont on ne sait pas à qui il est, ou qui en est un second exemplaire. {@link #freeBody} le lève. */
     private static final Id DUPLICATE = new Id(EriniumSpace.ID, "duplicate");
     /** Ce qui retient un engin dont le véhicule en a reçu un autre. */
     private static final Id REPLACED = new Id(EriniumSpace.ID, "replaced");
@@ -1671,6 +1674,114 @@ final class VesselServiceImpl implements VesselService {
         return false;
     }
 
+    private record Left(UUID key, WorldPos at, Optional<Id> heldBy, boolean loaded) implements LeftBody {
+    }
+
+    @Override
+    public List<LeftBody> leftBodies() {
+        onServerThread();
+        List<LeftBody> all = new ArrayList<>();
+        fleet.strays().forEach((key, stray) -> all.add(left(key, stray)));
+        fleet.copies().forEach((key, copies) -> copies.values().forEach(copy -> all.add(left(key, copy))));
+        // Le registre n'a pas d'ordre : sans cela, les pages d'une liste se mélangeraient d'une demande à l'autre.
+        all.sort(Comparator.comparing(LeftBody::key).thenComparing(body -> body.at().dimension()));
+        return List.copyOf(all);
+    }
+
+    private LeftBody left(UUID key, Stray stray) {
+        return new Left(key, stray.at(), Optional.ofNullable(stray.heldBy()), present(key, stray.at().dimension()).isPresent());
+    }
+
+    /** {@return ce qu'on sait de ce corps que personne ne mène, dans ce monde} */
+    private Optional<Stray> left(UUID key, Id dimension) {
+        return fleet.stray(key).filter(stray -> stray.at().dimension().equals(dimension)).or(() -> fleet.copy(key, dimension));
+    }
+
+    @Override
+    public boolean freeBody(UUID key, Id dimension) {
+        onServerThread();
+        Objects.requireNonNull(dimension, "dimension");
+        Stray left = left(Objects.requireNonNull(key, "key"), dimension).orElse(null);
+        if (left == null) {
+            return false;
+        }
+        CachedStore store = space.simulation().store();
+        store.batch(false, () -> {
+            boolean copy = fleet.copy(key, dimension).isPresent();
+            FleetVessel waiting = copy ? linked(key).filter(this::waits).orElse(null) : null;
+            if (waiting != null) {
+                // Il n'est pas là où ce véhicule le sait : c'est celui-ci qu'il reprendra. L'autre y est peut-être encore.
+                WorldPos before = waiting.embodiment().at();
+                fleet.update(waiting.withBody(waiting.embodiment().moved(left.at())));
+                fleet.putCopy(key, new Stray(before, null));
+            } else if (copy) {
+                fleet.putCopy(key, new Stray(left.at(), null));
+            } else {
+                fleet.putAside(key, new Stray(left.at(), null));
+            }
+            store.afterCommit(() -> freed(key, dimension));
+        });
+        return true;
+    }
+
+    private void freed(UUID key, Id dimension) {
+        EriniumSpace.LOGGER.info("Craft {} in {} is freed: nothing of the engine holds it any more", key, dimension);
+        present(key, dimension).ifPresent(body -> {
+            free(body);
+            // Un véhicule qui attend celui-ci le reprend à sa prochaine recherche, et un second exemplaire n'est suivi par personne.
+            if (fleet.copy(key, dimension).isEmpty()
+                    && linked(key).map(holder -> holder.embodiment().wrecked()).orElse(true)) {
+                loose.put(key, body);
+            }
+        });
+    }
+
+    /** Vrai si ce véhicule attend son engin et qu'il n'est pas chargé là où on le sait : épave, réparé, ou introuvable. */
+    private boolean waits(FleetVessel vessel) {
+        Embodiment link = vessel.embodiment();
+        return (link.leftBehind() || link.claimed() || lost.contains(vessel.id())) && link.provider().equals(AxionBridge.BODIES)
+                && present(link.key(), link.at().dimension()).isEmpty();
+    }
+
+    @Override
+    public boolean forgetBody(UUID key, Id dimension) {
+        onServerThread();
+        Objects.requireNonNull(dimension, "dimension");
+        if (left(Objects.requireNonNull(key, "key"), dimension).isEmpty() || present(key, dimension).isPresent()) {
+            return false;
+        }
+        if (fleet.copy(key, dimension).isPresent()) {
+            fleet.forgetCopy(key, dimension);
+            return true;
+        }
+        VesselBody known = loose.get(key);
+        // Le corps d'un mod qui vient de changer de monde : sa place n'est pas encore notée, mais il est là.
+        if (known != null && valid(known)) {
+            return false;
+        }
+        loose.remove(key);
+        fleet.forget(key);
+        return true;
+    }
+
+    /** {@return ce corps que personne ne mène, s'il est chargé dans ce monde} */
+    private Optional<VesselBody> present(UUID handle, Id world) {
+        VesselBody known = loose.get(handle);
+        return known != null && valid(known) && in(known, world) ? Optional.of(known)
+                : craft(handle, world).map(VesselBody.class::cast);
+    }
+
+    /** {@return l'engin d'AxionEngine de cette clé qui est dans ce monde, s'il est chargé} Un autre monde peut avoir le même. */
+    private Optional<PilotableBody> craft(UUID key, Id world) {
+        ServerLevel level = Convert.level(space.server(), world);
+        return level == null ? Optional.empty() : AxionBridge.loose(level, key);
+    }
+
+    private static boolean in(VesselBody body, Id world) {
+        WorldPos at = ModCalls.ask("body location", null, body::location);
+        return at != null && at.dimension().equals(world);
+    }
+
     /** Vrai si le corps qui dit cela de lui est celui de ce véhicule, ou celui qu'il a laissé en devenant une épave. */
     private boolean has(FleetVessel vessel, @Nullable UUID key) {
         Embodiment link = vessel.embodiment();
@@ -1749,14 +1860,27 @@ final class VesselServiceImpl implements VesselService {
                 loose.put(link.handle(id), body);
             }
         }
+        // Redit détruit après la réparation, ce corps n'est plus celui du véhicule.
+        makers.remove(id);
     }
 
     /** Lâche ce que le moteur retenait dans ce corps : il est à lui-même. */
     private void free(VesselBody body) {
         if (body instanceof PilotableBody craft && valid(craft)) {
-            for (Id cause : List.of(Passages.HELD, Flights.UNMANNED)) {
-                ModCalls.tell("vessel body", () -> craft.unhold(cause));
-            }
+            unhold(craft, Passages.HELD, Flights.UNMANNED, DUPLICATE, REPLACED);
+        }
+    }
+
+    /** On sait à qui est ce corps : il n'est plus tenu dans le doute, ni pour avoir été remplacé. */
+    private static void assured(VesselBody body) {
+        if (body instanceof PilotableBody craft) {
+            unhold(craft, DUPLICATE, REPLACED);
+        }
+    }
+
+    private static void unhold(PilotableBody craft, Id... causes) {
+        for (Id cause : causes) {
+            ModCalls.tell("vessel body", () -> craft.unhold(cause));
         }
     }
 
@@ -2130,6 +2254,9 @@ final class VesselServiceImpl implements VesselService {
         if (link != null && link.wrecked()) {
             // L'engin d'une épave est à lui-même : il reste, avec tout ce qu'il porte.
             letGo(id, link, bodies.get(id));
+        } else if (shared(id, link)) {
+            // Un mod a donné ce corps à un autre véhicule : il est à lui, et reste.
+            forget(id);
         } else {
             // Le seul endroit qui retire un corps qui dure ; pas chargé, il le sera à son retour.
             discard(id);
@@ -2144,6 +2271,23 @@ final class VesselServiceImpl implements VesselService {
         makers.remove(id);
         repaired.remove(id);
         initiated.remove(id);
+    }
+
+    /** Vrai si un autre véhicule a le corps de celui-ci : la même clé, ou le même objet sous les habillages des mods. */
+    private boolean shared(UUID id, @Nullable Embodiment link) {
+        UUID key = link == null ? null : link.key();
+        VesselBody body = bare(bodies.get(id));
+        return fleet.all().stream().filter(other -> !other.id().equals(id)).anyMatch(other -> key != null
+                && other.embodiment() != null && key.equals(other.embodiment().key())
+                || body != null && body == bare(bodies.get(other.id())));
+    }
+
+    private static @Nullable VesselBody bare(@Nullable VesselBody body) {
+        VesselBody under = body;
+        while (under instanceof ForwardingPilotableBody dressed) {
+            under = dressed.delegate();
+        }
+        return under;
     }
 
     // Droits
@@ -2665,7 +2809,8 @@ final class VesselServiceImpl implements VesselService {
 
     /** {@return où sont, dans ce monde, les corps que plus aucun véhicule n'a, d'après ce qu'on en sait} */
     List<Vec3d> strays(Id dimension) {
-        return fleet.strays().values().stream().map(Stray::at).filter(at -> at.dimension().equals(dimension))
+        return Stream.concat(fleet.strays().values().stream(), fleet.copies().values().stream()
+                .flatMap(copies -> copies.values().stream())).map(Stray::at).filter(at -> at.dimension().equals(dimension))
                 .map(WorldPos::position).toList();
     }
 
@@ -2767,7 +2912,7 @@ final class VesselServiceImpl implements VesselService {
         }
         if (vessel.embodiment() != null) {
             if (!vessel.embodiment().wrecked()) {
-                find(vessel, vessel.embodiment());
+                find(vessel, vessel.embodiment(), lost.contains(id));
             }
             return;
         }
@@ -2866,10 +3011,7 @@ final class VesselServiceImpl implements VesselService {
             return;
         }
         // Retenu dans le doute : c'est bien le sien.
-        ModCalls.tell("the body of vessel " + id, () -> {
-            craft.unhold(DUPLICATE);
-            craft.unhold(REPLACED);
-        });
+        assured(craft);
         if (space.passages().passing(id) || fleet.passage(id).isPresent()) {
             return;
         }
@@ -2927,10 +3069,22 @@ final class VesselServiceImpl implements VesselService {
             loose.remove(key);
         }
         fleet.update(require(id).withBody(new Embodiment(provider, key, at, false)));
+        // Donné par un mod, c'est peut-être un engin qu'on tenait, sous un habillage à lui. Pas chargé, il l'est à son retour.
+        assured(body);
+        if (key != null) {
+            craft(key, at.dimension()).ifPresent(VesselServiceImpl::assured);
+        }
     }
 
-    private void find(FleetVessel vessel, Embodiment link) {
-        found(vessel, link).ifPresent(body -> take(vessel.id(), body, BodyCause.LOADED));
+    /** @param copies vrai pour prendre aussi, faute de mieux, un second exemplaire noté dans un autre monde */
+    private void find(FleetVessel vessel, Embodiment link, boolean copies) {
+        found(vessel, link).filter(body -> copies || link.key() == null || !copied(link.key(), body))
+                .ifPresent(body -> take(vessel.id(), body, BodyCause.LOADED));
+    }
+
+    private boolean copied(UUID key, VesselBody body) {
+        WorldPos at = ModCalls.ask("body location", null, body::location);
+        return at != null && fleet.copy(key, at.dimension()).isPresent();
     }
 
     /** {@return le corps qui dure de ce véhicule, s'il est chargé} */
@@ -2949,8 +3103,12 @@ final class VesselServiceImpl implements VesselService {
     private void trace(FleetVessel wreck, Embodiment link) {
         UUID id = wreck.id();
         UUID handle = link.handle(id);
-        if (!gathered || !link.provider().equals(AxionBridge.BODIES)) {
-            VesselBody craft = found(wreck, link).filter(VesselServiceImpl::valid).orElse(null);
+        boolean engine = link.provider().equals(AxionBridge.BODIES);
+        if (!gathered || !engine) {
+            // AxionEngine rend l'engin de cette clé dans quelque monde qu'il soit. Ailleurs que là où il a été laissé, c'est
+            // peut-être un second exemplaire : il est jugé quand il se montre, et ne change rien à la place qu'on connaît.
+            VesselBody craft = found(wreck, link).filter(VesselServiceImpl::valid)
+                    .filter(body -> !engine || in(body, link.at().dimension())).orElse(null);
             // Son fournisseur a pu le rendre, le réparer ou le donner pendant qu'on le lui demandait.
             if (fleet.get(id).map(FleetVessel::embodiment).filter(now -> now.leftBehind() && now.handle(id).equals(handle))
                     .isEmpty()) {
@@ -2976,7 +3134,7 @@ final class VesselServiceImpl implements VesselService {
      */
     private void look(FleetVessel wanting, Embodiment wanted) {
         UUID id = wanting.id();
-        find(wanting, wanted);
+        find(wanting, wanted, lost.contains(id));
         FleetVessel vessel = fleet.get(id).orElse(null);
         Embodiment link = vessel == null ? null : vessel.embodiment();
         int patience = SpaceConfig.BODY_SEARCH_TICKS.get();
@@ -2990,10 +3148,19 @@ final class VesselServiceImpl implements VesselService {
             return;
         }
         missing.remove(id);
+        // Il n'est pas là où on le savait : un second exemplaire noté ailleurs, s'il est chargé, est le seul, donc le bon.
+        find(vessel, link, true);
+        FleetVessel still = fleet.get(id).filter(read -> link.equals(read.embodiment())).orElse(null);
+        if (still == null || bodies.containsKey(id)) {
+            return;
+        }
         if (link.claimed()) {
-            EriniumSpace.LOGGER.info("The craft vessel {} was waiting for is no longer there: a new one is made", id);
-            space.simulation().store().batch(false, () -> startAnew(vessel, link));
+            space.simulation().store().batch(false, () -> startAnew(still, link));
             embody(id);
+            EriniumSpace.LOGGER.info(bodies.containsKey(id)
+                    ? "The craft vessel {} was waiting for is no longer there: it has a new one"
+                    : "The craft vessel {} was waiting for is no longer there: it gets a new one once it is where a body can be made",
+                    id);
             return;
         }
         lost.add(id);
@@ -3092,6 +3259,8 @@ final class VesselServiceImpl implements VesselService {
             ModCalls.tell("body of vessel " + id, () -> follow(id, body.location()));
         }
         fleet.strays().keySet().forEach(this::track);
+        fleet.copies().forEach((key, copies) -> copies.forEach((world, copy) -> craft(key, world).ifPresent(craft -> ModCalls
+                .tell("a second copy of a craft", () -> fleet.putCopy(key, copy.moved(craft.location()))))));
         gathered |= ready;
         watchLinks();
     }
@@ -3099,7 +3268,8 @@ final class VesselServiceImpl implements VesselService {
     /** Retient où est ce corps que plus aucun véhicule n'a, s'il est chargé. */
     private void track(UUID stray) {
         if (!gathered && !loose.containsKey(stray)) {
-            AxionBridge.loose(stray).ifPresent(craft -> loose.put(stray, craft));
+            // Seulement dans le monde où on le sait : ailleurs, c'est peut-être un second exemplaire.
+            fleet.stray(stray).flatMap(known -> craft(stray, known.at().dimension())).ifPresent(craft -> loose.put(stray, craft));
         }
         VesselBody craft = loose.get(stray);
         if (craft != null) {
@@ -3168,6 +3338,11 @@ final class VesselServiceImpl implements VesselService {
         @Override
         public void appeared(PilotableBody body, Optional<UUID> mark, boolean loaded) {
             UUID key = body.key().orElseThrow();
+            if (copied(key, body.location())) {
+                // Ni l'engin du véhicule, ni celui d'un véhicule retiré qu'on efface.
+                aside(key, body);
+                return;
+            }
             if (fleet.abandoned(key)) {
                 // Le seul engin qu'on retire : la fiche d'un véhicule sain est partie, et il s'en allait avec elle.
                 EriniumSpace.LOGGER.warn("Removing a craft left by a removed vessel");
@@ -3201,9 +3376,16 @@ final class VesselServiceImpl implements VesselService {
                 fleet.update(vessel.withBody(new Embodiment(AxionBridge.BODIES, key, body.location(), true)));
                 loose.put(key, body);
                 free(body);
+            } else if (vessel == null && fleet.unreadable() == 0 && space.simulation().damagedFiles() == 0
+                    && !fleet.copies().containsKey(key)) {
+                // Sa fiche n'existe plus et tout le reste se lit : personne ne le réclame, il est à lui-même.
+                EriniumSpace.LOGGER.info("A craft claims to be the body of vessel {}, which no record knows: it is left free", id);
+                fleet.putAside(key, new Stray(body.location(), null));
+                loose.put(key, body);
+                free(body);
             } else {
-                // Un second engin du même véhicule, ou celui d'une fiche qui manque ou ne se lit pas. Il peut porter de
-                // l'énergie ou un chargement : on ne sait pas à qui il est, donc on ne l'efface pas.
+                // Un second engin du même véhicule, ou celui d'une fiche qui est peut-être dans ce qui ne se lit pas. Il peut
+                // porter de l'énergie ou un chargement : on ne sait pas à qui il est, donc on ne l'efface pas.
                 EriniumSpace.LOGGER.warn("A craft claims to be the body of vessel {}: held, not removed", id);
                 fleet.putAside(key, new Stray(body.location(), DUPLICATE));
                 loose.put(key, body);
@@ -3216,7 +3398,8 @@ final class VesselServiceImpl implements VesselService {
             UUID id = vessel.id();
             Embodiment link = vessel.embodiment();
             if (!link.provider().equals(AxionBridge.BODIES)) {
-                // Un mod en a fait le corps de ce véhicule : c'est à lui de le rendre.
+                // Un mod en a fait le corps de ce véhicule : c'est à lui de le rendre. On sait du moins à qui il est.
+                assured(body);
                 return;
             }
             if (link.wrecked()) {
@@ -3276,7 +3459,28 @@ final class VesselServiceImpl implements VesselService {
         private void second(UUID key, WorldPos noted, PilotableBody body) {
             EriniumSpace.LOGGER.warn("Craft {} was left in {} and is found in {}: this one is held, not removed", key,
                     noted.dimension(), body.location().dimension());
-            body.hold(DUPLICATE);
+            aside(key, body);
+        }
+
+        /** Note un second exemplaire là où il est, et le tient, sauf si on l'a libéré depuis. */
+        private void aside(UUID key, PilotableBody body) {
+            WorldPos at = body.location();
+            Stray copy = fleet.copy(key, at.dimension()).orElseGet(() -> new Stray(at, DUPLICATE));
+            fleet.putCopy(key, copy.moved(at));
+            if (copy.heldBy() == null) {
+                free(body);
+            } else {
+                body.hold(copy.heldBy());
+            }
+        }
+
+        /** Vrai si cet engin est un second exemplaire déjà noté dans ce monde, et non celui qu'on connaît, arrivé là depuis. */
+        private boolean copied(UUID key, WorldPos at) {
+            if (fleet.copy(key, at.dimension()).isEmpty()) {
+                return false;
+            }
+            VesselBody known = linked(key).map(vessel -> bodies.get(vessel.id())).orElseGet(() -> loose.get(key));
+            return known == null || !valid(known) || !in(known, at.dimension());
         }
 
         private boolean inWorldOf(VesselBody one, VesselBody other) {
@@ -3303,10 +3507,10 @@ final class VesselServiceImpl implements VesselService {
                 take(id, found, BodyCause.LOADED);
                 follow(id, found.location());
                 if (known instanceof PilotableBody twin) {
-                    twin.hold(DUPLICATE);
+                    aside(found.key().orElseThrow(), twin);
                 }
             } else {
-                found.hold(DUPLICATE);
+                aside(found.key().orElseThrow(), found);
             }
         }
 
@@ -3314,7 +3518,10 @@ final class VesselServiceImpl implements VesselService {
         public void moved(UUID key, WorldPos at, boolean loaded) {
             FleetVessel vessel = linked(key).orElse(null);
             WorldPos noted = unmanned(vessel, key);
-            if (noted != null && elsewhere(key, noted, at, loaded)) {
+            VesselBody led = vessel == null ? null : bodies.get(vessel.id());
+            // Un second exemplaire se montre : l'engin qu'on connaît, lui, n'a pas bougé.
+            if (copied(key, at) || (noted != null ? elsewhere(key, noted, at, loaded)
+                    : led != null && valid(led) && !in(led, at.dimension()))) {
                 return;
             }
             if (vessel != null) {
@@ -3382,10 +3589,23 @@ final class VesselServiceImpl implements VesselService {
         public void gone(UUID key, Entity leaving, WorldPos last, boolean destroyed) {
             FleetVessel vessel = linked(key).orElse(null);
             WorldPos left = unmanned(vessel, key);
+            VesselBody noted = vessel != null && left == null ? bodies.get(vessel.id()) : loose.get(key);
+            Id from = Convert.dimension(leaving.level());
+            Stray copy = fleet.copy(key, from).orElse(null);
+            if (copy != null && (noted == null || !noted.holds(leaving))) {
+                // Un second exemplaire s'en va : détruit, on l'oublie ; passé dans un autre monde, il reste ce qu'il était.
+                WorldPos known = left != null ? left : vessel == null ? null : vessel.embodiment().at();
+                if (destroyed || !last.dimension().equals(from)) {
+                    fleet.forgetCopy(key, from);
+                }
+                if (!destroyed && (known == null || !known.dimension().equals(last.dimension()))) {
+                    fleet.putCopy(key, copy.moved(last));
+                }
+                return;
+            }
             if (vessel == null && left == null) {
                 return;
             }
-            VesselBody noted = left == null ? bodies.get(vessel.id()) : loose.get(key);
             // Un autre objet pour le même engin est déjà là : il a changé de monde, ou c'est un second exemplaire qui s'en va.
             // Le corps de l'entité qui part est lâché même si elle n'est pas retirée : un monde qui se ferme garde ses entités.
             if (noted != null && valid(noted) ? !noted.holds(leaving)

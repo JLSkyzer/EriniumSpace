@@ -94,7 +94,8 @@ public interface VesselBodyProvider {
     /**
      * Le véhicule d'un corps persistant de ce fournisseur est retiré. Appelé que le corps soit chargé ou non, après son
      * {@code release} quand il l'est : un fournisseur qui garde quelque chose hors du monde, ou un corps déchargé, s'en
-     * débarrasse ici ou à son retour. Pas appelé pour une épave : le corps qu'elle a laissé n'est plus à elle, et reste.
+     * débarrasse ici ou à son retour. Pas appelé pour une épave : le corps qu'elle a laissé n'est plus à elle, et reste. Ni si
+     * un autre véhicule a ce corps (la même clé, ou le même objet) : il est à lui, et reste aussi.
      *
      * @param vessel le véhicule tel qu'il était ; {@link Vessel#bodyKey} rend ce que son corps avait dit de lui
      */

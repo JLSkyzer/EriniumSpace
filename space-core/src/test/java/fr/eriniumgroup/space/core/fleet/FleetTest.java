@@ -417,6 +417,82 @@ class FleetTest {
         assertEquals(Optional.of(new Stray(link(true).at(), null)), again.stray(key));
     }
 
+    /** Deux fiches saines nomment le même corps : celle qui s'en va ne l'emporte pas, il est à l'autre. */
+    @Test
+    void aBodyAnotherVesselHasIsNotToBeRemovedWithTheFirst() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        UUID key = link(false).key();
+        for (Embodiment shared : List.of(link(false), link(true))) {
+            FleetVessel first = fleet.add(ship(ALICE, parked()).withBody(shared), -1);
+            FleetVessel other = fleet.add(ship(ALICE, parked()).withBody(link(false)), -1);
+            fleet.remove(first.id());
+            assertFalse(fleet.abandoned(key), "it is to be removed, and somebody has it");
+            assertEquals(Map.of(), fleet.strays(), "it is a stray, and somebody has it");
+            fleet.remove(other.id());
+            assertTrue(fleet.abandoned(key), "the last one that has it takes it away");
+        }
+        store.flush();
+        assertTrue(new Fleet(store(), rules(0)).abandoned(key), "after a restart");
+    }
+
+    /** Un second exemplaire est noté dans son monde, à côté de celui qu'on connaît, que celui-ci soit à un véhicule ou non. */
+    @Test
+    void aSecondCopyIsKnownInItsOwnWorld() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        UUID key = link(false).key();
+        Id away = Id.parse("t:other");
+        WorldPos there = new WorldPos(away, new Vec3d(4, 5, 6), Quat.IDENTITY);
+        FleetVessel vessel = fleet.add(ship(ALICE, parked()).withBody(link(false)), -1);
+        fleet.putCopy(key, new Stray(there, HELD));
+        fleet.putCopy(key, new Stray(there, null));
+        fleet.update(vessel.withName(Label.literal("renamed")));
+        store.flush();
+        Fleet again = new Fleet(store(), rules(0));
+        assertEquals(Map.of(key, Map.of(away, new Stray(there, null))), again.copies(), "after a restart");
+        assertEquals(List.of(), again.problems());
+        assertEquals(Optional.empty(), again.copy(key, ZONE));
+        again.remove(vessel.id());
+        assertEquals(Optional.of(new Stray(there, null)), again.copy(key, away), "the copy goes with the vessel");
+        again.putAside(key, new Stray(link(false).at(), HELD));
+        assertEquals(1, again.copies().size(), "the one that is known is elsewhere");
+        again.putAside(key, new Stray(there, HELD));
+        assertEquals(Map.of(), again.copies(), "the one that is known is there now: it is not a copy of itself");
+        again.putCopy(key, new Stray(link(false).at(), HELD));
+        again.add(ship(ALICE, parked()).withBody(link(false)), -1);
+        assertEquals(Map.of(), again.copies(), "a vessel has it");
+        again.putCopy(key, new Stray(there, HELD));
+        again.forgetWorld(ZONE);
+        assertEquals(1, again.copies().size());
+        again.forgetWorld(away);
+        assertEquals(Map.of(), again.copies(), "its world is gone");
+        again.putCopy(key, new Stray(there, HELD));
+        again.forgetCopy(key, ZONE);
+        again.forgetCopy(key, away);
+        assertEquals(Map.of(), again.copies());
+        assertEquals(List.of(), new Fleet(store, rules(0)).problems());
+    }
+
+    @Test
+    void aBatchGivenUpChangesNoCopy() throws IOException {
+        CachedStore store = store();
+        Fleet fleet = new Fleet(store, rules(0));
+        UUID key = link(false).key();
+        WorldPos there = new WorldPos(Id.parse("t:other"), new Vec3d(4, 5, 6), Quat.IDENTITY);
+        Stray before = new Stray(there, HELD);
+        fleet.putCopy(key, before);
+        for (Runnable work : List.<Runnable>of(() -> fleet.putCopy(key, new Stray(there, null)),
+                () -> fleet.putCopy(key, new Stray(link(false).at(), null)), () -> fleet.forgetCopy(key, there.dimension()),
+                () -> fleet.putAside(key, new Stray(there, null)), () -> fleet.forgetWorld(there.dimension()))) {
+            assertThrows(IllegalStateException.class, () -> store.batch(false, () -> {
+                work.run();
+                throw new IllegalStateException("not paid");
+            }));
+            assertEquals(Map.of(key, Map.of(there.dimension(), before)), fleet.copies());
+        }
+    }
+
     @Test
     void theStraysOfAWorldGoWithIt() throws IOException {
         Fleet fleet = new Fleet(store(), rules(0));

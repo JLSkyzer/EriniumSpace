@@ -30,7 +30,7 @@ public final class ForgePermissions {
     private static final Map<Id, PermissionNode<Integer>> LIMITS = new LinkedHashMap<>();
 
     static {
-        for (String command : List.of("environment", "zone", "sector", "event", "time", "dimension", "surface", "holds",
+        for (String command : List.of("environment", "zone", "sector", "event", "time", "dimension", "surface", "holds", "craft",
                 "procedural", "meteor", "structure", "stats", "check", "backup", "dock", "undock", "links", "energy")) {
             COMMANDS.put(command, flag("command." + command));
         }

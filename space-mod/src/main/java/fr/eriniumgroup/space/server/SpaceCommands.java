@@ -39,6 +39,7 @@ import fr.eriniumgroup.space.api.Notices;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
 import fr.eriniumgroup.space.api.vessels.DockResult;
 import fr.eriniumgroup.space.api.vessels.EnergyReading;
+import fr.eriniumgroup.space.api.vessels.LeftBody;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
@@ -89,7 +90,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 
 /** {@code /space …} : consultation pour tous, réglages et entretien pour les opérateurs. */
 public final class SpaceCommands {
-    /** Les zones, ou les occupants, que dit un seul message. */
+    /** Les zones, les occupants ou les engins laissés que dit un seul message. */
     private static final int ZONES_PER_PAGE = 10;
 
     private SpaceCommands() {
@@ -246,6 +247,24 @@ public final class SpaceCommands {
                         .executes(context -> run(context, SpaceCommands::holds))
                         .then(Commands.literal("release").then(Commands.argument("id", UuidArgument.uuid())
                                 .executes(context -> run(context, SpaceCommands::releaseHold)))))
+                .then(Commands.literal("craft").requires(gate("craft", Permissions.command("craft", 3)))
+                        .then(Commands.literal("list")
+                                .executes(context -> run(context, (command, space) -> leftBodies(command, space, 1)))
+                                .then(Commands.argument("page", IntegerArgumentType.integer(1))
+                                        .executes(context -> run(context, (command, space) -> leftBodies(command, space,
+                                                IntegerArgumentType.getInteger(command, "page"))))))
+                        .then(Commands.literal("free")
+                                .then(Commands.literal("all").executes(context -> run(context, SpaceCommands::freeBodies)))
+                                .then(leftBody("key")
+                                        .executes(context -> run(context, (command, space) -> freeBody(command, space, false)))
+                                        .then(world("world").executes(context -> run(context,
+                                                (command, space) -> freeBody(command, space, true))))))
+                        .then(Commands.literal("forget")
+                                .then(Commands.literal("all").executes(context -> run(context, SpaceCommands::forgetBodies)))
+                                .then(leftBody("key")
+                                        .executes(context -> run(context, (command, space) -> forgetBody(command, space, false)))
+                                        .then(world("world").executes(context -> run(context,
+                                                (command, space) -> forgetBody(command, space, true)))))))
                 .then(Commands.literal("procedural").requires(gate("procedural", Permissions.command("procedural", 3)))
                         .executes(context -> run(context, SpaceCommands::procedural))
                         .then(Commands.literal("realize").then(Commands.argument("x", DoubleArgumentType.doubleArg())
@@ -1026,6 +1045,94 @@ public final class SpaceCommands {
         space.holds().release(id);
         reply(context, Say.of("hold.released", "Released the chunk hold %1$s", id));
         return 1;
+    }
+
+    // Engins laissés dans les mondes
+
+    /** Un corps que plus aucun véhicule ne mène, par sa clé, proposés ceux que le moteur connaît. */
+    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, UUID> leftBody(String name) {
+        return Commands.argument(name, UuidArgument.uuid()).suggests((context, builder) -> {
+            SpaceServer space = SpaceServer.get();
+            if (space != null) {
+                space.vessels().leftBodies().forEach(body -> builder.suggest(body.key().toString()));
+            }
+            return builder.buildFuture();
+        });
+    }
+
+    private static int leftBodies(CommandContext<CommandSourceStack> context, SpaceServer space, int page) {
+        List<LeftBody> left = space.vessels().leftBodies();
+        int pages = Math.max(1, (left.size() + ZONES_PER_PAGE - 1) / ZONES_PER_PAGE);
+        int shown = Math.min(page, pages);
+        left.stream().skip((long) (shown - 1) * ZONES_PER_PAGE).limit(ZONES_PER_PAGE).forEach(body -> {
+            Vec3d at = body.at().position();
+            reply(context, Say.of("craft.line", "%1$s in %2$s at %3$s, %4$s, %5$s", body.key(), body.at().dimension(),
+                    String.format(Locale.ROOT, "%.1f %.1f %.1f", at.x(), at.y(), at.z()),
+                    body.loaded() ? Say.of("craft.loaded", "loaded") : Say.of("craft.not_loaded", "not loaded"),
+                    body.heldBy().map(cause -> Say.of("craft.held", "held (%1$s)", cause))
+                            .orElseGet(() -> Say.of("craft.free", "free"))));
+        });
+        reply(context, Say.of("craft.count", "%1$s craft left behind, page %2$s of %3$s", left.size(), shown, pages)
+                .append(shown < pages ? Component.literal(" (/space craft list " + (shown + 1) + ")") : Component.empty()));
+        return left.size();
+    }
+
+    /** {@return le corps que nomme la commande} Vide, et la raison est dite, s'il n'y en a pas ou s'il faut dire le monde. */
+    private static Optional<LeftBody> namedLeftBody(CommandContext<CommandSourceStack> context, SpaceServer space,
+            boolean inWorld) {
+        UUID key = UuidArgument.getUuid(context, "key");
+        Id world = inWorld ? Convert.id(ResourceLocationArgument.getId(context, "world")) : null;
+        List<LeftBody> named = space.vessels().leftBodies().stream().filter(body -> body.key().equals(key)
+                && (world == null || body.at().dimension().equals(world))).toList();
+        if (named.isEmpty()) {
+            fail(context, world == null ? Say.of("craft.missing", "No craft %1$s is left behind", key)
+                    : Say.of("craft.missing_in", "No craft %1$s is left behind in %2$s", key, world));
+            return Optional.empty();
+        }
+        if (named.size() > 1) {
+            fail(context, Say.of("craft.several", "Craft %1$s is in several worlds: say which one (%2$s)", key,
+                    named.stream().map(body -> body.at().dimension().toString()).collect(Collectors.joining(", "))));
+            return Optional.empty();
+        }
+        return Optional.of(named.get(0));
+    }
+
+    private static int freeBody(CommandContext<CommandSourceStack> context, SpaceServer space, boolean inWorld) {
+        LeftBody body = namedLeftBody(context, space, inWorld).orElse(null);
+        if (body == null || !space.vessels().freeBody(body.key(), body.at().dimension())) {
+            return 0;
+        }
+        reply(context, Say.of("craft.freed", "Craft %1$s in %2$s is free", body.key(), body.at().dimension()));
+        return 1;
+    }
+
+    private static int freeBodies(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        int freed = (int) space.vessels().leftBodies().stream().filter(body -> body.heldBy().isPresent()
+                && space.vessels().freeBody(body.key(), body.at().dimension())).count();
+        reply(context, Say.of("craft.freed_all", "%1$s craft freed", freed));
+        return freed;
+    }
+
+    private static int forgetBody(CommandContext<CommandSourceStack> context, SpaceServer space, boolean inWorld) {
+        LeftBody body = namedLeftBody(context, space, inWorld).orElse(null);
+        if (body == null) {
+            return 0;
+        }
+        if (!space.vessels().forgetBody(body.key(), body.at().dimension())) {
+            return fail(context, Say.of("craft.there", "Craft %1$s is there, in %2$s: it is not forgotten", body.key(),
+                    body.at().dimension()));
+        }
+        reply(context, Say.of("craft.forgotten", "Craft %1$s in %2$s is forgotten", body.key(), body.at().dimension()));
+        return 1;
+    }
+
+    private static int forgetBodies(CommandContext<CommandSourceStack> context, SpaceServer space) {
+        List<LeftBody> left = space.vessels().leftBodies();
+        int forgotten = (int) left.stream().filter(body -> space.vessels().forgetBody(body.key(), body.at().dimension()))
+                .count();
+        reply(context, Say.of("craft.forgotten_all", "%1$s craft forgotten, %2$s kept: they are there", forgotten,
+                left.size() - forgotten));
+        return forgotten;
     }
 
     // Univers procédural

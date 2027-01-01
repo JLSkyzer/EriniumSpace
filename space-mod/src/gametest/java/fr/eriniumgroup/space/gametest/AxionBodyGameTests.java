@@ -54,7 +54,7 @@ import org.joml.Quaternionf;
 public final class AxionBodyGameTests {
     private static final Id HOME = Id.parse("eriniumspace:home");
     private static final Id OVERWORLD = Id.parse("minecraft:overworld");
-    private static final DefinitionRef BUGGY = new DefinitionRef(
+    static final DefinitionRef BUGGY = new DefinitionRef(
             ResourceLocation.fromNamespaceAndPath("axion", "example/buggy"));
 
     @GameTest(template = "empty", batch = "bodies", timeoutTicks = 800)

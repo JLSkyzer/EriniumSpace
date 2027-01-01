@@ -38,7 +38,7 @@ otherwise. Class names below are under `fr.eriniumgroup.space.example`.
 | `api.spatial` | Searching space: everything in a ball, a box or along a line, the nearest thing, what blocks a line (`SpatialService`, `SpatialQuery`); what a thing is made of (`PhysicalProfile`, given by its type or changed by a `PhysicalProfileRule`); what meets what and what comes near (`CollisionRule`, `CollisionResponse`, `ProximityWatch`), giving a velocity, and saying whether a thing a mod puts somewhere was carried there or not (`Displacement`) | gametests (`SpatialGameTests`, `CollisionGameTests`) |
 | `api.storage` | Tables for a mod's data, saved with the engine's guarantees | gametests (`ApiGameTests`), `ShapeCheck` |
 | `api.transit` | Changing world without a visible jump, and where a player looks at space from | `server.Shuttles`, `server.Deck` |
-| `api.vessels` | Vehicles: data that exists and travels without any loaded chunk, and their bodies, seats and crews in a world | `server.Shuttles`, `server.Places`, `skiff.Skiffs` (type, energy, dock), `skiff.Autopilot` |
+| `api.vessels` | Vehicles: data that exists and travels without any loaded chunk, and their bodies, seats and crews in a world; the craft nobody leads any more (`VesselService.leftBodies`) | `server.Shuttles`, `server.Places`, `skiff.Skiffs` (type, energy, dock), `skiff.Autopilot` |
 | `api.zones` | Volumes of space with an effect: `ZoneService`, zone types and shapes, enter and leave events | gametests (`ZoneGameTests`) |
 
 The values these services exchange live in `core.bodies`, `core.coordinates`, `core.environment`, `core.motion`,

@@ -39,8 +39,9 @@ import net.minecraft.world.entity.Entity;
  * {@code VesselDepartEvent} ; {@link #abort}, {@link #park}, {@link #release}, {@link #land}, {@link #fly} : {@code VesselPlaceEvent} ;
  * {@link #transfer}, {@link #board}, {@link #leave}, {@link #remove} : l'événement du même nom ; {@code dock} :
  * {@code VesselDockEvent} ; {@code undock} : {@code VesselUndockEvent} ; {@link #wreck} : {@code VesselBodyLostEvent}.
- * {@link #drive}, {@link #rename}, {@link #setData}, {@link #attach}, {@link #detach} et {@link #repair} n'en publient
- * aucun ; le corps que {@link #repair} fait faire est annoncé par {@code VesselBodyAttachedEvent}.
+ * {@link #drive}, {@link #rename}, {@link #setData}, {@link #attach}, {@link #detach}, {@link #repair}, {@link #freeBody} et
+ * {@link #forgetBody} n'en publient aucun ; le corps que {@link #repair} fait faire est annoncé par
+ * {@code VesselBodyAttachedEvent}.
  *
  * <p>Les méthodes ajoutées après la publication arrivent avec une implémentation par défaut.
  *
@@ -319,8 +320,12 @@ public interface VesselService {
      * là au bout de {@code vessels.bodySearchTicks} ticks : un mod qui ouvre ses mondes un peu après le démarrage a ce temps
      * pour le faire.
      *
+     * <p>Un véhicule posé, ou en vol, dans le monde disparu lui-même est réparé, mais n'a nulle part où recevoir un corps : il
+     * l'a dès qu'il est mis ailleurs, par {@link #land} ou {@link #fly}. Avant que son ancien corps ne soit tenu pour disparu,
+     * ces deux méthodes refusent ({@link SpaceRefusedException#UNREACHABLE}).
+     *
      * <p>Un corps introuvable ({@link Vessel#bodyMissing}) est remplacé par un neuf. L'ancien, s'il reparaît, est immobilisé,
-     * jamais retiré.
+     * jamais retiré, jusqu'à {@link #freeBody}.
      *
      * <p>S'il a des points ({@code IntegrityService}), ses composants vitaux qui n'en avaient plus les retrouvent tous :
      * sans cela, le premier coup en referait une épave. Les autres restent comme ils sont.
@@ -367,6 +372,56 @@ public interface VesselService {
      * @return vrai si c'était le corps de ce véhicule, ou celui que son épave avait laissé
      */
     boolean bodyDestroyed(UUID id, @Nullable UUID key);
+
+    /**
+     * {@return les corps qui durent, restés dans les mondes, et que plus aucun véhicule ne mène} Ce sont ceux d'épaves dont la
+     * fiche est retirée, ceux qu'un véhicule ne retrouvait pas et qu'on a remplacés, les engins dont la fiche manque, et les
+     * seconds exemplaires d'un engin nés d'un arrêt brutal. Celui qu'une épave attend encore n'y est pas
+     * ({@link Vessel#bodyKey}). Le moteur n'en efface aucun et n'y met aucun véhicule dans la zone de vol.
+     *
+     * <p>Un engin dont la fiche n'existe plus est libre, comme après une copie des mondes sans les données du moteur. Il n'est
+     * immobilisé que dans le doute : son véhicule en a un autre, un autre exemplaire porte la même clé, ou quelque chose de la
+     * sauvegarde ne se lit pas (la fiche d'un véhicule, un fichier abîmé mis de côté) et c'est peut-être la sienne. Rien d'autre
+     * que {@link #freeBody} ne l'en sort, sauf un véhicule qui le prend.
+     *
+     * <p>La liste survit aux redémarrages. Le corps d'un mod qui n'est pas chargé n'y est pas suivi : sa place est la dernière
+     * connue.
+     */
+    List<LeftBody> leftBodies();
+
+    /**
+     * Libère pour de bon un corps que plus aucun véhicule ne mène : il n'est plus immobilisé, et ne le sera plus en se
+     * rechargeant ni après un redémarrage. Il reste dans {@link #leftBodies}, sans cause. Chargé ou non, il suffit de le dire une
+     * fois. Ne vérifie aucun droit.
+     *
+     * <p><strong>Deux exemplaires du même engin.</strong> Après un arrêt brutal, un engin peut être dans deux mondes, ou dans un
+     * autre que celui où le moteur le sait : il vient d'en changer et la sauvegarde n'a pas eu le temps de le dire. Celui qui
+     * n'est pas où on le sait est immobilisé, et libérer l'un ne change rien à l'autre : chacun porte sa cargaison. Si une épave
+     * (ou un véhicule réparé qui attend son engin) le connaît ailleurs et qu'il n'y est pas chargé, celui qu'on libère devient
+     * celui qu'elle reprendra ; l'ancienne place reste dans la liste, libre, jusqu'à {@link #forgetBody}.
+     *
+     * <p>Dans un lot d'écritures, il n'est lâché que lorsque le lot est acquis.
+     *
+     * @param key       ce par quoi il se reconnaît ({@link LeftBody#key})
+     * @param dimension le monde où il est ({@link LeftBody#at})
+     * @return faux s'il n'est pas dans {@link #leftBodies} ; un corps déjà libre le reste
+     */
+    boolean freeBody(UUID key, Id dimension);
+
+    /**
+     * Oublie un corps que plus aucun véhicule ne mène et qui a disparu sans être détruit : son monde a été effacé à la main, ses
+     * chunks refaits. Le moteur peut de nouveau mettre un véhicule à sa place. Ne retire rien d'un monde et ne vérifie aucun
+     * droit. Un corps dont on sait la fin, lui, se dit par {@link #bodyDestroyed}.
+     *
+     * <p>Rien ne distingue un corps disparu d'un corps déchargé. Oublié à tort, il n'est pas perdu : un engin d'AxionEngine est
+     * noté de nouveau quand il se recharge, libre ou immobilisé selon les règles de {@link #leftBodies}. D'ici là, un véhicule
+     * peut recevoir sa case de la zone de vol.
+     *
+     * @param key       ce par quoi il se reconnaît ({@link LeftBody#key})
+     * @param dimension le monde où il était ({@link LeftBody#at})
+     * @return faux s'il n'est pas dans {@link #leftBodies}, ou s'il est là : chargé, il n'a pas disparu
+     */
+    boolean forgetBody(UUID key, Id dimension);
 
     /**
      * {@return le résultat de l'amarrage des deux véhicules par leurs corps} Ne vérifie aucun droit.

@@ -25,7 +25,7 @@ final class RankPermissions {
 
     static {
         for (String command : List.of("event", "time", "stats", "check", "backup", "dock", "undock", "links", "energy", "environment",
-                "zone", "sector", "meteor", "dimension", "surface", "holds", "procedural", "structure")) {
+                "zone", "sector", "meteor", "dimension", "surface", "holds", "craft", "procedural", "structure")) {
             COMMANDS.put(command, PermissionKey.bool("eriniumspace.command." + command, false,
                     "Use /space " + command.replace('.', ' ')));
         }

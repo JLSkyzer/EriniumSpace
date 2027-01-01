@@ -874,15 +874,35 @@ A `VesselType` names the AxionEngine definition of its body (`definition`), or a
   waits for AxionEngine: both are waited for, however long it takes. Any other world that is not open, and any provider that no
   mod has declared, count as gone if they are still not there after `vessels.bodySearchTicks`. If your mod opens its worlds after
   the server has started, that is the time it has; what it then opens too late is not lost, its craft is only frozen
-  (`eriniumspace:replaced`). `repair` does this for a healthy vehicle too.
+  (`eriniumspace:replaced`). `repair` does this for a healthy vehicle too. A vehicle that is itself landed, or flying, in the
+  world that is gone has nowhere to get a body: put it elsewhere with `land` or `fly`, it gets one there. Until its old body counts
+  as gone, both refuse (`UNREACHABLE`).
 - **A craft that is nobody's.** Removing a wreck leaves its craft in the world. The engine then remembers where it is, across
-  restarts, and puts no vehicle there in the flight zone. It is free. A craft that was replaced, or whose vehicle the engine is
-  not sure of (`eriniumspace:duplicate`), is frozen. The engine removes one in a single case: the record of a healthy vehicle was
-  removed, and its craft goes with it.
+  restarts, and puts no vehicle there in the flight zone. It is free, and so is a craft whose vehicle has no record any more:
+  worlds copied without the data of the engine are not frozen. The engine freezes a craft, and never removes it, in two cases: a
+  new body has replaced it (`eriniumspace:replaced`), or it is not sure whose it is (`eriniumspace:duplicate`), because its vehicle
+  has another one, because another copy has the same key, or because something of the save cannot be read (the record of a vehicle,
+  or a damaged file set aside) and its vehicle may be in it. The engine removes a craft in a single case: the record of a healthy
+  vehicle was removed, and its craft goes with it, unless another vehicle has it.
+  - `VesselService.leftBodies()` lists them: key, place, what holds them, whether they are loaded. `freeBody(key, world)` frees
+    one for good, loaded or not: it stays free once it has reloaded, and after a restart. `forgetBody(key, world)` is for one that
+    vanished without being destroyed (region files deleted by hand): the engine may use its place again. It refuses one that is
+    loaded. Nothing tells a craft that vanished from one that is only unloaded; an AxionEngine craft forgotten by mistake is noted
+    again when it reloads. A body given to a vehicle by a provider leaves the list, and nothing of this holds it any more.
+  - **The same craft in two worlds.** After a hard stop a craft may be in a world other than the one the engine knows: a stale copy,
+    or the real one, which had just changed world. Nothing tells which, so the one that is not where it is known to be is frozen,
+    and changes nothing to what the engine knows. Look, then free it: if the known one is not loaded in its world, a wreck (or a
+    repair that waits) now takes back the one you freed. The old place stays in the list, free, until `forgetBody`. If both are
+    there, both stay, each with its cargo. A vehicle that waits for its craft, and has not found it where it was last seen once that
+    place has been loaded for `vessels.bodySearchTicks`, takes the other one by itself if it is loaded.
+  - The body of a mod whose vehicle has no record any more is not followed once it is unloaded, nor after a restart: its place is
+    the last one known.
 - **The body of your mod is destroyed**: call `bodyDestroyed` with the vehicle it was made for and the key it gave
   (`VesselBody.key`, `null` if it has none). If it is still the body of that vehicle, or the one its wreck left, the vehicle is a
   wreck with nothing to take back. If another vehicle has taken it, or the record is gone, no vehicle changes and it answers
-  `false`; the engine only forgets the place it had.
+  `false`; the engine only forgets the place it had. A body without a key that another vehicle has taken does not give back the
+  place the engine keeps for the first one: nothing ties the two together (`forgetBody` with the id of the first vehicle does, once
+  that body is not loaded).
   ```java
   space.vessels().bodyDestroyed(craft.madeFor, craft.key().orElse(null));
   ```
@@ -937,7 +957,10 @@ A `VesselType` names the AxionEngine definition of its body (`definition`), or a
   body without any. `setEnergy(store, amount)` and `fillEnergy(store, carrier, amount)` act on one. `/space energy
   <vessel>` reads them.
 - **Administration**: `/space dock <vessel> <socket> <other> <otherSocket>`, `/space undock <vessel> <socket>`,
-  `/space links <vessel>`, `/space energy <vessel>`; operators, or the `eriniumspace.command.<name>` permission.
+  `/space links <vessel>`, `/space energy <vessel>`; operators, or the `eriniumspace.command.<name>` permission. The craft that
+  are nobody's: `/space craft list [page]`, `/space craft free <key> [world]`, `/space craft forget <key> [world]`; `all` instead of
+  the key for every one of them (`forget all` keeps those that are loaded, and forgets those that are only unloaded too: their
+  places in the flight zone may then be given to others until they reload). Permission level 3, or `eriniumspace.command.craft`.
 
 ## Flight
 
@@ -1014,9 +1037,10 @@ A pilotable craft goes from a surface to the flight zone and back with its crew,
   only once both are on disk). The note keeps the
   state of the vessel before the passage, and the world it left. A craft found where it arrived takes the arrival state;
   a craft found where it left takes the former state back; two craft carrying one vessel, one in each world, are not
-  deleted: the one that is where the vessel says it is stays its body, the other is held (`eriniumspace:duplicate`) for
-  an operator to remove. A world saved while the other is not (the craft left the first and the second never reached
-  the disk) cannot be repaired by this engine; only the physics engine's own capture and journal can.
+  deleted: the one that is where the vessel says it is stays its body, the other is held (`eriniumspace:duplicate`) until
+  an operator removes it, or frees it (`/space craft free`, `VesselService.freeBody`). A world saved while the other is not (the
+  craft left the first and the second never reached the disk) cannot be repaired by this engine; only the physics engine's own
+  capture and journal can.
 - **Your own `PilotableBody`**: implement `canChangeWorld` and `changeWorld` together to be moved with its state. The
   default of `canChangeWorld` is `false`, and the engine asks it **before** it ejects anyone or undoes an attachment: a
   lasting body that keeps the defaults is left where it is, with nothing touched and no event published, at each retry.
