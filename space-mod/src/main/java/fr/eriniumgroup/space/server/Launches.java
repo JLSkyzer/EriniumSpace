@@ -110,7 +110,7 @@ final class Launches {
      *
      * @param velocity dans les axes du système, en mètres par seconde d'univers
      */
-    private Anchor route(From from, Vec3d velocity) {
+    Anchor route(From from, Vec3d velocity) {
         Universe universe = universe(from);
         Body body = universe.dominantBodyAt(from.place(), from.time()).orElse(null);
         Ref frame = body == null ? Ref.system(from.place().system()) : Ref.body(body.id());

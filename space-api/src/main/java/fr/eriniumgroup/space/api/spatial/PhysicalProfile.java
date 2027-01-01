@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.api.spatial;
 
+import fr.eriniumgroup.space.api.damage.IntegrityLayout;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.spatial.SpaceShape;
 import java.util.Objects;
@@ -7,8 +8,8 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * What a thing is made of, for all that looks at space: its shape, its mass, what it meets. The type of the thing says
- * it ({@code physics}), and any mod may change it with a {@link PhysicalProfileRule}.
+ * What a thing is made of, for all that looks at space: its shape, its mass, what it meets, the points that keep it
+ * together. The type of the thing says it ({@code physics}), and any mod may change it with a {@link PhysicalProfileRule}.
  *
  * <pre>{@code
  * PhysicalProfile.builder().shape(SpaceShapes.box(new Vec3d(5, 3, 20))).mass(80_000).build();
@@ -31,6 +32,7 @@ public final class PhysicalProfile {
     private final Set<Id> hits;
     private final double proximityRadius;
     private final Set<Id> proximityKinds;
+    private final IntegrityLayout integrity;
 
     private PhysicalProfile(Builder from) {
         this.shape = from.shape;
@@ -39,6 +41,7 @@ public final class PhysicalProfile {
         this.hits = from.hits;
         this.proximityRadius = from.proximityRadius;
         this.proximityKinds = from.proximityKinds;
+        this.integrity = from.integrity;
     }
 
     /** {@return a builder that says nothing yet} */
@@ -55,6 +58,7 @@ public final class PhysicalProfile {
         builder.hits = hits;
         builder.proximityRadius = proximityRadius;
         builder.proximityKinds = proximityKinds;
+        builder.integrity = integrity;
         return builder;
     }
 
@@ -91,6 +95,11 @@ public final class PhysicalProfile {
         return proximityKinds;
     }
 
+    /** {@return the components that keep it together and their points; empty when nothing can hurt it} */
+    public Optional<IntegrityLayout> integrity() {
+        return Optional.ofNullable(integrity);
+    }
+
     /** Makes a {@link PhysicalProfile}. */
     public static final class Builder {
         private SpaceShape shape;
@@ -99,6 +108,7 @@ public final class PhysicalProfile {
         private Set<Id> hits = Set.of();
         private double proximityRadius;
         private Set<Id> proximityKinds = Set.of();
+        private IntegrityLayout integrity;
 
         private Builder() {
         }
@@ -168,6 +178,29 @@ public final class PhysicalProfile {
             }
             this.proximityRadius = radius;
             this.proximityKinds = Set.copyOf(kinds);
+            return this;
+        }
+
+        /**
+         * Gives points to the thing: it can then be hurt, repaired and destroyed, see {@code IntegrityService}. Without them
+         * a hit does nothing to it.
+         *
+         * @param layout its components
+         * @return this builder
+         */
+        public Builder integrity(IntegrityLayout layout) {
+            this.integrity = Objects.requireNonNull(layout, "layout");
+            return this;
+        }
+
+        /**
+         * Takes its points away from the thing: nothing can hurt it any more. What was written of it is kept, for the day it
+         * has some again.
+         *
+         * @return this builder
+         */
+        public Builder withoutIntegrity() {
+            this.integrity = null;
             return this;
         }
 

@@ -154,6 +154,9 @@ public interface SpaceService {
     /** {@return les zones : des volumes avec un effet, et qui est dedans} */
     fr.eriniumgroup.space.api.zones.ZoneService zones();
 
+    /** {@return the points of things: hits, repairs, destruction} */
+    fr.eriniumgroup.space.api.damage.IntegrityService integrity();
+
     /** {@return searches in space: what is near, what a line meets, what hides what} */
     SpatialService spatial();
 

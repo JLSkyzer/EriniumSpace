@@ -2,7 +2,7 @@ package fr.eriniumgroup.space.api.event;
 
 import fr.eriniumgroup.space.api.vessels.Vessel;
 
-/** Le corps d'un véhicule vient d'être détruit : le véhicule reste, épave. */
+/** Un véhicule, avec son corps s'il en avait un, vient d'être détruit : il reste, épave. */
 public class VesselBodyLostEvent extends VesselEvent {
 
     /**

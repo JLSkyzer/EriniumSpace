@@ -88,6 +88,11 @@ Every other setting is the same for the whole server.
 | `collisions.axion.minImpulse` | `0.0` | Impulse of that touch, in newton seconds, under which it is not told. It grows with the mass: no single value tells a heavy craft at rest from a light one that hits. `0`: all are told |
 | `collisions.axion.rearmTicks` | `10` | Ticks two craft must spend without touching before they can meet again. `0`: each tick of touch is a new meeting |
 | `proximity.exitMargin` | `0.05` | Part of the distance asked for that a thing must go beyond it to have left, so that it does not come and go at the edge. It is 1 cm at least. `0`: that 1 cm |
+| `damage.enabled` | `true` | Let mods hurt things through the engine. `false`: every hit is refused (`CANCELLED`), repairs still work. Nothing has any point until a mod declares some, whatever this says |
+| `damage.pointsPerMegajoule` | `1.0` | Points taken by a hit given as an energy, for each megajoule. `0`: an energy takes nothing. A hit given in points is not concerned |
+| `damage.multiplier` | `1.0` | What the points of every hit are multiplied by, once the rules of the mods have spoken. `0`: nothing is hurt |
+| `damage.maxDebris` | `32` | Debris one destroyed thing leaves, at most: the first ones its mod names, and the log says how many were left out. `0`: no limit |
+| `damage.maxChain` | `256` | Hits one hit may set off in turn, at most, when the rules and listeners of mods hit back or spread: the next ones are refused, and the log says so. It keeps two mods that answer each other from stopping the server. `0`: no limit, and such a pair then stops it |
 | `clients.syncIntervalTicks` | `20` | Ticks between two updates of what each player's client knows. Players are spread over the interval, so they are not all updated on the same tick |
 | `clients.requestsPerSecond` | `20` | Request packets read per player and second, departure orders included. Past it a few are answered `busy`, the rest are dropped unread |
 | `clients.destinationListsPerSecond` | `4` | Destination lists computed per player and second: each one costs an estimate per destination |

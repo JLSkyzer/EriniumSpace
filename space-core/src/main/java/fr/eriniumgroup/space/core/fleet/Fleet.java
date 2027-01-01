@@ -405,11 +405,12 @@ public final class Fleet {
         return true;
     }
 
-    /** Un véhicule à l'arrêt, libre ou déjà piloté devient piloté à cette pose ; son corps, s'il en a un, fait foi. */
+    /** Un véhicule à l'arrêt, libre ou déjà piloté devient piloté à cette pose ; son corps, s'il en a encore un, fait foi. */
     public FleetVessel drive(UUID id, Pose pose) {
         FleetVessel vessel = require(id);
         if (vessel.state() instanceof VesselState.Travelling || vessel.state() instanceof VesselState.Landed
-                || vessel.state() instanceof VesselState.Flying || vessel.embodiment() != null) {
+                || vessel.state() instanceof VesselState.Flying
+                || vessel.embodiment() != null && !vessel.embodiment().wrecked()) {
             throw new Refused(Refused.Reason.BUSY, "a vessel travelling, in a world or with a body cannot be driven");
         }
         return write(vessel.withState(new VesselState.Driven(pose)));

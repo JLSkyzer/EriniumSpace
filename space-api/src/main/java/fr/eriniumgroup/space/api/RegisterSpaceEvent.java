@@ -2,6 +2,8 @@ package fr.eriniumgroup.space.api;
 
 import fr.eriniumgroup.space.api.bodies.ComponentKey;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
+import fr.eriniumgroup.space.api.damage.DamageRule;
+import fr.eriniumgroup.space.api.damage.DestructionRule;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.api.environment.AirtightRule;
@@ -334,6 +336,21 @@ public abstract class RegisterSpaceEvent extends Event implements IModBusEvent {
      * @param rule the rule
      */
     public abstract void collisionRule(CollisionRule rule);
+
+    /**
+     * Adds a rule that changes the hits things receive, those of other mods included: see {@link DamageRule}. Things only
+     * have points when a {@code PhysicalProfile} says so.
+     *
+     * @param rule the rule
+     */
+    public abstract void damageRule(DamageRule rule);
+
+    /**
+     * Adds a rule that says what destroys a thing, what becomes of it and what it leaves: see {@link DestructionRule}.
+     *
+     * @param rule the rule
+     */
+    public abstract void destructionRule(DestructionRule rule);
 
     /**
      * Declares a way of sorting space for searches. It serves when the setting {@code spatial.index} names it. If it

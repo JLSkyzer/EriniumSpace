@@ -9,8 +9,8 @@ import net.minecraft.server.level.ServerPlayer;
 
 /**
  * Cache à des joueurs une partie de ce qui serait envoyé à leur client : brouillard de découverte, secret militaire.
- * S'enregistre par {@code RegisterSpaceEvent.visibilityFilter}. Les objets, régions, événements et zones ont leur propre
- * {@code visibleTo} sur leur type, comme les véhicules, dont ce filtre cache en plus des champs.
+ * S'enregistre par {@code RegisterSpaceEvent.visibilityFilter}. Les véhicules, objets, régions, événements et zones ont leur
+ * propre {@code visibleTo} sur leur type ; ce filtre s'y ajoute ({@link #thing}), et cache en plus des champs.
  *
  * <p>Tous les filtres doivent dire oui ; un filtre qui lève dit non. Appelé depuis le fil du serveur, et redemandé
  * régulièrement : la réponse peut changer. Ce qui est caché à un joueur ne lui est pas non plus proposé, et les
@@ -25,6 +25,8 @@ public interface VisibilityFilter {
     Id STATE = new Id("eriniumspace", "state");
     /** Champ d'un véhicule : son équipage. */
     Id CREW = new Id("eriniumspace", "crew");
+    /** Champ de toute chose qui a des points : ses composants et ce qu'il leur reste. */
+    Id INTEGRITY = new Id("eriniumspace", "integrity");
 
     /** {@return son identifiant} */
     Id id();
@@ -66,9 +68,34 @@ public interface VisibilityFilter {
      *
      * @param player le joueur
      * @param vessel le véhicule
-     * @param field  {@link #OWNER}, {@link #NAME}, {@link #STATE}, {@link #CREW}, ou un champ ajouté depuis
+     * @param field  {@link #OWNER}, {@link #NAME}, {@link #STATE}, {@link #CREW}, {@link #INTEGRITY}, ou un champ ajouté
+     *               depuis
      */
     default boolean vesselField(ServerPlayer player, Vessel vessel, Id field) {
+        return true;
+    }
+
+    /**
+     * {@return {@code true} si ce joueur peut connaître cette chose} Demandé pour un véhicule, un objet, une région ou une
+     * zone que son type montre déjà ({@code visibleTo}) : il faut les deux accords. Une chose cachée l'est entièrement, ce
+     * qui se tient à elle aussi ; si elle le devient, le client l'oublie à la mise à jour suivante.
+     *
+     * @param player le joueur
+     * @param thing  la chose
+     */
+    default boolean thing(ServerPlayer player, Ref thing) {
+        return true;
+    }
+
+    /**
+     * {@return {@code true} si ce joueur peut recevoir ce champ d'une chose qu'il voit, de tout genre} Pour un véhicule,
+     * {@link #vesselField} est demandé aussi.
+     *
+     * @param player le joueur
+     * @param thing  la chose
+     * @param field  {@link #INTEGRITY}, ou un champ ajouté depuis
+     */
+    default boolean thingField(ServerPlayer player, Ref thing, Id field) {
         return true;
     }
 }

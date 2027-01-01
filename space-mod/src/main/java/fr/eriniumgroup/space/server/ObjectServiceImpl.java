@@ -95,7 +95,7 @@ final class ObjectServiceImpl implements ObjectService {
 
     /** Tout objet qui s'en va s'en va ici. Il est dit parti une seule fois, et quand son retrait est acquis. */
     private void gone(FreeObject object, ObjectRemovedEvent.Cause cause) {
-        registry.remove(object.id());
+        space.integrity().leaving(Ref.object(object.id()), () -> registry.remove(object.id()));
         space.simulation().store().afterCommit(() -> ModCalls.askOften("a listener of ObjectRemovedEvent", false,
                 () -> MinecraftForge.EVENT_BUS.post(new ObjectRemovedEvent(view(object), cause))));
     }
@@ -105,7 +105,8 @@ final class ObjectServiceImpl implements ObjectService {
         return view(touching(object, () -> registry.update(object)));
     }
 
-    private <T> T touching(FreeObject object, Supplier<T> change) {
+    /** Fait ce changement d'un objet et, avec lui, note que son secteur n'est plus tel qu'on l'a rempli. */
+    <T> T touching(FreeObject object, Supplier<T> change) {
         if (object.origin() == null || !space.sectors().touches(object)) {
             return change.get();
         }

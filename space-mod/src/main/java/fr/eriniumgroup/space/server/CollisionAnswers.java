@@ -2,6 +2,7 @@ package fr.eriniumgroup.space.server;
 
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.damage.DamageRequest;
 import fr.eriniumgroup.space.api.event.CollisionEvent;
 import fr.eriniumgroup.space.api.event.ProximityEvent;
 import fr.eriniumgroup.space.api.spatial.CollisionResponse;
@@ -18,7 +19,6 @@ import fr.eriniumgroup.space.core.motion.Ref;
 import fr.eriniumgroup.space.core.spatial.Sweep;
 import fr.eriniumgroup.space.server.Paths.Track;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -26,7 +26,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
@@ -35,8 +34,6 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
-import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.eventbus.api.Event;
 
 /**
  * Dit aux mods ce que {@link Collisions} a trouvé, et fait ce qu'ils en décident. Rien n'est dit pendant un regard : un
@@ -100,10 +97,6 @@ final class CollisionAnswers {
         }
     }
 
-    /** Une règle, avec la place et le nom qu'elle a donnés une fois pour toutes. */
-    private record Rule(int priority, Id id, CollisionRule rule) {
-    }
-
     /** Une vitesse prise à une heure. */
     private record Taken(double time, Vec3d velocity) {
     }
@@ -113,7 +106,7 @@ final class CollisionAnswers {
     private final Paths paths;
     private final Launches launches;
     private final Registrations types = EriniumSpace.registrations();
-    private final List<Rule> rules;
+    private final List<Ranked<CollisionRule>> rules;
     private List<Found> found = new ArrayList<>();
     /** Ce qu'on est en train de dire, et ce qui y attend un regard qui n'a pas fini. */
     private List<Found> telling = List.of();
@@ -135,22 +128,8 @@ final class CollisionAnswers {
         this.collisions = collisions;
         this.paths = paths;
         this.launches = new Launches(space, paths);
-        this.rules = ordered(types.collisionRules.all());
-    }
-
-    /** Les règles dans leur ordre ; celle qui ne sait pas dire sa place ou son nom est laissée de côté. */
-    private static List<Rule> ordered(Collection<CollisionRule> declared) {
-        List<Rule> rules = new ArrayList<>();
-        for (CollisionRule rule : declared) {
-            try {
-                rules.add(new Rule(rule.priority(), Objects.requireNonNull(rule.id(), "id"), rule));
-            } catch (RuntimeException e) {
-                EriniumSpace.LOGGER.error("The collision rule {} cannot say its place: it is left aside",
-                        rule.getClass().getName(), e);
-            }
-        }
-        rules.sort(Comparator.comparingInt(Rule::priority).reversed().thenComparing(Rule::id));
-        return List.copyOf(rules);
+        this.rules = Ranked.ordered("collision rule", types.collisionRules.all(), CollisionRule::id, CollisionRule::priority,
+                true);
     }
 
     Launches launches() {
@@ -302,19 +281,6 @@ final class CollisionAnswers {
         }
     }
 
-    /** {@return faux si un auditeur l'annule, ou lève} */
-    private boolean post(Event event) {
-        try {
-            return !MinecraftForge.EVENT_BUS.post(event);
-        } catch (RuntimeException e) {
-            String name = event.getClass().getSimpleName();
-            if (types.failures.toSay("a listener of " + name)) {
-                EriniumSpace.LOGGER.error("A listener of {} failed (said once a minute)", name, e);
-            }
-            return false;
-        }
-    }
-
     private void near(Found one) {
         Ref first = one.pair.first();
         Ref second = one.pair.second();
@@ -329,7 +295,7 @@ final class CollisionAnswers {
         }
         long mine = place(first);
         long its = place(second);
-        post(new ProximityEvent(first, second, one.time, one.gap, one.radius, one.entering, watch));
+        ModCalls.postOften(new ProximityEvent(first, second, one.time, one.gap, one.radius, one.entering, watch));
         touched(one, mine, its);
     }
 
@@ -345,16 +311,16 @@ final class CollisionAnswers {
         CollisionEvent event = new CollisionEvent(first, second, one.time, contact.point, contact.normal,
                 contact.relative, contact.speed, contact.energy, contact.source, contact.coarse,
                 !latecomers(one).isEmpty());
-        boolean accepted = post(event);
+        boolean accepted = ModCalls.postOften(event);
         if (touched(one, mine, its) || !accepted) {
             return;
         }
-        for (Rule rule : rules) {
-            CollisionResponse answer = ModCalls.askOften("the collision rule " + rule.id,
-                    Optional.<CollisionResponse>empty(), () -> rule.rule.respond(event)).orElse(null);
+        for (Ranked<CollisionRule> rule : rules) {
+            CollisionResponse answer = ModCalls.askOften("the collision rule " + rule.id(),
+                    Optional.<CollisionResponse>empty(), () -> rule.rule().respond(event)).orElse(null);
             boolean changed = touched(one, mine, its);
             if (answer != null) {
-                obey(one, rule, answer);
+                obey(one, rule.id(), answer);
                 return;
             }
             if (changed) {
@@ -365,7 +331,7 @@ final class CollisionAnswers {
 
     // Répondre
 
-    private void obey(Found one, Rule rule, CollisionResponse answer) {
+    private void obey(Found one, Id rule, CollisionResponse answer) {
         Answer doing = new Answer(one);
         Map<Ref, Taken> before = Map.copyOf(taken);
         try {
@@ -373,9 +339,9 @@ final class CollisionAnswers {
         } catch (RuntimeException e) {
             taken.clear();
             taken.putAll(before);
-            if (types.failures.toSay("the answer of the collision rule " + rule.id)) {
+            if (types.failures.toSay("the answer of the collision rule " + rule)) {
                 EriniumSpace.LOGGER.error("The answer of the collision rule {} could not be done: nothing of it is "
-                        + "(said once a minute)", rule.id, e);
+                        + "(said once a minute)", rule, e);
             }
             return;
         }
@@ -425,6 +391,11 @@ final class CollisionAnswers {
             answer.attached().forEach((ref, to) -> route(ref, from -> attach(ref, to, from)));
             answer.velocities().forEach((ref, velocity) -> take(ref, velocity, false));
             answer.restitution().ifPresent(this::bounce);
+            for (DamageRequest hit : answer.damages()) {
+                space.integrity().damage(hit);
+                // Ce qu'un coup a retiré n'a plus rien rencontré après ce choc.
+                Stream.of(of.pair.first(), of.pair.second(), hit.target()).filter(ref -> !there(ref)).forEach(removed::add);
+            }
             for (Ref ref : answer.removed()) {
                 if (attempt(() -> launches.remove(ref))) {
                     removed.add(ref);

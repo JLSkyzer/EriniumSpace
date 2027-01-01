@@ -17,6 +17,7 @@ import fr.eriniumgroup.space.api.client.TravelReply;
 import fr.eriniumgroup.space.api.client.UniverseChangedEvent;
 import fr.eriniumgroup.space.api.client.VesselView;
 import fr.eriniumgroup.space.api.client.ZoneView;
+import fr.eriniumgroup.space.api.damage.Integrity;
 import fr.eriniumgroup.space.api.environment.BodyEnvironment;
 import fr.eriniumgroup.space.api.zones.ZoneShape;
 import fr.eriniumgroup.space.api.vessels.DestinationType;
@@ -35,6 +36,8 @@ import fr.eriniumgroup.space.core.environment.SkyVisibility;
 import fr.eriniumgroup.space.core.flight.FlightMath;
 import fr.eriniumgroup.space.core.fleet.FleetVessel;
 import fr.eriniumgroup.space.core.fleet.Flight;
+import fr.eriniumgroup.space.core.integrity.IntegrityMath;
+import fr.eriniumgroup.space.core.integrity.IntegrityRecord.Part;
 import fr.eriniumgroup.space.core.internal.Blob;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.MotionContext;
@@ -97,6 +100,8 @@ public final class ClientView implements ClientSpace {
     private final Map<UUID, ViewData.RegionData> regions = new LinkedHashMap<>();
     private final Map<UUID, ViewData.EventData> events = new LinkedHashMap<>();
     private final Map<UUID, ViewData.ZoneData> zones = new LinkedHashMap<>();
+    /** Les points des choses, par nom d'entrée : voir {@link ViewSync.Entry#integrity}. */
+    private final Map<String, ViewData.IntegrityData> integrities = new HashMap<>();
     /** Hors des différences de vue : une météorite vit quelques secondes et a son paquet à elle. */
     private final Map<UUID, MeteorView> meteors = new LinkedHashMap<>();
     private ViewData.ViewpointData viewpoint;
@@ -201,6 +206,9 @@ public final class ClientView implements ClientSpace {
                 } else if (kind == ViewSync.Kind.VIEWPOINT) {
                     viewpoint = change.value() == null ? null : ViewCodec.viewpoint(change.value());
                     viewpointAt = clock.getAsDouble();
+                } else if (kind == ViewSync.Kind.INTEGRITY) {
+                    put(integrities, change.entry().id(),
+                            change.value() == null ? null : ViewCodec.integrity(change.value()));
                 } else {
                     UUID id = UUID.fromString(change.entry().id());
                     byte[] value = change.value();
@@ -234,7 +242,7 @@ public final class ClientView implements ClientSpace {
         }
     }
 
-    private static <T> void put(Map<UUID, T> map, UUID id, T value) {
+    private static <K, T> void put(Map<K, T> map, K id, T value) {
         if (value == null) {
             map.remove(id);
         } else {
@@ -413,6 +421,7 @@ public final class ClientView implements ClientSpace {
         regions.clear();
         events.clear();
         zones.clear();
+        integrities.clear();
         viewpoint = null;
         ground = null;
     }
@@ -661,7 +670,20 @@ public final class ClientView implements ClientSpace {
         return vessels.values().stream().map(vessel -> view(vessel.data())).toList();
     }
 
-    private static VesselView view(ViewData.VesselData data) {
+    /** Les points de cette chose maintenant, si le serveur nous les dit : il n'envoie rien pendant qu'ils reviennent. */
+    private Optional<Integrity> integrity(Ref thing) {
+        ViewData.IntegrityData data = integrities.get(ViewSync.Entry.integrity(thing).id());
+        double time = clock.getAsDouble();
+        return data == null ? Optional.empty() : Optional.of(new Integrity(time, data.components().stream()
+                .map(part -> new Integrity.Component(part.name(),
+                        IntegrityMath.points(new Part(part.points(), part.max(), part.since(), part.hitAt()), part.max(),
+                                part.perSecond(), part.delaySeconds(), time),
+                        part.max(), part.vital(), part.perSecond(), part.delaySeconds(),
+                        Double.isInfinite(part.hitAt()) ? OptionalDouble.empty() : OptionalDouble.of(part.hitAt())))
+                .toList()));
+    }
+
+    private VesselView view(ViewData.VesselData data) {
         return new VesselView() {
             @Override
             public UUID id() {
@@ -702,15 +724,20 @@ public final class ClientView implements ClientSpace {
             public Optional<CompoundTag> attachmentData(Id key) {
                 return Optional.ofNullable(data.attachments().get(key)).map(Nbt::read);
             }
+
+            @Override
+            public Optional<Integrity> integrity() {
+                return ClientView.this.integrity(Ref.vessel(data.id()));
+            }
         };
     }
 
     @Override
     public Collection<ObjectView> objects() {
-        return objects.values().stream().map(ClientView::view).toList();
+        return objects.values().stream().map(this::view).toList();
     }
 
-    private static ObjectView view(ViewData.ObjectData data) {
+    private ObjectView view(ViewData.ObjectData data) {
         return new ObjectView() {
             @Override
             public UUID id() {
@@ -743,6 +770,11 @@ public final class ClientView implements ClientSpace {
             }
 
             @Override
+            public Optional<Integrity> integrity() {
+                return ClientView.this.integrity(Ref.object(data.id()));
+            }
+
+            @Override
             public CompoundTag clientData() {
                 return Nbt.read(data.clientData());
             }
@@ -751,10 +783,10 @@ public final class ClientView implements ClientSpace {
 
     @Override
     public Collection<RegionView> regions() {
-        return regions.values().stream().map(ClientView::view).toList();
+        return regions.values().stream().map(this::view).toList();
     }
 
-    private static RegionView view(ViewData.RegionData data) {
+    private RegionView view(ViewData.RegionData data) {
         return new RegionView() {
             @Override
             public UUID id() {
@@ -799,6 +831,11 @@ public final class ClientView implements ClientSpace {
             @Override
             public Optional<byte[]> miniature() {
                 return data.miniature().map(byte[]::clone);
+            }
+
+            @Override
+            public Optional<Integrity> integrity() {
+                return ClientView.this.integrity(Ref.region(data.id()));
             }
         };
     }

@@ -305,14 +305,20 @@ public interface VesselService {
      * inchangé s'il n'est ni une épave ni sans corps ({@link Vessel#bodyMissing})} Ne coûte rien et ne vérifie aucun
      * droit. L'ancien corps, s'il reparaît, est immobilisé, jamais retiré.
      *
+     * <p>S'il a des points ({@code IntegrityService}), ses composants vitaux qui n'en avaient plus les retrouvent tous :
+     * sans cela, le premier coup en referait une épave. Les autres restent comme ils sont.
+     *
      * @param id le véhicule
      */
     Vessel repair(UUID id);
 
     /**
-     * Déclare détruit le corps qui dure d'un véhicule : il devient une épave, son équipage le quitte. C'est ce que le
-     * fournisseur de corps d'un mod appelle quand le sien est détruit. Un corps encore là reste dans le monde, rendu à
-     * lui-même. Sans effet si le véhicule n'a pas de corps qui dure ou est déjà une épave.
+     * Déclare un véhicule détruit : il devient une épave, son équipage le quitte, et il ne reçoit plus de corps jusqu'à
+     * {@link #repair}. C'est ce que le fournisseur de corps d'un mod appelle quand le sien est détruit, et ce que fait le
+     * moteur d'un véhicule dont les composants vitaux n'ont plus de points. Un corps qui dure reste dans le monde, rendu à
+     * lui-même ; un autre disparaît. Un véhicule sans corps devient une épave aussi. Sans effet s'il en est déjà une.
+     *
+     * <p>Dans un lot d'écritures, l'équipage le quitte et les mods l'apprennent quand le lot est acquis.
      *
      * @param id le véhicule
      * @return le véhicule

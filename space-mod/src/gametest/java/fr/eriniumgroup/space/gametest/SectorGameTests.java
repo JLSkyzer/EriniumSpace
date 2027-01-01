@@ -5,6 +5,8 @@ import fr.eriniumgroup.space.api.RegisterSpaceEvent;
 import fr.eriniumgroup.space.api.SpaceApi;
 import fr.eriniumgroup.space.api.SpaceService;
 import fr.eriniumgroup.space.api.bodies.RemovalPolicy;
+import fr.eriniumgroup.space.api.damage.DamageRequest;
+import fr.eriniumgroup.space.api.damage.IntegrityLayout;
 import fr.eriniumgroup.space.api.event.ObjectRemoveEvent;
 import fr.eriniumgroup.space.api.event.ObjectRemovedEvent;
 import fr.eriniumgroup.space.api.objects.SpaceObject;
@@ -75,6 +77,7 @@ import javax.annotation.Nullable;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.nbt.CompoundTag;
@@ -1121,6 +1124,36 @@ public final class SectorGameTests {
                 .thenExecute(field.step(() -> {
                     field.same(2, field.sectors().view(field.key(0)).objects().size(), "made again");
                     field.check(seeds.size() == 2 && seeds.get(0).equals(seeds.get(1)), "the seeds: " + seeds);
+                }))
+                .thenExecute(field::close).thenSucceed();
+    }
+
+    /** Un caillou abîmé ou réparé par un mod est un caillou changé : son secteur n'est plus repris ; ses points restent. */
+    @GameTest(template = "empty", batch = "sectorHurt", timeoutTicks = 200)
+    public static void aHurtRockKeepsItsSector(GameTestHelper helper) {
+        Field field = new Field(helper, "hurt");
+        IntegrityLayout layout = IntegrityLayout.builder().component("crust", 50).vital().build();
+        Ref[] rocks = new Ref[3];
+        filled(field, 0, 1, 2)
+                .thenExecute(field.step(() -> {
+                    for (int x = 0; x < 3; x++) {
+                        rocks[x] = Ref.object(field.only(x));
+                        IntegrityGameTests.dress(field.space, rocks[x], layout);
+                    }
+                    field.left.add(() -> List.of(rocks).forEach(rock -> IntegrityGameTests.dress(field.space, rock, null)));
+                    field.space.integrity().damage(DamageRequest.builder(rocks[1], LED).points(20).build());
+                    field.space.integrity().set(rocks[2], "crust", 10);
+                    field.check(!field.sectors().view(field.key(0)).touched(), "nobody touched it");
+                    field.check(field.sectors().view(field.key(1)).touched(), "a hit is not noted");
+                    field.check(field.sectors().view(field.key(2)).touched(), "points that are set are not noted");
+                    field.later(2);
+                }))
+                .thenIdle(3)
+                .thenExecute(field.step(() -> {
+                    field.same(List.of(0L), field.taken(0, 1, 2), "taken back");
+                    field.same(30.0, field.space.integrity().of(rocks[1]).orElseThrow(
+                            () -> new GameTestAssertException("no points")).component("crust").orElseThrow().points(),
+                            "what the hit left");
                 }))
                 .thenExecute(field::close).thenSucceed();
     }

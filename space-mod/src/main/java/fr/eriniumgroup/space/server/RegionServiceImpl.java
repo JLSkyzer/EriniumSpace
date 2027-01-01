@@ -637,7 +637,7 @@ final class RegionServiceImpl implements RegionService {
         }
         // Les chunks tenus pour elle, avec elle (registre et billets).
         space.holds().releaseAll(region.id());
-        registry.remove(region.id());
+        space.integrity().leaving(Ref.region(region.id()), () -> registry.remove(region.id()));
         // La copie n'est pas dans le lot : elle ne part que s'il aboutit.
         space.simulation().store().afterCommit(() -> space.mirrors().delete(region.id()));
     }

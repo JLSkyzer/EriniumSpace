@@ -49,6 +49,21 @@ public final class ViewData {
     public record GroundData(Id body, double zeroY) {
     }
 
+    /** Les points d'une chose, tels qu'ils ont été écrits : sa recharge ne change rien ici, le client la calcule. */
+    public record IntegrityData(List<ComponentData> components) {
+    }
+
+    /**
+     * Un composant.
+     *
+     * @param points ce qu'il avait à {@code since}, sur son maximum d'aujourd'hui
+     * @param since  l'heure d'univers où ses points ont été écrits
+     * @param hitAt  l'heure d'univers de son dernier coup, {@code -Infinity} s'il n'en a pas reçu depuis qu'il est entier
+     */
+    public record ComponentData(String name, double points, double max, boolean vital, double perSecond, double delaySeconds,
+            double since, double hitAt) {
+    }
+
     /** Une demande d'un client : les destinations d'un véhicule, ou un départ vers {@code to}. */
     public record RequestData(int number, UUID vessel, Optional<Destination> to) {
     }

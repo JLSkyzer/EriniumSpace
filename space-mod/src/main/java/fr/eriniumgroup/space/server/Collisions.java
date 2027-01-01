@@ -327,6 +327,10 @@ final class Collisions {
         return seekers.isEmpty() ? 0 : paths.trail(ref, frame, local, oldest);
     }
 
+    Launches launches() {
+        return answers.launches();
+    }
+
     /** Donne une vitesse à une chose, d'où elle est : vrai si elle l'a prise. */
     boolean setVelocity(Ref ref, Vec3d velocity) {
         return answers.launches().setVelocity(ref, velocity);

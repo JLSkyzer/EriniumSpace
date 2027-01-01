@@ -12,8 +12,6 @@ import fr.eriniumgroup.space.core.spatial.SpaceShape;
 import fr.eriniumgroup.space.core.spatial.SpaceShapes;
 import fr.eriniumgroup.space.core.vessels.VesselState;
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,7 +43,8 @@ final class Profiles {
     private final SpaceServer space;
     private final LongSupplier millis;
     private final Registrations types = EriniumSpace.registrations();
-    private final List<Rule> rules = ordered(types.physicalProfiles.all());
+    private final List<Ranked<PhysicalProfileRule>> rules = Ranked.ordered("physical profile rule",
+            types.physicalProfiles.all(), PhysicalProfileRule::id, PhysicalProfileRule::priority, false);
     private final Map<Ref, Known> known = new HashMap<>();
     /** Les profils en cours de lecture ; {@code true} : la chose a changé pendant ce temps. */
     private final Map<Ref, Boolean> reading = new HashMap<>();
@@ -58,25 +57,6 @@ final class Profiles {
     Profiles(SpaceServer space, LongSupplier millis) {
         this.space = space;
         this.millis = millis;
-    }
-
-    /** Une règle, avec la place et le nom qu'elle a donnés une fois pour toutes. */
-    private record Rule(int priority, Id id, PhysicalProfileRule rule) {
-    }
-
-    /** Les règles dans leur ordre ; celle qui ne sait pas dire sa place ou son nom est laissée de côté. */
-    private static List<Rule> ordered(Collection<PhysicalProfileRule> declared) {
-        List<Rule> rules = new ArrayList<>();
-        for (PhysicalProfileRule rule : declared) {
-            try {
-                rules.add(new Rule(rule.priority(), Objects.requireNonNull(rule.id(), "id"), rule));
-            } catch (RuntimeException e) {
-                EriniumSpace.LOGGER.error("The physical profile rule {} cannot say its place: it is left aside",
-                        rule.getClass().getName(), e);
-            }
-        }
-        rules.sort(Comparator.comparingInt(Rule::priority).thenComparing(Rule::id));
-        return List.copyOf(rules);
     }
 
     /** Ce qu'on garde d'une chose tant qu'elle ne change pas. */
@@ -320,7 +300,7 @@ final class Profiles {
             return null;
         }
         PhysicalProfile profile = own;
-        for (Rule rule : rules) {
+        for (Ranked<PhysicalProfileRule> rule : rules) {
             PhysicalProfile current = profile;
             profile = ask("the physical profile rule " + rule.id(), ref, current, () -> rule.rule().profile(ref, current));
         }

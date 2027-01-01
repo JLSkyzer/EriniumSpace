@@ -354,11 +354,11 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 
 **Un mod remplace :** les composants, chaque réduction, la destruction, les débris ; il annule chaque étape.
 
-- [ ] **Step 1: essais rouges du cœur** : `anIntactThingStoresNothing`, `regenerationIsComputedFromTime` (10 points par seconde après 5 s : 0 à t+5, 50 à t+10, plafonné), `aClockSetBackNeverHurts`, `absorbersTakeFirst`, `aNewMaximumKeepsTheShare`, `aVanishedComponentIsKept`, `aNewerFormatIsKept`, `aRolledBackHitIsForgotten`.
-- [ ] **Step 2: essais rouges en jeu** : `anUndeclaredVesselCannotBeHurt` (`NO_INTEGRITY`), `rulesRunInPriorityOrder`, `aCancelledHitChangesNothing`, `aRuleReturningNaNIsIgnored`, `aBrokenVitalComponentWrecksTheVessel`, `aDestroyedObjectLeavesItsDebris` (3 débris, vitesse de l'objet + la leur), `aRuleThatDestroysTwiceDestroysOnce`, `destructionAndDebrisAreOneBatch` (lot abandonné par un écouteur qui lève : l'objet est là, aucun débris ; puis `CommitHook` coupé : jamais les deux), `aRegionKeepsItsBlocks`, `removingAThingRemovesItsRecord`, `damageSurvivesARestart` (`restartIntegrity()`), `aMissingModKeepsTheRecord`, `aCollisionRuleCanHurt`.
-- [ ] **Step 3: essais rouges de l'envoi** : `theOwnerSeesTheIntegrity`, `aHiddenThingNeverReachesTheClient` (champ `INTEGRITY` refusé, puis `thing` refusé : ni valeur ni identifiant dans les octets envoyés, relevés sur la connexion simulée), `onlyChangesAreSent`.
-- [ ] **Step 4: voir échouer, implémenter, vert** : cœur `integrity`, `ViewCodecTest`, `ViewSyncTest` ; jeu `IntegrityGameTests,CollisionGameTests,SyncGameTests,VehicleGameTests`. `/space integrity <ref> [damage|repair|reset]` (niveau 3).
-- [ ] **Step 5: commit** `feat(degats): intégrité par composant, règles de mod, destruction et débris`.
+- [x] **Step 1: essais rouges du cœur** : `anIntactThingStoresNothing`, `regenerationIsComputedFromTime` (10 points par seconde après 5 s : 0 à t+5, 50 à t+10, plafonné), `aClockSetBackNeverHurts`, `absorbersTakeFirst`, `aNewMaximumKeepsTheShare`, `aVanishedComponentIsKept`, `aNewerFormatIsKept`, `aRolledBackHitIsForgotten`.
+- [x] **Step 2: essais rouges en jeu** : `anUndeclaredVesselCannotBeHurt` (`NO_INTEGRITY`), `rulesRunInPriorityOrder`, `aCancelledHitChangesNothing`, `aRuleReturningNaNIsIgnored`, `aBrokenVitalComponentWrecksTheVessel`, `aDestroyedObjectLeavesItsDebris` (3 débris, vitesse de l'objet + la leur), `aRuleThatDestroysTwiceDestroysOnce`, `destructionAndDebrisAreOneBatch` (lot abandonné par un écouteur qui lève : l'objet est là, aucun débris ; puis `CommitHook` coupé : jamais les deux), `aRegionKeepsItsBlocks`, `removingAThingRemovesItsRecord`, `damageSurvivesARestart` (`restartIntegrity()`), `aMissingModKeepsTheRecord`, `aCollisionRuleCanHurt`.
+- [x] **Step 3: essais rouges de l'envoi** : `theOwnerSeesTheIntegrity`, `aHiddenThingNeverReachesTheClient` (champ `INTEGRITY` refusé, puis `thing` refusé : ni valeur ni identifiant dans les octets envoyés, relevés sur la connexion simulée), `onlyChangesAreSent`.
+- [x] **Step 4: voir échouer, implémenter, vert** : cœur `integrity`, `ViewCodecTest`, `ViewSyncTest` ; jeu `IntegrityGameTests,CollisionGameTests,SyncGameTests,VehicleGameTests`. `/space integrity <ref> [damage|repair|reset]` (niveau 3).
+- [x] **Step 5: commit** `feat(degats): intégrité par composant, règles de mod, destruction et débris`.
 
 ---
 
@@ -774,3 +774,26 @@ Les signatures de l'énoncé sont tenues. Ce qui s'y ajoute ou s'en écarte :
   avant un saut du temps, et avant la fin d'un objet ou d'une région, ce qui attendait est jugé d'un coup, hors budget ; un
   véhicule garé ou posé n'est pas déplacé par un choc ; dès qu'un mod déclare une règle de profil, le profil de chaque chose
   est lu une fois.
+
+### Tâche 6
+
+Les signatures et les noms d'essais de l'énoncé sont tenus. Ce qui s'y ajoute ou s'en écarte :
+
+- **Ajouts publics** : `DamageContext.{scaled, towards, anywhere, pastAbsorbers, split}`, `DestructionContext.usual` (ce que le
+  moteur ferait sans règle), `Destruction.leaving`, `CollisionResponse.Builder.damage`, `VisibilityFilter.thingField` (à côté de
+  `thing`) et `integrity()` sur les trois vues du client.
+- **Réglage en plus** : `damage.maxChain` (256, 0 = sans limite), les frappes qu'une frappe peut entraîner. Sans lui, deux mods qui
+  ripostent l'un à l'autre arrêtent le serveur.
+- **Où vont les points** : d'abord ceux qui absorbent cette sorte, puis le composant visé (le surplus est perdu), ou sans composant
+  visé le premier non brisé, puis le suivant. Un composant qui n'absorbe que d'autres sortes n'est touché que s'il est visé.
+- **Un véhicule sans corps qui dure devient aussi une épave** : `VesselService.wreck` n'avait d'effet que sur un corps durable, et un
+  véhicule sans corps n'aurait donc jamais été détruit. Le lien `eriniumspace:none` le dit dans la sauvegarde, sans nouveau format.
+  Un véhicule détruit en route voit son trajet interrompu, et un mod peut encore conduire une épave (`drive`).
+- **Dans un lot**, `wreck` et `repair` ne disent rien avant que le lot soit acquis : l'équipage, le corps et les événements suivent.
+- **`KEEP`** se dit par `SpaceDestructionEvent` et le rapport reste `APPLIED`, avec `destruction` rempli ; répondu alors que rien
+  n'était à détruire, il ne dit rien.
+- **Les points voyagent à part** de la chose (`ViewSync.Kind.INTEGRITY`) : un coup ne renvoie pas tout le véhicule. Ceux d'une zone
+  ou d'un astre restent au serveur.
+- **`Ranked`** remplace les deux copies du tri des règles (profils, chocs) ; `ModCalls.postOften` celle de la publication gardée.
+- **Coupure** : l'essai `destructionAndDebrisAreOneBatch` abandonne le lot en jeu ; les coupures d'écriture (`CommitHook`) sont dans
+  `IntegrityRegistryTest.aCutDestructionIsAllOrNothing`, une par étape.

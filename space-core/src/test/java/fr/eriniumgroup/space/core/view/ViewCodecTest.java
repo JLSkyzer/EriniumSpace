@@ -65,6 +65,14 @@ class ViewCodecTest {
     }
 
     @Test
+    void thePointsOfAThingSurviveTheWire() {
+        ViewData.IntegrityData points = new ViewData.IntegrityData(List.of(
+                new ViewData.ComponentData("hull", 61.5, 100, true, 0, 0, 12, 12),
+                new ViewData.ComponentData("shield", 50, 50, false, 2.5, 8, 0, Double.NEGATIVE_INFINITY)));
+        assertEquals(points, ViewCodec.integrity(ViewCodec.encode(points)));
+    }
+
+    @Test
     void whatIsHiddenStaysEmpty() {
         ViewData.VesselData hidden = new ViewData.VesselData(ID, new Id("test", "vessel"), Optional.empty(), Optional.empty(),
                 Optional.empty(), List.of(), new byte[0], Map.of());

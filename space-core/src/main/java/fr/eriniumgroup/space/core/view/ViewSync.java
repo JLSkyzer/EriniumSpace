@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.core.view;
 
+import fr.eriniumgroup.space.core.motion.Ref;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -16,10 +17,15 @@ import java.util.Optional;
 public final class ViewSync {
     /** Ce dont on parle. L'ordre est écrit dans les paquets. */
     public enum Kind {
-        SYSTEM, BODY, VESSEL, OBJECT, REGION, EVENT, VIEWPOINT, ZONE, GROUND
+        SYSTEM, BODY, VESSEL, OBJECT, REGION, EVENT, VIEWPOINT, ZONE, GROUND, INTEGRITY
     }
 
     public record Entry(Kind kind, String id) {
+
+        /** {@return ce que le joueur sait des points de cette chose} Des choses de tout genre en ont. */
+        public static Entry integrity(Ref thing) {
+            return new Entry(Kind.INTEGRITY, thing.kind() + " " + thing.key());
+        }
     }
 
     /** {@code value} nul : la chose est retirée. */

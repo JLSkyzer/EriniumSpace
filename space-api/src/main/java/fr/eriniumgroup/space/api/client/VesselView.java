@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.api.client;
 
+import fr.eriniumgroup.space.api.damage.Integrity;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Label;
 import fr.eriniumgroup.space.core.Owner;
@@ -40,4 +41,9 @@ public interface VesselView {
      * @param key l'identifiant de l'attache
      */
     Optional<CompoundTag> attachmentData(Id key);
+
+    /** {@return ses points à cet instant, recharge comprise ; vide s'il n'en a pas ou s'ils sont cachés} */
+    default Optional<Integrity> integrity() {
+        return Optional.empty();
+    }
 }

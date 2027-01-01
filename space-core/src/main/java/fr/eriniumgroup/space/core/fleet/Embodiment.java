@@ -13,7 +13,8 @@ import java.util.UUID;
  * @param provider le fournisseur de corps qui l'a fait
  * @param key      ce par quoi ce fournisseur le retrouve, {@code null} s'il n'en donne pas
  * @param at       sa dernière place connue
- * @param wrecked  vrai si le corps a été détruit : le véhicule est une épave jusqu'à sa réparation
+ * @param wrecked  vrai si le corps a été détruit : le véhicule est une épave jusqu'à sa réparation. Celui qui n'avait pas
+ *                 de corps qui dure a alors un lien qui ne mène à rien
  */
 public record Embodiment(Id provider, UUID key, WorldPos at, boolean wrecked) {
     public Embodiment {

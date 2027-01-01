@@ -335,14 +335,16 @@ final class ZoneServiceImpl implements ZoneService {
     public void remove(UUID id) {
         onServerThread();
         current(id);
-        if (registry.get(id).isPresent()) {
-            registry.remove(id);
-        } else {
-            Convert.refusing(() -> {
-                registry.hide(id);
-                return null;
-            });
-        }
+        space.integrity().leaving(Ref.zone(id), () -> {
+            if (registry.get(id).isPresent()) {
+                registry.remove(id);
+            } else {
+                Convert.refusing(() -> {
+                    registry.hide(id);
+                    return null;
+                });
+            }
+        });
         entries.remove(id);
         tracker.removed(id);
     }

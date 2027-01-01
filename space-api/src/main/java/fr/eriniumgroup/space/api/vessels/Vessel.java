@@ -33,7 +33,7 @@ public interface Vessel {
     /** {@return qui est à bord} */
     List<CrewMember> crew();
 
-    /** {@return {@code true} si son corps a été détruit : une épave, jusqu'à {@code VesselService.repair}} */
+    /** {@return {@code true} s'il a été détruit, lui ou son corps : une épave, jusqu'à {@code VesselService.repair}} */
     default boolean wrecked() {
         return false;
     }

@@ -100,6 +100,7 @@ public final class SpaceServer {
     private final MotionCache laws;
     private IndexFeeder feeder;
     private SpatialServiceImpl spatial;
+    private IntegrityServiceImpl integrity;
     private long spatialNanos;
     private final Transits transits;
     private final VesselServiceImpl vessels;
@@ -171,6 +172,8 @@ public final class SpaceServer {
         this.laws = new MotionCache(EriniumSpace.registrations().motions());
         this.feeder = new IndexFeeder(this, laws, RepeatedFailures.REAL_MILLIS);
         this.spatial = new SpatialServiceImpl(this, feeder);
+        // Avant tout ce qui peut retirer une chose : ses points s'en vont avec elle.
+        this.integrity = new IntegrityServiceImpl(this);
         this.transits = new Transits(server);
         this.atmospheres = new Atmospheres(this);
         this.vessels = new VesselServiceImpl(this);
@@ -591,6 +594,21 @@ public final class SpaceServer {
         return spatialNanos;
     }
 
+    IntegrityServiceImpl integrity() {
+        return integrity;
+    }
+
+    /** Comme un redémarrage pour les points des choses : relus de la sauvegarde. */
+    public void restartIntegrity() {
+        integrity = new IntegrityServiceImpl(this);
+    }
+
+    /** {@return combien de fois les points d'une chose ont été lus ou changés depuis le démarrage} Zéro sans moteur. */
+    public static long integrityWork() {
+        SpaceServer space = current;
+        return space == null ? 0 : space.integrity.work();
+    }
+
     ZoneServiceImpl zones() {
         return zones;
     }
@@ -789,7 +807,12 @@ public final class SpaceServer {
         // Ce qui n'était pas encore jugé l'est avec l'heure d'avant ; un lot abandonné la rend, et c'est un autre saut.
         collisions.catchUp();
         simulation.store().onRollback(() -> collisions.timeSet());
-        simulation.setTime(time, System.currentTimeMillis());
+        simulation.store().batch(false, () -> {
+            simulation.setTime(time, System.currentTimeMillis());
+            if (time < before) {
+                integrity.shift(time - before);
+            }
+        });
         collisions.timeSet();
         events.timeSet(time);
         SpaceNetwork.broadcastClock(simulation.clock().time(), simulation.clock().rate());

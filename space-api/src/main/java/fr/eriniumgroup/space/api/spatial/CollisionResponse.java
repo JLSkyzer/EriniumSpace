@@ -1,10 +1,13 @@
 package fr.eriniumgroup.space.api.spatial;
 
+import fr.eriniumgroup.space.api.damage.DamageRequest;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
 import fr.eriniumgroup.space.core.motion.Ref;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalDouble;
@@ -16,7 +19,8 @@ import java.util.Set;
  *
  * <p>It counts from the very moment of the meeting: a thing that bounces has already gone back when the answer comes, and
  * what it meets on its new way is told next. In this order: the trips that stop, the things attached, the velocities, the
- * bounce, the things removed. It may name other things than the two that met; those are changed now, where they are.
+ * bounce, the hits, the things removed. It may name other things than the two that met; those are changed now, where they
+ * are.
  *
  * <p>When one of the two has changed its way since they met ({@code CollisionEvent.late()}), the answer leaves its way alone:
  * its trip, what it is attached to and its velocity stay as they are, and nothing bounces. The rest is done.
@@ -28,6 +32,7 @@ public final class CollisionResponse {
     private final Map<Ref, Vec3d> velocities;
     private final Map<Ref, Ref> attached;
     private final Set<Ref> interrupted;
+    private final List<DamageRequest> damages;
     private final Set<Ref> removed;
 
     private CollisionResponse(Builder from) {
@@ -35,6 +40,7 @@ public final class CollisionResponse {
         this.velocities = Collections.unmodifiableMap(new LinkedHashMap<>(from.velocities));
         this.attached = Collections.unmodifiableMap(new LinkedHashMap<>(from.attached));
         this.interrupted = Collections.unmodifiableSet(new LinkedHashSet<>(from.interrupted));
+        this.damages = List.copyOf(from.damages);
         this.removed = Collections.unmodifiableSet(new LinkedHashSet<>(from.removed));
     }
 
@@ -79,6 +85,11 @@ public final class CollisionResponse {
         return interrupted;
     }
 
+    /** {@return the hits that follow, in the order they are applied} */
+    public List<DamageRequest> damages() {
+        return damages;
+    }
+
     /** {@return the things that disappear} */
     public Set<Ref> removed() {
         return removed;
@@ -90,6 +101,7 @@ public final class CollisionResponse {
         private final Map<Ref, Vec3d> velocities = new LinkedHashMap<>();
         private final Map<Ref, Ref> attached = new LinkedHashMap<>();
         private final Set<Ref> interrupted = new LinkedHashSet<>();
+        private final List<DamageRequest> damages = new ArrayList<>();
         private final Set<Ref> removed = new LinkedHashSet<>();
 
         private Builder() {
@@ -153,6 +165,19 @@ public final class CollisionResponse {
          */
         public Builder interrupt(Ref ref) {
             interrupted.add(Objects.requireNonNull(ref, "ref"));
+            return this;
+        }
+
+        /**
+         * Hits a thing, as {@code IntegrityService.damage} does: the rules and the events of a hit follow, its destruction
+         * too. Nothing hurts by itself: {@code CollisionEvent.energy()} says how strong the meeting was, and
+         * {@code DamageRequest.Builder.joules} takes it as it is. A thing that has no points is not hurt.
+         *
+         * @param hit the hit, on one of the two things or on any other; several add up
+         * @return this builder
+         */
+        public Builder damage(DamageRequest hit) {
+            damages.add(Objects.requireNonNull(hit, "hit"));
             return this;
         }
 

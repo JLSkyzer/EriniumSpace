@@ -16,6 +16,8 @@ import fr.eriniumgroup.space.api.layouts.FlightArrangement;
 import fr.eriniumgroup.space.api.vessels.PilotableBodyDecorator;
 import fr.eriniumgroup.space.api.bodies.LowOrbits;
 import fr.eriniumgroup.space.api.clock.ClockPolicy;
+import fr.eriniumgroup.space.api.damage.DamageRule;
+import fr.eriniumgroup.space.api.damage.DestructionRule;
 import fr.eriniumgroup.space.api.dimensions.LevelClock;
 import fr.eriniumgroup.space.api.dimensions.LevelWeather;
 import fr.eriniumgroup.space.api.environment.AirtightRule;
@@ -172,6 +174,8 @@ public final class Registrations extends RegisterSpaceEvent {
     final Registry<SpatialIndexFactory> spatialIndexes = new Registry<>("spatial index");
     final Registry<SectorFiller> sectorFillers = new Registry<>("sector filler");
     final Registry<CollisionRule> collisionRules = new Registry<>("collision rule");
+    final Registry<DamageRule> damageRules = new Registry<>("damage rule");
+    final Registry<DestructionRule> destructionRules = new Registry<>("destruction rule");
 
     /** Ce que lève un code de mod interrogé sans cesse, dit une fois par minute. */
     final RepeatedFailures failures = new RepeatedFailures();
@@ -307,7 +311,8 @@ public final class Registrations extends RegisterSpaceEvent {
                 airtightRules, environmentRules, environmentProtections, hazards, exposedEntities, fallingEntities, breathableGases, breathRules, temperatureLaws, sunlightLaws,
                 starlightLaws, leakLaws, solarLaws, meteorTrajectories,
                 meteorCraters, radialGravityRules, atmosphereDragRules, trajectoryLoadingRules, flightZones, cellSpaces, flightArrangements, bodyDecorators,
-                dominanceRules, physicalProfiles, spatialIndexes, sectorFillers, collisionRules));
+                dominanceRules, physicalProfiles, spatialIndexes, sectorFillers, collisionRules, damageRules,
+                destructionRules));
     }
 
     /** Les couches de départ : ce que le code déclare. */
@@ -708,6 +713,16 @@ public final class Registrations extends RegisterSpaceEvent {
     @Override
     public void collisionRule(CollisionRule rule) {
         add(collisionRules, rule.id(), rule);
+    }
+
+    @Override
+    public void damageRule(DamageRule rule) {
+        add(damageRules, rule.id(), rule);
+    }
+
+    @Override
+    public void destructionRule(DestructionRule rule) {
+        add(destructionRules, rule.id(), rule);
     }
 
     @Override

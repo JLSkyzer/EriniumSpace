@@ -1,5 +1,6 @@
 package fr.eriniumgroup.space.api.client;
 
+import fr.eriniumgroup.space.api.damage.Integrity;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Owner;
 import fr.eriniumgroup.space.core.motion.Anchor;
@@ -30,4 +31,9 @@ public interface ObjectView {
 
     /** {@return ce que son type a choisi d'envoyer à ce joueur} */
     CompoundTag clientData();
+
+    /** {@return ses points à cet instant, recharge comprise ; vide s'il n'en a pas ou s'ils sont cachés} */
+    default Optional<Integrity> integrity() {
+        return Optional.empty();
+    }
 }

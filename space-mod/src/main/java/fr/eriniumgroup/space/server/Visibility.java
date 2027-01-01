@@ -138,32 +138,42 @@ final class Visibility {
                     && everyFilter(filter -> filter.body(player, body));
         }
 
+        /** L'accord des filtres, en plus de celui du type de cette chose. */
+        private boolean thing(Ref ref) {
+            return everyFilter(filter -> filter.thing(player, ref));
+        }
+
         boolean vessel(Vessel vessel) {
             VesselType type = types.vesselTypes.get(vessel.type()).orElse(null);
             return type != null && ModCalls.allows("visibility of " + vessel.type(),
-                    () -> type.visibleTo(player, vessel));
+                    () -> type.visibleTo(player, vessel)) && thing(Ref.vessel(vessel.id()));
         }
 
         boolean field(Vessel vessel, Id field) {
             return everyFilter(filter -> filter.vesselField(player, vessel, field));
         }
 
+        /** Vrai si le joueur peut connaître les points de cette chose, qu'il voit. */
+        boolean integrity(Ref ref) {
+            return everyFilter(filter -> filter.thingField(player, ref, VisibilityFilter.INTEGRITY));
+        }
+
         boolean object(SpaceObject object) {
             SpaceObjectType type = types.objectTypes.get(object.type()).orElse(null);
             return type != null && ModCalls.allows("visibility of " + object.type(),
-                    () -> type.visibleTo(player, object)) && anchor(object.anchor());
+                    () -> type.visibleTo(player, object)) && thing(Ref.object(object.id())) && anchor(object.anchor());
         }
 
         boolean region(Region region) {
             RegionType type = types.regionTypes.get(region.type()).orElse(null);
             return type != null && ModCalls.allows("visibility of " + region.type(),
-                    () -> type.visibleTo(player, region));
+                    () -> type.visibleTo(player, region)) && thing(Ref.region(region.id()));
         }
 
         boolean zone(Zone zone) {
             ZoneType type = types.zoneTypes.get(zone.type()).orElse(null);
             return type != null && ModCalls.allows("visibility of " + zone.type(),
-                    () -> type.visibleTo(player, zone)) && anchor(zone.anchor());
+                    () -> type.visibleTo(player, zone)) && thing(Ref.zone(zone.id())) && anchor(zone.anchor());
         }
 
         boolean event(SpaceEvent event) {
@@ -286,16 +296,21 @@ final class Visibility {
         for (Vessel vessel : space.vessels().all()) {
             if (sight.sees(Ref.vessel(vessel.id()))) {
                 visible.put(entry(ViewSync.Kind.VESSEL, vessel.id()), ViewCodec.encode(data(sight, vessel), laws));
+                if (sight.field(vessel, VisibilityFilter.INTEGRITY)) {
+                    integrity(sight, Ref.vessel(vessel.id()), visible);
+                }
             }
         }
         for (SpaceObject object : space.objects().all()) {
             if (sight.sees(Ref.object(object.id()))) {
                 visible.put(entry(ViewSync.Kind.OBJECT, object.id()), ViewCodec.encode(data(sight, object), laws));
+                integrity(sight, Ref.object(object.id()), visible);
             }
         }
         for (Region region : space.regions().all()) {
             if (sight.sees(Ref.region(region.id()))) {
                 visible.put(entry(ViewSync.Kind.REGION, region.id()), ViewCodec.encode(data(sight, region), laws));
+                integrity(sight, Ref.region(region.id()), visible);
             }
         }
         for (Zone zone : space.zones().all()) {
@@ -314,6 +329,12 @@ final class Visibility {
         ground(sight).ifPresent(ground -> visible.put(
                 new ViewSync.Entry(ViewSync.Kind.GROUND, ""), ViewCodec.encode(ground)));
         return visible;
+    }
+
+    /** Les points d'une chose que ce joueur voit, à part d'elle : un coup ne renvoie pas tout le reste. */
+    private void integrity(Sight sight, Ref ref, Map<ViewSync.Entry, byte[]> visible) {
+        space.integrity().shown(ref).filter(points -> sight.integrity(ref))
+                .ifPresent(points -> visible.put(ViewSync.Entry.integrity(ref), ViewCodec.encode(points)));
     }
 
     /**

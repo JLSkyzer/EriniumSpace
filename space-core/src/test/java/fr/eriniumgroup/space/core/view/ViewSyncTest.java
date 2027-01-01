@@ -2,13 +2,16 @@ package fr.eriniumgroup.space.core.view;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import fr.eriniumgroup.space.core.motion.Ref;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class ViewSyncTest {
@@ -53,6 +56,22 @@ class ViewSyncTest {
         visible.put(new ViewSync.Entry(ViewSync.Kind.BODY, "x:y"), new byte[] {1});
         visible.put(new ViewSync.Entry(ViewSync.Kind.SYSTEM, "x:y"), new byte[] {1});
         assertEquals(2, changes(sync.update(visible, LIMIT)).size());
+    }
+
+    /** Les points d'une chose partent et s'en vont sans elle. */
+    @Test
+    void thePointsOfAThingAreSentApart() {
+        Ref ship = Ref.vessel(new UUID(0, 1));
+        ViewSync.Entry itself = new ViewSync.Entry(ViewSync.Kind.VESSEL, ship.key());
+        ViewSync.Entry points = ViewSync.Entry.integrity(ship);
+        assertNotEquals(points, ViewSync.Entry.integrity(Ref.object(new UUID(0, 1))));
+        ViewSync sync = new ViewSync();
+        sync.update(Map.of(itself, new byte[] {1}, points, new byte[] {1}), 1000);
+        assertEquals(List.of(points), sync.update(Map.of(itself, new byte[] {1}, points, new byte[] {2}), 1000).packets()
+                .get(0).stream().map(ViewSync.Change::entry).toList());
+        ViewSync.Change gone = sync.update(Map.of(itself, new byte[] {1}), 1000).packets().get(0).get(0);
+        assertEquals(points, gone.entry());
+        assertNull(gone.value());
     }
 
     @Test

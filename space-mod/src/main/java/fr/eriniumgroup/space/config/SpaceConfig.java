@@ -162,6 +162,16 @@ public final class SpaceConfig {
     public static final Setting<Integer> COLLISIONS_AXION_REARM_TICKS;
     /** La part du rayon à dépasser pour qu'une approche soit finie. */
     public static final Setting<Double> PROXIMITY_EXIT_MARGIN;
+    /** Le moteur applique les dégâts que demandent les mods, par lieu. */
+    public static final Setting<Boolean> DAMAGE_ENABLED;
+    /** Points d'une frappe donnée en énergie, par mégajoule. */
+    public static final Setting<Double> DAMAGE_POINTS_PER_MEGAJOULE;
+    /** Ce qui multiplie toute frappe après les règles des mods, par lieu. */
+    public static final Setting<Double> DAMAGE_MULTIPLIER;
+    /** Débris d'une destruction, au plus ; zéro : sans limite. */
+    public static final Setting<Integer> DAMAGE_MAX_DEBRIS;
+    /** Frappes qu'une frappe peut entraîner à son tour, au plus ; zéro : sans limite. */
+    public static final Setting<Integer> DAMAGE_MAX_CHAIN;
     public static final Setting<Integer> SYNC_INTERVAL_TICKS;
     public static final Setting<Integer> REQUESTS_PER_SECOND;
     public static final Setting<Integer> DESTINATION_LISTS_PER_SECOND;
@@ -463,6 +473,22 @@ public final class SpaceConfig {
         PROXIMITY_EXIT_MARGIN = global(builder.comment("Part of the distance asked for that a thing must go beyond it to have "
                 + "left, so that it does not come and go at the edge. 0: none.")
                 .defineInRange("exitMargin", 0.05, 0, 1000));
+        builder.pop();
+
+        builder.comment("Points, hits and destruction of the things of space. Nothing has points until a mod gives it some.")
+                .push("damage");
+        DAMAGE_ENABLED = placed(builder.comment("Let mods hurt things through the engine. false: every hit is refused, repairs "
+                + "still work.").define("enabled", true));
+        DAMAGE_POINTS_PER_MEGAJOULE = global(builder.comment("Points taken by a hit given as an energy, for each megajoule. 0: an "
+                + "energy takes nothing; a hit given in points is not concerned.")
+                .defineInRange("pointsPerMegajoule", 1.0, 0, Double.MAX_VALUE));
+        DAMAGE_MULTIPLIER = placed(builder.comment("What the points of every hit are multiplied by, once the rules of the mods "
+                + "have spoken. 0: nothing is hurt.").defineInRange("multiplier", 1.0, 0, Double.MAX_VALUE));
+        DAMAGE_MAX_DEBRIS = global(builder.comment("Debris one destroyed thing leaves, at most: the first ones the mod names. 0: "
+                + "no limit.").defineInRange("maxDebris", 32, 0, Integer.MAX_VALUE));
+        DAMAGE_MAX_CHAIN = global(builder.comment("Hits one hit may set off in turn, at most, when rules and listeners hit back "
+                + "or spread: the next ones are refused, and the log says so. It keeps two mods that hit each other back from "
+                + "stopping the server. 0: no limit.").defineInRange("maxChain", 256, 0, Integer.MAX_VALUE));
         builder.pop();
 
         builder.push("clients");

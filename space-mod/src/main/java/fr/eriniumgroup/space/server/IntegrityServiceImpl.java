@@ -1,0 +1,601 @@
+package fr.eriniumgroup.space.server;
+
+import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.SpaceRefusedException;
+import fr.eriniumgroup.space.api.damage.ComponentBrokenEvent;
+import fr.eriniumgroup.space.api.damage.DamageContext;
+import fr.eriniumgroup.space.api.damage.DamageReport;
+import fr.eriniumgroup.space.api.damage.DamageReport.Status;
+import fr.eriniumgroup.space.api.damage.DamageRequest;
+import fr.eriniumgroup.space.api.damage.DamageRule;
+import fr.eriniumgroup.space.api.damage.Debris;
+import fr.eriniumgroup.space.api.damage.Destruction;
+import fr.eriniumgroup.space.api.damage.Destruction.Fate;
+import fr.eriniumgroup.space.api.damage.DestructionContext;
+import fr.eriniumgroup.space.api.damage.DestructionRule;
+import fr.eriniumgroup.space.api.damage.Integrity;
+import fr.eriniumgroup.space.api.damage.IntegrityLayout;
+import fr.eriniumgroup.space.api.damage.IntegrityService;
+import fr.eriniumgroup.space.api.damage.SpaceDamageEvent;
+import fr.eriniumgroup.space.api.damage.SpaceDestructionEvent;
+import fr.eriniumgroup.space.config.SettingPlace;
+import fr.eriniumgroup.space.config.SpaceConfig;
+import fr.eriniumgroup.space.core.Id;
+import fr.eriniumgroup.space.core.Notice;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
+import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.fleet.Embodiment;
+import fr.eriniumgroup.space.core.fleet.FleetVessel;
+import fr.eriniumgroup.space.core.integrity.IntegrityMath;
+import fr.eriniumgroup.space.core.integrity.IntegrityMath.Role;
+import fr.eriniumgroup.space.core.integrity.IntegrityRecord;
+import fr.eriniumgroup.space.core.integrity.IntegrityRecord.Part;
+import fr.eriniumgroup.space.core.integrity.IntegrityRegistry;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.objects.FreeObject;
+import fr.eriniumgroup.space.core.storage.CachedStore;
+import fr.eriniumgroup.space.core.vessels.VesselState;
+import fr.eriniumgroup.space.core.view.ViewData;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+
+/**
+ * Les points des choses : ce que dit leur profil, ce qui en est écrit, et ce qu'une frappe en fait. Fil du serveur
+ * seulement.
+ *
+ * <p>Une règle ou un écouteur peut tout faire, sur cette chose aussi : après chacun, l'état est relu, et rien n'est gardé
+ * de ce qu'on savait avant.
+ */
+final class IntegrityServiceImpl implements IntegrityService {
+    private final SpaceServer space;
+    private final Registrations types = EriniumSpace.registrations();
+    private final CachedStore store;
+    private final IntegrityRegistry registry;
+    /** Vrai si un mod peut donner des points à quelque chose : sinon, aucune chose n'est regardée. */
+    private final boolean declared = Seekers.declared(types);
+    private final List<Ranked<DamageRule>> rules = Ranked.ordered("damage rule", types.damageRules.all(), DamageRule::id,
+            DamageRule::priority, false);
+    private final List<Ranked<DestructionRule>> endings = Ranked.ordered("destruction rule", types.destructionRules.all(),
+            DestructionRule::id, DestructionRule::priority, true);
+    /** Celles dont on demande si elles sont détruites : une frappe de plus ne repose pas la question. */
+    private final Set<Ref> judged = new HashSet<>();
+    /** Celles qu'on est en train de détruire : plus rien ne les frappe. */
+    private final Set<Ref> ending = new HashSet<>();
+    /** Combien de frappes sont en cours, l'une dans l'autre, et combien la première en a entraîné. */
+    private int depth;
+    private int chain;
+    private long work;
+
+    IntegrityServiceImpl(SpaceServer space) {
+        this.space = space;
+        this.store = space.simulation().store();
+        this.registry = new IntegrityRegistry(store, now());
+        registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
+    }
+
+    /** {@return combien de fois les points d'une chose ont été calculés} */
+    long work() {
+        return work;
+    }
+
+    /** {@return ce qui n'a pas pu être lu} */
+    List<Notice> problems() {
+        return registry.problems();
+    }
+
+    private double now() {
+        return space.simulation().clock().time();
+    }
+
+    private void onServerThread() {
+        if (!space.server().isSameThread()) {
+            throw new IllegalStateException("Erinium Space services are for the server thread only");
+        }
+    }
+
+    /** Une panne ou un oubli de mod, qui peut revenir à chaque frappe : dit une fois par minute. */
+    private void say(String what, String message, Object... args) {
+        if (types.failures.toSay(what)) {
+            EriniumSpace.LOGGER.warn("Space: " + message + " (said once a minute)", args);
+        }
+    }
+
+    // Ce qu'on en sait
+
+    /** Les points d'une chose à un instant : son plan, ce qui en est écrit, et ce que cela donne. */
+    private record State(IntegrityLayout layout, IntegrityRecord written, Integrity now) {
+    }
+
+    /** {@return les composants de cette chose, {@code null} si elle n'existe pas ou n'a pas de points} */
+    @Nullable
+    private IntegrityLayout layout(Ref ref) {
+        Profiles.Known known = declared ? space.feeder().known(ref) : null;
+        return known == null ? null : known.profile.integrity().orElse(null);
+    }
+
+    /** {@return les points de cette chose, {@code null} si elle n'en a pas ou s'ils ne se lisent pas} */
+    @Nullable
+    private State state(Ref ref) {
+        IntegrityLayout layout = layout(ref);
+        if (layout == null || registry.unknown(ref)) {
+            return null;
+        }
+        work++;
+        IntegrityRecord written = registry.get(ref);
+        double time = now();
+        return new State(layout, written, new Integrity(time, layout.components().stream().map(component -> {
+            Part part = written.parts().get(component.name());
+            return new Integrity.Component(component.name(), IntegrityMath.points(part, component.max(),
+                    component.perSecond(), component.delaySeconds(), time), component.max(), component.vital(),
+                    component.perSecond(), component.delaySeconds(), part == null || Double.isInfinite(part.hitAt())
+                            ? OptionalDouble.empty() : OptionalDouble.of(part.hitAt()));
+        }).toList()));
+    }
+
+    private boolean exists(Ref ref) {
+        return space.feeder().exists(ref);
+    }
+
+    private boolean wrecked(Ref ref) {
+        return ref.kind().equals(Ref.VESSEL) && Places.uuid(ref).flatMap(id -> space.vessels().record(id))
+                .flatMap(FleetVessel::bodyLink).filter(Embodiment::wrecked).isPresent();
+    }
+
+    private Launches launches() {
+        return space.collisions().launches();
+    }
+
+    /** Le lieu d'une chose, pour les réglages : le monde où elle est, s'il y en a un, et l'astre qui y domine. */
+    private SettingPlace place(Ref ref) {
+        if (ref.kind().equals(Ref.BODY)) {
+            return new SettingPlace(null, Places.id(ref).flatMap(space.universe().universe()::body).orElse(null));
+        }
+        UUID id = Places.uuid(ref).orElseThrow();
+        EnvironmentServiceImpl environment = space.environment();
+        SettingPlace world = SettingPlace.NOWHERE;
+        if (ref.kind().equals(Ref.VESSEL)) {
+            VesselState state = space.vessels().record(id).map(FleetVessel::state).orElse(null);
+            WorldPos at = state instanceof VesselState.Landed landed ? landed.at()
+                    : state instanceof VesselState.Flying flying ? flying.at() : null;
+            ServerLevel level = at == null ? null : space.server().getLevel(Convert.levelKey(at.dimension()));
+            if (level != null) {
+                world = environment.place(level, BlockPos.containing(at.position().x(), at.position().y(),
+                        at.position().z()));
+            } else if (at != null) {
+                world = environment.place(at.dimension());
+            }
+        } else if (ref.kind().equals(Ref.REGION)) {
+            world = space.regions().record(id).map(region -> environment.place(region.dimension())).orElse(world);
+        } else if (ref.kind().equals(Ref.ZONE)) {
+            world = space.zones().record(id).map(zone -> zone.anchor().around())
+                    .filter(around -> around.kind().equals(Ref.LEVEL)).flatMap(Places::id).map(environment::place)
+                    .orElse(world);
+        }
+        if (world.body() != null) {
+            return world;
+        }
+        Pose pose = launches().pose(ref);
+        return pose == null ? world : new SettingPlace(world.dimension(), environment.place(pose).body());
+    }
+
+    @Override
+    public Optional<Integrity> of(Ref thing) {
+        onServerThread();
+        return Optional.ofNullable(state(Objects.requireNonNull(thing, "thing"))).map(State::now);
+    }
+
+    /**
+     * {@return ce que le client d'un joueur doit savoir des points de cette chose} Ce qui est écrit, et non ce qu'elle a
+     * maintenant : la recharge ne fait rien envoyer.
+     */
+    Optional<ViewData.IntegrityData> shown(Ref ref) {
+        State state = state(ref);
+        return state == null ? Optional.empty() : Optional.of(new ViewData.IntegrityData(
+                state.layout.components().stream().map(component -> {
+                    Part part = state.written.parts().getOrDefault(component.name(),
+                            new Part(component.max(), component.max(), 0, Double.NEGATIVE_INFINITY));
+                    // Ses points sur le maximum d'aujourd'hui, sans ce qui est revenu depuis.
+                    return new ViewData.ComponentData(component.name(),
+                            IntegrityMath.points(part, component.max(), 0, 0, part.since()), component.max(),
+                            component.vital(), component.perSecond(), component.delaySeconds(), part.since(), part.hitAt());
+                }).toList()));
+    }
+
+    // Écrire
+
+    /** Écrit ce qui reste d'une chose ; un objet mis là par un remplisseur de secteur n'est alors plus intact. */
+    private void write(Ref ref, IntegrityRecord record) {
+        if (registry.get(ref).equals(record)) {
+            return;
+        }
+        FreeObject object = ref.kind().equals(Ref.OBJECT)
+                ? Places.uuid(ref).flatMap(id -> space.objects().record(id)).orElse(null) : null;
+        if (object == null) {
+            registry.put(ref, record);
+            return;
+        }
+        space.objects().touching(object, () -> {
+            registry.put(ref, record);
+            return null;
+        });
+    }
+
+    /** Retire une chose et, si elle n'est alors plus là, ce qui est écrit de ses points : les deux, ou rien. */
+    void leaving(Ref ref, Runnable removal) {
+        if (!registry.has(ref)) {
+            removal.run();
+            return;
+        }
+        Runnable both = () -> {
+            removal.run();
+            if (!exists(ref)) {
+                registry.remove(ref);
+            }
+        };
+        // Un lot dans un lot recopie tout ce que le premier a déjà écrit.
+        if (store.inBatch()) {
+            both.run();
+        } else {
+            store.batch(false, both);
+        }
+    }
+
+    /** L'heure d'univers vient de reculer d'autant : ce qu'une chose a repris ne se perd pas, ni ne revient deux fois. */
+    void shift(double seconds) {
+        registry.shift(seconds);
+    }
+
+    /** Un véhicule est réparé : ses composants vitaux qui n'avaient plus rien sont entiers, les autres comme ils étaient. */
+    void mend(Ref ref) {
+        State state = state(ref);
+        if (state != null) {
+            Set<String> broken = state.now.components().stream().filter(Integrity.Component::vital)
+                    .filter(Integrity.Component::broken).map(Integrity.Component::name).collect(Collectors.toSet());
+            write(ref, state.written.without((name, part) -> broken.contains(name)));
+        }
+    }
+
+    @Override
+    public double repair(Ref thing, String component, double points) {
+        onServerThread();
+        if (!(points >= 0) || points == Double.POSITIVE_INFINITY) {
+            throw new IllegalArgumentException("a repair must be finite, zero or more: " + points);
+        }
+        State state = state(Objects.requireNonNull(thing, "thing"));
+        Integrity.Component part = state == null ? null
+                : state.now.component(Objects.requireNonNull(component, "component")).orElse(null);
+        if (part == null) {
+            return 0;
+        }
+        double given = Math.min(points, part.max() - part.points());
+        if (given > 0) {
+            put(thing, state, part, part.points() + given);
+        }
+        return given;
+    }
+
+    @Override
+    public boolean set(Ref thing, String component, double points) {
+        onServerThread();
+        if (!(points >= 0)) {
+            throw new IllegalArgumentException("points must be zero or more: " + points);
+        }
+        State state = state(Objects.requireNonNull(thing, "thing"));
+        Integrity.Component part = state == null ? null
+                : state.now.component(Objects.requireNonNull(component, "component")).orElse(null);
+        if (part == null) {
+            return false;
+        }
+        put(thing, state, part, points);
+        return true;
+    }
+
+    private void put(Ref ref, State state, Integrity.Component part, double points) {
+        write(ref, points >= part.max() ? state.written.without((name, same) -> name.equals(part.name()))
+                : state.written.with(part.name(), new Part(points, part.max(), state.now.time(),
+                        part.lastHit().orElse(Double.NEGATIVE_INFINITY))));
+    }
+
+    @Override
+    public boolean reset(Ref thing) {
+        onServerThread();
+        IntegrityLayout layout = layout(Objects.requireNonNull(thing, "thing"));
+        if (registry.unknown(thing)) {
+            registry.remove(thing);
+        } else if (layout != null) {
+            // Ce que d'autres versions du mod y ont écrit attend leur retour.
+            write(thing, registry.get(thing).without((name, part) -> layout.component(name).isPresent()));
+        }
+        return layout != null;
+    }
+
+    // Frapper
+
+    @Override
+    public DamageReport damage(DamageRequest request) {
+        onServerThread();
+        Objects.requireNonNull(request, "request");
+        if (depth == 0) {
+            chain = 0;
+        }
+        depth++;
+        try {
+            return hit(request);
+        } finally {
+            depth--;
+        }
+    }
+
+    /** Pourquoi rien ne peut frapper cette chose, {@code null} si elle le peut. */
+    @Nullable
+    private Status closed(Ref ref, @Nullable State state) {
+        return ending.contains(ref) ? Status.DESTROYED : !exists(ref) ? Status.UNKNOWN_TARGET
+                : state == null ? Status.NO_INTEGRITY : null;
+    }
+
+    private static DamageReport nothing(DamageRequest request, Status status, double asked) {
+        return new DamageReport(request.target(), status, asked, 0, List.of(), Optional.empty());
+    }
+
+    private DamageReport hit(DamageRequest request) {
+        Ref ref = request.target();
+        double asked = request.points().orElseGet(() -> Math.min(Double.MAX_VALUE,
+                request.joules().orElse(0) / 1e6 * SpaceConfig.DAMAGE_POINTS_PER_MEGAJOULE.get()));
+        State state = state(ref);
+        Status closed = closed(ref, state);
+        if (closed != null) {
+            return nothing(request, closed, asked);
+        }
+        if (depth > 1) {
+            int most = SpaceConfig.DAMAGE_MAX_CHAIN.get();
+            if (most > 0 && chain >= most) {
+                say("damage.maxChain", "one hit has set off {} others, damage.maxChain: the next ones are refused, the first "
+                        + "of them on {}", most, ref);
+                return nothing(request, Status.CANCELLED, asked);
+            }
+            chain++;
+        }
+        SettingPlace place = place(ref);
+        if (!SpaceConfig.DAMAGE_ENABLED.at(place)) {
+            return nothing(request, Status.CANCELLED, asked);
+        }
+        DamageContext hit = new DamageContext(request, state.now, asked);
+        for (Ranked<DamageRule> rule : rules) {
+            DamageContext before = hit;
+            DamageContext answer = ModCalls.askOften("the damage rule " + rule.id(), before,
+                    () -> checked(rule.rule().adjust(before), request));
+            state = state(ref);
+            closed = closed(ref, state);
+            if (closed != null) {
+                return nothing(request, closed, asked);
+            }
+            hit = answer.on(state.now);
+        }
+        hit = hit.scaled(SpaceConfig.DAMAGE_MULTIPLIER.at(place));
+        if (hit.points() <= 0) {
+            return nothing(request, Status.APPLIED, asked);
+        }
+        boolean accepted = ModCalls.postOften(new SpaceDamageEvent(hit));
+        state = state(ref);
+        closed = closed(ref, state);
+        if (closed != null || !accepted) {
+            return nothing(request, closed == null ? Status.CANCELLED : closed, asked);
+        }
+        boolean wreck = wrecked(ref);
+        List<DamageReport.Component> reached = take(hit, state);
+        Outcome outcome = judge(request, wreck);
+        return new DamageReport(ref, outcome.status, asked, hit.points(), reached, outcome.destruction);
+    }
+
+    private static DamageContext checked(@Nullable DamageContext answer, DamageRequest request) {
+        if (answer == null || answer.request() != request) {
+            throw new IllegalStateException("a damage rule must return the hit it was given, or one made from it");
+        }
+        return answer;
+    }
+
+    /** {@return ce que chaque composant perd à cette frappe, dans l'ordre où ils sont servis} */
+    private static Map<String, Double> shares(DamageContext hit, State state) {
+        if (hit.split().isEmpty()) {
+            List<IntegrityMath.Taker> takers = new ArrayList<>();
+            for (IntegrityLayout.Component component : state.layout.components()) {
+                Role role = !component.absorbs() ? Role.PLAIN
+                        : hit.absorbed() && component.absorbs(hit.kind()) ? Role.FIRST : Role.ASIDE;
+                takers.add(new IntegrityMath.Taker(component.name(),
+                        state.now.component(component.name()).orElseThrow().points(), role));
+            }
+            return IntegrityMath.spread(takers, hit.points(),
+                    hit.component().filter(name -> state.layout.component(name).isPresent()).orElse(null));
+        }
+        Map<String, Double> shares = new LinkedHashMap<>();
+        hit.split().forEach((name, points) -> state.now.component(name).filter(component -> points > 0)
+                .ifPresent(component -> shares.put(name, Math.min(points, component.points()))));
+        return shares;
+    }
+
+    /** Ôte ses points à chacun, d'une seule écriture. */
+    private List<DamageReport.Component> take(DamageContext hit, State state) {
+        Map<String, Double> shares = shares(hit, state);
+        double time = state.now.time();
+        // Ce qui est revenu entier n'a plus à être écrit ; ce que le plan ne connaît pas attend son mod.
+        IntegrityRecord record = state.written.without((name, part) -> state.now.component(name)
+                .filter(component -> component.points() >= component.max()).isPresent());
+        List<DamageReport.Component> reached = new ArrayList<>();
+        for (Map.Entry<String, Double> share : shares.entrySet()) {
+            Integrity.Component component = state.now.component(share.getKey()).orElseThrow();
+            double left = Math.max(0, component.points() - share.getValue());
+            record = record.with(component.name(), new Part(left, component.max(), time, time));
+            reached.add(new DamageReport.Component(component.name(), share.getValue(), left,
+                    left <= 0 && !component.broken()));
+        }
+        if (!reached.isEmpty()) {
+            write(hit.target(), record);
+        }
+        reached.stream().filter(DamageReport.Component::broken).forEach(component -> store.afterCommit(
+                () -> ModCalls.postOften(new ComponentBrokenEvent(hit.request(), component.name(), time))));
+        return reached;
+    }
+
+    // Détruire
+
+    /** Ce qu'une frappe a fait d'une chose, une fois ses points posés. */
+    private record Outcome(Status status, Optional<Destruction> destruction) {
+        static final Outcome STAYS = new Outcome(Status.APPLIED, Optional.empty());
+        /** Quelqu'un d'autre l'a détruite ou retirée entre-temps. */
+        static final Outcome GONE = new Outcome(Status.DESTROYED, Optional.empty());
+    }
+
+    /** {@return ce que fait le moteur de cette chose si aucune règle ne répond} */
+    private Optional<Destruction> usual(Ref ref, Integrity now) {
+        if (!now.destroyed() || wrecked(ref)) {
+            return Optional.empty();
+        }
+        return Optional.of(ref.kind().equals(Ref.VESSEL) ? Destruction.WRECK
+                : ref.kind().equals(Ref.OBJECT) ? Destruction.REMOVE : Destruction.KEEP);
+    }
+
+    /** @param wreck vrai si c'était déjà une épave avant ce coup */
+    private boolean gone(Ref ref, boolean wreck) {
+        return !exists(ref) || !wreck && wrecked(ref);
+    }
+
+    private Outcome judge(DamageRequest request, boolean wreck) {
+        Ref ref = request.target();
+        if (gone(ref, wreck)) {
+            return Outcome.GONE;
+        }
+        if (!judged.add(ref)) {
+            return Outcome.STAYS;
+        }
+        try {
+            return decide(request, wreck);
+        } finally {
+            judged.remove(ref);
+        }
+    }
+
+    private Outcome decide(DamageRequest request, boolean wreck) {
+        Ref ref = request.target();
+        State state = state(ref);
+        Destruction chosen = null;
+        for (Ranked<DestructionRule> rule : endings) {
+            if (state == null) {
+                return Outcome.STAYS;
+            }
+            DestructionContext question = new DestructionContext(request, state.now, usual(ref, state.now));
+            Destruction answer = ModCalls.askOften("the destruction rule " + rule.id(), Optional.<Destruction>empty(),
+                    () -> rule.rule().decide(question)).orElse(null);
+            if (gone(ref, wreck)) {
+                return Outcome.GONE;
+            }
+            state = state(ref);
+            // Une épave ne peut pas le devenir : ce n'est pas une réponse.
+            if (answer != null && !(answer.fate() == Fate.WRECK && wrecked(ref))) {
+                chosen = answer;
+                break;
+            }
+        }
+        if (state == null) {
+            return Outcome.STAYS;
+        }
+        Optional<Destruction> usual = usual(ref, state.now);
+        if (chosen == null) {
+            chosen = usual.orElse(null);
+        }
+        // Garder ce que rien ne menaçait n'est pas une destruction.
+        if (chosen == null || chosen.equals(Destruction.KEEP) && usual.isEmpty()) {
+            return Outcome.STAYS;
+        }
+        ending.add(ref);
+        try {
+            boolean accepted = ModCalls.postOften(new SpaceDestructionEvent(
+                    new DestructionContext(request, state.now, usual), chosen));
+            return gone(ref, wreck) ? Outcome.GONE : accepted ? carryOut(ref, chosen, wreck) : Outcome.STAYS;
+        } finally {
+            ending.remove(ref);
+        }
+    }
+
+    /** La fin de la chose, celle de sa fiche et ses débris : tout, ou rien. */
+    private Outcome carryOut(Ref ref, Destruction chosen, boolean wreck) {
+        // Sa place ne se demande plus une fois qu'elle n'est plus là.
+        Pose at = launches().pose(ref);
+        try {
+            store.batch(false, () -> {
+                end(ref, chosen.fate(), at);
+                leave(ref, at, chosen.debris());
+            });
+        } catch (SpaceRefusedException e) {
+            EriniumSpace.LOGGER.debug("The destruction of {} is given up: {}", ref, e.getMessage());
+            return gone(ref, wreck) ? Outcome.GONE : Outcome.STAYS;
+        } catch (RuntimeException e) {
+            say("the destruction of a thing", "the destruction of {} failed, nothing of it is done", ref, e);
+            return gone(ref, wreck) ? Outcome.GONE : Outcome.STAYS;
+        }
+        boolean ended = chosen.fate() == Fate.REMOVE && !ref.kind().equals(Ref.BODY)
+                || chosen.fate() == Fate.WRECK && ref.kind().equals(Ref.VESSEL);
+        return new Outcome(ended ? Status.DESTROYED : Status.APPLIED, Optional.of(chosen));
+    }
+
+    private void end(Ref ref, Fate fate, @Nullable Pose at) {
+        if (fate == Fate.REMOVE) {
+            launches().remove(ref);
+        } else if (fate == Fate.WRECK && ref.kind().equals(Ref.VESSEL)) {
+            space.vessels().wreck(Places.uuid(ref).orElseThrow());
+            if (at != null) {
+                try {
+                    // Après : une épave n'emmène plus son corps.
+                    store.batch(false, () -> {
+                        launches().interrupt(ref, new Launches.From(at.position(), now(), now()));
+                    });
+                } catch (SpaceRefusedException e) {
+                    EriniumSpace.LOGGER.debug("{} is a wreck, and goes on with its trip: {}", ref, e.getMessage());
+                }
+            }
+        }
+    }
+
+    private void leave(Ref ref, @Nullable Pose at, List<Debris> debris) {
+        if (debris.isEmpty()) {
+            return;
+        }
+        if (at == null) {
+            say("debris without a place", "{} leaves no debris: it has no place now", ref);
+            return;
+        }
+        int most = SpaceConfig.DAMAGE_MAX_DEBRIS.get();
+        int count = most > 0 ? Math.min(most, debris.size()) : debris.size();
+        if (count < debris.size()) {
+            say("damage.maxDebris", "{} debris of {} are left out, damage.maxDebris is {}", debris.size() - count, ref, most);
+        }
+        for (Debris one : debris.subList(0, count)) {
+            Id type = one.objectType();
+            if (types.objectTypes.get(type).isEmpty()) {
+                say("the debris " + type, "no mod declares the object type {}: this debris of {} is left out", type, ref);
+                continue;
+            }
+            SpacePos place = at.position().plus(at.orientation().rotate(one.offset()));
+            Vec3d velocity = at.velocity().plus(at.orientation().rotate(one.velocity()));
+            try {
+                space.objects().spawn(type, launches().route(new Launches.From(place, now(), now()), velocity), one.data(),
+                        one.lifetime() == 0 ? Double.POSITIVE_INFINITY : one.lifetime());
+            } catch (SpaceRefusedException e) {
+                EriniumSpace.LOGGER.debug("A debris of {} is refused: {}", ref, e.getMessage());
+            }
+        }
+    }
+}

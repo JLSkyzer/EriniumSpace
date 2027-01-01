@@ -6,9 +6,14 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import fr.eriniumgroup.space.api.chunks.ChunkHold;
+import fr.eriniumgroup.space.api.damage.DamageReport;
+import fr.eriniumgroup.space.api.damage.DamageRequest;
+import fr.eriniumgroup.space.api.damage.Integrity;
 import fr.eriniumgroup.space.api.dimensions.DimensionInfo;
 import fr.eriniumgroup.space.api.environment.Contribution;
 import fr.eriniumgroup.space.api.environment.Environment;
@@ -54,9 +59,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.ToIntBiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import javax.annotation.Nullable;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.CompoundTagArgument;
@@ -73,6 +80,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -297,7 +305,46 @@ public final class SpaceCommands {
                 .then(Commands.literal("links").requires(gate("links", Permissions.command("links", 0)))
                         .then(vessel("vessel").executes(context -> run(context, SpaceCommands::links))))
                 .then(Commands.literal("energy").requires(gate("energy", Permissions.command("energy", 0)))
-                        .then(vessel("vessel").executes(context -> run(context, SpaceCommands::energy)))));
+                        .then(vessel("vessel").executes(context -> run(context, SpaceCommands::energy))))
+                .then(integrity()));
+    }
+
+    /** Les points des choses : {@code /space integrity <genre> <id> [damage|repair|reset]}. */
+    private static LiteralArgumentBuilder<CommandSourceStack> integrity() {
+        LiteralArgumentBuilder<CommandSourceStack> integrity = Commands.literal("integrity")
+                .requires(gate("integrity", Permissions.command("integrity", 3)));
+        for (Id kind : List.of(Ref.VESSEL, Ref.OBJECT, Ref.REGION, Ref.ZONE, Ref.BODY)) {
+            RequiredArgumentBuilder<CommandSourceStack, ?> thing = kind.equals(Ref.BODY)
+                    ? Commands.argument("id", ResourceLocationArgument.id()) : Commands.argument("id", UuidArgument.uuid());
+            thing.suggests((context, builder) -> {
+                SpaceServer space = SpaceServer.get();
+                if (space != null) {
+                    space.feeder().all().stream().filter(ref -> ref.kind().equals(kind))
+                            .forEach(ref -> builder.suggest(ref.key()));
+                }
+                return builder.buildFuture();
+            });
+            Function<CommandContext<CommandSourceStack>, Ref> named = context -> new Ref(kind, kind.equals(Ref.BODY)
+                    ? Convert.id(ResourceLocationArgument.getId(context, "id")).toString()
+                    : UuidArgument.getUuid(context, "id").toString());
+            integrity.then(Commands.literal(kind.path()).then(thing
+                    .executes(context -> run(context, (command, space) -> points(command, space, named.apply(command))))
+                    .then(Commands.literal("damage").then(Commands.argument("points", DoubleArgumentType.doubleArg(0))
+                            .then(Commands.argument("type", ResourceLocationArgument.id())
+                                    .executes(context -> run(context, (command, space) -> damage(command, space,
+                                            named.apply(command), null)))
+                                    .then(Commands.argument("component", StringArgumentType.string())
+                                            .executes(context -> run(context, (command, space) -> damage(command, space,
+                                                    named.apply(command),
+                                                    StringArgumentType.getString(command, "component"))))))))
+                    .then(Commands.literal("repair").then(Commands.argument("component", StringArgumentType.string())
+                            .then(Commands.argument("points", DoubleArgumentType.doubleArg(0))
+                                    .executes(context -> run(context, (command, space) -> mend(command, space,
+                                            named.apply(command)))))))
+                    .then(Commands.literal("reset").executes(context -> run(context, (command, space) -> intact(command,
+                            space, named.apply(command)))))));
+        }
+        return integrity;
     }
 
     /** Un monde par sa clé, proposés ceux qui sont chargés. */
@@ -1164,6 +1211,7 @@ public final class SpaceCommands {
         problems.addAll(space.zoneProblems());
         problems.addAll(space.sectors().problems());
         problems.addAll(space.effects().problems());
+        problems.addAll(space.integrity().problems());
         if (problems.isEmpty()) {
             reply(context, Say.of("check.clean", "Space data: no problem found"));
         }
@@ -1271,6 +1319,68 @@ public final class SpaceCommands {
     /** Le nom d'un astre, traduit si un mod le traduit. */
     private static Component name(Body body) {
         return Component.translatableWithFallback(body.name().key(), body.name().fallback());
+    }
+
+    // Les points des choses
+
+    private static int pointless(CommandContext<CommandSourceStack> context, Ref thing) {
+        return fail(context, Say.of("integrity.none", "%1$s does not exist, or has no points", thing.key()));
+    }
+
+    private static int points(CommandContext<CommandSourceStack> context, SpaceServer space, Ref thing) {
+        Integrity integrity = space.integrity().of(thing).orElse(null);
+        if (integrity == null) {
+            return pointless(context, thing);
+        }
+        integrity.components().forEach(component -> reply(context, Say.of("integrity.line", "%1$s: %2$s of %3$s",
+                component.name(), trimmed(component.points()), trimmed(component.max()))
+                .append(component.vital() ? Say.of("integrity.vital", " (vital)") : Component.empty())));
+        return integrity.components().size();
+    }
+
+    private static int damage(CommandContext<CommandSourceStack> context, SpaceServer space, Ref thing,
+            @Nullable String component) {
+        DamageRequest.Builder request = DamageRequest.builder(thing,
+                Convert.id(ResourceLocationArgument.getId(context, "type")))
+                .points(DoubleArgumentType.getDouble(context, "points"));
+        if (component != null) {
+            request.component(component);
+        }
+        Entity author = context.getSource().getEntity();
+        if (author != null) {
+            request.author(author);
+        }
+        DamageReport report = space.integrity().damage(request.build());
+        switch (report.status()) {
+            case APPLIED -> reply(context, Say.of("integrity.hit", "%1$s points taken", trimmed(report.dealt())));
+            case DESTROYED -> reply(context, Say.of("integrity.destroyed", "%1$s points taken: it is destroyed",
+                    trimmed(report.dealt())));
+            case CANCELLED -> {
+                return fail(context, Say.of("integrity.refused", "This hit is refused: by a mod, or by damage.enabled"));
+            }
+            default -> {
+                return pointless(context, thing);
+            }
+        }
+        return 1;
+    }
+
+    private static int mend(CommandContext<CommandSourceStack> context, SpaceServer space, Ref thing) {
+        String component = StringArgumentType.getString(context, "component");
+        if (space.integrity().of(thing).flatMap(integrity -> integrity.component(component)).isEmpty()) {
+            return fail(context, Say.of("integrity.no_component", "%1$s has no component %2$s", thing.key(), component));
+        }
+        reply(context, Say.of("integrity.repaired", "%1$s points given back",
+                trimmed(space.integrity().repair(thing, component, DoubleArgumentType.getDouble(context, "points")))));
+        return 1;
+    }
+
+    private static int intact(CommandContext<CommandSourceStack> context, SpaceServer space, Ref thing) {
+        if (!space.integrity().reset(thing)) {
+            return pointless(context, thing);
+        }
+        reply(context, Say.of("integrity.reset", "%1$s is intact", thing.key()));
+        return 1;
     }
 
     /** Un défaut de données. */

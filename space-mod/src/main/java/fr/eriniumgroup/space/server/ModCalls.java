@@ -53,6 +53,23 @@ final class ModCalls {
         }
     }
 
+    /**
+     * Publie un événement qui peut revenir sans cesse.
+     *
+     * @return faux si un auditeur l'annule, ou lève : sa panne est dite une fois par minute
+     */
+    static boolean postOften(Event event) {
+        try {
+            return !MinecraftForge.EVENT_BUS.post(event);
+        } catch (RuntimeException e) {
+            String name = event.getClass().getSimpleName();
+            if (EriniumSpace.registrations().failures.toSay("a listener of " + name)) {
+                EriniumSpace.LOGGER.error("A listener of {} failed (said once a minute)", name, e);
+            }
+            return false;
+        }
+    }
+
     static void tell(String what, Runnable action) {
         SpaceServer.guard(what, action);
     }

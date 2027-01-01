@@ -182,7 +182,7 @@ public interface VesselType extends DataType {
     }
 
     /**
-     * Appelé quand le corps d'un véhicule est détruit : le véhicule reste, épave.
+     * Appelé quand un véhicule est détruit, avec son corps s'il en avait un : il reste, épave.
      *
      * @param server le serveur
      * @param vessel le véhicule

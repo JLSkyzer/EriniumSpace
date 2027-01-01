@@ -328,6 +328,16 @@ class FleetTest {
         assertEquals(parked(), fleet.get(embodied.id()).orElseThrow().state());
     }
 
+    /** Le corps d'une épave ne dit plus où elle est : un mod peut la faire dériver ou la remorquer. */
+    @Test
+    void aWreckCanStillBeDriven() throws IOException {
+        Fleet fleet = new Fleet(store(), rules(0));
+        Pose pose = Pose.at(SpacePos.origin(Id.parse("t:sol")));
+        FleetVessel wreck = fleet.add(ship(ALICE, parked()).withBody(link(true)), -1);
+        assertEquals(new VesselState.Driven(pose), fleet.drive(wreck.id(), pose).state());
+        assertEquals(Optional.of(link(true)), fleet.get(wreck.id()).orElseThrow().bodyLink(), "still a wreck");
+    }
+
     @Test
     void theBodyOfARemovedVesselIsRememberedAsAbandoned() throws IOException {
         CachedStore store = store();

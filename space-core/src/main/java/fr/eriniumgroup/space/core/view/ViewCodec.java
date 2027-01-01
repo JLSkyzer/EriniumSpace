@@ -234,6 +234,33 @@ public final class ViewCodec {
         return read(bytes, in -> new ViewData.GroundData(Wire.id(in), in.readDouble()));
     }
 
+    public static byte[] encode(ViewData.IntegrityData integrity) {
+        return Wire.bytes(out -> {
+            out.writeInt(integrity.components().size());
+            for (ViewData.ComponentData component : integrity.components()) {
+                Wire.text(out, component.name());
+                out.writeDouble(component.points());
+                out.writeDouble(component.max());
+                out.writeBoolean(component.vital());
+                out.writeDouble(component.perSecond());
+                out.writeDouble(component.delaySeconds());
+                out.writeDouble(component.since());
+                out.writeDouble(component.hitAt());
+            }
+        });
+    }
+
+    public static ViewData.IntegrityData integrity(byte[] bytes) {
+        return read(bytes, in -> {
+            List<ViewData.ComponentData> components = new ArrayList<>();
+            for (int left = count(in); left > 0; left--) {
+                components.add(new ViewData.ComponentData(Wire.text(in), in.readDouble(), in.readDouble(), in.readBoolean(),
+                        in.readDouble(), in.readDouble(), in.readDouble(), in.readDouble()));
+            }
+            return new ViewData.IntegrityData(components);
+        });
+    }
+
     public static byte[] encode(ViewData.RequestData request) {
         return Wire.bytes(out -> {
             out.writeInt(request.number());

@@ -350,6 +350,12 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     }
 
     @Override
+    public fr.eriniumgroup.space.api.damage.IntegrityService integrity() {
+        onServerThread();
+        return space.integrity();
+    }
+
+    @Override
     public fr.eriniumgroup.space.api.sectors.SectorService sectors() {
         onServerThread();
         return space.sectors();
@@ -386,12 +392,19 @@ final class ApiImpl implements SpaceService, BodyService, SpaceStorage {
     @Override
     public boolean remove(Id id, RemovalPolicy policy) {
         Objects.requireNonNull(policy, "policy");
-        return refusing(() -> live().remove(id, policy == RemovalPolicy.REATTACH_TO_PARENT));
+        return leaving(id, () -> live().remove(id, policy == RemovalPolicy.REATTACH_TO_PARENT));
+    }
+
+    /** Un changement qui peut retirer cet astre : ce qui est écrit de ses points s'en va alors avec lui. */
+    private boolean leaving(Id id, Supplier<Boolean> change) {
+        boolean[] changed = new boolean[1];
+        space.integrity().leaving(Ref.body(id), () -> changed[0] = refusing(change));
+        return changed[0];
     }
 
     @Override
     public boolean reset(Id id) {
-        return refusing(() -> live().reset(id));
+        return leaving(id, () -> live().reset(id));
     }
 
     @Override

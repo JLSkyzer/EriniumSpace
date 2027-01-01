@@ -1,0 +1,66 @@
+package fr.eriniumgroup.space.api.damage;
+
+import fr.eriniumgroup.space.core.motion.Ref;
+import java.util.Optional;
+
+/**
+ * The points of things, and what takes them or gives them back. Server thread only.
+ *
+ * <p>Only what is not intact is written, and what comes back by itself is never written nor sent: it is computed from the
+ * universe time. Every change belongs to the batch of writes of the caller, if there is one.
+ */
+public interface IntegrityService {
+
+    /**
+     * {@return the points of a thing now, empty if it does not exist or has none}
+     *
+     * @param thing any thing
+     */
+    Optional<Integrity> of(Ref thing);
+
+    /**
+     * Hits a thing. In this order: the {@link DamageRule}s, {@code damage.multiplier}, {@link SpaceDamageEvent}, the points
+     * taken from the components (see {@link DamageRequest} for which), {@link ComponentBrokenEvent}, the
+     * {@link DestructionRule}s, {@link SpaceDestructionEvent}, then the destruction and its debris, in one go.
+     *
+     * <p>May be called from any of those rules and listeners. If a mod stops the destruction half way (a refused removal), it
+     * is given up as if it had been cancelled.
+     *
+     * @param request the hit
+     * @return what became of it; never an exception for a thing that does not exist, has no points or is going away
+     */
+    DamageReport damage(DamageRequest request);
+
+    /**
+     * Gives points back to a component, up to its maximum. It does not raise a wreck: {@code VesselService.repair} does,
+     * and gives back all their points to its vital components that had none left.
+     *
+     * @param thing     the thing
+     * @param component the name of the component
+     * @param points    the points to give back, finite, zero or more
+     * @return the points it took; zero if the thing has no such component
+     * @throws IllegalArgumentException if the points are negative or not finite
+     */
+    double repair(Ref thing, String component, double points);
+
+    /**
+     * Sets the points of a component. No rule, no event, and no destruction even at zero: the question is asked at the next
+     * hit.
+     *
+     * @param thing     the thing
+     * @param component the name of the component
+     * @param points    its points, zero or more; more than its maximum counts as its maximum
+     * @return false if the thing has no such component
+     * @throws IllegalArgumentException if the points are negative or not a number
+     */
+    boolean set(Ref thing, String component, double points);
+
+    /**
+     * Makes a thing intact again. It also drops what cannot be read of it, if its data is damaged or comes from a newer
+     * engine: that is the only way, short of removing the thing.
+     *
+     * @param thing the thing
+     * @return false if the thing has no points
+     */
+    boolean reset(Ref thing);
+}

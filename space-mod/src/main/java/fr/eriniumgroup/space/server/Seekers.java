@@ -187,7 +187,7 @@ final class Seekers {
     }
 
     /** Vrai si un type répond à {@code physics} ou si une règle de profil existe : sinon, il n'y a rien à lire. */
-    private static boolean declared(Registrations types) {
+    static boolean declared(Registrations types) {
         return !types.physicalProfiles.all().isEmpty()
                 || answers(types.vesselTypes.all(), VesselType.class, Vessel.class)
                 || answers(types.objectTypes.all(), SpaceObjectType.class, SpaceObject.class)
