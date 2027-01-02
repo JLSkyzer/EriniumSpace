@@ -18,15 +18,23 @@ import fr.eriniumgroup.space.api.meteors.MeteorTrajectory;
 import fr.eriniumgroup.space.api.meteors.ResourceSpec;
 import fr.eriniumgroup.space.api.structures.StructureJob;
 import fr.eriniumgroup.space.api.structures.StructureResult;
+import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Notice;
+import fr.eriniumgroup.space.core.coordinates.Quat;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
+import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.flight.FlightMath;
 import fr.eriniumgroup.space.core.meteors.Ablation;
 import fr.eriniumgroup.space.core.meteors.Trajectory;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.spatial.SpaceShape;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,8 +78,28 @@ final class MeteorServiceImpl implements MeteorService {
     private final Set<Id> broken = new HashSet<>();
     private long tickNanos;
     private long maxTickNanos;
+    /** Où étaient les engins à la fin du tick d'avant, tant qu'une météorite vole. */
+    private final Map<UUID, Before> before = new HashMap<>();
+    /** Les engins de ce tick, lus une fois pour toutes les météorites. */
+    private List<Craft> crafts = List.of();
     /** Le plus de cratères en attente retentés dans un même tick, depuis la dernière remise à zéro (essais). */
     private int mostRetries;
+
+    /** La place d'un engin à la fin d'un tick, en blocs, et sa vitesse. */
+    private record Before(Id dimension, Vec3d at, double speed) {
+    }
+
+    /**
+     * Un engin pendant un tick : il va tout droit d'une place à l'autre.
+     *
+     * @param from   sa place à la fin du tick d'avant ; celle de maintenant s'il a sauté ou s'il n'était pas là
+     * @param to     sa place maintenant
+     * @param shape  la forme que son profil déclare, {@code null} s'il n'en dit rien
+     * @param radius le rayon de cette forme
+     */
+    record Craft(UUID id, VesselBody body, Id dimension, Vec3d from, Vec3d to, Quat orientation,
+            @Nullable SpaceShape shape, double radius) {
+    }
 
     MeteorServiceImpl(SpaceServer space) {
         this.space = space;
@@ -122,6 +150,9 @@ final class MeteorServiceImpl implements MeteorService {
             throw new SpaceRefusedException(SpaceRefusedException.CANCELLED, "a listener refused the meteor");
         }
         MeteorFlight flight = new MeteorFlight(this, level, dimension, spec, block, particle);
+        if (flights.isEmpty()) {
+            remember();
+        }
         flights.put(flight.id(), flight);
         flight.announce();
         return flight;
@@ -285,6 +316,7 @@ final class MeteorServiceImpl implements MeteorService {
             return;
         }
         long start = System.nanoTime();
+        crafts = flights.isEmpty() ? List.of() : read();
         for (MeteorFlight flight : List.copyOf(flights.values())) {
             try {
                 flight.tick();
@@ -293,6 +325,8 @@ final class MeteorServiceImpl implements MeteorService {
                 flight.end(Meteor.State.ABANDONED);
             }
         }
+        crafts = List.of();
+        remember();
         // Un seul cratère en attente par tick : rien ne borne leur nombre, et chacun retrie tout son plan. Ceux qu'on retente
         // repassent en queue : au-delà de RETRY_TICKS en attente, chacun revient simplement moins souvent.
         int retries = 0;
@@ -306,6 +340,65 @@ final class MeteorServiceImpl implements MeteorService {
         mostRetries = Math.max(mostRetries, retries);
         tickNanos = System.nanoTime() - start;
         maxTickNanos = Math.max(maxTickNanos, tickNanos);
+    }
+
+    // Les engins qu'elles croisent
+
+    List<Craft> crafts() {
+        return crafts;
+    }
+
+    /** Retient où sont les engins : le chemin du prochain tick part de là. */
+    private void remember() {
+        before.clear();
+        if (flights.isEmpty()) {
+            return;
+        }
+        space.vessels().loadedBodies().forEach((id, body) -> {
+            WorldPos at = location(id, body);
+            if (at != null) {
+                before.put(id, new Before(at.dimension(), at.position(), speed(id, body)));
+            }
+        });
+    }
+
+    @Nullable
+    private static WorldPos location(UUID id, VesselBody body) {
+        WorldPos at = ModCalls.ask("body of vessel " + id, null, body::location);
+        return at == null || !at.position().isFinite() ? null : at;
+    }
+
+    private static double speed(UUID id, VesselBody body) {
+        double speed = body instanceof PilotableBody pilot
+                ? ModCalls.ask("body of vessel " + id, Vec3d.ZERO, pilot::velocity).length() : 0;
+        return Double.isFinite(speed) ? speed : 0;
+    }
+
+    private List<Craft> read() {
+        List<Craft> found = new ArrayList<>();
+        space.vessels().loadedBodies().forEach((id, body) -> {
+            WorldPos now = location(id, body);
+            if (now == null) {
+                return;
+            }
+            Profiles.Known known = space.feeder().known(Ref.vessel(id));
+            boolean shaped = known != null && known.dressed();
+            found.add(new Craft(id, body, now.dimension(), from(id, body, now), now.position(), now.orientation(),
+                    shaped ? known.shape : null, shaped ? known.radius : 0));
+        });
+        return found;
+    }
+
+    /** D'où part cet engin : la règle du saut est celle du vol, un déplacement plus long que sa vitesse n'est pas un chemin. */
+    private Vec3d from(UUID id, VesselBody body, WorldPos now) {
+        Before was = before.get(id);
+        if (was == null || !was.dimension().equals(now.dimension()) || space.flights().jumped(id)) {
+            return now.position();
+        }
+        double factor = body instanceof PilotableBody pilot
+                ? ModCalls.ask("body of vessel " + id, 1.0, pilot::distanceFactor) : 1;
+        double limit = FlightMath.stepLimit(SpaceConfig.MAX_STEP.get(), Math.max(was.speed(), speed(id, body)), factor);
+        return now.position().minus(was.at()).length() > limit ? now.position() : was.at();
     }
 
     /**

@@ -221,7 +221,10 @@ public final class IntegrityLayout {
         }
 
         /**
-         * Says which part of the craft of AxionEngine this component stands for.
+         * Says which part of the craft of AxionEngine this component stands for. While the vessel has a body with that part,
+         * the health of the part is the truth: whatever hurts the craft there takes its points, every
+         * {@code damage.axion.sampleTicks}, and what the engine takes or gives back is set on the part. The rest of the time,
+         * or if the craft has no such part, the component is like any other. {@code damage.axion.link = OFF} ignores it.
          *
          * @param part the name of the part in the definition of the craft
          * @return this builder

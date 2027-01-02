@@ -40,6 +40,54 @@ public interface PilotableBody extends VesselBody {
     default void applyImpulse(Vec3d impulse, Vec3d at) {
     }
 
+    /**
+     * Lui donne un choc, qui l'abîme comme lui seul sait le faire : ses pièces y perdent de leur santé ({@link #parts}), sa
+     * coque peut se creuser. Il n'en est pas poussé : voir {@link #applyImpulse}. C'est par là qu'une météorite abîme un engin
+     * dont le mod a relié les composants à des pièces ({@code IntegrityLayout.Builder.axionPart}). Ce que le choc a fait peut
+     * ne se lire qu'au tick suivant.
+     *
+     * @param impact le choc
+     * @return {@code true} s'il le prend ; {@code false} s'il ne s'abîme pas de lui-même, et par défaut : le moteur ôte alors
+     *         des points au véhicule
+     */
+    default boolean impact(BodyImpact impact) {
+        return false;
+    }
+
+    /**
+     * {@return ses pièces qui ont une santé, et ce qu'il en reste ; aucune par défaut} Un composant du véhicule qui nomme l'une
+     * d'elles ({@code IntegrityLayout.Builder.axionPart}) la suit : voir {@code damage.axion.link}. Lu aussi une dernière fois
+     * quand le corps vient de quitter le monde : il rend alors ce qu'il savait.
+     */
+    default List<BodyPart> parts() {
+        return List.of();
+    }
+
+    /**
+     * Pose la santé d'une pièce : réparer, abîmer, ou rendre à un corps neuf ce qu'il avait. Elle peut ne se lire qu'au tick
+     * suivant.
+     *
+     * @param name   le nom d'une pièce de {@link #parts}
+     * @param health sa santé, de {@code 0} (détruite) à {@code 1} (intacte)
+     * @return {@code true} si cette pièce existe ; {@code false} par défaut
+     * @throws IllegalArgumentException si la santé n'est pas entre 0 et 1
+     */
+    default boolean setPart(String name, double health) {
+        return false;
+    }
+
+    /**
+     * {@return où ce segment rencontre ce corps, d'après sa forme vraie ; vide s'il ne le rencontre pas, si un autre corps
+     * est devant, et par défaut} Une réponse {@linkplain BodyHit#approximate() approchée} dit que la forme vraie n'a pas pu
+     * être lue.
+     *
+     * @param from le départ, en blocs, dans le monde du corps
+     * @param to   l'arrivée
+     */
+    default Optional<BodyHit> raycast(Vec3d from, Vec3d to) {
+        return Optional.empty();
+    }
+
     /** {@return sa vitesse de rotation dans son monde : axe multiplié par les radians par seconde ; nulle par défaut} */
     default Vec3d angularVelocity() {
         return Vec3d.ZERO;

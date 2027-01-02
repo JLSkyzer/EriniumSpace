@@ -1,4 +1,11 @@
 {
+  "key.categories.eriniumspace_example": "Exemple d'Erinium Space",
+  "key.eriniumspace_example.pitch_up": "Skiff : lever le nez",
+  "key.eriniumspace_example.pitch_down": "Skiff : baisser le nez",
+  "key.eriniumspace_example.roll_left": "Skiff : pencher à gauche",
+  "key.eriniumspace_example.roll_right": "Skiff : pencher à droite",
+  "key.eriniumspace_example.yaw_left": "Skiff : tourner à gauche",
+  "key.eriniumspace_example.yaw_right": "Skiff : tourner à droite",
   "block.eriniumspace_example.launch_pad": "Pas de tir",
   "block.eriniumspace_example.nav_console": "Console de navigation",
   "block.eriniumspace_example.airlock": "Sas",

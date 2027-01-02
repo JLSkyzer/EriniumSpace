@@ -1,7 +1,10 @@
 package fr.eriniumgroup.space.gametest;
 
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.vessels.BodyHit;
+import fr.eriniumgroup.space.api.vessels.BodyImpact;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
+import fr.eriniumgroup.space.api.vessels.BodyPart;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
 import fr.eriniumgroup.space.api.vessels.Vessel;
 import fr.eriniumgroup.space.api.vessels.VesselBody;
@@ -16,12 +19,14 @@ import fr.eriniumgroup.space.core.coordinates.WorldPos;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraftforge.server.ServerLifecycleHooks;
 
 /**
  * Le corps d'un mod, sans AxionEngine : une simple place que les essais font avancer. Il doit passer par la même
@@ -81,6 +86,24 @@ final class TestDrone implements PilotableBody {
     boolean loadsItself;
     /** Les impulsions reçues, en N·s, dans l'ordre. */
     final List<Vec3d> impulses = new ArrayList<>();
+    /** L'énergie qui détruit une de ses pièces, en joules. */
+    static final double TOUGH = 1e6;
+    /**
+     * Ses pièces et leur santé ; aucune à moins qu'un essai n'en mette. Comme celles d'AxionEngine, elles ne bougent qu'au tick
+     * suivant, et ce qu'on y pose passe après les chocs du même tick.
+     */
+    final Map<String, Float> health = new LinkedHashMap<>();
+    /** La pièce que touche tout ce qui le frappe. */
+    String target = "";
+    /** Les chocs reçus, dans l'ordre. */
+    final List<BodyImpact> impacts = new ArrayList<>();
+    /** Ce que répond un rayon tiré sur lui. */
+    Optional<BodyHit> surface = Optional.empty();
+    private final Map<String, Float> asked = new HashMap<>();
+    private double taken;
+    private int since;
+    /** Combien de fois une santé lui a été demandée. */
+    int sets;
 
     private TestDrone(WorldPos at, boolean mobile) {
         location = at;
@@ -192,6 +215,55 @@ final class TestDrone implements PilotableBody {
                 }
             }
         };
+    }
+
+    /** Ce qui attend depuis le tick d'avant arrive. */
+    private void arrive() {
+        int now = ServerLifecycleHooks.getCurrentServer().getTickCount();
+        if (now == since) {
+            return;
+        }
+        since = now;
+        if (taken > 0) {
+            float lost = (float) (taken / TOUGH);
+            health.computeIfPresent(target, (part, had) -> Math.max(0, had - lost));
+            taken = 0;
+        }
+        health.putAll(asked);
+        asked.clear();
+    }
+
+    @Override
+    public boolean impact(BodyImpact impact) {
+        if (health.isEmpty()) {
+            return false;
+        }
+        arrive();
+        impacts.add(impact);
+        taken += impact.joules();
+        return true;
+    }
+
+    @Override
+    public List<BodyPart> parts() {
+        arrive();
+        return health.entrySet().stream().map(part -> new BodyPart(part.getKey(), part.getValue())).toList();
+    }
+
+    @Override
+    public boolean setPart(String name, double value) {
+        arrive();
+        if (!health.containsKey(name)) {
+            return false;
+        }
+        sets++;
+        asked.put(name, (float) value);
+        return true;
+    }
+
+    @Override
+    public Optional<BodyHit> raycast(Vec3d from, Vec3d to) {
+        return surface;
     }
 
     /** Quitte le sol en montant d'autant, ou redescend. */

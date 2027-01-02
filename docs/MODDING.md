@@ -762,7 +762,7 @@ it needs it, and lets it start anywhere. `meteors.unloadedChunks` is the server'
 |---|---|---|
 | `MeteorSpawnEvent` | before it exists | cancel |
 | `MeteorImpactEvent` | it hits a block, before anything changes | cancel, or replace the crater with `setCrater` |
-| `MeteorVehicleHitEvent` | it passes within `meteors.craftHitRadius` of a vessel | cancel (it flies on), `setImpulse`, `setConsumed(false)`, do your own damage |
+| `MeteorVehicleHitEvent` | it meets a vessel: its shape (`PhysicalProfile`), or `meteors.craftHitRadius` around its place | cancel (it flies on, nothing is hurt), `setImpulse`, `setDamagePoints` (0: nothing is hurt), `setConsumed(false)` |
 | `MeteorEntityHitEvent` | it meets a player, a creature or another entity (spectators aside), once each | `setConsumed(true)` to stop it there (the default is `meteors.stopAtEntities`), do your own damage, turn it |
 | `MeteorEndEvent` | its flight is over (`IMPACTED`, `BURNED`, `ABANDONED`, `CANCELLED`) | read `craterJob()` |
 | `MeteorCraterEvent` | its crater starts waiting, waits for another reason, or is given up | read `problem()`, call `meteor.cancel()` to give it up |
@@ -774,9 +774,14 @@ it retries for `meteors.craterRetrySeconds`, and `meteor.craterProblem()` says w
 translatable (`Notices.component`), `abandoned()` is true once given up (`meteor.craterFailure()` then holds the English
 text). `MeteorService.awaitingCrater()` lists the meteors still waiting; `/space meteor list` shows them.
 
-**Vessels.** A hit vessel gets `PilotableBody.applyImpulse(impulse, at)` (N·s, at a place of the world). The default does
-nothing: implement it for your own bodies. AxionEngine craft get it when the loaded AxionEngine can; AxionEngine
-ignores it on a craft it does not simulate (suspended far from every player).
+**Vessels.** A meteor and a vessel meet along the way both made during the tick, so neither is too fast to be hit, and the
+nearest thing on the way of the meteor is hit first. The vessel gets `PilotableBody.applyImpulse(impulse, at)` (N·s, at a place
+of the world), then loses points: half the mass of the meteor times the square of its speed **seen from the vessel**
+(`event.energy()`, in joules), turned into points by `damage.pointsPerMegajoule` (`event.damagePoints()`). That is an
+ordinary hit of kind `DamageRequest.METEOR`: your `DamageRule`s and `SpaceDamageEvent` see it. `meteors.craftDamage` turns it
+off. A vessel without points loses none, but its craft takes the impact if it can. Both methods of the body do nothing unless you implement them for your own bodies.
+AxionEngine craft have them when the loaded AxionEngine can; AxionEngine ignores a push on a craft it does not simulate
+(suspended far from every player). A meteor that hits blocks of a declared region (a station) hurts that region in the same way.
 
 **Drawing them from far.** Each player of the meteor's world is told where it is (unless `.announced(false)` or
 `meteors.announce = false`): on the client, `ClientSpace.meteors()` returns `MeteorView`s (kind, dimension, position,
@@ -1950,6 +1955,22 @@ event.destructionRule(new Scraps());   // RegisterSpaceEvent; event.damageRule(.
   `damage.maxDepth` (64) go on inside one another at most. `damage.maxChain` (10 000) limits all the hits one sets off, so that
   two mods that answer each other end. A hit past either answers `CANCELLED`, and the log says which.
 - **A meeting hurts if your `CollisionRule` says so**: `CollisionResponse.builder().damage(request)`.
+- **Components that are parts of the craft.** `.component("hull", 500).axionPart("coque")` ties a component to a part that the
+  AxionEngine definition of the craft declares. While the craft is in a world, **the part is the truth**: what AxionEngine takes
+  from it (a crash, a shot, an impact) is taken from the component, and what the engine takes, repairs, sets or recharges is put
+  on the part. Out of any world, or without AxionEngine, the points of the engine count alone, and the next craft is given them.
+  A part is a share from 0 to 1, a component has points: 0.5 on a hull of 500 is 250 points.
+- **When.** The parts are read every `damage.axion.sampleTicks` ticks, and whenever somebody asks for the points of the vessel or
+  changes them. What a part lost by itself is told at the next tick: a hit of kind `DamageRequest.PARTS` in
+  `ComponentBrokenEvent` and in the destruction that may follow, **without** `DamageRule` nor `SpaceDamageEvent`, since it is
+  already done. So a craft whose vital parts are all at zero becomes a wreck, and your `DestructionRule` is asked.
+- **A hit is never counted twice.** A meteor gives its energy once: to the craft, as an impact on the part it touched, if that part is tied
+  to a component; to the points of the engine if not. With a tied part, how many points go follows `damage.energy_per_health_point` of
+  AxionEngine and its definition, not ours; `setDamagePoints` scales the energy of the impact in proportion.
+- **Your own bodies** do the same with `PilotableBody.parts`, `setPart`, `impact` and `raycast`. All of them answer "no" by
+  default, and the points of the engine then count alone.
+- **A limit.** Setting the health of a part in the same tick as an impact erases that impact in AxionEngine: the engine waits for the
+  next ticks before it puts anything on a part that has just been struck, but a mod that repairs at that very tick wins.
 - **Your mod is removed, or a component is**: what is written of it is kept as it is, and counts again when it comes back.
 - **What players see.** `VesselView`, `ObjectView` and `RegionView.integrity()`, if the thing is sent to them and no
   `VisibilityFilter` hides the field `INTEGRITY` of it (`thingField`, and `vesselField` for a vessel). `VisibilityFilter.thing`

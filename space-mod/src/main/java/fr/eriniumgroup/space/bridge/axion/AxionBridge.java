@@ -43,6 +43,7 @@ public final class AxionBridge {
     private static Boolean leases;
     private static Boolean masses;
     private static Boolean contacts;
+    private static Boolean damages;
     private static boolean listingRefused;
     private static Boolean environmentCompatible;
     private static volatile boolean withoutEnvironment;
@@ -520,6 +521,20 @@ public final class AxionBridge {
             }
         }
         return contacts;
+    }
+
+    /** Vrai si l'AxionEngine chargé sait abîmer ses engins (M6) : chocs, santé des pièces, et la pièce qu'un rayon touche. */
+    static synchronized boolean damages() {
+        if (damages == null) {
+            try {
+                damages = compatible() && has(AxionApi.class, "damage")
+                        && has(dev.axion.api.damage.DamageService.class, "setPartHealth")
+                        && has(dev.axion.api.physics.RayHit.class, "approximate");
+            } catch (LinkageError e) {
+                damages = false;
+            }
+        }
+        return damages;
     }
 
     /** Vrai si une assembly du moteur chargé dit sa masse. */

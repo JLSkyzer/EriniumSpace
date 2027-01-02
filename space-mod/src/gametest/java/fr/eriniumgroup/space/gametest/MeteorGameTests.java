@@ -25,6 +25,7 @@ import fr.eriniumgroup.space.api.spaceevents.EventContext;
 import fr.eriniumgroup.space.api.spaceevents.Scenario;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEvent;
 import fr.eriniumgroup.space.api.spaceevents.SpaceEventType;
+import fr.eriniumgroup.space.api.spatial.PhysicalProfile;
 import fr.eriniumgroup.space.api.structures.StructureJob;
 import fr.eriniumgroup.space.api.structures.StructureResult;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
@@ -44,6 +45,7 @@ import fr.eriniumgroup.space.core.meteors.Trajectory;
 import fr.eriniumgroup.space.core.motion.Anchor;
 import fr.eriniumgroup.space.core.motion.Motion;
 import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.spatial.SpaceShapes;
 import fr.eriniumgroup.space.core.vessels.Destination;
 import fr.eriniumgroup.space.network.SpaceNetwork;
 import fr.eriniumgroup.space.server.SpaceServer;
@@ -124,6 +126,12 @@ public final class MeteorGameTests {
     /** Les entités que chaque météorite a rencontrées, et celles qu'un écouteur dévie à la première. */
     private static final Map<UUID, List<UUID>> MET = new HashMap<>();
     private static final Set<UUID> DEFLECTED = new HashSet<>();
+    /** Les engins que chaque météorite a touchés, dans l'ordre ; celles que l'écouteur laisse continuer, ou annule. */
+    private static final Map<UUID, List<UUID>> TOUCHED = new HashMap<>();
+    private static final Set<UUID> THROUGH = new HashSet<>();
+    private static final Set<UUID> CANCELLED_HITS = new HashSet<>();
+    /** Les points que l'écouteur fait perdre, au lieu de ceux du moteur. */
+    private static final Map<UUID, Double> POINTS = new HashMap<>();
     private static boolean listening;
     /** Où la tempête d'essai lance sa météorite ; {@code null} : nulle part. */
     private static Vec3d stormEntry;
@@ -207,6 +215,16 @@ public final class MeteorGameTests {
         MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, MeteorVehicleHitEvent.class, event -> {
             UUID id = event.meteor().id();
             HITS.put(id, event);
+            TOUCHED.computeIfAbsent(id, ignored -> new ArrayList<>()).add(event.vessel());
+            if (THROUGH.contains(id)) {
+                event.setConsumed(false);
+            }
+            if (POINTS.containsKey(id)) {
+                event.setDamagePoints(POINTS.get(id));
+            }
+            if (CANCELLED_HITS.contains(id)) {
+                event.setCanceled(true);
+            }
             if (CANCEL_ON_HIT.contains(id)) {
                 event.setConsumed(!NOT_CONSUMED.contains(id));
                 event.meteor().cancel();
@@ -239,6 +257,7 @@ public final class MeteorGameTests {
         private final List<Zone> zones = new ArrayList<>();
         private final List<Region> regions = new ArrayList<>();
         private final List<Entity> entities = new ArrayList<>();
+        private final List<UUID> crafts = new ArrayList<>();
 
         Area(GameTestHelper helper, int number) {
             Settings.reset();
@@ -340,7 +359,38 @@ public final class MeteorGameTests {
             return meteors.spawn(level, spec.seed(7).build());
         }
 
+        /** Le corps d'un mod, immobile à cette place : ni AxionEngine ni pesanteur ne le bougent. */
+        UUID craft(Vec3d at) {
+            Id home = new Id(EriniumSpace.ID, "home");
+            UUID id = space.vessels().request(TestDrone.TYPE).at(Destination.orbit(home)).create().id();
+            crafts.add(id);
+            space.vessels().land(id, home, fr.eriniumgroup.space.core.bodies.Surface.MAIN,
+                    new WorldPos(OVERWORLD, at, Quat.IDENTITY));
+            return id;
+        }
+
+        void embodied() {
+            crafts.forEach(id -> helper.assertTrue(space.vessels().bodyOf(id).isPresent(), "no body yet"));
+        }
+
+        double points(Ref ref) {
+            return space.integrity().of(ref).orElseThrow().component("hull").orElseThrow().points();
+        }
+
+        void points(Ref ref, double expected, String when) {
+            helper.assertTrue(Math.abs(points(ref) - expected) < 1e-6, when + ": " + points(ref) + " points instead of "
+                    + expected);
+        }
+
         void close() {
+            crafts.forEach(id -> {
+                IntegrityGameTests.profile(space, Ref.vessel(id), null);
+                if (space.vessels().get(id).isPresent()) {
+                    space.vessels().remove(id);
+                }
+                TestDrone.CRAFTS.remove(id);
+            });
+            crafts.clear();
             meteors.clear();
             zones.forEach(zone -> {
                 if (space.zones().get(zone.id()).isPresent()) {
@@ -1322,6 +1372,278 @@ public final class MeteorGameTests {
                     area.close();
                 }))
                 .thenSucceed();
+    }
+
+    // Ce qu'elles font aux engins et aux constructions
+
+    /** Sept engins de front, traversés en un seul tick : touchés du plus proche au plus lointain, et le premier seul s'il l'arrête. */
+    @GameTest(template = "empty", batch = "meteorNearest", timeoutTicks = 900)
+    public static void theNearestCraftIsHitFirst(GameTestHelper helper) {
+        Area area = new Area(helper, 40);
+        List<UUID> row = new ArrayList<>();
+        Meteor[] meteor = new Meteor[3];
+        ready(helper, area)
+                .thenExecute(step(area, () -> {
+                    Settings.hold(SpaceConfig.METEOR_CRAFT_HIT_RADIUS, 1);
+                    for (int i = 0; i < 7; i++) {
+                        row.add(area.craft(area.at(-12 + 4 * i, 20, 0)));
+                    }
+                }))
+                .thenWaitUntil(until(area::embodied))
+                .thenExecute(step(area, () -> {
+                    // Quarante blocs par tick, d'un bout de la file à l'autre.
+                    for (int i = 0; i < 2; i++) {
+                        meteor[i] = area.spawn(meteor(area.at(i == 0 ? -20 : 20, 20, 0), new Vec3d(i == 0 ? 800 : -800, 0, 0),
+                                100).trajectory(STRAIGHT).crater(MeteorSpec.NO_CRATER));
+                    }
+                    THROUGH.add(meteor[0].id());
+                }))
+                .thenWaitUntil(until(() -> landed(helper, meteor[1])))
+                .thenExecute(step(area, () -> {
+                    helper.assertTrue(row.equals(TOUCHED.get(meteor[0].id())), "hit in the order "
+                            + TOUCHED.get(meteor[0].id()).stream().map(row::indexOf).toList());
+                    helper.assertTrue(List.of(row.get(6)).equals(TOUCHED.get(meteor[1].id())), "the one that stops hit "
+                            + TOUCHED.get(meteor[1].id()).stream().map(row::indexOf).toList());
+                    // À zéro, plus aucun engin n'est touché.
+                    Settings.hold(SpaceConfig.METEOR_CRAFT_HIT_RADIUS, 0);
+                    meteor[2] = area.spawn(meteor(area.at(-20, 20, 0), new Vec3d(800, 0, 0), 100).trajectory(STRAIGHT));
+                }))
+                .thenIdle(3)
+                .thenExecute(step(area, () -> {
+                    helper.assertTrue(meteor[2].position().x() > area.x + 20, "it did not fly: " + meteor[2].position());
+                    helper.assertTrue(!TOUCHED.containsKey(meteor[2].id()), "hit with craftHitRadius at 0");
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    /**
+     * Un engin fait septante blocs en un tick, devant des météorites immobiles : toutes le touchent. Le même déplacement sans la
+     * vitesse qui va avec est un saut, et n'en touche aucune.
+     */
+    @GameTest(template = "empty", batch = "meteorFastCraft", timeoutTicks = 900)
+    public static void aFastCraftIsNotMissed(GameTestHelper helper) {
+        Area area = new Area(helper, 41);
+        UUID[] craft = new UUID[1];
+        List<Meteor> line = new ArrayList<>();
+        ready(helper, area)
+                .thenExecute(step(area, () -> {
+                    Settings.hold(SpaceConfig.METEOR_MAX_ACTIVE, 32);
+                    Settings.hold(SpaceConfig.METEOR_MAX_PER_AREA, 32);
+                    craft[0] = area.craft(area.at(-30, 20, 0));
+                }))
+                .thenWaitUntil(until(area::embodied))
+                .thenExecute(step(area, () -> {
+                    for (int i = 0; i < 5; i++) {
+                        line.add(area.spawn(meteor(area.at(-19 + 12 * i, 23, 0), Vec3d.ZERO, 100).trajectory(STRAIGHT)));
+                    }
+                }))
+                .thenIdle(2)
+                .thenExecute(step(area, () -> {
+                    helper.assertTrue(line.stream().noneMatch(each -> TOUCHED.containsKey(each.id())), "hit at once");
+                    TestDrone drone = TestDrone.CRAFTS.get(craft[0]);
+                    drone.velocity = new Vec3d(70 / 0.05 * TestDrone.FACTOR, 0, 0);
+                    drone.step();
+                }))
+                .thenIdle(1)
+                .thenExecute(step(area, () -> {
+                    TestDrone drone = TestDrone.CRAFTS.get(craft[0]);
+                    helper.assertTrue(Math.abs(drone.location.position().x() - area.x - 40) < 1e-6, "the craft is at "
+                            + drone.location.position());
+                    long missed = line.stream().filter(each -> !TOUCHED.containsKey(each.id())).count();
+                    helper.assertTrue(missed == 0, missed + " meteors out of 5 missed");
+                    // La vitesse qui compte est celle de l'un vu de l'autre : mille quatre cents mètres par seconde.
+                    double energy = HITS.get(line.get(0).id()).energy();
+                    helper.assertTrue(Math.abs(energy - 0.5 * 100 * 1400 * 1400) < 1, "energy " + energy);
+                    line.clear();
+                    drone.velocity = Vec3d.ZERO;
+                    for (int i = 0; i < 5; i++) {
+                        line.add(area.spawn(meteor(area.at(-19 + 12 * i, 23, 0), Vec3d.ZERO, 100).trajectory(STRAIGHT)));
+                    }
+                }))
+                .thenIdle(2)
+                .thenExecute(step(area, () -> TestDrone.CRAFTS.get(craft[0]).location = new WorldPos(OVERWORLD,
+                        area.at(-30, 20, 0), Quat.IDENTITY)))
+                .thenIdle(2)
+                .thenExecute(step(area, () -> {
+                    helper.assertTrue(line.stream().noneMatch(each -> TOUCHED.containsKey(each.id())), "a jump hit meteors");
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    /** La forme qu'un mod donne à son engin remplace la boule du réglage, et la météorite y a sa taille. */
+    @GameTest(template = "empty", batch = "meteorShape", timeoutTicks = 900)
+    public static void aCraftIsHitByItsOwnShape(GameTestHelper helper) {
+        Area area = new Area(helper, 42);
+        UUID[] craft = new UUID[1];
+        Meteor[] meteor = new Meteor[2];
+        ready(helper, area)
+                .thenExecute(step(area, () -> {
+                    craft[0] = area.craft(area.at(0, 20, 0));
+                    IntegrityGameTests.profile(area.space, Ref.vessel(craft[0]), PhysicalProfile.builder()
+                            .shape(SpaceShapes.box(new Vec3d(10, 0.5, 0.5))).build());
+                }))
+                .thenWaitUntil(until(area::embodied))
+                .thenExecute(step(area, () -> {
+                    // Au bout de ses ailes, à huit blocs du milieu ; puis à deux blocs sur le côté, dans la boule du réglage.
+                    meteor[0] = area.spawn(meteor(area.at(8, 30, 0.9), new Vec3d(0, -100, 0), 100).trajectory(STRAIGHT)
+                            .crater(MeteorSpec.NO_CRATER));
+                    meteor[1] = area.spawn(meteor(area.at(0, 30, 2), new Vec3d(0, -100, 0), 100).trajectory(STRAIGHT)
+                            .crater(MeteorSpec.NO_CRATER));
+                }))
+                .thenWaitUntil(until(() -> {
+                    landed(helper, meteor[0]);
+                    landed(helper, meteor[1]);
+                }))
+                .thenExecute(step(area, () -> {
+                    MeteorVehicleHitEvent hit = HITS.get(meteor[0].id());
+                    helper.assertTrue(hit != null, "a meteor half a block wide went through the wing");
+                    helper.assertTrue(hit.point().minus(area.at(8, 20.5, 0.5)).length() < 0.3, "touched at "
+                            + hit.point().minus(area.at(0, 20, 0)));
+                    helper.assertTrue(!HITS.containsKey(meteor[1].id()), "a meteor beside the wing touched it");
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "meteorEnergy", timeoutTicks = 900)
+    public static void aMeteorHurtsByItsEnergy(GameTestHelper helper) {
+        Area area = new Area(helper, 43);
+        Ref[] craft = new Ref[1];
+        Meteor[] meteor = new Meteor[1];
+        damaged(helper, area, craft)
+                // Cinquante tonnes à quarante mètres par seconde : quarante mégajoules.
+                .thenExecute(step(area, () -> meteor[0] = heavy(area)))
+                .thenWaitUntil(until(() -> landed(helper, meteor[0])))
+                .thenExecute(step(area, () -> {
+                    MeteorVehicleHitEvent hit = HITS.get(meteor[0].id());
+                    helper.assertTrue(Math.abs(hit.energy() - 4e7) < 1 && Math.abs(hit.damagePoints() - 40) < 1e-6,
+                            "the event said " + hit.energy() + " J and " + hit.damagePoints() + " points");
+                    area.points(craft[0], 60, "after 40 MJ");
+                    Settings.hold(SpaceConfig.DAMAGE_POINTS_PER_MEGAJOULE, 0.5);
+                    meteor[0] = heavy(area);
+                }))
+                .thenWaitUntil(until(() -> landed(helper, meteor[0])))
+                .thenExecute(step(area, () -> {
+                    area.points(craft[0], 40, "after 40 MJ at half a point each");
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "meteorEventDamage", timeoutTicks = 900)
+    public static void theEventChangesTheDamage(GameTestHelper helper) {
+        Area area = new Area(helper, 44);
+        Ref[] craft = new Ref[1];
+        Meteor[] meteor = new Meteor[1];
+        damaged(helper, area, craft)
+                .thenExecute(step(area, () -> {
+                    meteor[0] = heavy(area);
+                    POINTS.put(meteor[0].id(), 7.0);
+                }))
+                .thenWaitUntil(until(() -> landed(helper, meteor[0])))
+                .thenExecute(step(area, () -> {
+                    area.points(craft[0], 93, "a listener said 7");
+                    Settings.hold(SpaceConfig.METEOR_CRAFT_DAMAGE, false);
+                    meteor[0] = heavy(area);
+                }))
+                .thenWaitUntil(until(() -> landed(helper, meteor[0])))
+                .thenExecute(step(area, () -> {
+                    MeteorVehicleHitEvent hit = HITS.get(meteor[0].id());
+                    helper.assertTrue(hit.damagePoints() == 0 && hit.energy() > 3e7, "the event said " + hit.energy()
+                            + " J and " + hit.damagePoints() + " points");
+                    area.points(craft[0], 93, "meteors.craftDamage is off");
+                    meteor[0] = heavy(area);
+                    POINTS.put(meteor[0].id(), 3.0);
+                }))
+                .thenWaitUntil(until(() -> landed(helper, meteor[0])))
+                .thenExecute(step(area, () -> {
+                    area.points(craft[0], 90, "off, and a listener said 3");
+                    invalid(helper, () -> HITS.get(meteor[0].id()).setDamagePoints(-1));
+                    invalid(helper, () -> HITS.get(meteor[0].id()).setDamagePoints(Double.NaN));
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", batch = "meteorCancelledHit", timeoutTicks = 900)
+    public static void aCancelledHitHurtsNothing(GameTestHelper helper) {
+        Area area = new Area(helper, 45);
+        Ref[] craft = new Ref[1];
+        Meteor[] meteor = new Meteor[2];
+        damaged(helper, area, craft)
+                .thenExecute(step(area, () -> {
+                    meteor[0] = heavy(area);
+                    CANCELLED_HITS.add(meteor[0].id());
+                }))
+                .thenWaitUntil(until(() -> landed(helper, meteor[0])))
+                .thenExecute(step(area, () -> {
+                    TestDrone drone = TestDrone.CRAFTS.get(UUID.fromString(craft[0].key()));
+                    helper.assertTrue(HITS.containsKey(meteor[0].id()), "the event was not told");
+                    area.points(craft[0], 100, "a cancelled hit");
+                    helper.assertTrue(drone.impulses.isEmpty(), "a cancelled hit pushed: " + drone.impulses);
+                    helper.assertTrue(IMPACTS.containsKey(meteor[0].id()), "it did not go on to the ground");
+                    // Le témoin : la même, acceptée.
+                    meteor[1] = heavy(area);
+                }))
+                .thenWaitUntil(until(() -> landed(helper, meteor[1])))
+                .thenExecute(step(area, () -> {
+                    area.points(craft[0], 60, "the same one, accepted");
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    /** Une construction dont un mod a déclaré les points perd les siens au choc contre un de ses blocs. */
+    @GameTest(template = "empty", batch = "meteorStation", timeoutTicks = 900)
+    public static void aMeteorHurtsADeclaredStation(GameTestHelper helper) {
+        Area area = new Area(helper, 46);
+        Ref[] station = new Ref[2];
+        Meteor[] meteor = new Meteor[1];
+        ready(helper, area)
+                .thenExecute(step(area, () -> {
+                    station[0] = Ref.region(area.protect(new Box(area.x - 5, FLOOR - 4, area.z - 5, area.x + 5, FLOOR + 4,
+                            area.z + 5)).id());
+                    station[1] = Ref.region(area.protect(new Box(area.x + 8, FLOOR - 4, area.z - 5, area.x + 14, FLOOR + 4,
+                            area.z + 5)).id());
+                    for (Ref each : station) {
+                        IntegrityGameTests.dress(area.space, each, IntegrityGameTests.plain(100));
+                    }
+                    meteor[0] = heavy(area);
+                }))
+                .thenWaitUntil(until(() -> landed(helper, meteor[0])))
+                .thenExecute(step(area, () -> {
+                    area.points(station[0], 60, "the station under the meteor");
+                    area.points(station[1], 100, "the one beside");
+                    Settings.hold(SpaceConfig.METEOR_CRAFT_DAMAGE, false);
+                    meteor[0] = heavy(area);
+                }))
+                .thenWaitUntil(until(() -> landed(helper, meteor[0])))
+                .thenExecute(step(area, () -> {
+                    area.points(station[0], 60, "meteors.craftDamage is off");
+                    for (Ref each : station) {
+                        IntegrityGameTests.dress(area.space, each, null);
+                    }
+                    area.close();
+                }))
+                .thenSucceed();
+    }
+
+    /** Un engin de mod de cent points au milieu de la dalle. */
+    private static GameTestSequence damaged(GameTestHelper helper, Area area, Ref[] craft) {
+        return ready(helper, area)
+                .thenExecute(step(area, () -> {
+                    craft[0] = Ref.vessel(area.craft(area.at(0.5, 10, 0.5)));
+                    IntegrityGameTests.dress(area.space, craft[0], IntegrityGameTests.plain(100));
+                }))
+                .thenWaitUntil(until(area::embodied));
+    }
+
+    /** Cinquante tonnes qui tombent sur le milieu à quarante mètres par seconde, sans cratère. */
+    private static Meteor heavy(Area area) {
+        return area.spawn(meteor(area.at(0.5, 20, 0.5), new Vec3d(0, -40, 0), 50_000).trajectory(STRAIGHT)
+                .crater(MeteorSpec.NO_CRATER));
     }
 
     // Les mods

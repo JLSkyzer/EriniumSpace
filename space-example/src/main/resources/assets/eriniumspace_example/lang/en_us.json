@@ -1,4 +1,11 @@
 {
+  "key.categories.eriniumspace_example": "Erinium Space example",
+  "key.eriniumspace_example.pitch_up": "Skiff: nose up",
+  "key.eriniumspace_example.pitch_down": "Skiff: nose down",
+  "key.eriniumspace_example.roll_left": "Skiff: roll left",
+  "key.eriniumspace_example.roll_right": "Skiff: roll right",
+  "key.eriniumspace_example.yaw_left": "Skiff: turn left",
+  "key.eriniumspace_example.yaw_right": "Skiff: turn right",
   "block.eriniumspace_example.launch_pad": "Launch Pad",
   "block.eriniumspace_example.nav_console": "Navigation Console",
   "block.eriniumspace_example.airlock": "Airlock",

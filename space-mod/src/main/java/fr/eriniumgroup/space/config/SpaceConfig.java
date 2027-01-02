@@ -82,6 +82,7 @@ public final class SpaceConfig {
     public static final Setting<Integer> METEOR_MAX_PER_AREA;
     public static final Setting<Integer> METEOR_AREA_CHUNKS;
     public static final Setting<Double> METEOR_CRAFT_HIT_RADIUS;
+    public static final Setting<Boolean> METEOR_CRAFT_DAMAGE;
     public static final Setting<Double> METEOR_IMPULSE_EFFICIENCY;
     public static final Setting<Integer> METEOR_FLIGHT_SECONDS;
     public static final Setting<Double> METEOR_MAX_SPEED;
@@ -177,6 +178,8 @@ public final class SpaceConfig {
     /** Frappes qu'une frappe peut entraîner à son tour, au plus ; zéro : sans limite. */
     public static final Setting<Integer> DAMAGE_MAX_CHAIN;
     public static final Setting<Integer> DAMAGE_MAX_DEPTH;
+    public static final Setting<PartLink> DAMAGE_AXION_LINK;
+    public static final Setting<Integer> DAMAGE_AXION_SAMPLE_TICKS;
     public static final Setting<Integer> SYNC_INTERVAL_TICKS;
     public static final Setting<Integer> REQUESTS_PER_SECOND;
     public static final Setting<Integer> DESTINATION_LISTS_PER_SECOND;
@@ -521,6 +524,16 @@ public final class SpaceConfig {
                 + "uses up the stack of the server thread: some 180 destructions inside one another overflow it. What mods do",
                 "once they are told of a break or a destruction is not inside it, and is not counted. 0: no limit.")
                 .defineInRange("maxDepth", 64, 0, Integer.MAX_VALUE));
+        builder.comment("Components of a vessel that stand for parts of its craft in AxionEngine (or in the body of a mod).")
+                .push("axion");
+        DAMAGE_AXION_LINK = global(builder.comment("AUTO: while the craft is in a world, the health of a part is that of the "
+                + "component that names it. OFF: components are never linked, only the points of the engine count, and a "
+                + "meteor does not hurt the craft itself.").defineEnum("link", PartLink.AUTO));
+        DAMAGE_AXION_SAMPLE_TICKS = global(builder.comment("Ticks between two readings of the health of the parts. 0: read only "
+                + "when something asks for the points of the vessel or changes them, when its craft leaves the world and when "
+                + "the world is saved. A craft that loses its last vital part is then not destroyed before that, and a part "
+                + "does not follow a component that recharges by itself.").defineInRange("sampleTicks", 10, 0, 72_000));
+        builder.pop();
         builder.pop();
 
         builder.push("clients");
@@ -917,10 +930,14 @@ public final class SpaceConfig {
                 .defineInRange("maxPerChunkRadius", 3, 1, 100_000));
         METEOR_AREA_CHUNKS = placed(builder.comment("The radius, in chunks, of \"one place\" for maxPerChunkRadius.")
                 .defineInRange("areaChunks", 8, 1, 4096));
-        METEOR_CRAFT_HIT_RADIUS = placed(builder.comment("A meteor passing this close to the place of a vessel hits it, in blocks.")
+        METEOR_CRAFT_HIT_RADIUS = placed(builder.comment("A meteor passing this close to the place of a vessel hits it, in blocks.",
+                "A vessel whose mod gives it a shape (PhysicalProfile) is hit by that shape instead. 0: no vessel is ever hit.")
                 .defineInRange("craftHitRadius", 4.0, 0.0, 256.0));
-        METEOR_IMPULSE_EFFICIENCY = placed(builder.comment("The share of the momentum (mass x speed) a hit vessel receives. ",
-                "No damage is ever done: that is for a mod listening to MeteorVehicleHitEvent.")
+        METEOR_CRAFT_DAMAGE = placed(builder.comment("Whether a meteor hurts the vessel it hits, and the region whose blocks it "
+                + "hits, by its energy: damage.pointsPerMegajoule points for each megajoule. false: a push and an event, as the "
+                + "listeners of MeteorVehicleHitEvent want.").define("craftDamage", true));
+        METEOR_IMPULSE_EFFICIENCY = placed(builder.comment("The share of the momentum (mass x speed, seen from the craft) a hit",
+                "vessel receives as a push. What the hit costs it in points is craftDamage.")
                 .defineInRange("impulseEfficiency", 1.0, 0.0, 1000.0));
         METEOR_FLIGHT_SECONDS = placed(builder.comment("A meteor still flying after this is given up.")
                 .defineInRange("maxFlightSeconds", 120, 1, 86_400));

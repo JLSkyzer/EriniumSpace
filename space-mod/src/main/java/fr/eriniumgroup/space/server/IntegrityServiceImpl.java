@@ -19,7 +19,11 @@ import fr.eriniumgroup.space.api.damage.IntegrityService;
 import fr.eriniumgroup.space.api.damage.SpaceDamageEvent;
 import fr.eriniumgroup.space.api.damage.SpaceDestroyedEvent;
 import fr.eriniumgroup.space.api.damage.SpaceDestructionEvent;
+import fr.eriniumgroup.space.api.vessels.BodyImpact;
+import fr.eriniumgroup.space.api.vessels.PilotableBody;
+import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.config.SettingPlace;
+import fr.eriniumgroup.space.config.PartLink;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Notice;
@@ -52,9 +56,11 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.eventbus.api.Event;
 
@@ -93,6 +99,14 @@ final class IntegrityServiceImpl implements IntegrityService {
     /** Vrai pendant qu'ils apprennent l'un de ces faits. */
     private boolean telling;
     private long work;
+    /** Ce que font les composants qui sont des pièces d'un corps. */
+    private final PartHealth parts;
+    /** Ce que des corps ont perdu d'eux-mêmes et que les mods n'ont pas encore appris. */
+    private final Deque<Hurt> hurts = new ArrayDeque<>();
+
+    /** Un corps a perdu de ses pièces : ce qui le lui a fait, et ceux de ses composants qui n'ont plus rien. */
+    private record Hurt(DamageRequest request, List<String> broken, double time) {
+    }
 
     /** Combien d'autres une frappe a entraînées. */
     private static final class Chain {
@@ -109,6 +123,7 @@ final class IntegrityServiceImpl implements IntegrityService {
                 DestructionRule::priority, true);
         this.store = space.simulation().store();
         this.registry = new IntegrityRegistry(store, now());
+        this.parts = new PartHealth(space, this, store);
         registry.problems().forEach(problem -> EriniumSpace.LOGGER.error("Space data: {}", problem));
         // Un mod a pu être mis à jour pendant l'arrêt.
         profilesChanged();
@@ -171,7 +186,7 @@ final class IntegrityServiceImpl implements IntegrityService {
         return registry.problems();
     }
 
-    private double now() {
+    double now() {
         return space.simulation().clock().time();
     }
 
@@ -196,7 +211,7 @@ final class IntegrityServiceImpl implements IntegrityService {
 
     /** {@return les composants de cette chose, {@code null} si elle n'existe pas ou n'a pas de points} */
     @Nullable
-    private IntegrityLayout layout(Ref ref) {
+    IntegrityLayout layout(Ref ref) {
         if (!declared) {
             return null;
         }
@@ -271,9 +286,88 @@ final class IntegrityServiceImpl implements IntegrityService {
         outdated.addAll(registry.things());
     }
 
-    /** Un tick est passé : les plans qui ont pu changer sont relus, par parts s'ils sont très nombreux. */
+    /**
+     * Un tick est passé : les plans qui ont pu changer sont relus, par parts s'ils sont très nombreux, puis les pièces des
+     * corps.
+     */
     void tick() {
         follow(Math.max(AT_ONCE, outdated.size() / SPREAD));
+        if (declared) {
+            parts.tick();
+        }
+        // Ceux que cela entraîne attendent le tick suivant.
+        for (int left = hurts.size(); left > 0; left--) {
+            settle(hurts.remove());
+        }
+    }
+
+    // Les pièces d'un corps
+
+    /** Tout va être écrit : ce que les corps ont perdu depuis leur dernière lecture en est. */
+    void readParts() {
+        if (declared) {
+            parts.readAll();
+        }
+    }
+
+    /** Ce véhicule n'a plus ce corps. */
+    void bodyLost(UUID vessel, VesselBody body) {
+        if (declared) {
+            parts.lost(vessel, body);
+        }
+    }
+
+    /** {@return vrai si ce qui est écrit de cette chose ne se lit pas} */
+    boolean unreadable(Ref ref) {
+        return registry.unknown(ref);
+    }
+
+    /** {@return ce qui est écrit d'une chose, mis à ce plan} */
+    IntegrityRecord written(Ref ref, IntegrityLayout layout) {
+        return followed(layout, registry.get(ref), now());
+    }
+
+    /** Écrit ce que les pièces d'un corps disent de cette chose. */
+    void follow(Ref ref, IntegrityRecord record) {
+        registry.put(ref, record);
+    }
+
+    /** Ce corps a perdu de ses pièces : dit et jugé au prochain tick, et non au milieu de qui les lisait. */
+    void hurt(DamageRequest request, List<String> broken, double time) {
+        hurts.add(new Hurt(request, List.copyOf(broken), time));
+    }
+
+    private void settle(Hurt hurt) {
+        Ref ref = hurt.request.target();
+        if (!exists(ref) || ending.contains(ref)) {
+            return;
+        }
+        chain = new Chain();
+        depth++;
+        try {
+            hurt.broken.forEach(component -> tell(new ComponentBrokenEvent(hurt.request, component, hurt.time)));
+            if (exists(ref) && SpaceConfig.DAMAGE_ENABLED.at(place(ref))) {
+                judge(hurt.request, wrecked(ref));
+            }
+        } finally {
+            depth--;
+            chain = null;
+            tellAll();
+        }
+    }
+
+    /**
+     * {@return ce qui est écrit d'une chose, ces composants-là rendus entiers} Un entier n'est pas écrit, sauf s'il doit être
+     * posé sur un corps qui n'est pas là.
+     */
+    private IntegrityRecord whole(Ref ref, IntegrityLayout layout, IntegrityRecord record, Predicate<String> which) {
+        IntegrityRecord next = record.without((name, part) -> which.test(name));
+        for (IntegrityLayout.Component component : layout.components()) {
+            if (which.test(component.name()) && parts.owed(ref, layout, component.name())) {
+                next = next.with(component.name(), PartHealth.whole(component, now()));
+            }
+        }
+        return next;
     }
 
     /** L'heure va sauter : ce qui précède le saut se compte avec le plan d'avant, ce qui le suit avec celui d'après. */
@@ -340,7 +434,8 @@ final class IntegrityServiceImpl implements IntegrityService {
     @Override
     public Optional<Integrity> of(Ref thing) {
         onServerThread();
-        return Optional.ofNullable(state(Objects.requireNonNull(thing, "thing"))).map(State::now);
+        parts.read(Objects.requireNonNull(thing, "thing"));
+        return Optional.ofNullable(state(thing)).map(State::now);
     }
 
     /**
@@ -377,6 +472,7 @@ final class IntegrityServiceImpl implements IntegrityService {
                 ? Places.uuid(ref).flatMap(id -> space.objects().record(id)).orElse(null) : null;
         if (object == null) {
             registry.put(ref, record);
+            parts.changed(ref);
             return;
         }
         space.objects().touching(object, () -> {
@@ -412,11 +508,12 @@ final class IntegrityServiceImpl implements IntegrityService {
 
     /** Un véhicule est réparé : ses composants vitaux qui n'avaient plus rien sont entiers, les autres comme ils étaient. */
     void mend(Ref ref) {
+        parts.read(ref);
         State state = state(ref);
         if (state != null) {
             Set<String> broken = state.now.components().stream().filter(Integrity.Component::vital)
                     .filter(Integrity.Component::broken).map(Integrity.Component::name).collect(Collectors.toSet());
-            write(ref, state.written.without((name, part) -> broken.contains(name)));
+            write(ref, whole(ref, state.layout, state.written, broken::contains));
         }
     }
 
@@ -426,7 +523,8 @@ final class IntegrityServiceImpl implements IntegrityService {
         if (!(points >= 0) || points == Double.POSITIVE_INFINITY) {
             throw new IllegalArgumentException("a repair must be finite, zero or more: " + points);
         }
-        State state = state(Objects.requireNonNull(thing, "thing"));
+        parts.read(Objects.requireNonNull(thing, "thing"));
+        State state = state(thing);
         Integrity.Component part = state == null ? null
                 : state.now.component(Objects.requireNonNull(component, "component")).orElse(null);
         if (part == null) {
@@ -445,7 +543,8 @@ final class IntegrityServiceImpl implements IntegrityService {
         if (!(points >= 0)) {
             throw new IllegalArgumentException("points must be zero or more: " + points);
         }
-        State state = state(Objects.requireNonNull(thing, "thing"));
+        parts.read(Objects.requireNonNull(thing, "thing"));
+        State state = state(thing);
         Integrity.Component part = state == null ? null
                 : state.now.component(Objects.requireNonNull(component, "component")).orElse(null);
         if (part == null) {
@@ -456,7 +555,7 @@ final class IntegrityServiceImpl implements IntegrityService {
     }
 
     private void put(Ref ref, State state, Integrity.Component part, double points) {
-        write(ref, points >= part.max() ? state.written.without((name, same) -> name.equals(part.name()))
+        write(ref, points >= part.max() ? whole(ref, state.layout, state.written, part.name()::equals)
                 : state.written.with(part.name(), new Part(points, part.max(), part.perSecond(), part.delaySeconds(),
                         state.now.time(), part.lastHit().orElse(Double.NEGATIVE_INFINITY))));
     }
@@ -464,12 +563,16 @@ final class IntegrityServiceImpl implements IntegrityService {
     @Override
     public boolean reset(Ref thing) {
         onServerThread();
-        IntegrityLayout layout = layout(Objects.requireNonNull(thing, "thing"));
+        parts.read(Objects.requireNonNull(thing, "thing"));
+        IntegrityLayout layout = layout(thing);
         if (registry.unknown(thing)) {
             registry.remove(thing);
+            if (layout != null) {
+                write(thing, parts.intact(thing, layout));
+            }
         } else if (layout != null) {
             // Ce que d'autres versions du mod y ont écrit attend leur retour.
-            write(thing, registry.get(thing).without((name, part) -> layout.component(name).isPresent()));
+            write(thing, whole(thing, layout, registry.get(thing), name -> layout.component(name).isPresent()));
         }
         return layout != null;
     }
@@ -479,14 +582,60 @@ final class IntegrityServiceImpl implements IntegrityService {
     @Override
     public DamageReport damage(DamageRequest request) {
         onServerThread();
-        Objects.requireNonNull(request, "request");
+        return strike(Objects.requireNonNull(request, "request"), null);
+    }
+
+    /**
+     * Un choc que le corps d'un véhicule peut prendre lui-même.
+     *
+     * @param body   ce corps
+     * @param impact le choc, avec toute son énergie
+     * @param usual  les points que cette énergie vaut d'ordinaire
+     */
+    record Blow(PilotableBody body, BodyImpact impact, double usual) {
+
+        /** {@return ce choc, avec cette énergie} */
+        BodyImpact at(double joules) {
+            return new BodyImpact(impact.point(), impact.normal(), joules, impact.areaSquareMetres(), impact.massKg(),
+                    impact.kinds(), impact.author());
+        }
+
+        /** {@return l'énergie qui vaut ces points} */
+        double joules(double points, double all) {
+            double share = usual > 0 ? points / usual : points / all;
+            return Math.min(Double.MAX_VALUE, impact.joules() * share);
+        }
+    }
+
+    /**
+     * Une météorite touche ce véhicule. Ses composants qui sont des pièces de son corps perdent ce que le corps perd à ce choc,
+     * et rien de plus ; les autres perdent leurs points.
+     *
+     * @param blow   le choc, {@code null} si son corps n'en prend pas
+     * @param part   la pièce touchée, {@code null} si on ne la connaît pas
+     * @param points les points demandés
+     * @param meteor la météorite
+     */
+    DamageReport meteor(Ref ref, @Nullable Blow blow, @Nullable String part, double points, UUID meteor) {
+        CompoundTag data = new CompoundTag();
+        data.putUUID("Meteor", meteor);
+        DamageRequest.Builder request = DamageRequest.builder(ref, DamageRequest.METEOR).points(points).data(data);
+        IntegrityLayout layout = part == null ? null : layout(ref);
+        if (layout != null) {
+            layout.components().stream().filter(component -> component.axionPart().filter(part::equals).isPresent())
+                    .findFirst().ifPresent(component -> request.component(component.name()));
+        }
+        return strike(request.build(), blow);
+    }
+
+    private DamageReport strike(DamageRequest request, @Nullable Blow blow) {
         Chain from = chain;
         if (from == null) {
             chain = new Chain();
         }
         depth++;
         try {
-            return hit(request, from);
+            return hit(request, from, blow);
         } finally {
             depth--;
             chain = from;
@@ -503,18 +652,26 @@ final class IntegrityServiceImpl implements IntegrityService {
                 : state == null ? Status.NO_INTEGRITY : null;
     }
 
+    /** {@return les points que vaut cette énergie} */
+    static double points(double joules) {
+        return Math.min(Double.MAX_VALUE, joules / 1e6 * SpaceConfig.DAMAGE_POINTS_PER_MEGAJOULE.get());
+    }
+
     private static DamageReport nothing(DamageRequest request, Status status, double asked) {
         return new DamageReport(request.target(), status, asked, 0, List.of(), Optional.empty());
     }
 
     /** @param from la frappe dont celle-ci est la suite, {@code null} si c'est la première */
-    private DamageReport hit(DamageRequest request, @Nullable Chain from) {
+    private DamageReport hit(DamageRequest request, @Nullable Chain from, @Nullable Blow blow) {
         Ref ref = request.target();
-        double asked = request.points().orElseGet(() -> Math.min(Double.MAX_VALUE,
-                request.joules().orElse(0) / 1e6 * SpaceConfig.DAMAGE_POINTS_PER_MEGAJOULE.get()));
+        parts.read(ref);
+        double asked = request.points().orElseGet(() -> points(request.joules().orElse(0)));
         State state = state(ref);
         Status closed = closed(ref, state);
         if (closed != null) {
+            if (closed == Status.NO_INTEGRITY && blow != null) {
+                bare(request, blow, asked);
+            }
             return nothing(request, closed, asked);
         }
         if (from != null) {
@@ -559,7 +716,7 @@ final class IntegrityServiceImpl implements IntegrityService {
             return nothing(request, closed == null ? Status.CANCELLED : closed, asked);
         }
         boolean wreck = wrecked(ref);
-        List<DamageReport.Component> reached = take(hit, state);
+        List<DamageReport.Component> reached = take(hit, state, blow);
         Outcome outcome = judge(request, wreck);
         return new DamageReport(ref, outcome.status, asked, hit.points(), reached, outcome.destruction);
     }
@@ -590,13 +747,44 @@ final class IntegrityServiceImpl implements IntegrityService {
         return shares;
     }
 
+    /** Un véhicule à qui aucun mod ne donne de points : son corps s'abîme quand même, s'il sait le faire. */
+    private void bare(DamageRequest request, Blow blow, double points) {
+        SettingPlace place = place(request.target());
+        double joules = blow.joules(points, points) * SpaceConfig.DAMAGE_MULTIPLIER.at(place);
+        if (points > 0 && joules > 0 && SpaceConfig.DAMAGE_ENABLED.at(place)
+                && SpaceConfig.DAMAGE_AXION_LINK.get() != PartLink.OFF) {
+            parts.strike(request.target(), blow, Math.min(Double.MAX_VALUE, joules), request);
+        }
+    }
+
+    /**
+     * Donne au corps ce qui revient à ses pièces dans ce choc : ce que les autres composants n'en prennent pas. Ceux qu'elles
+     * mènent ne perdent alors rien ici ; ce qu'elles auront perdu se lira.
+     */
+    private void give(DamageContext hit, Blow blow, Map<String, Double> shares) {
+        Set<String> led = parts.led(hit.target());
+        if (shares.keySet().stream().noneMatch(led::contains)) {
+            return;
+        }
+        double rest = hit.points();
+        for (Map.Entry<String, Double> share : shares.entrySet()) {
+            rest -= led.contains(share.getKey()) ? 0 : share.getValue();
+        }
+        if (rest > 0 && parts.strike(hit.target(), blow, blow.joules(rest, hit.points()), hit.request())) {
+            shares.keySet().removeAll(led);
+        }
+    }
+
     /** Ôte ses points à chacun, d'une seule écriture. */
-    private List<DamageReport.Component> take(DamageContext hit, State state) {
-        Map<String, Double> shares = shares(hit, state);
+    private List<DamageReport.Component> take(DamageContext hit, State state, @Nullable Blow blow) {
+        Map<String, Double> shares = new LinkedHashMap<>(shares(hit, state));
+        if (blow != null) {
+            give(hit, blow, shares);
+        }
         double time = state.now.time();
         // Ce qui est revenu entier n'a plus à être écrit ; ce que le plan ne connaît pas attend son mod.
-        IntegrityRecord record = state.written.without((name, part) -> state.now.component(name)
-                .filter(component -> component.points() >= component.max()).isPresent());
+        IntegrityRecord record = state.written.without((name, part) -> !parts.owed(hit.target(), state.layout, name)
+                && state.now.component(name).filter(component -> component.points() >= component.max()).isPresent());
         List<DamageReport.Component> reached = new ArrayList<>();
         for (Map.Entry<String, Double> share : shares.entrySet()) {
             Integrity.Component component = state.now.component(share.getKey()).orElseThrow();

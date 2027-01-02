@@ -1894,7 +1894,7 @@ public final class PassageGameTests {
     }
 
     /** Un véhicule posé sur son sol, et ce qu'on en lit d'un monde à l'autre. */
-    private static final class Trip {
+    static final class Trip {
         private final GameTestHelper helper;
         final AxionBodyGameTests.Site site;
         final SpaceService space;

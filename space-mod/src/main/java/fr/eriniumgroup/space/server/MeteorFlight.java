@@ -17,17 +17,26 @@ import fr.eriniumgroup.space.api.meteors.MeteorMoment;
 import fr.eriniumgroup.space.api.meteors.MeteorSpec;
 import fr.eriniumgroup.space.api.meteors.MeteorStep;
 import fr.eriniumgroup.space.api.meteors.MeteorVehicleHitEvent;
+import fr.eriniumgroup.space.api.regions.Region;
 import fr.eriniumgroup.space.api.structures.StructureJob;
 import fr.eriniumgroup.space.api.structures.StructureResult;
+import fr.eriniumgroup.space.api.vessels.BodyHit;
+import fr.eriniumgroup.space.api.vessels.BodyImpact;
 import fr.eriniumgroup.space.api.vessels.PilotableBody;
-import fr.eriniumgroup.space.api.vessels.VesselBody;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Notice;
+import fr.eriniumgroup.space.core.coordinates.Pose;
+import fr.eriniumgroup.space.core.coordinates.Quat;
+import fr.eriniumgroup.space.core.coordinates.SpacePos;
 import fr.eriniumgroup.space.core.coordinates.Vec3d;
-import fr.eriniumgroup.space.core.coordinates.WorldPos;
+import fr.eriniumgroup.space.core.motion.Ref;
+import fr.eriniumgroup.space.core.spatial.SpaceShape;
+import fr.eriniumgroup.space.core.spatial.SpaceShapes;
+import fr.eriniumgroup.space.core.spatial.Sweep;
 import fr.eriniumgroup.space.network.MeteorCodec;
 import fr.eriniumgroup.space.network.SpaceNetwork;
+import fr.eriniumgroup.space.server.MeteorServiceImpl.Craft;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -65,6 +74,8 @@ final class MeteorFlight implements Meteor {
     /** La marque du bloc affiché : relu du disque après un arrêt, il est refusé. */
     static final String SHOWN = "eriniumspace_meteor";
     private static final double SECONDS = 0.05;
+    /** Les places d'un monde, données au balayage commun comme celles d'un système. */
+    private static final Id GRID = new Id(EriniumSpace.ID, "world");
     /** Le trajet d'un tick est regardé par morceaux au plus de cette longueur. */
     private static final double PIECE = 4;
     /** Sous le bas du monde de cette hauteur, elle est perdue. */
@@ -390,7 +401,9 @@ final class MeteorFlight implements Meteor {
             return;
         }
         Vec3d reached = path.hit() != null ? vec(path.hit().getLocation()) : path.lost() ? position : next;
-        if (hitVehicle(position, reached) || hitEntities(position, reached)) {
+        double whole = next.minus(position).length();
+        // Arrêtée par un bloc en chemin, elle ne croise que ce qui passe avant.
+        if (meets(reached, whole > 0 ? Math.min(1, reached.minus(position).length() / whole) : 1)) {
             return;
         }
         if (path.lost()) {
@@ -507,103 +520,189 @@ final class MeteorFlight implements Meteor {
         return new Vec3d(v.x, v.y, v.z);
     }
 
-    // Les engins
+    // Ce qu'elle rencontre
 
-    /** Vrai si un engin arrête la météorite sur ce trajet. */
-    private boolean hitVehicle(Vec3d from, Vec3d to) {
-        double radius = SpaceConfig.METEOR_CRAFT_HIT_RADIUS.at(place());
-        if (radius <= 0) {
-            return false;
-        }
-        for (Map.Entry<UUID, VesselBody> entry : service.space().vessels().loadedBodies().entrySet()) {
-            if (struck.contains(entry.getKey())) {
-                continue;
-            }
-            VesselBody body = entry.getValue();
-            WorldPos at = ModCalls.ask("body of vessel " + entry.getKey(), null, body::location);
-            if (at == null || !at.dimension().equals(dimension)) {
-                continue;
-            }
-            Vec3d closest = closest(from, to, at.position());
-            if (closest.minus(at.position()).length() > radius) {
-                continue;
-            }
-            struck.add(entry.getKey());
-            steered = moved = false;
-            Vec3d impulse = velocity.scale(mass * SpaceConfig.METEOR_IMPULSE_EFFICIENCY.at(place()));
-            MeteorVehicleHitEvent event = new MeteorVehicleHitEvent(this, level, entry.getKey(), body, closest, impulse);
-            boolean accepted = MeteorServiceImpl.accepted(event);
-            // Annulée par un écouteur : elle ne pousse plus rien et ne vole plus.
-            if (over) {
+    /**
+     * Une chose sur le trajet d'un tick.
+     *
+     * @param when  à quel moment du tick, de 0 à 1
+     * @param id    la chose : départage celles qui sont touchées au même moment
+     * @param craft l'engin, {@code null} pour une entité
+     * @param at    où est alors la météorite
+     * @param point où elle la touche, là où la chose est à la fin du tick
+     */
+    private record Met(double when, UUID id, @Nullable Entity entity, @Nullable Craft craft, Vec3d at, Vec3d point,
+            Vec3d normal) {
+    }
+
+    /**
+     * Les engins et les entités que touche ce trajet, du plus proche au plus lointain.
+     *
+     * @param to    où il finit
+     * @param share la part du tick qu'il prend
+     * @return vrai si l'un d'eux arrête la météorite ou la dévie
+     */
+    private boolean meets(Vec3d to, double share) {
+        List<Met> found = new ArrayList<>();
+        crafts(position, to, share, found);
+        entities(position, to, share, found);
+        found.sort(Comparator.comparingDouble(Met::when).thenComparing(Met::id));
+        for (Met each : found) {
+            if (each.craft() != null ? hitCraft(each, each.craft()) : hitEntity(each, each.entity())) {
                 return true;
-            }
-            if (!accepted) {
-                continue;
-            }
-            if (body instanceof PilotableBody pilotable && event.impulse().isFinite()) {
-                ModCalls.tell("impulse on vessel " + entry.getKey(),
-                        () -> pilotable.applyImpulse(event.impulse(), closest));
-            }
-            if (over) {
-                return true;
-            }
-            if (event.consumed()) {
-                position = closest;
-                end(State.IMPACTED);
-                return true;
-            }
-            if (steered) {
-                return turned(closest);
             }
         }
         return false;
     }
 
-    // Les entités
+    // Les engins
 
-    /** Une entité sur le trajet, où et à quelle distance. */
-    private record Met(Entity entity, Vec3 point, double distance) {
+    /**
+     * Les engins de ce trajet, le leur compris : ce qui compte est le chemin de l'une vu de l'autre. Un engin dont aucun mod
+     * ne dit la forme est une boule de {@code meteors.craftHitRadius} blocs, et la météorite y est un point, comme le dit ce
+     * réglage.
+     */
+    private void crafts(Vec3d from, Vec3d to, double share, List<Met> found) {
+        double usual = SpaceConfig.METEOR_CRAFT_HIT_RADIUS.at(place());
+        if (usual <= 0) {
+            return;
+        }
+        for (Craft craft : service.crafts()) {
+            if (!craft.dimension().equals(dimension) || struck.contains(craft.id())) {
+                continue;
+            }
+            double own = craft.shape() == null ? 0 : radius();
+            double radius = craft.shape() == null ? usual : craft.radius();
+            Vec3d moved = craft.to().minus(craft.from());
+            Vec3d then = craft.from().plus(moved.scale(share));
+            // Le cas de presque tous : trop loin pour que la forme compte.
+            if (!(closest(from.minus(craft.from()), to.minus(then)).length() <= radius + own + 1)) {
+                continue;
+            }
+            SpaceShape shape = craft.shape() == null ? SpaceShapes.sphere(usual) : craft.shape();
+            Sweep.Contact contact = ModCalls.askOften("the shape of a vessel", Optional.<Sweep.Contact>empty(),
+                    () -> Sweep.first(SpaceShapes.sphere(own), pose(from, Quat.IDENTITY), pose(to, Quat.IDENTITY), shape,
+                            pose(craft.from(), craft.orientation()), pose(then, craft.orientation()), 0)).orElse(null);
+            if (contact != null) {
+                double when = contact.fraction() * share;
+                Vec3d point = contact.point().relativeTo(SpacePos.origin(GRID));
+                found.add(new Met(when, craft.id(), null, craft, from.plus(to.minus(from).scale(contact.fraction())),
+                        point.plus(moved.scale(1 - when)), contact.normal()));
+            }
+        }
     }
 
-    /** Vrai si une entité rencontrée sur ce trajet l'arrête ou la dévie. */
-    private boolean hitEntities(Vec3d from, Vec3d to) {
+    private static Pose pose(Vec3d at, Quat orientation) {
+        return new Pose(SpacePos.origin(GRID).plus(at), orientation, Vec3d.ZERO, Vec3d.ZERO);
+    }
+
+    private boolean hitCraft(Met met, Craft craft) {
+        // Un écouteur a pu le retirer en répondant à la précédente.
+        if (service.space().vessels().loadedBodies().get(craft.id()) != craft.body()) {
+            return false;
+        }
+        struck.add(craft.id());
+        steered = moved = false;
+        SettingPlace here = place();
+        // La vitesse qui compte est celle qu'on voit de l'engin.
+        Vec3d seen = velocity.minus(craft.to().minus(craft.from()).scale(1 / SECONDS));
+        double speed = seen.length();
+        double energy = Math.min(Double.MAX_VALUE, 0.5 * mass * speed * speed);
+        PilotableBody body = craft.body() instanceof PilotableBody pilot ? pilot : null;
+        BodyHit surface = body == null ? null : surface(met, craft, body, seen);
+        Vec3d point = surface == null ? met.point() : surface.point();
+        Vec3d normal = surface == null ? met.normal() : surface.normal();
+        double usual = IntegrityServiceImpl.points(energy);
+        MeteorVehicleHitEvent event = new MeteorVehicleHitEvent(this, level, craft.id(), craft.body(), point,
+                seen.scale(mass * SpaceConfig.METEOR_IMPULSE_EFFICIENCY.at(here)), energy,
+                SpaceConfig.METEOR_CRAFT_DAMAGE.at(here) ? usual : 0);
+        boolean accepted = MeteorServiceImpl.accepted(event);
+        // Annulée par un écouteur : elle ne pousse plus rien et ne vole plus.
+        if (over) {
+            return true;
+        }
+        if (!accepted) {
+            return false;
+        }
+        if (body != null && event.impulse().isFinite()) {
+            ModCalls.tell("impulse on vessel " + craft.id(), () -> body.applyImpulse(event.impulse(), point));
+        }
+        if (!over && event.damagePoints() > 0) {
+            double radius = radius();
+            BodyImpact impact = new BodyImpact(point, normal, energy, Math.PI * radius * radius, mass,
+                    Set.of(BodyImpact.Kind.BLUNT), Optional.empty());
+            service.space().integrity().meteor(Ref.vessel(craft.id()),
+                    body == null ? null : new IntegrityServiceImpl.Blow(body, impact, usual),
+                    surface == null ? null : surface.part().orElse(null), event.damagePoints(), id);
+        }
+        if (over) {
+            return true;
+        }
+        if (event.consumed()) {
+            position = point;
+            end(State.IMPACTED);
+            return true;
+        }
+        return steered && turned(met.at());
+    }
+
+    /**
+     * {@return où elle touche la coque elle-même} Le long de sa course d'abord, puis vers le milieu de l'engin si elle le frôle ;
+     * {@code null} si son corps ne sait pas le dire.
+     */
+    @Nullable
+    private BodyHit surface(Met met, Craft craft, PilotableBody body, Vec3d seen) {
+        double speed = seen.length();
+        Vec3d way = speed > 0 ? seen.scale(1 / speed) : met.normal().scale(-1);
+        double reach = 2 * (craft.shape() == null ? SpaceConfig.METEOR_CRAFT_HIT_RADIUS.at(place()) : craft.radius()) + 1;
+        Vec3d start = met.point().minus(way.scale(1 + radius()));
+        BodyHit along = ray(craft, body, start, met.point().plus(way.scale(reach)));
+        return along != null ? along : ray(craft, body, start, craft.to());
+    }
+
+    @Nullable
+    private static BodyHit ray(Craft craft, PilotableBody body, Vec3d from, Vec3d to) {
+        return ModCalls.ask("the shape of the body of vessel " + craft.id(), Optional.<BodyHit>empty(),
+                () -> body.raycast(from, to)).filter(hit -> !hit.approximate()).orElse(null);
+    }
+
+    // Les entités
+
+    private void entities(Vec3d from, Vec3d to, double share, List<Met> found) {
         Vec3 a = new Vec3(from.x(), from.y(), from.z());
         Vec3 b = new Vec3(to.x(), to.y(), to.z());
+        double length = b.distanceTo(a);
         double reach = radius();
-        List<Met> found = new ArrayList<>();
         for (Entity entity : level.getEntities((Entity) null, new AABB(a, b).inflate(reach + 1),
                 entity -> !entity.isSpectator() && !entity.getTags().contains(SHOWN) && !met.contains(entity.getUUID()))) {
             AABB box = entity.getBoundingBox().inflate(reach);
             Vec3 point = box.contains(a) ? a : box.clip(a, b).orElse(null);
             if (point != null) {
-                found.add(new Met(entity, point, point.distanceToSqr(a)));
+                found.add(new Met(length > 0 ? share * point.distanceTo(a) / length : 0, entity.getUUID(), entity, null,
+                        vec(point), vec(point), Vec3d.ZERO));
             }
         }
-        found.sort(Comparator.comparingDouble(Met::distance).thenComparing(each -> each.entity().getUUID()));
-        for (Met each : found) {
-            // Un écouteur a pu la retirer en répondant à la précédente.
-            if (each.entity().isRemoved()) {
-                continue;
-            }
-            met.add(each.entity().getUUID());
-            steered = moved = false;
-            Vec3d point = vec(each.point());
-            MeteorEntityHitEvent event = new MeteorEntityHitEvent(this, level, each.entity(), point,
-                    SpaceConfig.METEOR_STOP_AT_ENTITIES.at(place()));
-            boolean accepted = MeteorServiceImpl.accepted(event);
-            if (over) {
-                return true;
-            }
-            if (accepted && event.consumed()) {
-                position = point;
-                end(State.IMPACTED);
-                return true;
-            }
-            if (steered) {
-                return turned(point);
-            }
+    }
+
+    private boolean hitEntity(Met found, Entity entity) {
+        // Un écouteur a pu la retirer en répondant à la précédente.
+        if (entity.isRemoved()) {
+            return false;
         }
-        return false;
+        met.add(entity.getUUID());
+        steered = moved = false;
+        MeteorEntityHitEvent event = new MeteorEntityHitEvent(this, level, entity, found.point(),
+                SpaceConfig.METEOR_STOP_AT_ENTITIES.at(place()));
+        boolean accepted = MeteorServiceImpl.accepted(event);
+        if (over) {
+            return true;
+        }
+        if (accepted && event.consumed()) {
+            position = found.point();
+            end(State.IMPACTED);
+            return true;
+        }
+        return steered && turned(found.at());
     }
 
     /** Déviée à ce point : le reste de l'ancien chemin n'est pas parcouru. */
@@ -617,15 +716,14 @@ final class MeteorFlight implements Meteor {
         return true;
     }
 
-    /** {@return le point du segment le plus proche de celui-là} */
-    private static Vec3d closest(Vec3d from, Vec3d to, Vec3d point) {
+    /** {@return le point de ce segment le plus proche de l'origine} */
+    private static Vec3d closest(Vec3d from, Vec3d to) {
         Vec3d along = to.minus(from);
         double squared = along.x() * along.x() + along.y() * along.y() + along.z() * along.z();
         if (!(squared > 0)) {
             return from;
         }
-        Vec3d offset = point.minus(from);
-        double share = (offset.x() * along.x() + offset.y() * along.y() + offset.z() * along.z()) / squared;
+        double share = -(from.x() * along.x() + from.y() * along.y() + from.z() * along.z()) / squared;
         return from.plus(along.scale(Math.max(0, Math.min(1, share))));
     }
 
@@ -653,6 +751,10 @@ final class MeteorFlight implements Meteor {
         if (over) {
             return;
         }
+        hurtPlace(at, energy);
+        if (over) {
+            return;
+        }
         wanted = event.crater().orElse(null);
         waitingSince = level.getServer().getTickCount();
         if (wanted == null && craterLawFailed) {
@@ -664,6 +766,17 @@ final class MeteorFlight implements Meteor {
             SpaceServer.guard("meteor crater", () -> service.place(this));
         }
         end(State.IMPACTED);
+    }
+
+    /** Une construction dont un mod a déclaré les points perd les siens, comme un engin. */
+    private void hurtPlace(BlockPos at, double energy) {
+        double points = IntegrityServiceImpl.points(energy);
+        if (!(points > 0) || !SpaceConfig.METEOR_CRAFT_DAMAGE.at(place())) {
+            return;
+        }
+        for (Region region : service.space().regions().allAt(level, at)) {
+            service.space().integrity().meteor(Ref.region(region.id()), null, null, points, id);
+        }
     }
 
     /** La fin du vol, une seule fois : le bloc affiché s'en va, les joueurs le savent, les mods aussi. */

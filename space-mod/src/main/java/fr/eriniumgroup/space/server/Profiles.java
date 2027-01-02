@@ -91,6 +91,11 @@ final class Profiles {
             undress();
         }
 
+        /** {@return vrai si cette forme est celle qu'un mod a donnée} */
+        boolean dressed() {
+            return dressed;
+        }
+
         /** Le rayon que l'index doit tenir : celui de la forme et celui du type. */
         double reach() {
             return Math.max(typeRadius, radius);

@@ -528,6 +528,12 @@ final class Flights {
         return crafts;
     }
 
+    /** Vrai si ce véhicule a sauté à ce tick : sa place n'est pas au bout d'un chemin. */
+    boolean jumped(UUID id) {
+        Seen known = seen.get(id);
+        return known != null && known.jumped == ticks;
+    }
+
     /** Le rangement d'un mod : seuls ceux qui peuvent bouger, à des places finies ; une erreur ne déplace personne. */
     private static Map<UUID, Vec3d> arrangedBy(FlightArrangement mod, FlightZone zone,
             List<FlightGroups.Unit> arranged, FlightGroups.Limits limits) {

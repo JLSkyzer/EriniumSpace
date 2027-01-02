@@ -12,7 +12,9 @@ import java.util.Optional;
 public interface IntegrityService {
 
     /**
-     * {@return the points of a thing now, empty if it does not exist or has none}
+     * {@return the points of a thing now, empty if it does not exist or has none} The health of the parts its components stand
+     * for ({@link IntegrityLayout.Builder#axionPart}) is read again first, once a tick at most. What that breaks is told and
+     * judged within a tick, never inside this call.
      *
      * @param thing any thing
      */
@@ -32,6 +34,9 @@ public interface IntegrityService {
      *
      * <p>If a mod stops the destruction half way (a refused removal), it is given up as if it had been cancelled: the crew and
      * the body of a vessel have not moved.
+     *
+     * <p>The hit of a meteor is the only one given to the craft itself, for the components that stand for its parts: what they
+     * lose is then known later, and the report does not count it. Any other hit sets the health of those parts.
      *
      * @param request the hit
      * @return what became of it; never an exception for a thing that does not exist, has no points or is going away

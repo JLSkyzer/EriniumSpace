@@ -325,7 +325,10 @@ final class VesselServiceImpl implements VesselService {
     }
 
     private void setBody(UUID id, VesselBody body) {
-        bodies.put(id, body);
+        VesselBody before = bodies.put(id, body);
+        if (before != null && before != body) {
+            space.integrity().bodyLost(id, before);
+        }
         if (AxionBridge.placedByEngine(body) ? selfPlaced.remove(id) : selfPlaced.add(id)) {
             space.feeder().changed(Ref.vessel(id), false);
         }
@@ -336,7 +339,11 @@ final class VesselServiceImpl implements VesselService {
         if (selfPlaced.remove(id)) {
             space.feeder().changed(Ref.vessel(id), false);
         }
-        return bodies.remove(id);
+        VesselBody body = bodies.remove(id);
+        if (body != null) {
+            space.integrity().bodyLost(id, body);
+        }
+        return body;
     }
 
     /** Vrai si seul le corps de ce véhicule, venu d'un mod, sait où il est. */

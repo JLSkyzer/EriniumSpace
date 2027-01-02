@@ -10,7 +10,10 @@ import dev.axion.api.attach.Attachments;
 import dev.axion.api.content.DefinitionDescription;
 import dev.axion.api.physics.DistanceScale;
 import fr.eriniumgroup.space.EriniumSpace;
+import fr.eriniumgroup.space.api.vessels.BodyHit;
+import fr.eriniumgroup.space.api.vessels.BodyImpact;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
+import fr.eriniumgroup.space.api.vessels.BodyPart;
 import fr.eriniumgroup.space.api.vessels.BodySeat;
 import fr.eriniumgroup.space.api.vessels.DockResult;
 import fr.eriniumgroup.space.api.vessels.EnergyReading;
@@ -283,6 +286,28 @@ final class AxionBody implements PilotableBody {
         } catch (UnsupportedOperationException e) {
             // Une assembly qui ne se pousse pas : rien à faire.
         }
+    }
+
+    @Override
+    public boolean impact(BodyImpact impact) {
+        return AxionBridge.damages() && valid() && AxionDamage.impact(assembly, impact);
+    }
+
+    /** Sans regarder s'il est encore là : un engin qui vient de quitter son monde sait ce qu'il avait. */
+    @Override
+    public List<BodyPart> parts() {
+        return AxionBridge.damages() ? AxionDamage.parts(assembly) : List.of();
+    }
+
+    @Override
+    public boolean setPart(String name, double health) {
+        return AxionBridge.damages() && valid() && AxionDamage.setPart(assembly, name, health);
+    }
+
+    @Override
+    public Optional<BodyHit> raycast(Vec3d from, Vec3d to) {
+        return AxionBridge.damages() && valid() && from.isFinite() && to.isFinite() ? AxionDamage.raycast(assembly, from, to)
+                : Optional.empty();
     }
 
     @Override

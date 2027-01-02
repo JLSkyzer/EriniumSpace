@@ -1036,6 +1036,7 @@ public final class SpaceServer {
     }
 
     private void save() {
+        guard("parts of the craft", integrity::readParts);
         try {
             simulation.save(System.currentTimeMillis());
         } catch (RuntimeException e) {

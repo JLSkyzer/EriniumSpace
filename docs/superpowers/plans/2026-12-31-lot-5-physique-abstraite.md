@@ -383,10 +383,10 @@ Preuve : la ligne `All N required tests passed`, et `filter '…': N test(s)` po
 - [x] **Step 0: version validée par AxionEngine le 31/12** : api `1.0.0-20261230.203504-285` et mod `1.0.0-20261230.203504-277`, à prendre **ensemble** (master `1c1da249`). Elle contient `53bc2211`, qui cassait la prédiction des clients distants, **et** sa correction, rejouée chez eux à deux processus ; `AxionApi.damage()`, `ContentRegistrar.registerDamageListener` et `Assembly.touchingGround()` y sont (dit par AxionEngine, à confirmer par P7). Les touches de conduite sont à fournir par le mod : `InputProvider`, enregistré par `ContentRegistrar.registerInputProvider`, guide `docs/guides/addons/entrees.fr.md` de leur dépôt ; sans fournisseur, un siège garde les touches de déplacement mais perd tangage, roulis, lacet, commandes 1 à 16 et vitesses (P7) : l'exemple fournit tangage, roulis et lacet, côté client seulement. Le dépôt Maven ne garde que la dernière copie : les jars sont mis en cache dans le Gradle du mini PC. Si AxionEngine annonce plus récent d'ici là, prendre ce numéro.
 - [x] **Step 1: changer l'épingle, seul, dans un commit à part.** (fait le 02/01 : api `-293`, mod `-285`, `26c86d6`) Lire les deux `maven-metadata.xml` le jour même (le dépôt ne garde que la dernière copie), garder les anciens jars du cache, puis passer : `build`, moteur, moteur `-PaxionOff`, exemple. Écarts connus d'après ADR-243 : plus aucune touche de conduite dans AxionEngine (`InputProvider` à fournir, donc à l'**exemple**), ABI et protocole changés. **Si une régression ne se corrige pas chez nous : revenir à l'épingle actuelle**, garder les signatures ci-dessus avec `@Temporary(until = "AxionEngine M6 à notre épingle", reason = "rien n'applique un impact")`, l'écrire dans « Écarts », et finir la tâche avec nos points.
 - [x] **Step 2: remplacer le provisoire D5** (D20 et D22 avec) : `AxionBody.grounded()` lit `touchingGround()`, l'annotation tombe ; `aCraftThatIsNotAVehicleTakesOffAndLands` reste vert.
-- [ ] **Step 3: essais rouges** (`AxionDamageGameTests`) : `anImpactHurtsAPart`, `aLinkedComponentFollowsItsPart`, `aHitIsNotCountedTwice` (composant relié : perte égale à celle de la pièce, à 1 % près), `healthCrossesAWorldChange` (même santé après un passage, à 1 % près), `aDefinitionWithoutDamageUsesOurPoints`, `withoutAxionEngineOurPointsRemain` (`-PaxionOff`).
-- [ ] **Step 4: essais rouges des météorites** (`MeteorGameTests`) : `theNearestCraftIsHitFirst`, `aFastCraftIsNotMissed` (sonde P5 devenue essai ; trajet **relatif** entre l'ancienne et la nouvelle place de l'engin), `aMeteorHurtsByItsEnergy` (points = `½ m v² / 1e6 × pointsPerMegajoule`), `theEventChangesTheDamage`, `aCancelledHitHurtsNothing`, `aMeteorHurtsADeclaredStation`.
-- [ ] **Step 5: voir échouer, implémenter, vert** : jeu `AxionDamageGameTests,MeteorGameTests,IntegrityGameTests,AxionBodyGameTests,PassageGameTests`. La remarque « No damage is ever done » du réglage `meteors.impulseEfficiency` est réécrite.
-- [ ] **Step 6: commit** `feat(degats): impacts et santé des pièces par AxionEngine, météorites qui abîment`. Relecture indépendante avant la tâche 8.
+- [x] **Step 3: essais rouges** (`AxionDamageGameTests`) : `anImpactHurtsAPart`, `aLinkedComponentFollowsItsPart`, `aHitIsNotCountedTwice` (composant relié : perte égale à celle de la pièce, à 1 % près), `healthCrossesAWorldChange` (même santé après un passage, à 1 % près), `aDefinitionWithoutDamageUsesOurPoints`, `withoutAxionEngineOurPointsRemain` (`-PaxionOff`).
+- [x] **Step 4: essais rouges des météorites** (`MeteorGameTests`) : `theNearestCraftIsHitFirst`, `aFastCraftIsNotMissed` (sonde P5 devenue essai ; trajet **relatif** entre l'ancienne et la nouvelle place de l'engin), `aMeteorHurtsByItsEnergy` (points = `½ m v² / 1e6 × pointsPerMegajoule`), `theEventChangesTheDamage`, `aCancelledHitHurtsNothing`, `aMeteorHurtsADeclaredStation`.
+- [x] **Step 5: voir échouer, implémenter, vert** : jeu `AxionDamageGameTests,MeteorGameTests,IntegrityGameTests,AxionBodyGameTests,PassageGameTests`. La remarque « No damage is ever done » du réglage `meteors.impulseEfficiency` est réécrite.
+- [x] **Step 6: commit** `feat(degats): impacts et santé des pièces par AxionEngine, météorites qui abîment`. Relecture indépendante avant la tâche 8.
 
 ---
 
@@ -846,3 +846,25 @@ Relecture, tour 3 :
   vient donc après sa destruction.
 - **Un engin d'AxionEngine laissé par une épave n'est plus cherché** : il se signale en revenant. Celui d'un mod l'est toujours, rien
   ne dit son retour.
+
+### Tâche 7
+
+- **Épingle** : api `-293`, mod `-285` (20270101.220813) au lieu de `-285`/`-277`, prises ensemble. Le pont n'a rien eu à changer pour
+  compiler. Un engin sorti des chunks chargés dit maintenant une vitesse nulle, au lieu de sa dernière vitesse.
+- **`BodyPart.health` et `setPart` sont des parts de 0 à 1**, comme chez AxionEngine ; un composant a des points. Ce qu'une pièce perd
+  d'elle-même est ôté au composant en proportion.
+- **Ce qu'une pièce perd seule ne passe ni par `DamageRule` ni par `SpaceDamageEvent`** : c'est déjà fait. Genre
+  `DamageRequest.PARTS`, dit au tick suivant par `ComponentBrokenEvent` et par la destruction qui peut suivre.
+- **Une santé demandée se relit à chaque tick jusqu'à ce qu'on l'ait vue**, quel que soit `damage.axion.sampleTicks` : sinon une pièce
+  réparée puis cassée de nouveau avant la relecture suivante passait pour pas encore réparée, et l'était une seconde fois (vu en
+  essai, selon la phase de la relecture).
+- **Un `setPart` au tick d'un choc efface ce choc** chez AxionEngine : le moteur attend le tick d'après pour ses propres chocs ; ceux
+  des autres sont perdus. Demande **D27**, ajoutée.
+- **Météorite et véhicule** : l'énergie et l'impulsion sont celles de la vitesse vue du véhicule. Un véhicule dont aucun mod ne dit la
+  forme reste une boule de `meteors.craftHitRadius` et la météorite un point, comme le disait ce réglage ; avec une forme, elle a sa
+  taille. Le moteur demande ensuite au corps (`raycast`) le point, la normale et la pièce.
+- **Un véhicule sans points, mais dont l'engin a des pièces, reçoit quand même le choc** : il se cabosse, rien n'est compté.
+- **Une station** perd ses points quand un de ses blocs est touché ; sans points déclarés, rien ne change.
+- **Trouvé en chemin, d'avant ce lot** : après un saut d'heure sans personne pour guetter un choc, ce qui partait (débris, chose lancée)
+  ne connaissait pas les astres venus depuis (`ad3884c`). Et le dossier d'essai gardait les réglages d'AxionEngine de décembre
+  (`d2db9a3`).

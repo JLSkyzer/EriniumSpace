@@ -173,6 +173,26 @@ public class ForwardingPilotableBody implements PilotableBody {
     }
 
     @Override
+    public boolean impact(BodyImpact impact) {
+        return delegate.impact(impact);
+    }
+
+    @Override
+    public List<BodyPart> parts() {
+        return delegate.parts();
+    }
+
+    @Override
+    public boolean setPart(String name, double health) {
+        return delegate.setPart(name, health);
+    }
+
+    @Override
+    public Optional<BodyHit> raycast(Vec3d from, Vec3d to) {
+        return delegate.raycast(from, to);
+    }
+
+    @Override
     public Optional<UUID> occupant(String seat) {
         return delegate.occupant(seat);
     }

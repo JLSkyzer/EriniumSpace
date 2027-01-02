@@ -546,6 +546,8 @@ public final class SpatialProbeGameTests {
             Settings.hold(SpaceConfig.METEOR_MAX_ACTIVE, 200);
             Settings.hold(SpaceConfig.METEOR_MAX_PER_AREA, 200);
             Settings.hold(SpaceConfig.METEOR_ANNOUNCE, false);
+            // Une dizaine de météorites de 100 kg par tick renverraient l'engin d'où il vient : on compte ici les rencontres.
+            Settings.hold(SpaceConfig.METEOR_IMPULSE_EFFICIENCY, 0d);
             sky.space.meteors().clear();
             this.id = sky.craft(engine ? TestDeclarations.TWO_SEATS : TestDrone.TYPE);
         }
@@ -604,6 +606,10 @@ public final class SpatialProbeGameTests {
             }
             MinecraftForge.EVENT_BUS.register(this);
             running = true;
+            if (!engine) {
+                // Sa vitesse dit que ce qu'il fait en un tick est un chemin, et non un saut.
+                sky.drone(id).velocity = new Vec3d(SPEED * TestDrone.FACTOR, 0, 0);
+            }
             if (engine) {
                 sky.body(id).setMotion(new Vec3d(SPEED, 0, 0), Vec3d.ZERO);
             }
@@ -676,6 +682,8 @@ public final class SpatialProbeGameTests {
             sky.close();
             helper.assertTrue(crossed.size() > COUNT / 2 && fastest > 90, "the craft did not cross the line: "
                     + crossed.size() + " meteors, " + fastest + " blocks at most in one tick");
+            crossed.removeAll(hit);
+            helper.assertTrue(crossed.isEmpty(), crossed.size() + " meteors were crossed and not hit");
         }
 
         private static double distance(Vec3d from, Vec3d to, Vec3d point) {

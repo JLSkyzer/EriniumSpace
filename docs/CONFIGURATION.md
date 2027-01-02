@@ -97,6 +97,8 @@ Every other setting is the same for the whole server.
 | `damage.maxDebris` | `32` | Debris one destroyed thing leaves, at most: the first ones its mod names, and the log says how many were left out. `0`: no limit |
 | `damage.maxChain` | `10000` | Hits one hit may set off in turn, at most, side by side or one after the other, when the listeners of mods hit back or spread: the next ones are refused, and the log says so. What they set off once a batch of writes is done counts too. It keeps two mods that answer each other without end from stopping the server: 10 000 hits that each break a component, and are each answered, took 0.6 s. `0`: no limit; two mods that answer each other then stop the server |
 | `damage.maxDepth` | `64` | Hits going on one inside the other, at most, past the first one: when a rule, or a listener asked before something is done, hits in turn. A further one is refused, and the log says so. Each uses up the stack of the server thread: some 180 destructions inside one another overflow it (177 held and 193 did not, with the default stack of Java on Windows); `-Xss` gives more. What mods do when they are told `ComponentBrokenEvent` or `SpaceDestroyedEvent` is not inside it, and is not counted: these two wait for the first hit to be over, except the `ComponentBrokenEvent` of that first hit itself, told during it once it is applied, after whatever was still waiting. All the others are told in the middle of it, and what is hit from them counts, such as `SpaceDamageEvent`, `SpaceDestructionEvent`, `ObjectRemoveEvent`, `ObjectRemovedEvent`, `VesselBodyLostEvent` and `VesselType.bodyLost`, `VesselLeaveEvent`. `0`: no limit |
+| `damage.axion.link` | `AUTO` | Components a mod ties to parts of the craft (`IntegrityLayout.Builder.axionPart`). `AUTO`: while the craft is in a world and has that part, the health of the part is the one of the component, both ways. `OFF`: nothing is tied, only the points of the engine count, and a meteor gives its energy to the points alone, not to the craft |
+| `damage.axion.sampleTicks` | `10` | Ticks between two readings of the health of the parts, spread over the vessels. `0`: they are read only when something asks for the points of the vessel or changes them, when its craft leaves the world, and when the world is saved. Whatever this says, a part whose health the engine has just set is read every tick until it shows. A craft that lost its last vital part is then destroyed only at that moment, and a part does not follow a component that recharges by itself |
 | `clients.syncIntervalTicks` | `20` | Ticks between two updates of what each player's client knows. Players are spread over the interval, so they are not all updated on the same tick |
 | `clients.requestsPerSecond` | `20` | Request packets read per player and second, departure orders included. Past it a few are answered `busy`, the rest are dropped unread |
 | `clients.destinationListsPerSecond` | `4` | Destination lists computed per player and second: each one costs an estimate per destination |
@@ -664,15 +666,18 @@ The engine makes no meteor fall by itself: a mod or a data-driven event of a mod
 A meteor flies under the gravity and the air pressure of the environment where it is, slows down and burns off in air,
 and on impact digs a crater as an ordinary construction: paced, never through a protected region, cancellable and undone
 by cancelling its job. It never loads a chunk: a meteor whose path needs the blocks of a chunk that is not loaded is
-given up. A vessel it hits receives an impulse and an event, never damage.
+given up. A vessel it hits receives an impulse and an event, and is hurt by the energy of the meteor as seen from it
+(`meteors.craftDamage`): `damage.pointsPerMegajoule` points for each megajoule, if its mod gave it points, and a dent in its
+craft if that has parts that can be hurt.
 
 | Key | Default | Description |
 |---|---|---|
 | `meteors.maxActive` | `8` | Meteors in flight at once, the whole server, from 0 to 100000; `0`: none can be spawned. Past it, `LIMIT_REACHED`. A namespace a mod gave its own quota (`meteorQuota`) is counted apart |
 | `meteors.maxPerChunkRadius` | `3` | Meteors in flight at once within `meteors.areaChunks` of one place (horizontally) |
 | `meteors.areaChunks` | `8` | The radius, in chunks, of "one place" for `maxPerChunkRadius` |
-| `meteors.craftHitRadius` | `4.0` | A meteor passing this close to the place of a vessel hits it, in blocks; `0`: vessels are never hit |
-| `meteors.impulseEfficiency` | `1.0` | Share of the momentum (mass x speed) a hit vessel receives |
+| `meteors.craftHitRadius` | `4.0` | A meteor passing this close to the place of a vessel hits it, in blocks, when its mod gives the vessel no shape (`PhysicalProfile`); with a shape, that shape and the radius of the meteor count instead. `0`: vessels are never hit, whatever their shape |
+| `meteors.craftDamage` | `true` | A meteor hurts the vessel it hits, and the region whose blocks it hits, by its energy (`damage.pointsPerMegajoule`). `false`: a push and an event, unless a listener of `MeteorVehicleHitEvent` gives points. Nothing has any point until a mod declares some |
+| `meteors.impulseEfficiency` | `1.0` | Share of the momentum (mass x speed, seen from the vessel) a hit vessel receives as a push. What the hit costs in points is `meteors.craftDamage` |
 | `meteors.stopAtEntities` | `false` | A meteor stops on the first player, creature or other entity it meets (no damage either way); a `MeteorEntityHitEvent` listener may decide for each |
 | `meteors.unloadedChunks` | `ABANDON` | What a meteor does when its path reaches a chunk that is not loaded: `ABANDON` (lost), `WAIT` (stops there until it is loaded) or `LOAD` (loads it, and its neighbours, for as long as it needs it, its crater included). `MeteorSpec.unloadedChunks` decides for one meteor |
 | `meteors.maxFlightSeconds` | `120` | A meteor still flying after this is given up |

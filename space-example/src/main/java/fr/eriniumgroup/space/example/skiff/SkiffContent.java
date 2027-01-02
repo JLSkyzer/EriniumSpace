@@ -3,11 +3,14 @@ package fr.eriniumgroup.space.example.skiff;
 import dev.axion.api.content.AxionContent;
 import dev.axion.api.content.ContentProvider;
 import fr.eriniumgroup.space.example.EriniumSpaceExample;
+import fr.eriniumgroup.space.example.client.SkiffInput;
+import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.InterModComms;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.InterModEnqueueEvent;
+import net.minecraftforge.fml.loading.FMLEnvironment;
 
 /**
  * What the example gives AxionEngine: the skiff's definition and model (the {@code axion/} folder of this jar) and its
@@ -31,6 +34,10 @@ public final class SkiffContent {
             registrar.registerFolder("axion/");
             // Named by the definition: "vehicle": {"controllers": ["eriniumspace_example:skiff"]}.
             registrar.registerController("skiff", new SkiffController());
+            // AxionEngine has no key of its own: pitch, roll and yaw come from ours. A dedicated server has no keys at all.
+            if (FMLEnvironment.dist == Dist.CLIENT) {
+                SkiffInput.register(registrar);
+            }
             EriniumSpaceExample.LOGGER.info("Skiff content sent to AxionEngine as {}", registrar.modId());
         });
     }

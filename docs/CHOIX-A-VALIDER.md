@@ -21,6 +21,9 @@ il ne sert qu'à vérifier que le moteur fonctionne. Pour changer un choix, dis 
 | 76 | Un astre se heurte et cache toujours comme une boule parfaite | laisser un mod lui donner une autre forme |
 | 77 | Une chose sans masse déclarée ne reçoit pas de rebond calculé ; un astre et une construction comptent comme immobiles | supposer une masse d'après la taille |
 | 78 | Aucune chose n'a de points de vie tant qu'un mod n'en déclare pas. À zéro : un véhicule devient une épave, un objet disparaît, une construction reste debout et n'est que signalée | casser les blocs d'une station détruite |
+| 79 | Quand le véhicule est dans un monde et que le mod a relié ses points aux pièces d'AxionEngine, c'est la santé des pièces qui compte | garder deux santés séparées |
+| 80 | On passe à la version d'AxionEngine qui sait abîmer un véhicule pendant ce lot | rester à l'ancienne et n'avoir que nos points jusqu'au lot 9 |
+| 81 | Une météorite abîme le véhicule qu'elle touche selon son énergie : un point par mégajoule, réglable | ne donner qu'une poussée, comme aujourd'hui |
 | 87 | Ce qu'un mod fait naître en approchant d'un coin d'espace n'est retiré que si le réglage l'autorise (`sectors.reclaimUntouchedHours`, coupé au départ) et que personne n'y a touché | tout retirer après un délai |
 | 88 | Quand le moteur demande à un mod de quoi une chose est faite, ou où elle est, ce mod ne peut pas chercher dans l'espace en répondant : il reçoit une erreur claire. Il ne peut pas non plus changer l'heure de l'univers à ce moment-là. Partout ailleurs il le peut, même au milieu d'une recherche | le laisser faire, avec une réponse à laquelle il manquerait peut-être des choses |
 | 89 | Dès qu'un mod a rempli un premier secteur dans un monde, la taille des secteurs de ce monde ne bouge plus, même si on change le réglage (`objects.sectorSize`) ; le journal le dit | recouper tout ce qui est déjà rempli : du contenu apparaîtrait deux fois ou manquerait |

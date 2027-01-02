@@ -250,10 +250,15 @@ public final class IntegrityGameTests {
 
     /** Donne des points à cette chose, pour l'essai d'une autre classe ; {@code null} les lui reprend. */
     static void dress(SpaceService space, Ref ref, IntegrityLayout layout) {
-        if (layout == null) {
+        profile(space, ref, layout == null ? null : PhysicalProfile.builder().integrity(layout).build());
+    }
+
+    /** Dit de quoi cette chose est faite, pour l'essai d'une autre classe ; {@code null} la rend à son type. */
+    static void profile(SpaceService space, Ref ref, PhysicalProfile profile) {
+        if (profile == null) {
             PROFILES.remove(ref);
         } else {
-            PROFILES.put(ref, PhysicalProfile.builder().integrity(layout).build());
+            PROFILES.put(ref, profile);
         }
         space.spatial().refresh(ref);
     }
@@ -517,7 +522,7 @@ public final class IntegrityGameTests {
     }
 
     /** Une seule coque, vitale. */
-    private static IntegrityLayout plain(double points) {
+    static IntegrityLayout plain(double points) {
         return IntegrityLayout.builder().component("hull", points).vital().build();
     }
 

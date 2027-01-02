@@ -1,0 +1,16 @@
+{
+  "schema": 22,
+  "asset": "axion:models/example/buggy.glb",
+  "kind": "rigid_object",
+  "physics": { "mass": 340.0 },
+  "parts": [
+    { "name": "coque", "root_node": "chassis", "material": "axion:steel", "health": 100.0, "propagation": 0.0,
+      "flags": ["no_deform"] },
+    { "name": "capot", "root_node": "capot", "material": "axion:steel", "health": 40.0, "propagation": 0.0,
+      "flags": ["no_deform"] }
+  ],
+  "seats": [
+    { "name": "conducteur", "node": "siege_conducteur", "role": "driver",
+      "exit_offsets": [[1.5, 0.0, 0.0], [-1.5, 0.0, 0.0]], "controls": ["throttle", "steer"] }
+  ]
+}

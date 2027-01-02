@@ -23,6 +23,17 @@ import net.minecraft.world.entity.Entity;
  * of it, and the {@link DamageReport} says where each point went.
  */
 public final class DamageRequest {
+    /**
+     * The kind of the hit of a meteor. Its {@link #data} names the meteor: {@code Meteor}, its {@code UUID}.
+     */
+    public static final Id METEOR = new Id("eriniumspace", "meteor");
+    /**
+     * The kind told for what a craft has lost by itself, in AxionEngine: a crash, a shot. Nothing asks for such a hit: it is
+     * only found in what follows, {@link ComponentBrokenEvent} and the destruction, when a component stands for a part (see
+     * {@link IntegrityLayout.Builder#axionPart}).
+     */
+    public static final Id PARTS = new Id("eriniumspace", "parts");
+
     private final Ref target;
     private final Id kind;
     private final OptionalDouble points;
@@ -49,7 +60,7 @@ public final class DamageRequest {
      * {@return a builder of a hit} It still needs points or an energy.
      *
      * @param target what is hit
-     * @param kind   the kind of damage: any identifier, the engine knows none
+     * @param kind   the kind of damage: any identifier; the engine itself only gives {@link #METEOR} and {@link #PARTS}
      */
     public static Builder builder(Ref target, Id kind) {
         return new Builder(target, kind);

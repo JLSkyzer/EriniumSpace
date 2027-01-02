@@ -80,6 +80,8 @@ public final class TestDeclarations {
     static final Id LASTING = new Id(EriniumSpace.ID, "test_lasting");
     /** Un véhicule à deux sièges, conducteur et passager : definition de ces essais. */
     static final Id TWO_SEATS = new Id(EriniumSpace.ID, "test_two_seats");
+    /** Un engin dont la coque et le capot ont une santé. */
+    static final Id PARTS = new Id(EriniumSpace.ID, "test_parts");
     /** Un véhicule dont le corps est le treuil d'exemple d'AxionEngine : une prise, `sortie_cable`, sans siège ni énergie. */
     static final Id WINCH = new Id(EriniumSpace.ID, "test_winch");
     /** Les corps durables que leur fournisseur ne retrouve plus. */
@@ -168,6 +170,7 @@ public final class TestDeclarations {
         event.vesselType(craft(CRAFT, new Id("axion", "example/buggy")));
         event.vesselType(craft(NO_CRAFT, new Id(EriniumSpace.ID, "nothing")));
         event.vesselType(craft(TWO_SEATS, new Id(EriniumSpace.ID, "two_seats")));
+        event.vesselType(craft(PARTS, new Id(EriniumSpace.ID, "parts")));
         event.vesselType(craft(WINCH, new Id("axion", "example/winch_rope")));
         event.vesselType(ship(LASTING));
         event.vesselBodyProvider(hulls());
@@ -256,7 +259,8 @@ public final class TestDeclarations {
         if (ModList.get().isLoaded("axion")) {
             InterModComms.sendTo(AxionContent.MOD_ID, AxionContent.REGISTER, () -> (ContentProvider) registrar -> {
                 registrar.register("two_seats", DefinitionDocument.of(resource("axiontest/definitions/two_seats.json")));
-                EriniumSpace.LOGGER.info("Test definition {}:two_seats registered", registrar.modId());
+                registrar.register("parts", DefinitionDocument.of(resource("axiontest/definitions/parts.json")));
+                EriniumSpace.LOGGER.info("Test definitions {}:two_seats and parts registered", registrar.modId());
                 registrar.registerContactListener(SpatialProbeGameTests.contacts());
             });
         }
