@@ -101,9 +101,8 @@ public final class TrajectoryLoadingGameTests {
     }
 
     /**
-     * AxionEngine n'avance un engin que si le chunk où sa vitesse le mènerait en 0,1 s, comptée en blocs et non à
-     * l'échelle du monde de vol, est prêt : ce chunk-là aussi est demandé d'avance. Avec un corps de mod : avec ou sans
-     * AxionEngine.
+     * AxionEngine n'avance un engin que si le chunk où sa vitesse le mènerait en 0,1 s, à l'échelle du monde de vol, est
+     * prêt : ce chunk-là aussi est demandé d'avance, et rien au-delà. Avec un corps de mod : avec ou sans AxionEngine.
      */
     @GameTest(template = "empty", batch = "trajectoryAhead", timeoutTicks = 1200)
     public static void theChunksJudgedAheadOfAFastCraftAreAskedInAdvance(GameTestHelper helper) {
@@ -117,13 +116,19 @@ public final class TrajectoryLoadingGameTests {
                 })
                 .thenExecute(() -> {
                     sky.near(id, GameType.CREATIVE, 10);
-                    // 10 m par bloc : 200 blocs en 2 s, et 100 que la garde regarde devant.
+                    // 10 m par bloc : 200 blocs en 2 s, et 10 que la garde regarde devant.
                     sky.drone(id).velocity = new Vec3d(0, 0, 1000);
                 })
                 .thenWaitUntil(() -> {
                     Vec3d at = sky.at(id);
                     helper.assertTrue(sky.level.isPositionEntityTicking(
-                            BlockPos.containing(at.x(), at.y(), at.z() + 295)), "295 blocks ahead is not ready");
+                            BlockPos.containing(at.x(), at.y(), at.z() + 205)), "205 blocks ahead is not ready");
+                })
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    Vec3d at = sky.at(id);
+                    helper.assertTrue(!sky.level.isPositionEntityTicking(
+                            BlockPos.containing(at.x(), at.y(), at.z() + 295)), "295 blocks ahead was asked for too");
                 })
                 .thenExecute(sky::close)
                 .thenSucceed();
@@ -157,7 +162,7 @@ public final class TrajectoryLoadingGameTests {
                 .thenWaitUntil(() -> helper.assertTrue(sky.state(id).velocity().z() > 9999, "its speed is not read"))
                 // Ce que lit un engin tenu par AxionEngine : la poussée d'un tick, rien de sa course.
                 .thenExecute(() -> sky.drone(id).velocity = new Vec3d(0, -0.2, 0))
-                // À vingt ticks par seconde : 1500 blocs de chunks se chargent en temps réel, le délai se compte en ticks.
+                // À vingt ticks par seconde : 600 blocs de chunks se chargent en temps réel, le délai se compte en ticks.
                 .thenWaitUntil(() -> {
                     if (!Chunks.ready(sky.level, awaited[0])) {
                         Chunks.pace(sky.level);
@@ -211,7 +216,7 @@ public final class TrajectoryLoadingGameTests {
                 })
                 .thenExecute(() -> {
                     Vec3d at = sky.at(id);
-                    for (int ahead = 0; ahead <= 295; ahead += 16) {
+                    for (int ahead = 0; ahead <= 205; ahead += 16) {
                         helper.assertTrue(sky.level.isPositionEntityTicking(
                                 BlockPos.containing(at.x(), at.y(), at.z() + ahead)), "brought back although the chunk "
                                 + ahead + " blocks ahead is not ready");
@@ -222,10 +227,10 @@ public final class TrajectoryLoadingGameTests {
                 .thenSucceed();
     }
 
-    /** Les places de la course de 1500 blocs d'un engin tenu, tous les 32 blocs, dont le chunk n'est pas prêt. */
+    /** Les places de la course de 600 blocs d'un engin tenu, tous les 32 blocs, dont le chunk n'est pas prêt. */
     private static List<Integer> late(FlightGameTests.Sky sky, UUID id) {
         Vec3d at = sky.at(id);
-        return IntStream.rangeClosed(1, 47).map(step -> step * 32).filter(ahead -> !Chunks.ready(sky.level,
+        return IntStream.rangeClosed(1, 19).map(step -> step * 32).filter(ahead -> !Chunks.ready(sky.level,
                 BlockPos.containing(at.x(), 128, at.z() + ahead))).boxed().toList();
     }
 
@@ -304,6 +309,59 @@ public final class TrajectoryLoadingGameTests {
                 .thenSucceed();
     }
 
+    /**
+     * Le même sans que sa course soit chargée, et poussé de côté à chaque tick : devant un chunk pas prêt il quitte le monde,
+     * et revient avec la vitesse de son dernier tick, la dernière poussée comprise.
+     */
+    @GameTest(template = "empty", batch = "trajectoryStopped", timeoutTicks = 4000)
+    public static void aCraftStoppedByAChunkKeepsItsLastPush(GameTestHelper helper) {
+        if (AxionBodyGameTests.skipped(helper)) {
+            return;
+        }
+        FlightGameTests.Sky sky = new FlightGameTests.Sky(helper, 49);
+        var players = sky.server.getPlayerList();
+        int view = players.getViewDistance();
+        players.setViewDistance(2);
+        Settings.hold(SpaceConfig.AXION_RADIAL_GRAVITY, false);
+        Settings.hold(SpaceConfig.RECENTER_RADIUS, 4600d);
+        Settings.hold(SpaceConfig.TRAJECTORY_LOADING, TrajectoryLoading.OFF);
+        UUID id = sky.craft(TestDeclarations.TWO_SEATS);
+        Watch[] watch = new Watch[1];
+        helper.startSequence()
+                .thenExecute(() -> sky.fly(id, sky.offset(0)))
+                .thenWaitUntil(() -> {
+                    helper.assertTrue(Settings.settled(), "settings");
+                    sky.ready(id);
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    Assembly craft = AxionApi.get().assemblies().byId(sky.body(id).key().orElseThrow()).orElseThrow();
+                    AxionApi.get().physics().setDimensionSpeedCap(sky.level.dimension(), OptionalDouble.of(3000));
+                    craft.forceMaxSpeed("eriniumspace:probe", 3000);
+                    watch[0] = new Watch(craft, sky.pilot(id, GameType.CREATIVE));
+                    watch[0].push = 0.5;
+                })
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    sky.unforce();
+                    MinecraftForge.EVENT_BUS.register(watch[0]);
+                    sky.body(id).setMotion(new Vec3d(0, 0, 1500), Vec3d.ZERO);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(watch[0].ticks >= 600, "still flying"))
+                .thenExecute(() -> {
+                    MinecraftForge.EVENT_BUS.unregister(watch[0]);
+                    AxionApi.get().physics().setDimensionSpeedCap(sky.level.dimension(), OptionalDouble.empty());
+                    players.setViewDistance(view);
+                    Settings.reset();
+                    sky.close();
+                    EriniumSpace.LOGGER.info("trajectory, not loaded: {} stops, left the world {} times, {} m/s lost at most",
+                            watch[0].stops, watch[0].left, watch[0].lost);
+                    helper.assertTrue(watch[0].stops > 0, "its chunks were always ready: nothing was tried");
+                    helper.assertTrue(watch[0].lost < 0.01, "a stop took " + watch[0].lost + " m/s from it");
+                })
+                .thenSucceed();
+    }
+
     /** Un engin suivi à chaque tick, après la physique d'AxionEngine. */
     private static final class Watch {
         private final Assembly craft;
@@ -315,6 +373,13 @@ public final class TrajectoryLoadingGameTests {
         private int left;
         /** La plus petite vitesse d'un tick où il avance. */
         private double slowest = Double.MAX_VALUE;
+        /** Ce qui lui est donné de côté à chaque tick, en mètres par seconde. */
+        private double push;
+        private int stops;
+        private boolean stopped;
+        /** Sa vitesse de côté au dernier tick où il avançait, et le plus qu'un arrêt lui en a pris. */
+        private double side;
+        private double lost = Double.NEGATIVE_INFINITY;
 
         Watch(Assembly craft, ServerPlayer pilot) {
             this.craft = craft;
@@ -325,6 +390,9 @@ public final class TrajectoryLoadingGameTests {
         @SubscribeEvent(priority = EventPriority.LOWEST)
         public void tick(TickEvent.ServerTickEvent event) {
             if (event.phase == TickEvent.Phase.START) {
+                if (push > 0) {
+                    craft.massProperties().ifPresent(mass -> craft.applyForce(new Vec3(push * mass.mass() * 20, 0, 0), null));
+                }
                 return;
             }
             // Comme le paquet de regard d'un client : le monde suit la place du passager.
@@ -333,7 +401,15 @@ public final class TrajectoryLoadingGameTests {
             if (last != null && ticks++ > 0) {
                 if (at.distanceTo(last) < 0.05) {
                     still++;
+                    stops += stopped ? 0 : 1;
+                    stopped = true;
                 } else {
+                    double now = craft.linearVelocity().x;
+                    if (stopped) {
+                        lost = Math.max(lost, side - now);
+                        stopped = false;
+                    }
+                    side = now;
                     slowest = Math.min(slowest, craft.linearVelocity().length());
                 }
             }

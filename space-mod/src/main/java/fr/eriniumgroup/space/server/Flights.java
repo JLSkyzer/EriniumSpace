@@ -12,7 +12,6 @@ import fr.eriniumgroup.space.config.SettingPlace;
 import fr.eriniumgroup.space.config.SpaceConfig;
 import fr.eriniumgroup.space.core.Id;
 import fr.eriniumgroup.space.core.Notice;
-import fr.eriniumgroup.space.core.Temporary;
 import fr.eriniumgroup.space.core.bodies.Body;
 import fr.eriniumgroup.space.core.bodies.Universe;
 import fr.eriniumgroup.space.core.coordinates.Pose;
@@ -75,8 +74,6 @@ final class Flights {
     /** Les chunks tenus devant un engin le sont tous les tant de blocs, et pas plus loin que cela. */
     private static final double AHEAD_STEP = 32;
     /** Le temps de vol devant un engin où AxionEngine exige un chunk prêt, sans quoi il le tient sur place (R-649). */
-    @Temporary(until = "AxionEngine D22 (juger le terrain devant un engin à l'échelle de sa dimension)",
-            reason = "its guard counts metres as blocks, so it looks much further than the craft goes")
     private static final double GUARD_SECONDS = 0.1;
     /** Les blocs que cette garde regarde au plus, quelle que soit la vitesse. */
     private static final double GUARD_BLOCKS = 1024;
@@ -738,7 +735,7 @@ final class Flights {
         Vec3d way = course(craft);
         double speed = way.length();
         double length = Math.min(speed * SpaceConfig.PRELOAD_SECONDS.get() / factor, SpaceConfig.PRELOAD_BLOCKS.get())
-                + Math.min(speed * GUARD_SECONDS, GUARD_BLOCKS);
+                + Math.min(speed * GUARD_SECONDS / factor, GUARD_BLOCKS);
         boolean ticking = true;
         for (double along = AHEAD_STEP; along < length + AHEAD_STEP; along += AHEAD_STEP) {
             double reached = Math.min(along, length);

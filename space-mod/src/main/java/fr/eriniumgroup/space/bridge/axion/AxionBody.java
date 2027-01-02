@@ -9,7 +9,6 @@ import dev.axion.api.attach.AttachResult;
 import dev.axion.api.attach.Attachments;
 import dev.axion.api.content.DefinitionDescription;
 import dev.axion.api.physics.DistanceScale;
-import dev.axion.api.vehicle.VehicleControl;
 import fr.eriniumgroup.space.EriniumSpace;
 import fr.eriniumgroup.space.api.vessels.BodyLink;
 import fr.eriniumgroup.space.api.vessels.BodySeat;
@@ -42,7 +41,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
@@ -50,10 +48,6 @@ import org.joml.Quaternionf;
 final class AxionBody implements PilotableBody {
     /** L'espace de noms des données que le moteur range sur l'engin : l'identifiant du véhicule. */
     private static final String MARK = "eriniumspace";
-    /** Sous l'emprise d'un engin sans lecture de contact, ce qui compte comme toucher le sol, en blocs. */
-    private static final double GROUND_REACH = 0.3;
-    /** Ce dont un engin au repos peut s'enfoncer dans le sol sans cesser de le toucher, en blocs. */
-    private static final double GROUND_SKIN = 0.05;
 
     private final Assembly assembly;
     private final Supplier<Pose> pose;
@@ -267,23 +261,10 @@ final class AxionBody implements PilotableBody {
         }
     }
 
-    /**
-     * Le contact avec le sol que le véhicule lit lui-même ; pour tout autre engin (fusée, aéroglisseur qui n'est pas de
-     * type véhicule), une boîte juste sous son emprise qui rencontre un bloc.
-     */
+    /** Le contact lu par AxionEngine, quel que soit le genre de l'engin : véhicule, fusée, caisse. */
     @Override
-    @Temporary(until = "AxionEngine D5 (contact au sol de toute assembly)",
-            reason = "AxionEngine only says if a vehicle is on the ground: the others are read by a box under their footprint")
     public boolean grounded() {
-        Optional<VehicleControl> vehicle = assembly.vehicle();
-        if (vehicle.isPresent()) {
-            return vehicle.get().state().body().onGround();
-        }
-        Entity entity = assembly.entity();
-        AABB footprint = entity.getBoundingBox();
-        AABB below = new AABB(footprint.minX, footprint.minY - GROUND_REACH, footprint.minZ, footprint.maxX,
-                footprint.minY + GROUND_SKIN, footprint.maxZ);
-        return entity.level().getBlockCollisions(null, below).iterator().hasNext();
+        return assembly.touchingGround();
     }
 
     @Override

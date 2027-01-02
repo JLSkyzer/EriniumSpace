@@ -55,8 +55,8 @@ se compensaient en partie :
 1. **à nous** : le chemin fait dans un chunk qui ne « tourne » pas encore n'était pas ajouté à la position dans
    l'univers (`Flights.read`). Corrigé ;
 2. **chez AxionEngine** : reparti, l'engin a la vitesse de l'arrêt moins la poussée d'un tick (0,28 m/s pour une poussée
-   de 0,28). Le moteur lui rend la différence au premier tick reparti (`AxionEnvironments.givenBack`, provisoire,
-   demande D20).
+   de 0,28). Le moteur lui rendait la différence au premier tick reparti (`AxionEnvironments.givenBack`) ; depuis
+   `-293`/`-285`, AxionEngine garde cette poussée (demande D20) et ce provisoire est retiré.
 
 Cinq orbites volées en même temps sur le serveur d'essais, qui multiplie les arrêts (1 000 à 7 000 ticks arrêtés par
 orbite, de 0,18 à 0,9 tour), 1 passage avant, 1 après :
@@ -211,8 +211,8 @@ seul (`flight.holdUnmanned` coupé) coûte bien plus : il reste simulé loin de 
   généré (les chunks de la dimension de vol sont vides).
 - Orbite : serveur d'essais qui ne tient pas 20 ticks/s mais tourne au plus vite, ce qui crée plus d'arrêts de chunks
   qu'en jeu ; aucun vrai client ; rayons de 13 à 56 km, pas plus loin.
-- Un arrêt sans bail ne se provoque pas à la demande : aucun essai ne rejoue à coup sûr la reprise que corrige
-  `givenBack`, seule la mesure longue (`-Pmeasure`) la montre. Avec bail, `TrajectoryLoadingGameTests` le fait.
+- Un arrêt sans bail se provoque dans un essai depuis le 02/01/2027 (`aCraftStoppedByAChunkKeepsItsLastPush`) ; avec bail,
+  `TrajectoryLoadingGameTests` le fait.
 - L'avance de visée (11/24 de tick) suppose 3 sous-pas de 4 itérations : avec d'autres `sim.fixed_dt` ou
   `velocity_iterations`, il faut la régler (`environment.axion.radialLeadTicks`) ; non essayé.
 - Les arrêts sont mesurés à la distance parcourue (moins de 5 % de la visée), pas à ce qu'AxionEngine déclare.

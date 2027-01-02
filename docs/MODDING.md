@@ -611,7 +611,7 @@ the example caps its own at 10 m/s², below its thrust.
 ### Deciding whose path is loaded ahead
 
 A craft that no player drives does not wait for the chunks ahead of it: when one is not ready, it enters it, leaves the
-world until the chunk is ready, and loses the push of that instant. The engine asks AxionEngine to load the path of such
+world until the chunk is ready, and comes back with its speed. The engine asks AxionEngine to load the path of such
 craft in flight (`flight.trajectoryLoading`): they wait at the edge instead, and go on with all their speed. A mod
 decides craft by craft:
 
@@ -1037,8 +1037,7 @@ A pilotable craft goes from a surface to the flight zone and back with its crew,
   craft turns during it. Orientation, the way people standing on it are placed and, for `AtmosphereExit` and entry, the
   spin are taken then.
 - `TakeoffEvent` (cancel it to put the craft back on its last ground place) and `LandingEvent` follow
-  `PilotableBody.grounded`. An AxionEngine craft of any kind reads it (a vehicle by its own contact, any other by a box
-  under its footprint, until AxionEngine says it, see `BESOINS-AXIONENGINE.md` D5); **a body of your own that does not
+  `PilotableBody.grounded`. An AxionEngine craft of any kind reads it from its contacts; **a body of your own that does not
   override `grounded` never takes off nor lands**.
 - **The note of a passage stays until both worlds are saved.** The fleet is written at once, the chunks and players
   only at the next save: after a hard stop in between, the craft may be in only one of the two worlds (the note is erased

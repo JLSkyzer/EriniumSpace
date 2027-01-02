@@ -1392,9 +1392,14 @@ public final class AxionEnvironmentGameTests {
                     .thenWaitUntil(() -> {
                         sky.ready(three.get(0));
                         sky.ready(three.get(1));
-                        helper.assertTrue(world.space.vessels().bodyOf(three.get(2)).isPresent(), "no drone");
-                        three.forEach(one -> helper.assertTrue(sky.origin(one).equals(sky.origin(piloted.get(0))),
-                                "not in the cell of the others yet"));
+                        boolean drone = world.space.vessels().bodyOf(three.get(2)).isPresent();
+                        boolean together = drone && three.stream()
+                                .allMatch(one -> sky.origin(one).equals(sky.origin(piloted.get(0))));
+                        if (!together) {
+                            // Il rejoint la case quand ses chunks y sont prêts : du temps réel, et non des ticks.
+                            Chunks.pace(sky.level);
+                        }
+                        helper.assertTrue(together, drone ? "not in the cell of the others yet" : "no drone");
                     })
                     .thenExecute(world.step(() -> {
                         sky.unforce();

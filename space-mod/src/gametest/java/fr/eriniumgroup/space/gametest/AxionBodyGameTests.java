@@ -89,7 +89,8 @@ public final class AxionBodyGameTests {
                 .thenWaitUntil(site::loaded)
                 .thenExecute(() -> site.land(TestDeclarations.CRAFT))
                 .thenWaitUntil(site::embodied)
-                .thenIdle(20)
+                // Assez pour que la physique ait lu son terrain : un engin posé gardait alors son chunk (D26).
+                .thenIdle(60)
                 .thenExecute(() -> {
                     key[0] = site.body().key().orElseThrow();
                     site.unforce();
@@ -476,17 +477,9 @@ public final class AxionBodyGameTests {
             forced.clear();
         }
 
-        /**
-         * Attend que ces engins soient partis avec leurs chunks ; sinon dit ce qui les retient.
-         *
-         * <p>AxionEngine repose chaque engin à chaque tick, et Minecraft charge alors le chunk où il est : une fois son
-         * terrain lu, un engin que plus rien ne charge ne part donc jamais (D26 de {@code BESOINS-AXIONENGINE.md}).
-         * Un des quatre derniers chunks lus dans le tick n'est pas redemandé : on lit le sien ici, et l'essai a son
-         * propre lot, sans autre engin. À retirer quand D26 est livrée.
-         */
+        /** Attend que ces engins soient partis avec leurs chunks ; sinon dit ce qui les retient. */
         void gone(UUID... crafts) {
             List<Entity> here = Stream.of(crafts).map(level::getEntity).filter(Objects::nonNull).toList();
-            here.forEach(craft -> level.getChunkSource().getChunkNow(craft.chunkPosition().x, craft.chunkPosition().z));
             helper.assertTrue(here.isEmpty(), "still loaded: " + here.stream()
                     .map(craft -> Chunks.retained(level, craft.chunkPosition())).toList());
         }

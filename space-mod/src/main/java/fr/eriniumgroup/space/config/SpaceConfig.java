@@ -565,9 +565,8 @@ public final class SpaceConfig {
         NEARBY_RADIUS = global(builder.comment("Blocks around a craft within which a player keeps it flying.")
                 .defineInRange("nearbyRadius", 256d, 0, 1e6));
         PRELOAD_SECONDS = global(builder.comment("Seconds of its way ahead of a flying craft whose chunks are asked for in",
-                "advance. A craft that enters chunks not ready yet stops until they are. A tenth of a second of its",
-                "speed, counted in blocks, always comes on top, even with 0: AxionEngine wants these chunks ready",
-                "before it lets a craft go on.")
+                "advance. A craft that enters chunks not ready yet stops until they are. A tenth of a second more",
+                "always comes on top, even with 0: AxionEngine wants these chunks ready before it lets a craft go on.")
                 .defineInRange("preloadSeconds", 2d, 0, 3600));
         PRELOAD_BLOCKS = global(builder.comment("Blocks of its way asked for in advance at most, whatever preloadSeconds",
                 "says; the tenth of a second is not counted. More costs chunks: memory and time.")

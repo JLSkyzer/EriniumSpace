@@ -71,6 +71,10 @@ Le pont lit maintenant, pour ceux-là, une boîte de 0,3 bloc sous l'emprise de 
 essayé avec une caisse d'exemple (`aCraftThatIsNotAVehicleTakesOffAndLands`). Ni le contact avec une autre assembly ni un
 sol en mouvement n'y sont lus. À remplacer par la lecture d'AxionEngine dès qu'elle existe.
 
+**D5 : livrée.** `Assembly.touchingGround()`, épinglée le 02/01/2027 (`axion-api` `1.0.0-20270101.220813-293`, mod
+`-285`). Le pont la lit pour tout engin ; la boîte sous l'emprise est retirée. Essayée avec la caisse d'exemple, posée sur
+des blocs (`aCraftThatIsNotAVehicleTakesOffAndLands`). Posée sur une autre assembly : pas essayé chez nous.
+
 **D4 : livrée.** Commit `eee84441` d'AxionEngine, dans les instantanés du 18/12 à 06 h 13 (`axion-api`
 `1.0.0-20261218.051325-242`, mod `-235`), épinglés ici. Lu dans son code : `removed` se dit au rappel de retrait de
 l'entité (donc au déchargement d'un tronçon, `UNLOADED`), à la fermeture d'un monde (`LevelEvent.Unload`, `UNLOADED`) et
@@ -96,7 +100,7 @@ retiré fait lâcher le corps (`aClosedWorldIsNotAWreck`) ; le lien et l'état r
 | **N3** | Une version stable et datée de `axion-api` | publication en `releases`, surfaces sorties de `@Experimental` | instantanés seulement |
 | **N4** | Voler au-dessus de la hauteur de construction | un véhicule habité entre dans un monde très haut et descend | CAP-112 d’AxionEngine le prévoit ; non essayé |
 | **S11** | Coût et étalement d'un transfert | dire le fil, le coût, ce qui peut se répartir sur plusieurs ticks | fils documentés ; transfert inexistant |
-| **D5** | Savoir si une assembly touche le sol, quelle que soit sa définition | une lecture de contact au sol sur `Assembly` (ex. `Assembly.groundContact()` : vrai si un de ses corps repose sur un bloc ou une autre assembly), pas seulement pour le genre `vehicle` | `Assembly.vehicle()` est vide hors du genre `vehicle`, donc `BodyView.onGround()` aussi ; les `ContactListener` ne disent que les impacts au-dessus d'un seuil, pas un contact au repos. Provisoire chez nous : une boîte sous l'emprise de l'entité (`AxionBody.grounded`) |
+| **D5** (livrée, voir plus haut) | Savoir si une assembly touche le sol, quelle que soit sa définition | une lecture de contact au sol sur `Assembly` (ex. `Assembly.groundContact()` : vrai si un de ses corps repose sur un bloc ou une autre assembly), pas seulement pour le genre `vehicle` | `Assembly.vehicle()` est vide hors du genre `vehicle`, donc `BodyView.onGround()` aussi ; les `ContactListener` ne disent que les impacts au-dessus d'un seuil, pas un contact au repos. Provisoire chez nous : une boîte sous l'emprise de l'entité (`AxionBody.grounded`) |
 | **D6** | Dire ce que fait l'écouteur d'attaches, et qui le fait | sur `AttachmentListener` : un signal « rétablie » quand une attache d'avant est relue après un rechargement ou un redémarrage (aujourd'hui aucun écouteur n'est appelé, ni pour elle ni pour une attache suspendue dont l'autre bout n'est pas chargé) ; le joueur dont le geste attache ou détache, passé à `allow`, `attached` et `detached` (aujourd'hui seulement dans `InteractionListener.allow`, avant le geste et sans lien avec l'attache qui en sort) ; un `allow` à la détache, pour que le moteur la juge comme l'attache | Provisoire chez nous : les amarrages sont relus tous les `vessels.linkWatchTicks` ticks et ce qui apparaît est dit rétabli (`VesselServiceImpl.watchLinks`) ; le joueur est retenu depuis `InteractionListener.allow` pour le tick du geste ; un geste de détache n'est jugé que sur le droit de commander, `VesselUndockEvent` n'est pas publié pour lui |
 | **D8** (livrée le 25/12) | Libérer ce que le moteur retient d'un monde fermé | à la fermeture d'un monde (`LevelEvent.Unload`, au moment où `removed(UNLOADED)` est dit), `BodyLedger.bodies` (et tout autre registre par monde) lâche les `AxionEntity` de ce monde, pour que le `ServerLevel` fermé puisse être ramassé | constaté le 24/12 : un monde créé en jeu, où un engin d'exemple a volé puis qui est fermé, reste retenu par `AssemblyRuntime.ledger.bodies` après 20 s de ramasse-miettes. Chez nous : un monde qui a hébergé un engin ne se libère pas tant qu'AxionEngine ne le lâche pas ; les mondes sans engin se libèrent | **Livrée côté AxionEngine** (ADR-226, commit 1ecadc0e) : à `LevelEvent.Unload`, `AssemblyRuntime.levelClosed` lâche les corps, `BodyLedger`, `LoadQueue` et `AttachmentRuntime` du monde, `AssemblyIndex.onLevelUnload` et `CarrySupports.closed` l'oublient aussi. **Mesuré chez nous le 25/12 sur l'instantané `20261225.130226` (api -253, mod -246), engin dedans** (`DimensionGameTests.aWorldClosedWithACraftInsideIsCollectedAndReopensWithIt` et `aWorldWhereACraftFlewIsCollectedOnceUnloaded`, qui échouent si le monde est retenu plus de 20 s) : monde fermé avec l'engin dedans ramassé 978 ms après la fermeture au premier lancement (460, 337 puis 325 ms ensuite, dont deux passes complètes) ; monde où un engin a volé, déchargé par `DimensionService.unload`, ramassé 89 ms après (119 et 115 ms en passe complète) ; rouvert, l'engin retrouvé à 0,0 bloc d'où il était. AxionEngine annonce 127–157 ms ; nos chiffres sont des mesures, pas des seuils, et dépendent de la charge de la machine.
 | **D9** | Dire quand une entité posée sur une assembly cesse d'être portée, et ne pas la lâcher quand elle n'a pas bougé sur son support | une règle écrite du support (`CarrySupports`) : une entité posée sur un corps portant, que le portage déplace de ce que le corps a bougé, reste dans `Assembly.carried()` tant que sa place sur le corps ne change pas, quelle que soit la vitesse du corps ; ou, si une vitesse limite existe, la dire (réglage et documentation) et la publier sur `Assembly` | **Régression constatée le 25/12** entre l'instantané `20261218.051325` (api -242, mod -235) et ceux du 25/12 (`085029` -252/-245 et `130226` -253/-246). Cas reproductible, sans notre code de passage : un engin d'exemple (`axion:example/buggy`) posé, un `ArmorStand` debout dessus ; `Assembly.teleport(transform à 510 m, reset = true)` (l'entité est téléportée de même avec `teleportTo` à la même place relative), puis `Assembly.carried()` relu à chaque fin de tick. **18/12 :** l'entité est dans `carried()` à chaque tick (`onGround` vrai), pendant les 44 ticks où l'engin retombe en chute libre (−0,49 m/s de plus à chaque tick, la vitesse imposée au tick de la téléportation étant remise à zéro par elle). **25/12 :** dans le même cas, `carried()` oscille entre 1 et 0 puis la lâche pour de bon vers le 19ᵉ tick (`onGround` faux, l'entité tombe seule) ; et quand l'engin reçoit 30 m/s vers le haut au tick suivant la téléportation, elle est perdue dès le 4ᵉ tick (cas mesuré le 25/12 seulement, non rejoué sur le 18/12). Nous : l'essai `PassageGameTests.climbingOutArrivesFlyingWithTheSameCrewAndState` (qui lisait `carried()` au moment d'un passage) tombait (« the one standing on it was left »). Nous n'avons pas trouvé d'alternative propre de notre côté : sans `carried()`, rien ne dit qui est debout sur un engin. **Corrigée par AxionEngine (CI verte sur 1a0bcc09), vérifiée chez nous le 26/12 sur l'instantané `20261226.065507` (api -255, mod -248) : `PassageGameTests.climbingOutArrivesFlyingWithTheSameCrewAndState`, rétabli en entier (l'engin monte à 30 m/s, plus de `hold`), passe 5 fois sur 5.** (Ce qui suit est l'état avant correction.) Notre essai tenait alors l'engin immobile en altitude (`hold`) avant le passage. Piste lue (non confirmée) : le support ne naît que d'une chute arrêtée sur une surface qu'on marche (`AssemblyCollision.compute`) et `AxionEntity.arrive`/`AssemblyRuntime.moves` appellent `releaseCarried()` à chaque téléportation ; une entité qui n'est plus reposée par sa propre chute au tick suivant perd son support |
@@ -239,6 +243,27 @@ véhicule conduit est déjà chargé. Le moteur attend maintenant toute la cours
   précision autour d'elle (hauteurs arrondies à 1/4096 de bloc). Correctif écrit, pas testé. Rien de tel vu chez nous, qui n'avons
   aucun essai de rupture avant le lot 5.
 
+**D20, D22 et D26 : reçues le 02/01/2027** (`axion-api` `1.0.0-20270101.220813-293`, mod `-285`).
+
+- **D20.** Le provisoire `givenBack` est retiré. Un engin sans bail, poussé de côté et arrêté par un chunk pas prêt, repart
+  avec la poussée de ce tick (`aCraftStoppedByAChunkKeepsItsLastPush`).
+- **D22.** La conversion provisoire est retirée : la course demandée est donnée en mètres par seconde à l'échelle de la
+  dimension (`TrajectoryLoadingGameTests`).
+- **D26.** L'essai qui l'avait montré ne contourne plus rien : un engin dont les chunks sont relâchés longtemps après son
+  apparition part avec eux (`AxionBodyGameTests`, attente `Site.gone`).
+
+**Demandes nées du lot 5 (02/01/2027)**
+
+| n° | Besoin | Forme attendue | État constaté |
+|---|---|---|---|
+| **D24** | Est-il possible de donner la santé des pièces d'un engin **à son apparition** (dans `Launch`, par exemple), pour qu'un véhicule abîmé pendant qu'il n'existait dans aucun monde n'apparaisse pas intact un instant ? | au choix d'AxionEngine : une santé par pièce dans `Launch`, ou un `setPartHealth` qui s'applique avant le premier pas | `Launch` porte place, vitesse et lâcher, pas la santé ; `setPartHealth` part au tick suivant. Chez nous, un engin abîmé apparaît entier, puis reçoit sa santé |
+| **D25** | Est-il possible qu'un `DamageListener` déclare son propre seuil pour `heavyDamage`, comme `ContactListener.minimumImpulse()`, au lieu du seul `damage.log_threshold_energy` du serveur ? | un seuil par écouteur, le réglage du serveur restant le défaut | un seul seuil pour tous, réglé par le serveur ; nous n'écoutons donc pas `heavyDamage` et relisons la santé des pièces (`damage.axion.sampleTicks`) |
+| **D27** | Est-il possible qu'un `setPartHealth` s'applique **avant** les impacts demandés au même tick ? | l'ordre des demandes, ou la santé posée d'abord | il part après eux et les efface : un engin réparé au tick où il est touché ne garde pas le coup. Chez nous, la santé n'est pas reposée au tick d'un choc donné par le moteur ; les autres chocs du même tick sont perdus |
+
+**Rappel de S8 (CAP-115), prévu à M13.** Est-il possible, avant M13, qu'un engin bute sur une forme simple posée par un mod
+(boule, capsule, boîte), sans blocs ni assembly ? Nos astéroïdes et nos débris ont une forme connue du moteur, et un engin
+les traverse encore.
+
 Restent aussi sans effet sur les joueurs les zones de gravité d'AxionEngine : le moteur applique les siennes lui-même,
 rien n'est demandé pour lui.
 
@@ -262,7 +287,7 @@ qui est contournable chez nous l'est.
 | D13 plafond de zones réglable ; zone attachée à une assembly | petit pour le plafond ; zone attachée à M13 |
 | D14 réveil des assemblies quand leur gravité change | petit, mais à M13, pas avant |
 | D15 un champ d'environnement sans effacer les autres mods | M13 (modèle « par cause ») |
-| D5 contact au sol sur toute assembly | M6 |
+| D5 contact au sol sur toute assembly | M6, livrée (`touchingGround`) |
 | D6 signaux des attaches | M6 |
 
 ## Réponse d'AxionEngine (17/12/2026)

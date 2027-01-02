@@ -78,8 +78,6 @@ final class AxionEnvironments {
     private static final double WEIGHTLESS = 0.01;
     /** La durée d'un tick de la physique, en secondes. */
     private static final double TICK_SECONDS = 0.05;
-    /** Sous cette vitesse (m/s), un engin qui n'avance pas est posé : rien à lui rendre quand il repart. */
-    private static final double MOVING = 1;
 
     /** Le vent le plus fort qu'AxionEngine accepte, en m/s. */
     private static final double MAX_WIND = 1.0e4;
@@ -117,10 +115,6 @@ final class AxionEnvironments {
             @Nullable EnvironmentPush.Radial pull) {
     }
 
-    /** Où un engin tiré vers un astre se trouvait à ce tick ; {@code stopped} : sa vitesse s'il est arrêté, sinon nul. */
-    private record Place(int tick, Vec3d at, @Nullable Vec3d stopped) {
-    }
-
     private final SpaceServer space;
     private final AtmosphereBrake brake;
     /** Ce que chaque monde a reçu ; absent : rien, il n'est alors pas touché. */
@@ -133,8 +127,6 @@ final class AxionEnvironments {
     private final Map<UUID, Radial> radial = new HashMap<>();
     /** La pesanteur locale de chaque engin d'AxionEngine, quand le réglage la demande. */
     private final Map<UUID, Local> local = new HashMap<>();
-    /** Où chaque engin tiré vers un astre était au dernier tick, pour voir ses arrêts. */
-    private final Map<UUID, Place> places = new HashMap<>();
     /** Les règles de mods dont la panne a été dite. */
     private final Set<Id> failedRules = new HashSet<>();
     private long pullNanos;
@@ -161,7 +153,6 @@ final class AxionEnvironments {
         long before = System.nanoTime();
         pull(ticks);
         local(ticks);
-        places.values().removeIf(place -> place.tick() != ticks);
         pullNanos += System.nanoTime() - before;
         pullTicks++;
     }
@@ -619,36 +610,6 @@ final class AxionEnvironments {
         radial.keySet().retainAll(seen);
     }
 
-    /**
-     * {@return l'accélération d'un tick qui rend à un engin reparti ce qu'un arrêt lui a pris, ou zéro} Devant un chunk
-     * pas prêt, AxionEngine arrête un engin qui a de la vitesse ; reparti, il lui manque de la pesanteur (mesuré : un pas
-     * sur la vitesse de l'arrêt, et le pas de la reprise), et son orbite changerait de forme à chaque arrêt. Un engin dont
-     * la course est chargée ({@code flight.trajectoryLoading}) n'en a pas besoin : tenu, il garde sa vitesse entière.
-     *
-     * @param gravity l'accélération de l'astre sur lui à ce tick
-     */
-    @Temporary(until = "AxionEngine D20 (un engin arrêté par un chunk repart avec sa vitesse)",
-            reason = "the speed a stop takes from a craft is given back as a push of one tick")
-    private Vec3d givenBack(UUID vessel, PilotableBody body, Vec3d gravity, int ticks) {
-        Vec3d at = body.location().position();
-        Vec3d velocity = body.velocity();
-        Place before = places.get(vessel);
-        Vec3d stopped = before == null || before.tick() != ticks - 1 ? null : before.stopped();
-        if (before != null && before.tick() == ticks - 1 && at.minus(before.at()).length() < 1e-9
-                && velocity.length() >= MOVING) {
-            places.put(vessel, new Place(ticks, at, stopped == null ? velocity : stopped));
-            return Vec3d.ZERO;
-        }
-        places.put(vessel, new Place(ticks, at, null));
-        if (stopped == null) {
-            return Vec3d.ZERO;
-        }
-        // La vitesse qu'un seul pas de vol aurait donnée depuis l'arrêt.
-        Vec3d missing = stopped.plus(gravity.scale(TICK_SECONDS)).minus(velocity);
-        // Au-delà de quelques pas de pesanteur, c'est autre chose qui a changé sa vitesse : un choc, un mod.
-        return missing.length() <= 3 * gravity.length() * TICK_SECONDS ? missing.scale(1 / TICK_SECONDS) : Vec3d.ZERO;
-    }
-
     private void pull(UUID vessel, Id dimension, int ticks, Set<UUID> seen, Set<UUID> pulled) {
         PilotableBody body = space.vessels().pilotable(vessel).orElse(null);
         // Le moins cher d'abord : un corps qui n'est pas un engin d'AxionEngine, ou que rien ne peut bouger, ne coûte rien.
@@ -665,8 +626,7 @@ final class AxionEnvironments {
                 : aim(vessel, known.attraction(), body.velocity());
         radial.put(vessel, new Radial(known.computed(), dimension, known.attraction(), pull));
         if (pull != null) {
-            Vec3d back = givenBack(vessel, body, pull.acceleration(), ticks);
-            AxionBridge.pull(body, pull.acceleration().plus(back), pulled);
+            AxionBridge.pull(body, pull.acceleration(), pulled);
         }
     }
 
@@ -761,7 +721,7 @@ final class AxionEnvironments {
                         local.put(craft.id(), known);
                     }
                     seen.add(craft.id());
-                    Vec3d push = known.attraction() == null ? known.push() : aimed(craft.vessel(), known, ticks);
+                    Vec3d push = known.attraction() == null ? known.push() : aimed(craft.vessel(), known);
                     if (push != null) {
                         AxionBridge.push(craft.id(), push);
                     }
@@ -773,15 +733,10 @@ final class AxionEnvironments {
 
     /** {@return ce qu'il faut ajouter à un véhicule tiré vers un astre, à ce tick, ou {@code null}} */
     @Nullable
-    private Vec3d aimed(UUID vessel, Local known, int ticks) {
+    private Vec3d aimed(UUID vessel, Local known) {
         PilotableBody body = space.vessels().pilotable(vessel).orElse(null);
         EnvironmentPush.Radial now = body == null ? null : aim(vessel, known.attraction(), body.velocity());
-        if (now == null) {
-            return null;
-        }
-        Vec3d back = givenBack(vessel, body, now.acceleration(), ticks);
-        Vec3d push = difference(now.acceleration(), known.axion());
-        return push == null ? (back.length() > 0 ? back : null) : push.plus(back);
+        return now == null ? null : difference(now.acceleration(), known.axion());
     }
 
     /** {@return ce qui manque à AxionEngine pour appliquer {@code target}, ou {@code null} si presque rien} */

@@ -614,7 +614,7 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   (réglages d'essai relus par Forge, tenus en mémoire maintenant), `anEntryFollowsWhatTheBodyWritesAndWhatAModDecides`
   (arrivée dans une montagne selon la graine, relevée à 300 dans les données d'essai) et les trois « still loaded »
   (engin qui recharge son propre chunk, demande D26, attente `Site.gone`). Causes et preuves dans `lessons.md`.
-- [ ] À retirer quand AxionEngine livre D26 : la lecture du chunk dans `Site.gone` (`AxionBodyGameTests`).
+- [x] D26 reçue (`-293`/`-285`, 02/01/2027) : la lecture du chunk dans `Site.gone` (`AxionBodyGameTests`) est retirée.
 - [ ] Le mod d'exemple arrive aussi à 100 dans l'Overworld : dans un monde où une montagne dépasse, l'engin apparaît dans
   la roche. Attend le choix 70.
 - Restes à nous, dits dans l'audit : format d'un plan (un tableau Java : 2^31 places, 65 536 états), lots 5 à 10.
@@ -631,8 +631,8 @@ Rien n'a été vu sur un vrai client. **Non vu** :
   (`AxionEnvironments.givenBack`, provisoire, demande D20). Mesure : cinq orbites, un passage avant, un après.
 - [x] Vitesse 350 à 2000 m/s, client à bord, skiff sans régulateur.
 - [x] Passes complètes (667, 667, 6, 43 ; build et `listTemporary` : 7).
-- [ ] Aucun essai ne provoque à coup sûr l'arrêt d'un engin **sans bail** : sa reprise n'est vue que par la mesure longue
-  (`-Pmeasure=0,0.4583333,0.15,OFF`).
+- [x] L'arrêt d'un engin **sans bail** et sa reprise ont leur essai depuis le 02/01/2027
+  (`aCraftStoppedByAChunkKeepsItsLastPush`) ; avant, seule la mesure longue les montrait.
 
 # Film « Orbite » (30/12, `tools/film-orbite.cmd`)
 
@@ -654,8 +654,7 @@ Rien n'a été vu sur un vrai client. **Non vu** :
 - [x] Un engin tenu disait une vitesse presque nulle, et son chunk n'était plus demandé (`Flights.course`).
 - [x] Passes complètes (31/12) : 681, 681 sans AxionEngine, 6 seul, 44 pour l'exemple ; build et `listTemporary` : 8
   (D22 en plus).
-- [ ] `givenBack` reste provisoire : il sert encore aux engins sans bail (réglage coupé, `world.trajectory.allow_api` à
-  faux, choix d'un mod).
-- [ ] La marge de 0,1 s compte des mètres comme des blocs, comme la garde d'AxionEngine : à retirer avec D22.
+- [x] `givenBack` retiré le 02/01/2027 : AxionEngine (`-293`/`-285`) garde la poussée du tick de l'arrêt (D20).
+- [x] La marge de 0,1 s ne compte plus des mètres comme des blocs : D22 reçue avec la même version.
 - [ ] Non mesuré : plusieurs engins sans conducteur en même temps, un serveur dédié, un monde plein. Un engin passé
   d'un coup à 2000 m/s attend encore ses chunks (64 ticks dans un passage).
