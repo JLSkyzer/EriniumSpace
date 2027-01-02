@@ -191,6 +191,8 @@ if (filmScenario) {
         doLast {
             def dir = project.file('run/film')
             delete new File(dir, 'saves/film'), new File(dir, 'frames'), new File(dir, 'done.txt')
+            // Et des réglages d'AxionEngine de la version jouée : il ne les écrit que s'ils manquent.
+            delete fileTree(new File(dir, 'config')) { include 'axion-*.toml' }
             dir.mkdirs()
             new File(dir, 'options.txt').text =
                     'onboardAccessibility:false\npauseOnLostFocus:false\nsoundCategory_master:0.0\nlang:fr_fr\n'
