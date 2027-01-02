@@ -81,6 +81,8 @@ final class Flights {
     private static final double DROPPED = 0.05;
     /** Les ticks laissés à un engin tenu pour repartir une fois sa course prête ; au-delà, il s'est vraiment arrêté. */
     private static final int REST_TICKS = 20;
+    /** Les ticks laissés à un corps revenu avec son chunk pour dire sa vitesse. */
+    private static final int BACK_TICKS = 2;
     /** Le temps au plus qu'on attend les chunks d'une arrivée avant d'y déplacer un engin quand même. */
     private static final int PRELOAD_TICKS = 100;
     /** La marge en hauteur au moins qu'une dimension de vol laisse sous ses cases : le plancher du réglage. */
@@ -509,8 +511,11 @@ final class Flights {
                         limit = FlightMath.stepLimit(maxStep, Math.max(velocity.isFinite() ? velocity.length() : 0,
                                 state.velocity().length()), factor);
                         craft.offset = FlightMath.advance(state.offset(), known.last, now.position(), factor, limit);
-                        // Au tick qui suit un saut, AxionEngine dit encore zéro.
-                        if (velocity.isFinite() && ticks - known.jumped > 1 && !known.stalled) {
+                        // Au tick qui suit un saut, AxionEngine dit encore zéro. Dans un chunk pas encore éveillé,
+                        // l'engin avance et prend de la vitesse : elle compte, tant qu'il en dit une.
+                        boolean told = craft.ticking ? ticks - known.jumped > 1 && !known.stalled
+                                : velocity.length() >= AT_REST && !now.position().equals(known.last);
+                        if (velocity.isFinite() && told) {
                             craft.velocity = velocity;
                         }
                     }
@@ -831,14 +836,21 @@ final class Flights {
         });
     }
 
-    /** Après des chunks arrêtés, un engin qui reste à l'arrêt reprend sa vitesse. */
+    /**
+     * Après des chunks arrêtés, un engin qui reste à l'arrêt reprend sa vitesse. Revenu avec son chunk, il dit encore zéro
+     * alors que ce qui le simule lui rend la sienne, plus juste que celle qu'on a notée : on lui en laisse le temps.
+     */
     private void resume(Craft craft) {
         Seen known = seen.get(craft.id());
         if (known == null || !known.stalled || Boolean.TRUE.equals(known.held)) {
             return;
         }
-        known.stalled = false;
         PilotableBody body = Objects.requireNonNull(craft.body);
+        if (ticks - known.jumped <= BACK_TICKS && craft.velocity.length() >= AT_REST
+                && ModCalls.ask("body of vessel " + craft.id(), Vec3d.ZERO, body::velocity).length() < AT_REST) {
+            return;
+        }
+        known.stalled = false;
         SpaceServer.guard("resuming vessel " + craft.id(), () -> {
             if (craft.velocity.length() >= AT_REST && body.velocity().length() < AT_REST) {
                 body.setMotion(craft.velocity, Vec3d.ZERO);

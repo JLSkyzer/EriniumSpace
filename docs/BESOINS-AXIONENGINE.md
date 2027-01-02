@@ -246,7 +246,9 @@ véhicule conduit est déjà chargé. Le moteur attend maintenant toute la cours
 **D20, D22 et D26 : reçues le 02/01/2027** (`axion-api` `1.0.0-20270101.220813-293`, mod `-285`).
 
 - **D20.** Le provisoire `givenBack` est retiré. Un engin sans bail, poussé de côté et arrêté par un chunk pas prêt, repart
-  avec la poussée de ce tick (`aCraftStoppedByAChunkKeepsItsLastPush`).
+  avec la poussée de ce tick (`aCraftStoppedByAChunkKeepsItsLastPush` : 19 arrêts, 0,00006 m/s d'écart au pire). Un engin
+  parti avec son chunk dit maintenant une vitesse nulle, et non plus la dernière : le moteur la prenait pour un arrêt et
+  écrasait celle qu'AxionEngine rend, ce qui est corrigé chez nous (`Flights.resume`).
 - **D22.** La conversion provisoire est retirée : la course demandée est donnée en mètres par seconde à l'échelle de la
   dimension (`TrajectoryLoadingGameTests`).
 - **D26.** L'essai qui l'avait montré ne contourne plus rien : un engin dont les chunks sont relâchés longtemps après son

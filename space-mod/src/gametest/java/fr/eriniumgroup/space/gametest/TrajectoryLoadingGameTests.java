@@ -377,8 +377,12 @@ public final class TrajectoryLoadingGameTests {
         private double push;
         private int stops;
         private boolean stopped;
-        /** Sa vitesse de côté au dernier tick où il avançait, et le plus qu'un arrêt lui en a pris. */
-        private double side;
+        /** Sa vitesse de côté à la dernière lecture, {@code NaN} avant la première. */
+        private double side = Double.NaN;
+        /** Ce qui lui est donné à ce tick, et ce qu'il a reçu depuis cette lecture aux ticks où il a avancé. */
+        private double asked;
+        private double given;
+        /** Le plus grand écart à ce qu'il devait avoir, d'une lecture à l'autre. */
         private double lost = Double.NEGATIVE_INFINITY;
 
         Watch(Assembly craft, ServerPlayer pilot) {
@@ -390,8 +394,12 @@ public final class TrajectoryLoadingGameTests {
         @SubscribeEvent(priority = EventPriority.LOWEST)
         public void tick(TickEvent.ServerTickEvent event) {
             if (event.phase == TickEvent.Phase.START) {
+                asked = 0;
                 if (push > 0) {
-                    craft.massProperties().ifPresent(mass -> craft.applyForce(new Vec3(push * mass.mass() * 20, 0, 0), null));
+                    craft.massProperties().ifPresent(mass -> {
+                        craft.applyForce(new Vec3(push * mass.mass() * 20, 0, 0), null);
+                        asked = push;
+                    });
                 }
                 return;
             }
@@ -404,13 +412,18 @@ public final class TrajectoryLoadingGameTests {
                     stops += stopped ? 0 : 1;
                     stopped = true;
                 } else {
-                    double now = craft.linearVelocity().x;
-                    if (stopped) {
-                        lost = Math.max(lost, side - now);
-                        stopped = false;
+                    stopped = false;
+                    given += asked;
+                    Vec3 now = craft.linearVelocity();
+                    // Le tick où il sort du monde avec son chunk, et celui où il y revient, il avance mais dit zéro.
+                    if (now.length() > 0) {
+                        if (!Double.isNaN(side)) {
+                            lost = Math.max(lost, Math.abs(side + given - now.x));
+                        }
+                        side = now.x;
+                        given = 0;
+                        slowest = Math.min(slowest, now.length());
                     }
-                    side = now;
-                    slowest = Math.min(slowest, craft.linearVelocity().length());
                 }
             }
             last = at;
