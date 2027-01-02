@@ -59,6 +59,8 @@ ext.freshGameTestWorld = { Task task, File world ->
         refuseIfPlayed(world)
         // Un monde gardé d'une passe à l'autre accumule parcelles et lieux, et les essais finissent par en dépendre.
         task.project.delete world
+        // AxionEngine n'écrit ses réglages qu'une fois : ceux d'une ancienne version resteraient, à la place des siens d'origine.
+        task.project.delete task.project.fileTree(new File(world.parentFile, 'config')) { include 'axion-*.toml' }
     }
 }
 
