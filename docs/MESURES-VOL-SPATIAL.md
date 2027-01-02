@@ -1,6 +1,8 @@
 # Mesures du vol spatial : orbite et grande vitesse
 
-Mesuré le 30/12. AxionEngine épinglé : API `1.0.0-…-263`, mod `…-256`. Rien n'a été changé dans AxionEngine.
+Mesuré le 30/12/2026. AxionEngine épinglé : API `1.0.0-…-263`, mod `…-256`. Rien n'a été changé dans AxionEngine.
+Refait le 02/01/2027 avec l'API `-293` et le mod `-285`, **seulement** pour l'engin sans conducteur du § 3 ; tout le reste
+date du 30/12 et de l'ancienne version.
 
 ## Machine et réglages
 
@@ -175,6 +177,38 @@ par tick de `BESOINS-AXIONENGINE.md`.
 Avec le bail, les arrêts ne disparaissent pas quand le monde ne suit pas : ils deviennent des attentes, à vitesse gardée.
 À 20 ticks/s, il n'y a plus d'arrêt en croisière avec ou sans bail.
 
+#### Refait le 02/01/2027, AxionEngine `-293`/`-285`
+
+Même essai, 1 passage, seul sur la machine, serveur d'essais à `-Xmx8G`, réglages d'AxionEngine d'origine. Ceux du 30/12
+étaient des réglages plus anciens, restés dans le dossier d'essai (64 chunks tenus par engin au lieu de 192) : les deux
+tableaux ne diffèrent donc pas que par la version, et ne se comparent pas chiffre à chiffre.
+
+| Vol | Bail | Arrêts (ticks arrêtés) | Sorties du monde | Tick p50 / p95 (ms) | Tick max (ms) | Chunks chargés, au plus | Chunks de course tenus, au plus |
+|---|---|---|---|---|---|---|---|
+| 1500 m/s, serveur sans pause, 800 ticks | non | 26 (444) | 26 | 5,2 / 49 | 333 | 1 612 | 0 |
+| 1500 m/s, serveur sans pause, 800 ticks | oui | 16 (615) | **0** | 3,3 / 9,9 | 34 | 1 831 | 54 |
+| 270 m/s à 20 ticks/s, 3 minutes | non | 0 | 0 | 6,6 / 50 | 1 307 | 2 950 | 0 |
+| 270 m/s à 20 ticks/s, 3 minutes | oui | 0 | 0 | 7,7 / 49 | 2 435 | 4 921 | 146 |
+| 2000 m/s à 20 ticks/s, 20 s | non | 0 | 0 | 16,2 / 53 | 716 | 3 128 | 0 |
+| 2000 m/s à 20 ticks/s, 20 s | oui | 1 (2, au lancement) | 0 | 14,8 / 68 | 105 | 3 903 | 155 |
+| 2000 m/s à 20 ticks/s, 20 s, rien demandé au-delà de la garde | oui | 0 | 0 | 27,1 / 75 | 117 | 4 698 | 192 |
+| Vide, 270 m/s à 20 ticks/s, 20 s | oui | 0 | 0 | 4,7 / 23 | 47 | 1 277 | 19 |
+
+La conclusion du 30/12 tient : avec bail, l'engin ne quitte plus le monde, et à 20 ticks/s il n'y a pas d'arrêt en
+croisière. Les ticks sont plus longs dans tous les cas, avec ou sans bail ; la cause n'a pas été cherchée, ni celle des
+ticks isolés de plus d'une seconde des vols de 3 minutes. Le dernier cas (rien demandé au-delà de la garde) atteint le
+plafond d'AxionEngine, `chunks_per_vehicle` 192.
+
+**Défaut trouvé par cette mesure, chez nous.** À 1500 m/s sans bail, l'engin finit à 147,5 m/s de côté pour 177,5 donnés : à
+chaque arrêt, il repart avec une vitesse vieille de quelques ticks. Le moteur cesse de noter la vitesse d'un engin dès que
+son chunk ne tourne plus, alors qu'il avance et accélère encore ; puis, quand l'engin revient avec son chunk, il dit zéro un
+instant et `Flights.resume` lui rend cette vieille vitesse. Relevé dans un essai : 5,0 m/s perdus au pire pour une poussée de
+0,5 m/s par tick. Il faut pour cela que l'engin quitte le monde : avec bail, aucune sortie n'a été relevée.
+
+Corrigé le jour même : la vitesse est notée tant que l'engin avance, et un engin revenu a deux ticks pour dire la sienne
+avant qu'on la lui rende. Même essai (`aCraftStoppedByAChunkKeepsItsLastPush`), 19 arrêts : 0,00006 m/s d'écart au pire.
+Le tableau ci-dessus date d'avant cette correction et n'a pas été refait.
+
 ### Cinq orbites, avec et sans bail
 
 `-Pmeasure=0,0.4583333,0.15,OFF` ou `UNDRIVEN`, 1 passage de chaque, les cinq engins en même temps, de 0,18 à 0,9 tour.
@@ -197,13 +231,16 @@ pour les cinq engins, stables.
 L'essai `anOrbitWithoutThrustKeepsItsShape`, un tour entier, passe avec le réglage d'origine : −0,5 m (ronde 13 km,
 excentricité 0,00007) et −0,8 m (17 à 21 km, 0,105255 pour 0,105263 attendue).
 
-**Ce que coûte le bail.** Au plus 64 chunks tenus par engin par AxionEngine, et leurs voisins : de 300 à 900 chunks
+**Ce que coûte le bail** (mesures du 30/12, où AxionEngine tenait au plus 64 chunks par engin ; son réglage d'origine est
+maintenant de 192, et 768 par dimension). Ces chunks et leurs voisins : de 300 à 900 chunks
 chargés de plus pour un engin avec un passager, sans différence de durée de tick mesurable. Un engin **vide** qui vole
 seul (`flight.holdUnmanned` coupé) coûte bien plus : il reste simulé loin de tout joueur, 961 chunks → 2 600, tick p50
 2,0 → 7,0 ms, p95 3,2 → 25 ms. Par défaut, le moteur retient un engin sans personne et ne demande rien pour lui.
 
 ## Limites de ces mesures
 
+- Pas refait sur `-293`/`-285` : les orbites (§ 1, et les cinq orbites du § 3), l'engin piloté avec un vrai client (§ 2 et
+  § 3). Leurs chiffres valent pour `-263`/`-256`.
 - Coût du bail : un seul engin à la fois ; plusieurs engins sans conducteur en vol en même temps n'ont pas été chronométrés.
 - Une seule machine, un seul joueur, un seul engin, serveur et client dans le même processus : rien sur le réseau, la
   latence ou plusieurs joueurs.
