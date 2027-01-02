@@ -289,6 +289,7 @@ public final class AltitudeGameTests {
         World world = new World(helper, 4);
         UUID[] id = new UUID[1];
         double[] from = new double[1];
+        double[] fastest = new double[1];
         helper.startSequence()
                 .thenWaitUntil(world.site::loaded)
                 .thenExecute(world.step(() -> {
@@ -348,11 +349,13 @@ public final class AltitudeGameTests {
                     // Une definition sans `max_speed` est bornée par AxionEngine à 300 m/s (R-180), quoi qu'on demande.
                     world.body(id[0]).setMotion(new Vec3d(650, 0, 0), Vec3d.ZERO);
                 }))
-                .thenIdle(2)
+                // À quinze blocs par tick, il sort aussitôt des chunks chargés, et AxionEngine le range avec eux.
+                .thenExecuteFor(3, world.step(() -> fastest[0] = Math.max(fastest[0],
+                        world.space.vessels().bodyOf(id[0]).map(PilotableBody.class::cast)
+                                .map(body -> body.velocity().length()).orElse(0.0))))
                 .thenExecute(world.step(() -> {
-                    double speed = world.body(id[0]).velocity().length();
-                    EriniumSpace.LOGGER.info("altitude probe: 650 m/s asked, {} m/s flown", speed);
-                    helper.assertTrue(speed > 250 && speed < 301, "speed " + speed);
+                    EriniumSpace.LOGGER.info("altitude probe: 650 m/s asked, {} m/s flown", fastest[0]);
+                    helper.assertTrue(fastest[0] > 250 && fastest[0] < 301, "speed " + fastest[0]);
                     world.close();
                 }))
                 .thenSucceed();
